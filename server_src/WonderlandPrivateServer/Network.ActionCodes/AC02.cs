@@ -183,6 +183,30 @@ namespace Network.ActionCodes
 					p.FillSP();
 					p.Send8_1(false);
 					break;
+				case ":quest":
+					try
+					{
+						if (array.Length >= 4 && array[1] == "set")
+						{
+							ushort qFlag = 0;
+							int qVal = 0;
+							ushort.TryParse(array[2], out qFlag);
+							int.TryParse(array[3], out qVal);
+							if (qFlag > 0)
+							{
+								p.SetQuestFlag(qFlag, qVal);
+								if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
+								{
+									cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, qFlag, qVal);
+								}
+							}
+						}
+						break;
+					}
+					catch
+					{
+						break;
+					}
 				default:
 				{
 					if (p.CurMap == null) break;

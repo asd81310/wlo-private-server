@@ -29,6 +29,11 @@ namespace Game
 
 		protected Dictionary<byte, WarpPortal> Portals;
 
+		public bool HasPortal(byte portalID)
+		{
+			return Portals != null && Portals.ContainsKey(portalID);
+		}
+
 		protected Queue<Player> DisconnectedQueue;
 
 		protected Queue<KeyValuePair<DateTime, Action>> WaitingtoLogin;

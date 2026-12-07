@@ -1383,7 +1383,91 @@ namespace DataBase
 				{
 				}
 			}
+
+			try
+			{
+				ExecuteNonQuery("DELETE FROM charquest WHERE charID = @cid;", new DbParam("@cid", charID));
+				List<KeyValuePair<ushort, int>> qFlags = player.GetQuestFlagsSnapshot();
+				for (int qi = 0; qi < qFlags.Count; qi++)
+				{
+					if (qFlags[qi].Value != 0)
+					{
+						ExecuteNonQuery(
+							"INSERT INTO charquest (charID, quest_started, quest_pos) VALUES(@cid, @qid, @qpos);",
+							new DbParam("@cid", charID),
+							new DbParam("@qid", qFlags[qi].Key),
+							new DbParam("@qpos", qFlags[qi].Value));
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[QUEST] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
+				}
+				catch
+				{
+				}
+			}
+
+			try
+			{
+				ExecuteNonQuery("DELETE FROM charunlocks WHERE charID = @cid;", new DbParam("@cid", charID));
+				List<KeyValuePair<ushort, ushort>> unlocks = player.GetUnlocksSnapshot();
+				for (int ui = 0; ui < unlocks.Count; ui++)
+				{
+					ExecuteNonQuery(
+						"INSERT INTO charunlocks (charID, maploc, clickID) VALUES(@cid, @map, @click);",
+						new DbParam("@cid", charID),
+						new DbParam("@map", unlocks[ui].Key),
+						new DbParam("@click", unlocks[ui].Value));
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[UNLOCK] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
+				}
+				catch
+				{
+				}
+			}
 			return true;
+		}
+
+		public void SaveQuestFlag(uint charID, ushort flagId, int val)
+		{
+			if (charID == 0 || flagId == 0) return;
+			try
+			{
+				ExecuteNonQuery("DELETE FROM charquest WHERE charID = @cid AND quest_started = @qid;",
+					new DbParam("@cid", charID), new DbParam("@qid", flagId));
+				if (val != 0)
+				{
+					ExecuteNonQuery("INSERT INTO charquest (charID, quest_started, quest_pos) VALUES(@cid, @qid, @qpos);",
+						new DbParam("@cid", charID), new DbParam("@qid", flagId), new DbParam("@qpos", val));
+				}
+			}
+			catch
+			{
+			}
+		}
+
+		public void SaveUnlock(uint charID, ushort mapId, ushort clickId)
+		{
+			if (charID == 0 || mapId == 0) return;
+			try
+			{
+				ExecuteNonQuery("DELETE FROM charunlocks WHERE charID = @cid AND maploc = @map AND clickID = @click;",
+					new DbParam("@cid", charID), new DbParam("@map", mapId), new DbParam("@click", clickId));
+				ExecuteNonQuery("INSERT INTO charunlocks (charID, maploc, clickID) VALUES(@cid, @map, @click);",
+					new DbParam("@cid", charID), new DbParam("@map", mapId), new DbParam("@click", clickId));
+			}
+			catch
+			{
+			}
 		}
 
 		public void UpdatePosition(uint charID, ushort mapID, ushort x, ushort y)

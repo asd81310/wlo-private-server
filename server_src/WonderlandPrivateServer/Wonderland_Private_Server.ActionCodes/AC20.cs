@@ -194,104 +194,8 @@ namespace Wonderland_Private_Server.ActionCodes
 					return;
 				}
 			}
-			if (num2 == 12001 && npc != null && npc.npcId == 14162)
-			{
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Loka special -> text 30365\r\n", DateTime.Now.ToString("HH:mm:ss")));
-				}
-				catch
-				{
-				}
-				SendPacket sendPacket = new SendPacket(17652);
-				sendPacket.Pack8(20);
-				sendPacket.Pack32(1u);
-				sendPacket.Pack8(1);
-				sendPacket.Pack8(1);
-				sendPacket.Pack8(3);
-				sendPacket.Pack16(1);
-				sendPacket.Pack32(1u);
-				sendPacket.Pack8(0);
-				sendPacket.Pack16(30365);
-				sendPacket.Pack8(1);
-				p.Send(sendPacket);
-				AC32._lastDialog[p.CharID] = DateTime.Now;
-				p.Send(Tools.FromFormat("bb", 20, 8));
-				return;
-			}
-			if (npc != null && npc.npcId == 10000 && (num2 == 10002 || (num2 >= 10021 && num2 <= 10026)))
-			{
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Buleiya special -> text 50030\r\n", DateTime.Now.ToString("HH:mm:ss")));
-				}
-				catch
-				{
-				}
-				SendPacket sendPacket2 = new SendPacket(17652);
-				sendPacket2.Pack8(20);
-				sendPacket2.Pack32(1u);
-				sendPacket2.Pack8(1);
-				sendPacket2.Pack8(1);
-				sendPacket2.Pack8(3);
-				sendPacket2.Pack16(1);
-				sendPacket2.Pack32(0u);
-				sendPacket2.Pack8(0);
-				sendPacket2.Pack16(50030);
-				sendPacket2.Pack8(1);
-				p.Send(sendPacket2);
-				AC32._lastDialog[p.CharID] = DateTime.Now;
-				p.Send(Tools.FromFormat("bb", 20, 8));
-				return;
-			}
-			try
-			{
-				File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] npc={1} evCount={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), (npc == null) ? "NULL" : npc.npcId.ToString(), (npc != null) ? npc.ev.Count : 0));
-			}
-			catch
-			{
-			}
 			if (npc == null || npc.ev.Count == 0)
 			{
-				try
-				{
-					StringBuilder stringBuilder = new StringBuilder();
-					stringBuilder.AppendLine(string.Format("[{0}] NPCDUMP map={1} click={2} no-entry", DateTime.Now.ToString("HH:mm:ss"), num2, num));
-					EvMap map = EveEventLoader.GetMap(num2);
-					if (map != null && map.npcs != null)
-					{
-						foreach (KeyValuePair<ushort, EvNpc> npc2 in map.npcs)
-						{
-							stringBuilder.AppendLine(string.Format("  npc click={0} npcId={1} ev=[{2}]", npc2.Key, npc2.Value.npcId, string.Join(",", npc2.Value.ev)));
-						}
-					}
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder.ToString());
-					if (num2 == 12001 && npc != null && npc.npcId == 14162)
-					{
-						foreach (byte item in npc.ev)
-						{
-							EvEvent @event = EveEventLoader.GetEvent(num2, item);
-							if (@event == null)
-							{
-								continue;
-							}
-							StringBuilder stringBuilder2 = new StringBuilder();
-							stringBuilder2.AppendLine(string.Format("[{0}] EVDUMP-ALL map={1} evclick={2} subs={3}", DateTime.Now.ToString("HH:mm:ss"), num2, item, @event.subs.Count));
-							foreach (EvSub sub in @event.subs)
-							{
-								stringBuilder2.AppendLine(string.Format("  SUB idx={0} w=[{1},{2},{3},{4},{5},{6}] dw=[{7},{8}] items={9}", sub.subIndex, sub.words[0], sub.words[1], sub.words[2], sub.words[3], sub.words[4], sub.words[5], sub.dwords[0], sub.dwords[1], sub.items.Count));
-								foreach (EvSubSub item2 in sub.items)
-								{
-									stringBuilder2.AppendLine(string.Format("    ITEM i={0} dp={1} d1={2} d2={3} d3={4} d4={5} dw1={6} dw2={7} dw3={8}", item2.subsubIndex, item2.dialogPtr, item2.d1, item2.d2, item2.d3, item2.d4, item2.dw1, item2.dw2, item2.dw3));
-								}
-							}
-							File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder2.ToString());
-						}
-					}
-				}
-				catch
-				{
-				}
 				EvGroundItem evGroundItem = null;
 				try
 				{
@@ -313,13 +217,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				if (evGroundItem == null)
 				{
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] npc null or empty ev -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss")));
-					}
-					catch
-					{
-					}
 					p.Send(Tools.FromFormat("bb", 20, 8));
 					return;
 				}
@@ -333,393 +230,32 @@ namespace Wonderland_Private_Server.ActionCodes
 				p.Send(Tools.FromFormat("bb", 20, 8));
 				return;
 			}
-			ushort num3 = 0;
-			List<EvEvent> list = new List<EvEvent>();
-			foreach (byte item4 in npc.ev)
-			{
-				EvEvent event2 = EveEventLoader.GetEvent(num2, item4);
-				if (event2 == null || event2.subs.Count == 0)
-				{
-					continue;
-				}
-				list.Add(event2);
-				bool flag2 = false;
-				EvSub evSub = event2.subs[0];
-				if (evSub != null)
-				{
-					foreach (EvSubSub item5 in evSub.items)
-					{
-						if (item5.dialogPtr != 1 || item5.d1 != 3)
-						{
-							flag2 = true;
-							break;
-						}
-					}
-				}
-				if (event2.subs.Count <= 0)
-				{
-					continue;
-				}
-				num3 = item4;
-				break;
-			}
-			try
-			{
-				StringBuilder stringBuilder = new StringBuilder();
-				stringBuilder.AppendLine(string.Format("[{0}] EVCANDS map={1} click={2} evList=[{3}] chosen={4}", DateTime.Now.ToString("HH:mm:ss"), num2, num, string.Join(",", npc.ev), num3));
-				foreach (EvEvent item6 in list)
-				{
-					string text2 = "";
-					if (item6.subs.Count > 0 && item6.subs[0].items != null)
-					{
-						foreach (EvSubSub item7 in item6.subs[0].items)
-						{
-							text2 += string.Format("(dp={0},d1={1},d2={2})", item7.dialogPtr, item7.d1, item7.d2);
-						}
-					}
-					stringBuilder.AppendLine(string.Format("  ev={0} subs={1} first=[{2}]", item6.clickID, item6.subs.Count, text2));
-				}
-				File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder.ToString());
-				if (num2 == 12001 && npc != null && npc.npcId == 14162)
-				{
-					foreach (byte item8 in npc.ev)
-					{
-						EvEvent @event = EveEventLoader.GetEvent(num2, item8);
-						if (@event == null)
-						{
-							continue;
-						}
-						StringBuilder stringBuilder2 = new StringBuilder();
-						stringBuilder2.AppendLine(string.Format("[{0}] EVDUMP-ALL map={1} evclick={2} subs={3}", DateTime.Now.ToString("HH:mm:ss"), num2, item8, @event.subs.Count));
-						foreach (EvSub sub2 in @event.subs)
-						{
-							stringBuilder2.AppendLine(string.Format("  SUB idx={0} w=[{1},{2},{3},{4},{5},{6}] dw=[{7},{8}] items={9}", sub2.subIndex, sub2.words[0], sub2.words[1], sub2.words[2], sub2.words[3], sub2.words[4], sub2.words[5], sub2.dwords[0], sub2.dwords[1], sub2.items.Count));
-							foreach (EvSubSub item9 in sub2.items)
-							{
-								stringBuilder2.AppendLine(string.Format("    ITEM i={0} dp={1} d1={2} d2={3} d3={4} d4={5} dw1={6} dw2={7} dw3={8}", item9.subsubIndex, item9.dialogPtr, item9.d1, item9.d2, item9.d3, item9.d4, item9.dw1, item9.dw2, item9.dw3));
-							}
-						}
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder2.ToString());
-					}
-				}
-			}
-			catch
-			{
-			}
-			if (num3 == 0)
-			{
-				num3 = npc.ev[0];
-			}
-			EvEvent event3 = EveEventLoader.GetEvent(num2, num3);
-			try
-			{
-				File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] ev click={1} subs={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), num3, (event3 != null) ? event3.subs.Count : 0));
-			}
-			catch
-			{
-			}
-			if (event3 != null && event3.subs.Count > 0)
-			{
-				try
-				{
-					StringBuilder stringBuilder = new StringBuilder();
-					stringBuilder.AppendLine(string.Format("[{0}] EVDUMP map={1} evclick={2} subs={3}", DateTime.Now.ToString("HH:mm:ss"), num2, num3, event3.subs.Count));
-					foreach (EvSub sub3 in event3.subs)
-					{
-						stringBuilder.AppendLine(string.Format("  SUB idx={0} w=[{1},{2},{3},{4},{5},{6}] dw=[{7},{8}] items={9}", sub3.subIndex, sub3.words[0], sub3.words[1], sub3.words[2], sub3.words[3], sub3.words[4], sub3.words[5], sub3.dwords[0], sub3.dwords[1], sub3.items.Count));
-						foreach (EvSubSub item10 in sub3.items)
-						{
-							stringBuilder.AppendLine(string.Format("    ITEM i={0} dp={1} d1={2} d2={3} d3={4} d4={5} dw1={6} dw2={7} dw3={8}", item10.subsubIndex, item10.dialogPtr, item10.d1, item10.d2, item10.d3, item10.d4, item10.dw1, item10.dw2, item10.dw3));
-						}
-					}
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder.ToString());
-					if (num2 == 12001 && npc != null && npc.npcId == 14162)
-					{
-						foreach (byte item11 in npc.ev)
-						{
-							EvEvent @event = EveEventLoader.GetEvent(num2, item11);
-							if (@event == null)
-							{
-								continue;
-							}
-							StringBuilder stringBuilder2 = new StringBuilder();
-							stringBuilder2.AppendLine(string.Format("[{0}] EVDUMP-ALL map={1} evclick={2} subs={3}", DateTime.Now.ToString("HH:mm:ss"), num2, item11, @event.subs.Count));
-							foreach (EvSub sub4 in @event.subs)
-							{
-								stringBuilder2.AppendLine(string.Format("  SUB idx={0} w=[{1},{2},{3},{4},{5},{6}] dw=[{7},{8}] items={9}", sub4.subIndex, sub4.words[0], sub4.words[1], sub4.words[2], sub4.words[3], sub4.words[4], sub4.words[5], sub4.dwords[0], sub4.dwords[1], sub4.items.Count));
-								foreach (EvSubSub item12 in sub4.items)
-								{
-									stringBuilder2.AppendLine(string.Format("    ITEM i={0} dp={1} d1={2} d2={3} d3={4} d4={5} dw1={6} dw2={7} dw3={8}", item12.subsubIndex, item12.dialogPtr, item12.d1, item12.d2, item12.d3, item12.d4, item12.dw1, item12.dw2, item12.dw3));
-								}
-							}
-							File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder2.ToString());
-						}
-					}
-				}
-				catch
-				{
-				}
-			}
-			if (event3 == null || event3.subs.Count == 0)
-			{
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] event {1} null or no subs -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), num3));
-				}
-				catch
-				{
-				}
-				p.Send(Tools.FromFormat("bb", 20, 8));
-				return;
-			}
-			EvSub evSub2 = event3.subs[0];
-			bool flag3 = false;
-			bool flag4 = false;
-			foreach (EvSubSub item13 in evSub2.items)
-			{
-				bool isShopOrMenu = (item13.dialogPtr == 2 && item13.d2 == 6 && item13.d3 > 0);
-				if (!isShopOrMenu && (item13.dialogPtr == 2 || item13.dialogPtr == 8) && (item13.d3 < 100 || item13.d4 != 0))
-				{
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] skip param item dp={1} d3={2} d4={3} (not text)\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.dialogPtr, item13.d3, item13.d4));
-					}
-					catch
-					{
-					}
-					continue;
-				}
-				if ((item13.dialogPtr == 2 || item13.dialogPtr == 8) && flag4)
-				{
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] skip dup text dp={1} d3={2} (text already sent)\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.dialogPtr, item13.d3));
-					}
-					catch
-					{
-					}
-					continue;
-				}
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] ss idx={1} dp={2} d1={3} d2={4} d3={5} d4={6}\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.subsubIndex, item13.dialogPtr, item13.d1, item13.d2, item13.d3, item13.d4));
-				}
-				catch
-				{
-				}
-				if (item13.dialogPtr == 4 && npc != null)
-				{
-					DataFiles.NpcInfo mob = DataFiles.NpcDatLoader.Get(npc.npcId);
-					if (mob == null)
-					{
-						mob = DataFiles.NpcDatLoader.Get((ushort)(npc.npcId + 1));
-					}
-					p.Send(Tools.FromFormat("bb", 20, 8));
-					System.Collections.Generic.List<DataFiles.NpcInfo> mobs = new System.Collections.Generic.List<DataFiles.NpcInfo>();
-					if (mob != null)
-					{
-						int cnt = new Random().Next(1, 4);
-						for (int i = 0; i < cnt; i++) mobs.Add(mob);
-					}
-					else
-					{
-						mobs = DataFiles.NpcDatLoader.PickWildMobs((ushort)num2, p.Level, new Random());
-					}
-					Server.BattleManager.ForceClear(p.CharID);
-					Server.BattleManager.StartWildBattle(p, mobs, 140);
-					return;
-				}
-				if (item13.dialogPtr == 5)
-				{
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] skip dp=5 (empty)\r\n", DateTime.Now.ToString("HH:mm:ss")));
-					}
-					catch
-					{
-					}
-					continue;
-				}
-				if (item13.dialogPtr == 1 && item13.d1 != 3)
-				{
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] skip dp=1 d1={1} (non-text func)\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.d1));
-					}
-					catch
-					{
-					}
-					continue;
-				}
-				if (item13.dialogPtr == 7)
-				{
-					OpenShop(p, item13);
-					flag3 = true;
-					AC32._lastDialog[p.CharID] = DateTime.Now;
-					continue;
-				}
-				if (item13.dialogPtr == 1 && item13.d1 == 3)
-				{
-					bool flag;
-					if (num2 == 10001 && npc != null && npc.npcId == 14003 && item13.d2 == 1)
-					{
-						WarpData warpData = new WarpData();
-						warpData.DstMap = 10003;
-						warpData.DstX_Axis = 1038;
-						warpData.DstY_Axis = 2235;
-						flag = p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
-					}
-					else
-					{
-						flag = false;
-						AC32._lastDialog[p.CharID] = DateTime.Now;
-						try
-						{
-							File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] questwarp skip portal={1} (non-captain)\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.d2));
-						}
-						catch
-						{
-						}
-					}
-					if (flag)
-					{
-						AC23._lastTeleport[p.CharID] = DateTime.Now;
-					}
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] questwarp portal={1} ok={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.d2, flag));
-					}
-					catch
-					{
-					}
-					if (flag)
-					{
-						flag3 = true;
-					}
-					continue;
-				}
-				SendPacket sendPacket3 = BuildDialog(event3, item13);
-				if (sendPacket3 != null)
-				{
-					if (isShopOrMenu)
-					{
-						_lastShopGroupId[p.CharID] = item13.d3;
-						List<EvShopGroup> mapShops = EveEventLoader.GetShops(num2);
-						if (mapShops != null)
-						{
-							foreach (EvShopGroup sg in mapShops)
-							{
-								if (sg.clickId == item13.d3 && sg.kind >= 2)
-								{
-									_lastShopKind[p.CharID] = sg.kind;
-									break;
-								}
-							}
-						}
-					}
-					p.Send(sendPacket3);
-					flag3 = true;
-					AC32._lastDialog[p.CharID] = DateTime.Now;
-					if (item13.dialogPtr == 2 || item13.dialogPtr == 8)
-					{
-						flag4 = true;
-					}
-				}
-			}
-			if (flag3)
-			{
-				return;
-			}
-			bool flag5 = false;
-			EvSubSub evSubSub = null;
-			int num4 = -1;
-			for (int i = 1; i < event3.subs.Count; i++)
-			{
-				if (evSubSub != null)
-				{
-					break;
-				}
-				EvSub current8 = event3.subs[i];
-				if (current8 == null || current8.items == null)
-				{
-					continue;
-				}
-				foreach (EvSubSub item14 in current8.items)
-				{
-					if (item14.dialogPtr == 7)
-					{
-						evSubSub = item14;
-						num4 = i;
-						break;
-					}
-				}
-			}
-			if (evSubSub != null)
-			{
-				OpenShop(p, evSubSub);
-				flag5 = true;
-				AC32._lastDialog[p.CharID] = DateTime.Now;
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] fallback shop sub={1} dp=7 d1={2} (open shop)\r\n", DateTime.Now.ToString("HH:mm:ss"), num4, evSubSub.d1));
-				}
-				catch
-				{
-				}
-			}
-			if (flag5)
-			{
-				return;
-			}
-			bool flag6 = false;
-			EvSubSub evSubSub2 = null;
-			int num5 = -1;
-			int num6 = -1;
-			for (int i = 1; i < event3.subs.Count; i++)
-			{
-				if (flag6)
-				{
-					break;
-				}
-				EvSub current8 = event3.subs[i];
-				if (current8 == null || current8.items == null)
-				{
-					continue;
-				}
-				foreach (EvSubSub item15 in current8.items)
-				{
-					if ((item15.dialogPtr == 2 || item15.dialogPtr == 8) && item15.d3 >= 30000 && item15.d3 != 30964 && item15.d3 != 60047 && item15.d3 != 30663 && item15.d3 > num6)
-					{
-						evSubSub2 = item15;
-						num5 = i;
-						num6 = item15.d3;
-					}
-				}
-			}
-			if (evSubSub2 != null)
-			{
-				SendPacket sendPacket4 = BuildDialog(event3, evSubSub2);
-				if (sendPacket4 != null)
-				{
-					p.Send(sendPacket4);
-					flag6 = true;
-					AC32._lastDialog[p.CharID] = DateTime.Now;
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] fallback text sub={1} dp={2} d1={3} d2={4} d3={5}\r\n", DateTime.Now.ToString("HH:mm:ss"), num5, evSubSub2.dialogPtr, evSubSub2.d1, evSubSub2.d2, evSubSub2.d3));
-					}
-					catch
-					{
-					}
-				}
-			}
-			if (!flag6)
-			{
-				p.Send(Tools.FromFormat("bb", 20, 8));
-			}
+			QuestEventEngine.StartNpcInteraction(p, num2, num, npc);
 		}
 
-		private static SendPacket BuildDialog(EvEvent ev, EvSubSub ss)
+		internal static void StartEventBattle(Player p, ushort mapId, EvNpc npc)
+		{
+			DataFiles.NpcInfo mob = (npc != null) ? DataFiles.NpcDatLoader.Get(npc.npcId) : null;
+			if (mob == null && npc != null)
+			{
+				mob = DataFiles.NpcDatLoader.Get((ushort)(npc.npcId + 1));
+			}
+			p.Send(Tools.FromFormat("bb", 20, 8));
+			List<DataFiles.NpcInfo> mobs = new List<DataFiles.NpcInfo>();
+			if (mob != null)
+			{
+				int cnt = new Random().Next(1, 4);
+				for (int i = 0; i < cnt; i++) mobs.Add(mob);
+			}
+			else
+			{
+				mobs = DataFiles.NpcDatLoader.PickWildMobs(mapId, p.Level, new Random());
+			}
+			Server.BattleManager.ForceClear(p.CharID);
+			Server.BattleManager.StartWildBattle(p, mobs, 140);
+		}
+
+		internal static SendPacket BuildDialog(EvEvent ev, EvSubSub ss)
 		{
 			SendPacket sendPacket = new SendPacket(17652);
 			sendPacket.Pack8(20);
@@ -795,7 +331,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			p.ContinueInteraction();
 		}
 
-		private static void OpenShop(Player p, EvSubSub ss)
+		internal static void OpenShop(Player p, EvSubSub ss)
 		{
 			switch (ss.d1)
 			{
@@ -851,96 +387,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				p.Send(Tools.FromFormat("bb", 20, 8));
 				return;
 			}
-			ushort mapID = (ushort)p.CurMap.MapID;
-			int value;
-			if (!_lastClick.TryGetValue(p.CharID, out value))
+			if (!QuestEventEngine.OnMenuChoice(p, b))
 			{
-				value = 0;
-			}
-			ushort prevGroupId = 0;
-			_lastShopGroupId.TryGetValue(p.CharID, out prevGroupId);
-			EvNpc evNpc = ((value > 0) ? EveEventLoader.GetNpc(mapID, (ushort)value) : null);
-			EvEvent evEvent = null;
-			EvSubSub evSubSub = null;
-			if (evNpc != null && evNpc.ev.Count > 0)
-			{
-				evEvent = EveEventLoader.GetEvent(mapID, evNpc.ev[0]);
-				if (evEvent != null)
-				{
-					EvSubSub firstMatch = null;
-					foreach (EvSub sub in evEvent.subs)
-					{
-						if (sub.items.Count > 0 && sub.words.Length >= 2 && sub.words[1] == b)
-						{
-							if (firstMatch == null)
-							{
-								firstMatch = sub.items[0];
-							}
-							if (prevGroupId != 0 && sub.words[0] == prevGroupId)
-							{
-								evSubSub = sub.items[0];
-								break;
-							}
-						}
-					}
-					if (evSubSub == null)
-					{
-						evSubSub = firstMatch;
-					}
-				}
-			}
-			if (evSubSub != null)
-			{
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param={1} click={2} -> dp={3} d1={4} d2={5} d3={6}\r\n", DateTime.Now.ToString("HH:mm:ss"), b, value, evSubSub.dialogPtr, evSubSub.d1, evSubSub.d2, evSubSub.d3));
-				}
-				catch
-				{
-				}
-				if (evSubSub.dialogPtr == 7)
-				{
-					OpenShop(p, evSubSub);
-				}
-				else
-				{
-					if (evSubSub.dialogPtr == 2 && evSubSub.d2 == 6 && evSubSub.d3 > 0)
-					{
-						_lastShopGroupId[p.CharID] = evSubSub.d3;
-						List<EvShopGroup> mapShops = EveEventLoader.GetShops(mapID);
-						if (mapShops != null)
-						{
-							foreach (EvShopGroup sg in mapShops)
-							{
-								if (sg.clickId == evSubSub.d3 && sg.kind >= 2)
-								{
-									_lastShopKind[p.CharID] = sg.kind;
-									break;
-								}
-							}
-						}
-					}
-					SendPacket sendPacket = BuildDialog(evEvent, evSubSub);
-					if (sendPacket != null)
-					{
-						p.Send(sendPacket);
-					}
-					else
-					{
-						p.Send(Tools.FromFormat("bb", 20, 8));
-					}
-				}
-				AC32._lastDialog[p.CharID] = DateTime.Now;
-			}
-			else
-			{
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param={1} no eve match -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), b));
-				}
-				catch
-				{
-				}
 				p.Send(Tools.FromFormat("bb", 20, 8));
 				AC32._lastDialog[p.CharID] = DateTime.Now;
 			}

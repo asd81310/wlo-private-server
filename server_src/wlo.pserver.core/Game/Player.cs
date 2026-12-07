@@ -57,6 +57,10 @@ namespace Game
 
 		private Tent m_tent;
 
+		private readonly object _questLock = new object();
+		private readonly Dictionary<ushort, int> _questFlags = new Dictionary<ushort, int>();
+		private readonly HashSet<uint> _unlocks = new HashSet<uint>();
+
 		public TimeSpan TimeIdle
 		{
 			get
@@ -270,9 +274,115 @@ namespace Game
 			m_Flags = new PlayerFlagManager();
 			if (m_inv != null) m_inv.RemoveAll(true);
 			if (m_storage != null) m_storage.RemoveAll(true);
+			lock (_questLock)
+			{
+				_questFlags.Clear();
+				_unlocks.Clear();
+			}
 			QueueData = new ConcurrentQueue<SendPacket>();
 			if (UserAcc != null) UserAcc.Clear();
 			base.Clear();
+		}
+
+		public bool HasQuestFlag(ushort flagId)
+		{
+			lock (_questLock)
+			{
+				int val;
+				return _questFlags.TryGetValue(flagId, out val) && val != 0;
+			}
+		}
+
+		public int GetQuestFlag(ushort flagId)
+		{
+			lock (_questLock)
+			{
+				int val;
+				return _questFlags.TryGetValue(flagId, out val) ? val : 0;
+			}
+		}
+
+		public void SetQuestFlag(ushort flagId, int val)
+		{
+			lock (_questLock)
+			{
+				if (val == 0)
+				{
+					_questFlags.Remove(flagId);
+				}
+				else
+				{
+					_questFlags[flagId] = val;
+				}
+			}
+		}
+
+		public List<KeyValuePair<ushort, int>> GetQuestFlagsSnapshot()
+		{
+			lock (_questLock)
+			{
+				return new List<KeyValuePair<ushort, int>>(_questFlags);
+			}
+		}
+
+		public void LoadQuestFlags(IEnumerable<KeyValuePair<ushort, int>> flags)
+		{
+			lock (_questLock)
+			{
+				_questFlags.Clear();
+				if (flags == null) return;
+				foreach (KeyValuePair<ushort, int> kv in flags)
+				{
+					if (kv.Value != 0)
+					{
+						_questFlags[kv.Key] = kv.Value;
+					}
+				}
+			}
+		}
+
+		public bool HasUnlock(ushort mapId, ushort clickId)
+		{
+			uint key = ((uint)mapId << 16) | clickId;
+			lock (_questLock)
+			{
+				return _unlocks.Contains(key);
+			}
+		}
+
+		public void AddUnlock(ushort mapId, ushort clickId)
+		{
+			uint key = ((uint)mapId << 16) | clickId;
+			lock (_questLock)
+			{
+				_unlocks.Add(key);
+			}
+		}
+
+		public List<KeyValuePair<ushort, ushort>> GetUnlocksSnapshot()
+		{
+			lock (_questLock)
+			{
+				List<KeyValuePair<ushort, ushort>> list = new List<KeyValuePair<ushort, ushort>>(_unlocks.Count);
+				foreach (uint key in _unlocks)
+				{
+					list.Add(new KeyValuePair<ushort, ushort>((ushort)(key >> 16), (ushort)(key & 0xFFFF)));
+				}
+				return list;
+			}
+		}
+
+		public void LoadUnlocks(IEnumerable<KeyValuePair<ushort, ushort>> unlocks)
+		{
+			lock (_questLock)
+			{
+				_unlocks.Clear();
+				if (unlocks == null) return;
+				foreach (KeyValuePair<ushort, ushort> kv in unlocks)
+				{
+					_unlocks.Add(((uint)kv.Key << 16) | kv.Value);
+				}
+			}
 		}
 
 		public bool isDisconnected()

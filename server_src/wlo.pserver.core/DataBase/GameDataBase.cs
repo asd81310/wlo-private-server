@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Data;
 using System.IO;
 using DataFiles;
@@ -107,6 +108,46 @@ namespace DataBase
 			if (dataTable != null && dataTable.Rows.Count > 0 && dataTable.Rows[0]["Settings"] != DBNull.Value)
 			{
 				c.Settings.Load(dataTable.Rows[0]["Settings"].ToString());
+			}
+			try
+			{
+				DataTable qdt = GetDataTable("SELECT quest_started, quest_pos FROM charquest WHERE charID = @cid", new DbParam("@cid", c.CharID));
+				if (qdt != null && qdt.Rows.Count > 0)
+				{
+					List<KeyValuePair<ushort, int>> qList = new List<KeyValuePair<ushort, int>>(qdt.Rows.Count);
+					for (int i = 0; i < qdt.Rows.Count; i++)
+					{
+						ushort qid = 0;
+						int qpos = 0;
+						ushort.TryParse(qdt.Rows[i]["quest_started"].ToString(), out qid);
+						int.TryParse(qdt.Rows[i]["quest_pos"].ToString(), out qpos);
+						if (qid > 0 && qpos != 0)
+						{
+							qList.Add(new KeyValuePair<ushort, int>(qid, qpos));
+						}
+					}
+					c.LoadQuestFlags(qList);
+				}
+				DataTable udt = GetDataTable("SELECT maploc, clickID FROM charunlocks WHERE charID = @cid", new DbParam("@cid", c.CharID));
+				if (udt != null && udt.Rows.Count > 0)
+				{
+					List<KeyValuePair<ushort, ushort>> uList = new List<KeyValuePair<ushort, ushort>>(udt.Rows.Count);
+					for (int i = 0; i < udt.Rows.Count; i++)
+					{
+						ushort mId = 0;
+						ushort cId = 0;
+						ushort.TryParse(udt.Rows[i]["maploc"].ToString(), out mId);
+						ushort.TryParse(udt.Rows[i]["clickID"].ToString(), out cId);
+						if (mId > 0)
+						{
+							uList.Add(new KeyValuePair<ushort, ushort>(mId, cId));
+						}
+					}
+					c.LoadUnlocks(uList);
+				}
+			}
+			catch
+			{
 			}
 		}
 
