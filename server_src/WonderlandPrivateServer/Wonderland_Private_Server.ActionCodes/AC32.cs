@@ -6,7 +6,6 @@ using Game;
 using Game.Maps;
 using Network;
 using Network.ActionCodes;
-using Server;
 
 namespace Wonderland_Private_Server.ActionCodes
 {
@@ -39,12 +38,8 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			try
 			{
-				_lastDialog[p.CharID] = DateTime.Now;
-				if (!QuestEventEngine.OnDialogNext(p))
-				{
-					p.Send(Tools.FromFormat("bb", 20, 8));
-				}
-				File.AppendAllText(System.ServerLog.LogPath("_ac32_debug.log"), string.Format("[{0}] Recv2 dialog advance\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				byte emote = r.Unpack8();
+				File.AppendAllText(System.ServerLog.LogPath("_ac32_debug.log"), string.Format("[{0}] Recv2 emote={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), emote));
 			}
 			catch
 			{
@@ -55,9 +50,7 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			try
 			{
-				QuestEventEngine.ClearSession(p.CharID);
 				p.Send(Tools.FromFormat("bb", 32, 3));
-				p.Send(Tools.FromFormat("bb", 20, 8));
 			}
 			catch (Exception ex)
 			{

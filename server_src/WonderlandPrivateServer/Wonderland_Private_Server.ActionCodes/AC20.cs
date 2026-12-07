@@ -309,6 +309,10 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void Recv6(Player p, RecievePacket r)
 		{
+			if (QuestEventEngine.OnDialogNext(p))
+			{
+				return;
+			}
 			try
 			{
 				if (p.CurMap != null)

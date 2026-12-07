@@ -353,6 +353,22 @@ namespace Server
 			return true;
 		}
 
+		public static bool GetSessionState(uint charId, out bool waitingDialog, out bool waitingMenu, out int actionIndex)
+		{
+			EventSession session;
+			if (_sessions.TryGetValue(charId, out session) && session != null)
+			{
+				waitingDialog = session.WaitingDialog;
+				waitingMenu = session.WaitingMenu;
+				actionIndex = session.ActionIndex;
+				return true;
+			}
+			waitingDialog = false;
+			waitingMenu = false;
+			actionIndex = 0;
+			return false;
+		}
+
 		public static bool OnMenuChoice(Player p, byte choiceByte)
 		{
 			if (p == null) return false;
@@ -360,6 +376,10 @@ namespace Server
 			if (!_sessions.TryGetValue(p.CharID, out session) || session == null)
 			{
 				return false;
+			}
+			if (session.WaitingDialog && !session.WaitingMenu && choiceByte == 40)
+			{
+				return OnDialogNext(p);
 			}
 
 			ushort groupId = session.PendingMenuGroupId;
