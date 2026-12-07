@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace DataFiles
+{
+	public static class ItemDatLoader
+	{
+		private const int RecordBytes = 451;
+
+		private const int HeaderRecords = 1;
+
+		private const byte ByteMask = 154;
+
+		private const ushort WordMask = 61379;
+
+		private const uint DwordMask = 193000628u;
+
+		private const int ValueBias = 9;
+
+		private static Dictionary<ushort, ItemPriceInfo> _items = new Dictionary<ushort, ItemPriceInfo>();
+
+		private static readonly int[] ByteOffsets = new int[23]
+		{
+			15, 34, 35, 44, 45, 46, 47, 112, 113, 122,
+			129, 401, 402, 403, 406, 407, 408, 415, 416, 417,
+			418, 419, 420
+		};
+
+		private static readonly int[] WordOffsets = new int[25]
+		{
+			16, 18, 20, 22, 24, 26, 28, 30, 32, 123,
+			134, 136, 138, 140, 142, 144, 404, 409, 411, 413,
+			421, 423, 425, 427, 429
+		};
+
+		private static readonly int[] DwordOffsets = new int[27]
+		{
+			36, 40, 48, 52, 56, 60, 64, 68, 72, 76,
+			80, 84, 88, 92, 96, 100, 104, 108, 114, 118,
+			125, 130, 431, 435, 439, 443, 447
+		};
+
+		public static bool Loaded { get; private set; }
+
+		public static int Count
+		{
+			get
+			{
+				return _items.Count;
+			}
+		}
+
+		public static bool Load(string filename)
+		{
+			Dictionary<ushort, ItemPriceInfo> dictionary = new Dictionary<ushort, ItemPriceInfo>();
+			try
+			{
+				byte[] array = File.ReadAllBytes(filename);
+				if (array.Length < 902 || array.Length % 451 != 0)
+				{
+					return false;
+				}
+				for (int i = 451; i < array.Length; i += 451)
+				{
+					byte[] array2 = Decrypt(array, i);
+					int num = array2[0];
+					if (num > 14)
+					{
+						continue;
+					}
+					ushort num2 = U16(array2, 16);
+					if (num2 != 0)
+					{
+						ItemPriceInfo itemPriceInfo = new ItemPriceInfo();
+						itemPriceInfo.ItemID = num2;
+						itemPriceInfo.Type = array2[15];
+						itemPriceInfo.BuyPrice = U32(array2, 114);
+						itemPriceInfo.SellPrice = U32(array2, 118);
+						itemPriceInfo.Name = DecodeName(array2, num);
+						if (!dictionary.ContainsKey(num2))
+						{
+							dictionary[num2] = itemPriceInfo;
+						}
+					}
+				}
+			}
+			catch
+			{
+				return false;
+			}
+			_items = dictionary;
+			Loaded = true;
+			return true;
+		}
+
+		private static byte[] Decrypt(byte[] data, int offset)
+		{
+			byte[] array = new byte[451];
+			Array.Copy(data, offset, array, 0, 451);
+			Array.Reverse(array, 1, 14);
+			Array.Reverse(array, 147, 254);
+			for (int i = 0; i < ByteOffsets.Length; i++)
+			{
+				int num = ByteOffsets[i];
+				array[num] = (byte)((array[num] ^ 0x9A) - 9);
+			}
+			for (int i = 0; i < WordOffsets.Length; i++)
+			{
+				int num = WordOffsets[i];
+				ushort num2 = (ushort)((U16(array, num) ^ 0xEFC3) - 9);
+				array[num] = (byte)(num2 & 0xFFu);
+				array[num + 1] = (byte)((uint)(num2 >> 8) & 0xFFu);
+			}
+			for (int i = 0; i < DwordOffsets.Length; i++)
+			{
+				int num = DwordOffsets[i];
+				uint num3 = (U32(array, num) ^ 0xB80F4B4) - 9;
+				array[num] = (byte)(num3 & 0xFFu);
+				array[num + 1] = (byte)((num3 >> 8) & 0xFFu);
+				array[num + 2] = (byte)((num3 >> 16) & 0xFFu);
+				array[num + 3] = (byte)((num3 >> 24) & 0xFFu);
+			}
+			return array;
+		}
+
+		private static string DecodeName(byte[] rec, int len)
+		{
+			try
+			{
+				return Encoding.Default.GetString(rec, 1, len);
+			}
+			catch
+			{
+				return Encoding.ASCII.GetString(rec, 1, len);
+			}
+		}
+
+		public static ItemPriceInfo Get(ushort id)
+		{
+			ItemPriceInfo value;
+			return _items.TryGetValue(id, out value) ? value : null;
+		}
+
+		private static ushort U16(byte[] d, int p)
+		{
+			return (ushort)(d[p] | (d[p + 1] << 8));
+		}
+
+		private static uint U32(byte[] d, int p)
+		{
+			return (uint)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (uint)(d[p + 3] << 24));
+		}
+	}
+}

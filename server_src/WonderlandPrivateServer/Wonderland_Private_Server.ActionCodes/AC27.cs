@@ -1,0 +1,366 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using DataFiles;
+using Game;
+using Game.Code;
+using Network;
+using Network.ActionCodes;
+using Server;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC27 : AC
+	{
+		private class CartEntry
+		{
+			public ushort itemID;
+
+			public byte count;
+		}
+
+		private const int BagSize = 50;
+
+		private const uint FallbackPrice = 10u;
+
+		public override int ID
+		{
+			get
+			{
+				return 27;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			switch (p.Unpack8())
+			{
+			case 1:
+				Buy(r, p);
+				break;
+			case 2:
+				Sell(r, p);
+				break;
+			}
+		}
+
+		private void Buy(Player p, RecievePacket r)
+		{
+			try
+			{
+				BuyInner(p, r);
+			}
+			catch (Exception ex)
+			{
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "Buy", "d:\\Wonderland-Private-Server-Develop\\Src\\Network\\ActionCodes\\AC27.cs", 49));
+				ReplyBuy(p, 1);
+			}
+		}
+
+		private void BuyInner(Player p, RecievePacket r)
+		{
+			byte[] p2 = r.Buffer.Skip(6).ToArray();
+			byte result = 1;
+			List<CartEntry> list = DecodeCart(p2);
+			if (list == null)
+			{
+				ReplyBuy(p, result);
+				return;
+			}
+			Dictionary<ushort, ushort> dictionary = CurrentShopItems(p);
+			if (dictionary.Count == 0)
+			{
+				ReplyBuy(p, result);
+				return;
+			}
+			ulong num = 0uL;
+			foreach (CartEntry item in list)
+			{
+				ushort value;
+				if (!dictionary.TryGetValue(item.itemID, out value))
+				{
+					value = 0;
+					foreach (KeyValuePair<ushort, ushort> item2 in dictionary)
+					{
+						if (item2.Value == item.itemID)
+						{
+							value = item2.Value;
+							break;
+						}
+					}
+				}
+				if (value == 0)
+				{
+					ReplyBuy(p, result);
+					return;
+				}
+				PhxItemInfo phxItemInfo = null;
+				try
+				{
+					phxItemInfo = cGlobal.ItemDatManager.GetItemByID(value);
+				}
+				catch
+				{
+					phxItemInfo = null;
+				}
+				if (phxItemInfo == null)
+				{
+					ReplyBuy(p, result);
+					return;
+				}
+				ItemPriceInfo itemPriceInfo = ItemDatLoader.Get(value);
+				uint num2 = ((itemPriceInfo != null) ? itemPriceInfo.BuyPrice : 10u);
+				if (num2 == 0)
+				{
+					num2 = 10u;
+				}
+				num += (ulong)((long)num2 * (long)item.count);
+				item.itemID = value;
+			}
+			if (num > 999999)
+			{
+				ReplyBuy(p, 2);
+				return;
+			}
+			if (p.Gold < num)
+			{
+				ReplyBuy(p, 2);
+				return;
+			}
+			if (!HasSpace(p, list))
+			{
+				ReplyBuy(p, 3);
+				return;
+			}
+			p.SetGold((int)p.Gold - (int)num);
+			p.SendGold();
+			foreach (CartEntry item3 in list)
+			{
+				p.Inv.AddItem(item3.itemID, item3.count);
+			}
+			for (byte b = 1; b < 51; b++)
+			{
+				if (p.Inv[b].ItemID != 0)
+				{
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(23);
+					sendPacket.Pack8(6);
+					sendPacket.Pack16(p.Inv[b].ItemID);
+					sendPacket.Pack8(p.Inv[b].Ammt);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack16(0);
+					p.Send(sendPacket);
+				}
+			}
+			ReplyBuy(p, 0);
+		}
+
+		private void ReplyBuy(Player p, byte result)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(27);
+			sendPacket.Pack8(1);
+			sendPacket.Pack8(result);
+			p.Send(sendPacket);
+		}
+
+		private void Sell(Player p, RecievePacket r)
+		{
+			byte[] array = r.Buffer.Skip(6).ToArray();
+			byte result = 4;
+			if (array.Length >= 2 && array[array.Length - 1] <= 1)
+			{
+				byte[] array2 = new byte[array.Length - 1];
+				Array.Copy(array, 0, array2, 0, array.Length - 1);
+				result = SellSlots(p, array2);
+			}
+			ReplySell(p, result);
+		}
+
+		private byte SellSlots(Player p, byte[] slots)
+		{
+			if (slots.Length > 50)
+			{
+				return 3;
+			}
+			bool[] array = new bool[51];
+			ulong num = 0uL;
+			foreach (byte b in slots)
+			{
+				if (b < 1 || b > 50 || array[b])
+				{
+					return 4;
+				}
+				array[b] = true;
+				InvItem invItem = p.Inv[b];
+				if (invItem == null || invItem.ItemID == 0)
+				{
+					return 2;
+				}
+				ItemPriceInfo itemPriceInfo = ItemDatLoader.Get(invItem.ItemID);
+				uint num2 = ((itemPriceInfo == null) ? 1u : itemPriceInfo.SellPrice);
+				if (num2 == 0)
+				{
+					num2 = 1u;
+				}
+				num += (ulong)((long)num2 * (long)invItem.Ammt);
+			}
+			if (num > 999999 || p.Gold + num > 999999)
+			{
+				return 1;
+			}
+			p.SetGold((int)p.Gold + (int)num);
+			p.SendGold();
+			for (int i = 0; i < slots.Length; i++)
+			{
+				p.Inv.RemoveItem(slots[i], p.Inv[slots[i]].Ammt);
+			}
+			return 0;
+		}
+
+		private void ReplySell(Player p, byte result)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(27);
+			sendPacket.Pack8(2);
+			sendPacket.Pack8(result);
+			p.Send(sendPacket);
+		}
+
+		private static List<CartEntry> DecodeCart(byte[] p)
+		{
+			if (p.Length == 0)
+			{
+				return null;
+			}
+			int num = 0;
+			int num2 = 0;
+			if (p.Length >= 3 && (p.Length - 1) % 2 == 0 && p[0] == (p.Length - 1) / 2)
+			{
+				num = 2;
+				num2 = 1;
+			}
+			else if (p.Length >= 4 && (p.Length - 1) % 3 == 0 && p[0] == (p.Length - 1) / 3)
+			{
+				num = 3;
+				num2 = 1;
+			}
+			else if (p.Length % 3 == 0)
+			{
+				num = 3;
+			}
+			else
+			{
+				if (p.Length % 2 != 0)
+				{
+					return null;
+				}
+				num = 2;
+			}
+			if ((p.Length - num2) / num > 10)
+			{
+				return null;
+			}
+			List<CartEntry> list = new List<CartEntry>();
+			for (int i = num2; i < p.Length; i += num)
+			{
+				ushort num3;
+				byte b;
+				if (num == 3)
+				{
+					num3 = (ushort)(p[i] | (p[i + 1] << 8));
+					b = p[i + 2];
+				}
+				else
+				{
+					num3 = p[i];
+					b = p[i + 1];
+				}
+				if (num3 == 0 || b == 0)
+				{
+					return null;
+				}
+				CartEntry cartEntry = new CartEntry();
+				cartEntry.itemID = num3;
+				cartEntry.count = b;
+				list.Add(cartEntry);
+			}
+			return list;
+		}
+
+		private static Dictionary<ushort, ushort> CurrentShopItems(Player p)
+		{
+			Dictionary<ushort, ushort> dictionary = new Dictionary<ushort, ushort>();
+			List<EvShopGroup> shops = EveEventLoader.GetShops((ushort)p.CurMap.MapID);
+			if (shops == null)
+			{
+				return dictionary;
+			}
+			byte b = 0;
+			int value;
+			if (AC20._lastClick.TryGetValue(p.CharID, out value))
+			{
+				switch (value)
+				{
+				case 23:
+					b = 3;
+					break;
+				case 24:
+					b = 2;
+					break;
+				}
+			}
+			foreach (EvShopGroup item in shops)
+			{
+				if (b != 0 && item.kind != b)
+				{
+					continue;
+				}
+				foreach (KeyValuePair<byte, ushort> item2 in item.items)
+				{
+					if (!dictionary.ContainsKey(item2.Key))
+					{
+						dictionary[item2.Key] = item2.Value;
+					}
+				}
+			}
+			return dictionary;
+		}
+
+		private static bool HasSpace(Player p, List<CartEntry> entries)
+		{
+			int num = 0;
+			for (byte b = 1; b <= 50; b++)
+			{
+				InvItem invItem = p.Inv[b];
+				if (invItem == null || (invItem.ItemID == 0 && invItem.Parent == 0))
+				{
+					num++;
+				}
+			}
+			int num2 = 0;
+			foreach (CartEntry entry in entries)
+			{
+				int num3 = 1;
+				try
+				{
+					PhxItemInfo itemByID = cGlobal.ItemDatManager.GetItemByID(entry.itemID);
+					if (itemByID != null && itemByID.cellwidth > 0 && itemByID.cellheight > 0)
+					{
+						num3 = itemByID.cellwidth * itemByID.cellheight;
+					}
+				}
+				catch
+				{
+				}
+				num2 += num3 * entry.count;
+			}
+			return num >= num2;
+		}
+	}
+}

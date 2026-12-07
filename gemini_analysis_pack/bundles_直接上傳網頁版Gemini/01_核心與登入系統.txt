@@ -1,0 +1,4584 @@
+﻿======================================================================
+FILE: WonderlandPrivateServer\Server\WorldServer.cs
+======================================================================
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Sockets;
+using System.Threading;
+using Game;
+using Game.Maps;
+using Network;
+using Plugin;
+using Wonderland_Private_Server.ActionCodes;
+
+namespace Server
+{
+	public class WorldServer : MapSystem, WorldServerHost, MapHost
+	{
+		private Thread Mainthrd;
+
+		private Thread Eventthrd;
+
+		private bool killFlag;
+
+		private readonly ManualResetEvent mylock;
+
+		private Queue<Player> QueuedPlayerLogin;
+
+		private new ConcurrentDictionary<ushort, GameMap> MapList;
+
+		public WorldServer(PluginManager src)
+			: base(src)
+		{
+			mylock = new ManualResetEvent(false);
+			QueuedPlayerLogin = new Queue<Player>();
+			MapList = new ConcurrentDictionary<ushort, GameMap>();
+		}
+
+		public void OnLogin(Player client)
+		{
+			QueuedPlayerLogin.Enqueue(client);
+		}
+
+		public void QueueAssistToolClient(Socket client)
+		{
+		}
+
+		public void Initialize()
+		{
+			killFlag = false;
+			Mainthrd = new Thread(MainLoop);
+			Mainthrd.Name = "World Manager Main Thread";
+			Mainthrd.Init();
+			Eventthrd = new Thread(Eventwrk);
+			Eventthrd.Name = "World Manager Event Thread";
+			Eventthrd.Init();
+		}
+
+		public void Kill()
+		{
+			killFlag = true;
+			mylock.Set();
+			while (Mainthrd != null && Mainthrd.IsAlive)
+			{
+				Thread.Sleep(1);
+			}
+			Mainthrd = null;
+			while (Eventthrd != null && Eventthrd.IsAlive)
+			{
+				Thread.Sleep(1);
+			}
+			Eventthrd = null;
+		}
+
+		private void MainLoop()
+		{
+			Queue<Player> queue = new Queue<Player>();
+			do
+			{
+				Player src;
+				if (QueuedPlayerLogin.Count > 0 && !(src = QueuedPlayerLogin.Dequeue()).isDisconnected())
+				{
+					CommenceLogin(src);
+				}
+				BattleManager.TickAll();
+				foreach (GameMap gm in MapList.Values)
+				{
+					GenericMap gen = gm as GenericMap;
+					if (gen != null)
+					{
+						gen.TickMobWandering();
+					}
+				}
+				Thread.Sleep(2);
+			}
+			while (!killFlag);
+		}
+
+		private void Mapwrk()
+		{
+			do
+			{
+				Thread.Sleep(2);
+			}
+			while (!killFlag);
+		}
+
+		private void Eventwrk()
+		{
+			do
+			{
+				Thread.Sleep(120);
+			}
+			while (!killFlag);
+		}
+
+		public bool isOnline(uint Databaseid)
+		{
+			return false;
+		}
+
+		public void DisconnectPlayer(uint Databaseid)
+		{
+		}
+
+		public new GameMap GetMap(ushort ID)
+		{
+			GameMap gameMap = null;
+			if (MapList.Values.Count((GameMap c) => c.MapID == ID) == 0)
+			{
+				if ((gameMap = base.GetMap(ID)) != null)
+				{
+					if (MapList.TryAdd((ushort)gameMap.MapID, gameMap))
+					{
+						DebugSystem.Write(DebugItemType.Info_Heavy, "Loaded Map {0}", gameMap.MapID);
+					}
+					return gameMap;
+				}
+				GenericMap genericMap = new GenericMap(ID);
+				if (MapList.TryAdd(ID, genericMap))
+				{
+					DebugSystem.Write(DebugItemType.Info_Heavy, "Created Generic Map {0}", ID);
+				}
+				return genericMap;
+			}
+			return MapList.Values.Single((GameMap c) => c.MapID == ID);
+		}
+
+		public void Broadcast(SendPacket pkt)
+		{
+		}
+
+		public void Broadcast(SendPacket pkt, uint? directTo = null, bool exclude = false)
+		{
+		}
+
+		public void CommenceLogin(Player src)
+		{
+			src.Flags.Add(PlayerFlag.Logging_into_Map);
+			src.Send(Tools.FromFormat("bb", 20, 8));
+			src.Send(Tools.FromFormat("bbbw", 24, 5, 183, 0));
+			src.Send(Tools.FromFormat("bbbw", 24, 5, 53, 0));
+			src.Send(Tools.FromFormat("bbbw", 24, 5, 52, 0));
+			src.Send(Tools.FromFormat("bbbw", 24, 5, 54, 0));
+			src.Send(Tools.FromFormat("bbbswb", 70, 1, 23, "Something", 194, 0));
+			src.Send(Tools.FromFormat("bbb", 20, 33, 0));
+			src.Send8_1();
+			Thread.Sleep(5);
+			src.Send(Tools.FromFormat("bbb", 14, 13, 3));
+			src.Send(AC75.CatalogPacket());
+			src.Send(Tools.FromFormat("bb", 75, 7, 1));
+			src.Send(AC75.BalancePacket(3, src.UserAcc.IM));
+			src.Send(AC75.BalancePacket(9, src.UserAcc.IM));
+			src.Send(Tools.FromFormat("bbw", 75, 8, 0));
+			SendPacket src2 = new SendPacket(new byte[45]
+			{
+				244, 68, 41, 0, 104, 1, 1, 0, 12, 44,
+				137, 1, 45, 137, 1, 25, 134, 1, 24, 134,
+				1, 22, 134, 1, 23, 134, 1, 76, 133, 1,
+				99, 133, 1, 100, 133, 1, 41, 133, 1, 91,
+				133, 1, 88, 133, 1
+			});
+			src.Send(src2);
+			cGlobal.gGameDataBase.LoadFinalData(src);
+			src.SendCharacterData();
+			cGlobal.gCharacterDataBase.SendOnlineCharacters(src);
+			cGlobal.gCharacterDataBase.OnCharacterJoin(src);
+			src.Disconnected += cGlobal.gCharacterDataBase.OnCharacterLeave;
+			src.Send_5_3();
+			src.Send(new SendPacket(src.Inv.GetAC23_5()));
+			src.Send(new SendPacket(src._23_11Data));
+			src.Send(Tools.FromFormat("bbd", 26, 4, src.Gold));
+			src.Send(new SendPacket(src.Settings.ToArray()));
+			GameMap gameMap = null;
+			if ((gameMap = GetMap(src.LoginMap)) == null)
+			{
+				Exception ex = new Exception("Map " + src.LoginMap + " not found for player");
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "CommenceLogin", "d:\\Wonderland-Private-Server-Develop\\Src\\Server\\WorldServer.cs", 556));
+				src.Disconnect();
+				throw ex;
+			}
+			gameMap.Teleport(TeleportType.Login, src, 0, new WarpData
+			{
+				DstMap = src.LoginMap,
+				DstX_Axis = src.CurX,
+				DstY_Axis = src.CurY
+			});
+			src.Send(Tools.FromFormat("bbb", 5, 15, 0));
+			src.Send(Tools.FromFormat("bbw", 62, 53, 2));
+			src.Send(Tools.FromFormat("bbb", 5, 21, src.Slot));
+			src.Send(Tools.FromFormat("bbb", 5, 14, 2));
+			src.Send(Tools.FromFormat("bbb", 5, 16, 0));
+			SendPacket t23 = new SendPacket(17652);
+			t23.Pack8(23); t23.Pack8(140); t23.Pack8(3); t23.PackDouble(DateTime.Now.ToOADate());
+			src.Send(t23);
+			SendPacket t25 = new SendPacket(17652);
+			t25.Pack8(25); t25.Pack8(44); t25.Pack8(2); t25.PackDouble(DateTime.Now.ToOADate());
+			src.Send(t25);
+			src.Send(Tools.FromFormat("bbb", 23, 160, 3));
+			src.Send(Tools.FromFormat("bbb", 75, 7, 1));
+			src.Send(Tools.FromFormat("bbb", 69, 1, 71));
+			src.Send(Tools.FromFormat("bbb", 20, 60, 1));
+			src.Send(new SendPacket(new byte[17]
+			{
+				244, 68, 13, 0, 66, 1, 1, 12, 43, 0,
+				0, 0, 0, 0, 0, 0, 0
+			}));
+			for (byte b = 1; b < 11; b++)
+			{
+				src.Send(Tools.FromFormat("bbbw", 5, 13, b, 0));
+			}
+			for (byte b = 1; b < 11; b++)
+			{
+				src.Send(Tools.FromFormat("bbbw", 5, 24, b, 0));
+			}
+			src.Send(Tools.FromFormat("bbbw", 23, 162, 2, 0));
+			src.Send(Tools.FromFormat("bbd", 26, 10, 0));
+			src.Send(Tools.FromFormat("bbw", 23, 204, 1));
+			src.Send(Tools.FromFormat("bbbbd", 23, 208, 2, 3, 0));
+			src.Send(Tools.FromFormat("bbbbd", 23, 208, 2, 4, 0));
+			src.Send(Tools.FromFormat("bb", 1, 11));
+			src.Send(Tools.FromFormat("bbbbbb", 15, 19, 4, 6, 9, 94));
+			src.Send(new SendPacket(new byte[23]
+			{
+				244, 68, 19, 0, 54, 89, 2, 2, 90, 2,
+				1, 91, 2, 1, 189, 2, 2, 190, 2, 1,
+				191, 2, 1
+			}));
+			src.Send(Tools.FromFormat("bbdddd", 35, 4, 0, 0, 0, 0));
+			src.Send(Tools.FromFormat("bbbbbb", 90, 1, 0, 2, 2, 3));
+			src.Send(Tools.FromFormat("bb", 5, 4));
+			src.Flags.Add(PlayerFlag.InMap);
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game\Player.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using DataFiles;
+using Game.Battle;
+using Game.Code;
+using Game.Maps;
+using Network;
+using Network.ActionCodes;
+using RCLibrary.Core.Networking;
+using log4net;
+
+namespace Game
+{
+	public class Player : Character, IDisposable, INotifyPropertyChanged
+	{
+		private static readonly ILog log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
+
+		private readonly object mlock = new object();
+
+		private SocketClient m_socket;
+
+		private Thread net;
+
+		private PlayerFlagManager m_Flags;
+
+		private Queue<SendPacket> QueueData;
+
+		private SendMode m_sendMode;
+
+		private WarpData prevMap;
+
+		private WarpData returnSpawnMap;
+
+		private WarpData recordMap;
+
+		private WarpData gpsMap;
+
+		private int slot;
+
+		private byte emote;
+
+		private User m_useracc;
+
+		private Inventory m_inv;
+
+		private Inventory m_storage;
+
+		private ClientSettings m_settings;
+
+		private BattleScene m_battle;
+
+		private Tent m_tent;
+
+		public TimeSpan TimeIdle
+		{
+			get
+			{
+				return m_socket.Elapsed();
+			}
+		}
+
+		public User UserAcc
+		{
+			get
+			{
+				return m_useracc;
+			}
+		}
+
+		public PlayerFlagManager Flags
+		{
+			get
+			{
+				lock (mlock)
+				{
+					return m_Flags;
+				}
+			}
+			set
+			{
+				lock (mlock)
+				{
+					m_Flags = value;
+				}
+			}
+		}
+
+		public override uint CharID
+		{
+			get
+			{
+				return (base.Slot == 1) ? UserAcc.Character1ID : UserAcc.Character2ID;
+			}
+			set
+			{
+				base.CharID = value;
+			}
+		}
+
+		public ClientSettings Settings
+		{
+			get
+			{
+				return m_settings;
+			}
+		}
+
+		public Inventory Inv
+		{
+			get
+			{
+				return m_inv ?? null;
+			}
+		}
+
+		public Inventory Storage
+		{
+			get
+			{
+				return m_storage ?? null;
+			}
+		}
+
+		public EquipManager Eqs
+		{
+			get
+			{
+				return this ?? null;
+			}
+		}
+
+		public byte Emote
+		{
+			get
+			{
+				lock (mlock)
+				{
+					return emote;
+				}
+			}
+			set
+			{
+				lock (mlock)
+				{
+					emote = value;
+				}
+			}
+		}
+
+		public Tent Tent
+		{
+			get
+			{
+				return m_tent;
+			}
+		}
+
+		public BattleScene MyBattle
+		{
+			get
+			{
+				return m_battle;
+			}
+			set
+			{
+				m_battle = value;
+			}
+		}
+
+		public override IMap CurMap
+		{
+			get
+			{
+				return base.CurMap;
+			}
+			set
+			{
+				if (base.CurMap != null && base.CurMap is GameMap)
+				{
+					prevMap = new WarpData();
+					prevMap.DstMap = (ushort)base.CurMap.MapID;
+					prevMap.DstX_Axis = base.CurX;
+					prevMap.DstY_Axis = base.CurY;
+					(base.CurMap as GameMap).onItemDropped_fromMap = null;
+					(base.CurMap as GameMap).onItemPickup_fromMap = null;
+				}
+				base.CurMap = value;
+				if (base.CurMap is GameMap)
+				{
+					(base.CurMap as GameMap).onItemDropped_fromMap = m_inv.onItemDropped_fromMap;
+					(base.CurMap as GameMap).onItemPickup_fromMap = m_inv.onItemPickedUp_fromMap;
+				}
+			}
+		}
+
+		public WarpData PrevMap
+		{
+			get
+			{
+				lock (mlock)
+				{
+					return prevMap;
+				}
+			}
+			set
+			{
+				lock (mlock)
+				{
+					prevMap = value;
+				}
+			}
+		}
+
+		public string DisplayName
+		{
+			get
+			{
+				return SockAddress() + " ID: " + UserAcc.UserID + " User: " + UserAcc.UserName + " Char: " + base.CharName;
+			}
+		}
+
+		public event PlayerSocketInfo Disconnected;
+
+		public new event PropertyChangedEventHandler PropertyChanged;
+
+		public Player(SocketClient src, PhxItemDat itemdat)
+			: base(src.SendPacket, itemdat)
+		{
+			m_socket = src;
+			SocketClient socket = m_socket;
+			socket.onConnectionLost = (Action)Delegate.Combine(socket.onConnectionLost, new Action(m_socket_onConnectionLost));
+			m_socket.onPacketRecved = ProcessSocket;
+			QueueData = new Queue<SendPacket>(25);
+			m_inv = new Inventory(this, itemdat);
+			m_storage = new Inventory(this, itemdat);
+			onWearEquip = m_inv.onWearEquip;
+			onEquip_Remove = m_inv.onUnEquip;
+			m_tent = new Tent(this);
+			m_useracc = new User();
+			Flags = new PlayerFlagManager();
+			m_settings = new ClientSettings();
+			while (m_socket.m_IncomingPackets.Count > 0)
+			{
+				IPacket result;
+				m_socket.m_IncomingPackets.TryDequeue(out result);
+				ProcessSocket(result);
+			}
+		}
+
+		~Player()
+		{
+		}
+
+		public void Dispose()
+		{
+			m_useracc = null;
+		}
+
+		public override void Clear()
+		{
+			m_Flags = new PlayerFlagManager();
+			m_inv.RemoveAll(true);
+			QueueData = new Queue<SendPacket>(25);
+			UserAcc.Clear();
+			base.Clear();
+		}
+
+		public bool isDisconnected()
+		{
+			return m_socket.isDisconnected();
+		}
+
+		public string SockAddress()
+		{
+			return m_socket.SockAddress();
+		}
+
+		public string LocalPort()
+		{
+			return m_socket.LocalPort();
+		}
+
+		public void Send(SendPacket src)
+		{
+			if (src.Flags == PacketFlags.Queued || src.Flags == PacketFlags.Queue_Dc)
+			{
+				src.Flags -= 3;
+				QueueData.Enqueue(src);
+			}
+			else
+			{
+				Send(src, src.Flags);
+			}
+		}
+
+		public void Send(byte[] src)
+		{
+			Send(src, PacketFlags.None);
+		}
+
+		public void Send(byte[] src, PacketFlags pFlags)
+		{
+			SendPacket p = new SendPacket(src);
+			Send(p, pFlags);
+		}
+
+		public void Send(SendPacket p, PacketFlags pFlags)
+		{
+			if (pFlags == PacketFlags.Queued || pFlags == PacketFlags.Queue_Dc)
+			{
+				p.Flags -= 3;
+				QueueData.Enqueue(p);
+			}
+			else
+			{
+				p.Flags = pFlags;
+				m_socket.SendPacket(p);
+			}
+		}
+
+		public void ProcessSocket(IPacket g)
+		{
+			try
+			{
+				RecievePacket recievePacket = new RecievePacket(g.Buffer);
+				if (!m_socket.isDisconnected())
+				{
+					DebugSystem.Write(DebugItemType.Network_Heavy, "Recv Data from {0} Data:{1}", SockAddress(), recievePacket.ToString());
+					recievePacket.SetPtr();
+					byte b = recievePacket.Unpack8();
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac_dispatch.log"), string.Format("[{0}] AC={1} pkt={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), b, recievePacket.ToString()));
+					}
+					catch
+					{
+					}
+					AC action = AC.GetAction(b);
+					if (action != null)
+					{
+						action.ProcessPkt(this, recievePacket);
+					}
+					ProcessSocket(this, recievePacket);
+					m_inv.ProcessSocket(recievePacket);
+					if (m_settings != null)
+					{
+						m_settings.ProcessSocket(recievePacket);
+					}
+					if (m_battle != null)
+					{
+						m_battle.ProcessSocket(recievePacket);
+					}
+					if (m_tent != null)
+					{
+						m_tent.Process(this, recievePacket);
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] ProcessSocket EX: {1}\r\n{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+				}
+				catch
+				{
+				}
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "ProcessSocket", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\Game\\Player.cs", 432));
+				m_socket.Disconnect();
+			}
+		}
+
+		public void Disconnect()
+		{
+			if (!isDisconnected())
+			{
+				m_socket.Disconnect();
+			}
+		}
+
+		public void OnBattle_Start(BattleScene battle)
+		{
+		}
+
+		private void Battle_OnNewRound(List<Fighter> fighters_on_my_side, List<Fighter> fighters_on_other_side)
+		{
+			PacketBuilder packetBuilder = new PacketBuilder();
+			packetBuilder.Begin(null);
+			foreach (Fighter item in fighters_on_my_side)
+			{
+				packetBuilder.Add(Tools.FromFormat("bbbbbwd", 51, 1, item.GridX, item.GridY, 25, item.CurHP, 0));
+				packetBuilder.Add(Tools.FromFormat("bbbbbwd", 51, 1, item.GridX, item.GridY, 26, item.CurSP, 0));
+			}
+			foreach (Fighter item2 in fighters_on_other_side)
+			{
+				packetBuilder.Add(Tools.FromFormat("bbbbbwd", 51, 1, item2.GridX, item2.GridY, 25, item2.CurHP, 0));
+			}
+			packetBuilder.Add(Tools.FromFormat("bb", 52, 1));
+			Send(packetBuilder.End());
+		}
+
+		public bool Load_CharacterInfo(Character data)
+		{
+			if (data == null)
+			{
+				return false;
+			}
+			CharID = data.CharID;
+			base.CharName = data.CharName;
+			base.Slot = data.Slot;
+			base.Head = data.Head;
+			base.Body = data.Body;
+			base.TotalExp = 0L;
+			base.CharName = data.CharName;
+			base.NickName = data.NickName;
+			base.LoginMap = data.LoginMap;
+			CurSP = data.CurSP;
+			CurHP = data.CurHP;
+			base.CurX = data.CurX;
+			base.CurY = data.CurY;
+			base.HairColor = data.HairColor;
+			base.SkinColor = data.SkinColor;
+			base.ClothingColor = data.ClothingColor;
+			base.EyeColor = data.EyeColor;
+			SetGold((int)data.Gold);
+			base.Element = data.Element;
+			base.Job = data.Job;
+			base.Potential = data.Potential;
+			foreach (object[] item in data.GetStatArray())
+			{
+				SetBaseStat(item[0], item[1]);
+			}
+			for (byte b = 1; b < 7; b++)
+			{
+				base[b].CopyFrom(data[b]);
+			}
+			FillHP();
+			FillSP();
+			return true;
+		}
+
+		public bool ContinueInteraction()
+		{
+			if (QueueData.Count == 1)
+			{
+				m_socket.SendPacket(QueueData.Dequeue());
+				return false;
+			}
+			if (QueueData.Count > 1)
+			{
+				m_socket.SendPacket(QueueData.Dequeue());
+				return true;
+			}
+			return false;
+		}
+
+		private void m_socket_onConnectionLost()
+		{
+			if (net != null && net.IsAlive)
+			{
+				net.Abort();
+			}
+			if (this.Disconnected != null)
+			{
+				this.Disconnected(this);
+			}
+		}
+
+		public void onTick_Tick()
+		{
+			OnPropertyChanged("DisplayName");
+		}
+
+		protected new void OnPropertyChanged(string propertyName)
+		{
+			PropertyChangedEventHandler propertyChanged = this.PropertyChanged;
+			if (propertyChanged != null)
+			{
+				propertyChanged(this, new PropertyChangedEventArgs(propertyName));
+			}
+		}
+
+		protected new bool SetField<T>(ref T field, T value, [CallerMemberName] string propertyName = null)
+		{
+			if (EqualityComparer<T>.Default.Equals(field, value))
+			{
+				return false;
+			}
+			field = value;
+			OnPropertyChanged(propertyName);
+			return true;
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game\Character.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using DataFiles;
+using Game.Code;
+using Network;
+using RCLibrary.Core.Networking;
+
+namespace Game
+{
+	public class Character : EquipManager
+	{
+		private readonly object c_lock = new object();
+
+		private Action<SendPacket> Send;
+
+		private byte emote;
+
+		private Dictionary<string, string> m_colors;
+
+		private ushort m_hairColor;
+
+		private ushort m_skinColor;
+
+		private ushort m_clothingColor;
+
+		private ushort m_eyeColor;
+
+		private uint m_colorcode1;
+
+		private uint m_colorcode2;
+
+		private uint m_charID = 0u;
+
+		private string m_name;
+
+		private string m_nickname;
+
+		private ushort m_x;
+
+		private ushort m_y;
+
+		private IMap curMap;
+
+		private ushort m_loginMap;
+
+		private byte m_slot;
+
+		public Dictionary<string, string> Colors
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_colors;
+				}
+			}
+		}
+
+		public ushort HairColor
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_hairColor;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_hairColor = value;
+				}
+			}
+		}
+
+		public ushort SkinColor
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_skinColor;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_skinColor = value;
+				}
+			}
+		}
+
+		public ushort ClothingColor
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_clothingColor;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_clothingColor = value;
+				}
+			}
+		}
+
+		public ushort EyeColor
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_eyeColor;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_eyeColor = value;
+				}
+			}
+		}
+
+		public uint ColorCode1
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_colorcode1;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_colorcode1 = value;
+				}
+			}
+		}
+
+		public uint ColorCode2
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_colorcode2;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_colorcode2 = value;
+				}
+			}
+		}
+
+		public virtual uint CharID
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_charID;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_charID = value;
+				}
+			}
+		}
+
+		public string CharName
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_name;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_name = value;
+				}
+			}
+		}
+
+		public string NickName
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_nickname;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_nickname = value;
+				}
+			}
+		}
+
+		public ushort CurX
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_x;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_x = value;
+				}
+			}
+		}
+
+		public ushort CurY
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_y;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_y = value;
+				}
+			}
+		}
+
+		public virtual IMap CurMap
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return curMap;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					curMap = value;
+				}
+			}
+		}
+
+		public ushort LoginMap
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_loginMap;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_loginMap = value;
+				}
+			}
+		}
+
+		public byte Slot
+		{
+			get
+			{
+				lock (c_lock)
+				{
+					return m_slot;
+				}
+			}
+			set
+			{
+				lock (c_lock)
+				{
+					m_slot = value;
+				}
+			}
+		}
+
+		public event PropertyChangedEventHandler PropertyChanged;
+
+		public Character(Action<IPacket> src, PhxItemDat itemdat)
+			: base(src, itemdat)
+		{
+			Send = src;
+			m_colors = new Dictionary<string, string>();
+			m_nickname = "";
+			m_name = "";
+		}
+
+		public Character()
+			: base(null, null)
+		{
+			m_colors = new Dictionary<string, string>();
+		}
+
+		public override void ProcessSocket(Player src, RecievePacket p)
+		{
+			base.ProcessSocket(src, p);
+		}
+
+		public override void Clear()
+		{
+			base.Clear();
+			m_colors.Clear();
+		}
+
+		public void SendCharacterData()
+		{
+			PacketBuilder packetBuilder = new PacketBuilder();
+			packetBuilder.Begin(17652);
+			packetBuilder.Add((byte)3);
+			packetBuilder.Add(CharID);
+			packetBuilder.Add((byte)base.Body);
+			packetBuilder.Add(LoginMap);
+			packetBuilder.Add(CurX);
+			packetBuilder.Add(CurY);
+			packetBuilder.Add((byte)0);
+			packetBuilder.Add((ushort)base.Head);
+			packetBuilder.Add(HairColor);
+			packetBuilder.Add(SkinColor);
+			packetBuilder.Add(ClothingColor);
+			packetBuilder.Add(EyeColor);
+			packetBuilder.Add(base.WornCount);
+			packetBuilder.Add(base.Worn_Equips);
+			packetBuilder.Add(0);
+			packetBuilder.Add(CharName);
+			packetBuilder.Add(NickName);
+			packetBuilder.Add(0);
+			Send(new SendPacket(packetBuilder.End()));
+		}
+
+		public void Send_5_3()
+		{
+			PacketBuilder packetBuilder = new PacketBuilder();
+			packetBuilder.Begin(17652);
+			packetBuilder.Add((byte)5);
+			packetBuilder.Add((byte)3);
+			packetBuilder.Add((byte)base.Element);
+			packetBuilder.Add(CurHP);
+			packetBuilder.Add((ushort)CurSP);
+			packetBuilder.Add(base.Str);
+			packetBuilder.Add(base.Con);
+			packetBuilder.Add(base.Int);
+			packetBuilder.Add(base.Wis);
+			packetBuilder.Add(base.Agi);
+			packetBuilder.Add(Level);
+			packetBuilder.Add(base.TotalExp);
+			packetBuilder.Add(base.FullHP);
+			packetBuilder.Add((ushort)base.FullSP);
+			packetBuilder.Add(417);
+			packetBuilder.Add(0);
+			packetBuilder.Add(0);
+			packetBuilder.Add(240);
+			packetBuilder.Add(0);
+			packetBuilder.Add(0);
+			packetBuilder.Add(0);
+			packetBuilder.Add((ushort)0);
+			packetBuilder.Add(0);
+			packetBuilder.Add(base.Reborn);
+			packetBuilder.Add((byte)base.Job);
+			packetBuilder.Add((byte)base.Potential);
+			Send(new SendPacket(packetBuilder.End()));
+		}
+
+		protected void OnPropertyChanged(string propertyName)
+		{
+			PropertyChangedEventHandler propertyChanged = this.PropertyChanged;
+			if (propertyChanged != null)
+			{
+				propertyChanged(this, new PropertyChangedEventArgs(propertyName));
+			}
+		}
+
+		protected bool SetField<T>(ref T field, T value, [CallerMemberName] string propertyName = null)
+		{
+			if (EqualityComparer<T>.Default.Equals(field, value))
+			{
+				return false;
+			}
+			field = value;
+			OnPropertyChanged(propertyName);
+			return true;
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game.Code\EquipManager.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using DataFiles;
+using Network;
+using RCLibrary.Core.Networking;
+
+namespace Game.Code
+{
+	public class EquipManager
+	{
+		private readonly object m_Lock = new object();
+
+		private PhxItemDat _ItemManager;
+
+		private Equip[] equippedItems;
+
+		private byte head;
+
+		private int m_currexp;
+
+		private int m_curhp;
+
+		private int m_cursp;
+
+		private int gold;
+
+		private int m_skillpoint;
+
+		private int m_potential;
+
+		private long m_totalexp = 0L;
+
+		private BodyStyle body;
+
+		private Affinity element;
+
+		private RebornJob job;
+
+		private Action<IPacket> Send;
+
+		public Func<byte, Item> onWearEquip;
+
+		public Func<Item, byte, bool, bool> onEquip_Remove;
+
+		protected ushort baseStr;
+
+		protected ushort baseInt;
+
+		protected ushort baseWis;
+
+		protected ushort baseCon;
+
+		protected ushort baseAgi;
+
+		public Equip this[byte index]
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return equippedItems[index - 1];
+				}
+			}
+		}
+
+		public ushort SkillPoints
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return (ushort)m_skillpoint;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					m_skillpoint = value;
+				}
+			}
+		}
+
+		public long TotalExp
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return Level * 6 + m_totalexp;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					m_totalexp = value;
+					m_totalexp -= Level * 6;
+				}
+			}
+		}
+
+		public bool Reborn
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return Job != RebornJob.none;
+				}
+			}
+		}
+
+		public uint Gold
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return (uint)gold;
+				}
+			}
+		}
+
+		public virtual byte Level
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					int i = 1;
+					for (long num = m_totalexp; num >= (uint)CalcMaxExp(BitConverter.GetBytes(Reborn)[0], i) && (Reborn || i + 1 <= 199); i++)
+					{
+						num -= (uint)CalcMaxExp(BitConverter.GetBytes(Reborn)[0], i);
+					}
+					if (Reborn)
+					{
+						return (byte)(i - 100);
+					}
+					return (byte)i;
+				}
+			}
+		}
+
+		public virtual int CurHP
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return m_curhp;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					m_curhp = value;
+				}
+			}
+		}
+
+		public virtual int CurSP
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return m_cursp;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					m_cursp = value;
+				}
+			}
+		}
+
+		private uint MaxHp
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return (uint)Math.Round(Math.Pow((int)Level, 0.35) * (double)(int)Con * 2.0 + (double)(int)Level + (double)(Con * 2) + 180.0 + 0.0);
+				}
+			}
+		}
+
+		private ushort MaxSp
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return (ushort)Math.Round(Math.Pow((int)Level, 0.3) * (double)(int)Wis * 3.2 + (double)(int)Level + (double)(Wis * 2) + 94.0 + 0.0);
+				}
+			}
+		}
+
+		public int CurExp
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return m_currexp;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					long num = value;
+					while (num > 0)
+					{
+						int num2 = CalcMaxExp(BitConverter.GetBytes(Reborn)[0], Level);
+						int num3 = num2 - m_currexp;
+						if (m_currexp + num >= num2)
+						{
+							SkillPoints += 5;
+							m_currexp = 0;
+							TotalExp += num3;
+							num -= num3;
+							Send8_1(true);
+						}
+						else
+						{
+							TotalExp += num;
+							m_currexp += (int)num;
+							num -= num;
+							SendExp();
+						}
+					}
+				}
+			}
+		}
+
+		public ushort Potential
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return (ushort)m_potential;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					m_potential = value;
+				}
+			}
+		}
+
+		public byte Head
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return head;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					head = value;
+				}
+			}
+		}
+
+		public BodyStyle Body
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return body;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					body = value;
+				}
+			}
+		}
+
+		public Affinity Element
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return element;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					element = value;
+				}
+			}
+		}
+
+		public RebornJob Job
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return job;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					job = value;
+				}
+			}
+		}
+
+		public ushort Str
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 1)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 3)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 1)
+					{
+						num = 2;
+					}
+					return (ushort)(baseStr + Level * num);
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 1)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 3)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 1)
+					{
+						num = 2;
+					}
+					int diff = value - Level * num;
+					baseStr = (ushort)(diff < 0 ? 0 : diff);
+				}
+			}
+		}
+
+		public ushort Int
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 2)
+					{
+						num = 3;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 7)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 4)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 3)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 1)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 6)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Small_Male && Head == 0)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 5)
+					{
+						num = 2;
+					}
+					return (ushort)(baseInt + Level * num);
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 2)
+					{
+						num = 3;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 7)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 4)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 3)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 1)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 6)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Small_Male && Head == 0)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 5)
+					{
+						num = 2;
+					}
+					int diff = value - Level * num;
+					baseInt = (ushort)(diff < 0 ? 0 : diff);
+				}
+			}
+		}
+
+		public ushort Wis
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 7)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 4)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 2)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 5)
+					{
+						num = 1;
+					}
+					return (ushort)(baseWis + Level * num);
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 7)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 4)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 2)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 5)
+					{
+						num = 1;
+					}
+					int diff = value - Level * num;
+					baseWis = (ushort)(diff < 0 ? 0 : diff);
+				}
+			}
+		}
+
+		public ushort Con
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 0)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 0)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 3)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 1)
+					{
+						num = 1;
+					}
+					return (ushort)(baseCon + Level * num);
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 0)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 0)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 3)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 1)
+					{
+						num = 1;
+					}
+					int diff = value - Level * num;
+					baseCon = (ushort)(diff < 0 ? 0 : diff);
+				}
+			}
+		}
+
+		public ushort Agi
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 7)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 1)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 1)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 6)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Small_Male && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 2)
+					{
+						num = 1;
+					}
+					return (ushort)(baseAgi + Level * num);
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					if (body == BodyStyle.Big_Female && Head == 7)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 1)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 1)
+					{
+						num = 2;
+					}
+					else if (body == BodyStyle.Small_Female && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Female && Head == 6)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Small_Male && Head == 0)
+					{
+						num = 1;
+					}
+					else if (body == BodyStyle.Big_Male && Head == 2)
+					{
+						num = 1;
+					}
+					int diff = value - Level * num;
+					baseAgi = (ushort)(diff < 0 ? 0 : diff);
+				}
+			}
+		}
+
+		private ushort Atk
+		{
+			get
+			{
+				int num = 0;
+				Affinity affinity = Element;
+				num = ((affinity != Affinity.Fire) ? ((ushort)Math.Round((double)(int)Level * 1.4 + (double)(int)Str * 2.0)) : ((ushort)Math.Round((double)(int)Level * 2.0 + (double)(int)Str * 2.0)));
+				if (Job == RebornJob.Killer)
+				{
+					num = (ushort)Math.Round((double)num * 1.1);
+				}
+				return (ushort)num;
+			}
+		}
+
+		private ushort Matk
+		{
+			get
+			{
+				int num = 0;
+				Affinity affinity = Element;
+				num = ((affinity != Affinity.Fire) ? ((ushort)Math.Round((double)(int)Level * 1.4 + (double)(int)Int * 2.0)) : ((ushort)Math.Round((double)(int)Level * 1.6 + (double)(int)Int * 2.0)));
+				if (Job == RebornJob.Wit)
+				{
+					num = (ushort)Math.Round((double)num * 1.1);
+				}
+				return (ushort)num;
+			}
+		}
+
+		private ushort Mdef
+		{
+			get
+			{
+				int num = 0;
+				Affinity affinity = Element;
+				num = ((affinity != Affinity.Fire) ? ((ushort)Math.Round((double)(int)Level * 2.0 + (double)(int)Wis * 2.2)) : ((ushort)Math.Round((double)(int)Level * 2.2 + (double)(int)Wis * 2.2)));
+				if (Job == RebornJob.Priest)
+				{
+					num = (ushort)Math.Round((double)num * 1.1);
+				}
+				return (ushort)num;
+			}
+		}
+
+		private ushort Def
+		{
+			get
+			{
+				int num = 0;
+				Affinity affinity = Element;
+				num = ((affinity != Affinity.Earth) ? ((ushort)Math.Round((double)(int)Level * 2.0 + (double)(int)Con * 1.75)) : ((ushort)Math.Round((double)(int)Level * 8.0 + (double)(int)Con * 1.75)));
+				if (Job == RebornJob.Warrior)
+				{
+					num = (ushort)Math.Round((double)num * 1.1);
+				}
+				return (ushort)num;
+			}
+		}
+
+		private ushort Spd
+		{
+			get
+			{
+				int num = 0;
+				Affinity affinity = Element;
+				num = ((affinity != Affinity.Wind) ? ((ushort)Math.Round((double)(int)Level * 1.6 + (double)(int)Agi * 2.2)) : ((ushort)Math.Round((double)(int)Level * 2.1 + (double)(int)Agi * 2.2)));
+				if (Job == RebornJob.Knight || Job == RebornJob.Seer)
+				{
+					num = (ushort)Math.Round((double)num * 1.1);
+				}
+				return (ushort)num;
+			}
+		}
+
+		public int FullHP
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return (int)(MaxHp + EquippedMaxHP);
+				}
+			}
+		}
+
+		public int FullSP
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return MaxSp + EquippedMaxSP;
+				}
+			}
+		}
+
+		public int FullAtk
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return Atk + EquippedATK;
+				}
+			}
+		}
+
+		public int FullDef
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return Def + EquippedDEF;
+				}
+			}
+		}
+
+		public int FullMatk
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return Matk + EquippedMAT;
+				}
+			}
+		}
+
+		public int FullMdef
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return Mdef + EquippedMDF;
+				}
+			}
+		}
+
+		public int FullSpd
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					return Spd + EquippedSPD;
+				}
+			}
+		}
+
+		protected int EquippedMaxHP
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					for (byte b = 1; b < 7; b++)
+					{
+						num += this[b].HP;
+					}
+					return num;
+				}
+			}
+		}
+
+		protected int EquippedMaxSP
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					int num = 0;
+					for (byte b = 1; b < 7; b++)
+					{
+						num += this[b].SP;
+					}
+					return num;
+				}
+			}
+		}
+
+		protected ushort EquippedATK
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					short num = 0;
+					for (byte b = 1; b < 7; b++)
+					{
+						num += (short)this[b].ATK;
+					}
+					return (ushort)num;
+				}
+			}
+		}
+
+		protected ushort EquippedDEF
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					short num = 0;
+					for (byte b = 1; b < 7; b++)
+					{
+						num += (short)this[b].DEF;
+					}
+					return (ushort)num;
+				}
+			}
+		}
+
+		protected ushort EquippedMAT
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					short num = 0;
+					for (byte b = 1; b < 7; b++)
+					{
+						num += (short)this[b].MAT;
+					}
+					return (ushort)num;
+				}
+			}
+		}
+
+		protected ushort EquippedMDF
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					short num = 0;
+					for (byte b = 1; b < 7; b++)
+					{
+						num += (short)this[b].MDF;
+					}
+					return (ushort)num;
+				}
+			}
+		}
+
+		protected ushort EquippedSPD
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					short num = 0;
+					for (byte b = 1; b < 7; b++)
+					{
+						num += (short)this[b].SPD;
+					}
+					return (ushort)num;
+				}
+			}
+		}
+
+		public IEnumerable<byte> Worn_Equips
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					PacketBuilder packetBuilder = new PacketBuilder();
+					packetBuilder.Begin(null);
+					if (WornCount > 0)
+					{
+						for (byte b = 1; b < 7; b++)
+						{
+							if (this[b].ItemID > 0)
+							{
+								packetBuilder.Add(this[b].ItemID);
+							}
+						}
+					}
+					return packetBuilder.End();
+				}
+			}
+		}
+
+		public IEnumerable<byte> FullEqData
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					PacketBuilder packetBuilder = new PacketBuilder();
+					packetBuilder.Begin(null);
+					for (byte b = 1; b < 7; b++)
+					{
+						if (this[b].ItemID != 0)
+						{
+							packetBuilder.Add(this[b].ItemID);
+						}
+						else
+						{
+							packetBuilder.Add((ushort)0);
+						}
+					}
+					return packetBuilder.End();
+				}
+			}
+		}
+
+		public byte[] _23_11Data
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					PacketBuilder packetBuilder = new PacketBuilder();
+					packetBuilder.Begin(17652);
+					packetBuilder.Add((byte)23);
+					packetBuilder.Add((byte)11);
+					if (WornCount > 0)
+					{
+						for (byte b = 1; b < 7; b++)
+						{
+							if (this[b].ItemID != 0)
+							{
+								packetBuilder.Add(this[b].ItemID);
+								packetBuilder.Add(this[b].Damage);
+								byte[] obj = new byte[16];
+								packetBuilder.Add(obj);
+							}
+						}
+					}
+					return packetBuilder.End();
+				}
+			}
+		}
+
+		public byte WornCount
+		{
+			get
+			{
+				return (byte)equippedItems.Count((Equip c) => c.ItemID > 0);
+			}
+		}
+
+		public List<long[]> Stat_toSave
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					List<long[]> list = new List<long[]>();
+					list.Add(new long[3] { 36L, TotalExp, 0L });
+					list.Add(new long[3] { 38L, SkillPoints, 0L });
+					list.Add(new long[3] { 25L, CurHP, 0L });
+					list.Add(new long[3] { 26L, CurSP, 0L });
+					list.Add(new long[3] { 28L, baseStr, Potential });
+					list.Add(new long[3] { 29L, baseCon, Potential });
+					list.Add(new long[3] { 30L, baseAgi, Potential });
+					list.Add(new long[3] { 27L, baseInt, Potential });
+					list.Add(new long[3] { 33L, baseWis, Potential });
+					return list;
+				}
+			}
+		}
+
+		public string StatString
+		{
+			get
+			{
+				return CurHP + " " + CurSP + " " + (byte)Job + " " + (byte)Element + " " + SkillPoints + " " + Str + " " + Int + " " + Wis + " " + Con + " " + Agi + " " + TotalExp + " " + Potential;
+			}
+		}
+
+		public Dictionary<byte, uint[]> EqData
+		{
+			get
+			{
+				lock (m_Lock)
+				{
+					Dictionary<byte, uint[]> dictionary = new Dictionary<byte, uint[]>();
+					for (byte b = 1; b < 7; b++)
+					{
+						dictionary.Add(b, new uint[8]
+						{
+							this[b].ItemID,
+							this[b].Damage,
+							this[b].Ammt,
+							(uint)this[b].Wear_At,
+							0u,
+							0u,
+							0u,
+							0u
+						});
+					}
+					return dictionary;
+				}
+			}
+		}
+
+		public EquipManager(Action<IPacket> src, PhxItemDat itemsrc)
+		{
+			_ItemManager = itemsrc;
+			Send = src;
+			equippedItems = new Equip[6];
+			for (int i = 0; i < 6; i++)
+			{
+				equippedItems[i] = new Equip();
+			}
+		}
+
+		public virtual void Clear()
+		{
+		}
+
+		public Item unWear(byte clothesSlot)
+		{
+			lock (m_Lock)
+			{
+				try
+				{
+					if (equippedItems[clothesSlot - 1].ItemID > 0)
+					{
+						Item result = new Item(equippedItems[clothesSlot - 1]);
+						equippedItems[clothesSlot - 1].Clear();
+						return result;
+					}
+				}
+				catch (Exception ex)
+				{
+					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "unWear", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\Game\\PlayerRelated\\Equip.cs", 939));
+				}
+				return null;
+			}
+		}
+
+		public Item Wear(Item eq)
+		{
+			return Wear((byte)eq.Wear_At, eq);
+		}
+
+		public Item Wear(byte clothesSlot, Item eq)
+		{
+			lock (m_Lock)
+			{
+				Item result = null;
+				try
+				{
+					if (equippedItems[clothesSlot - 1].ItemID != 0)
+					{
+						result = unWear(clothesSlot);
+					}
+					equippedItems[clothesSlot - 1].CopyFrom(eq);
+				}
+				catch (Exception ex)
+				{
+					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "Wear", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\Game\\PlayerRelated\\Equip.cs", 970));
+					result = null;
+				}
+				return result;
+			}
+		}
+
+		public void LoadStats(List<long[]> src)
+		{
+			lock (m_Lock)
+			{
+				foreach (long[] item in src)
+				{
+					long num = item[0];
+					if (num <= 38 && num >= 25)
+					{
+						switch (num - 25)
+						{
+						case 0L:
+							CurHP = (int)item[1];
+							break;
+						case 1L:
+							CurSP = (ushort)item[1];
+							break;
+						case 13L:
+							SkillPoints = (ushort)item[1];
+							break;
+						case 11L:
+							TotalExp = item[1];
+							break;
+						case 3L:
+							baseStr = (item[1] < 0 || item[1] > 30000) ? (ushort)2 : (ushort)item[1];
+							break;
+						case 4L:
+							baseCon = (item[1] < 0 || item[1] > 30000) ? (ushort)2 : (ushort)item[1];
+							break;
+						case 5L:
+							baseAgi = (item[1] < 0 || item[1] > 30000) ? (ushort)2 : (ushort)item[1];
+							break;
+						case 2L:
+							baseInt = (item[1] < 0 || item[1] > 30000) ? (ushort)2 : (ushort)item[1];
+							break;
+						case 8L:
+							baseWis = (item[1] < 0 || item[1] > 30000) ? (ushort)2 : (ushort)item[1];
+							break;
+						}
+					}
+					Potential = (byte)item[2];
+				}
+			}
+		}
+
+		public void LoadStats(string s)
+		{
+			string[] array = s.Split(' ');
+			CurHP = int.Parse(array[0]);
+			CurSP = int.Parse(array[1]);
+			job = (RebornJob)int.Parse(array[2]);
+			element = (Affinity)int.Parse(array[3]);
+			m_skillpoint = int.Parse(array[4]);
+			Str = ushort.Parse(array[5]);
+			Int = ushort.Parse(array[6]);
+			Wis = ushort.Parse(array[7]);
+			Con = ushort.Parse(array[8]);
+			Agi = ushort.Parse(array[9]);
+			TotalExp = long.Parse(array[10]);
+			m_potential = int.Parse(array[11]);
+		}
+
+		public virtual void ProcessSocket(Player src, RecievePacket p)
+		{
+			p.SetPtr();
+			byte b = p.Unpack8();
+			byte b2 = p.Unpack8();
+			byte b3 = b;
+			if (b3 != 23)
+			{
+				return;
+			}
+			switch (b2)
+			{
+			case 11:
+			{
+				byte b4 = p.Unpack8();
+				Item item2 = onWearEquip(b4);
+				if (item2 != null)
+				{
+					onEquip_Remove(Wear(item2), b4, false);
+					Send8_1();
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(5);
+					sendPacket.Pack8(2);
+					sendPacket.Pack32(src.CharID);
+					sendPacket.Pack16(item2.ItemID);
+					sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(23);
+					sendPacket.Pack8(17);
+					sendPacket.Pack8(b4);
+					sendPacket.Pack8(b4);
+					Send(sendPacket);
+				}
+				break;
+			}
+			case 12:
+			{
+				byte b4 = p.Unpack8();
+				byte b5 = p.Unpack8();
+				if (b4 <= 0 || b4 >= 7 || b5 <= 0 || b5 >= 51)
+				{
+					break;
+				}
+				Item item = unWear(b4);
+				if (item != null && item.ItemID > 0)
+				{
+					if (!onEquip_Remove(item, b5, false))
+					{
+						Wear(item);
+						break;
+					}
+					Send8_1();
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(23);
+					sendPacket.Pack8(16);
+					sendPacket.Pack8(b4);
+					sendPacket.Pack8(b5);
+					Send(sendPacket);
+					sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(5);
+					sendPacket.Pack8(1);
+					sendPacket.Pack32(src.CharID);
+					sendPacket.Pack16(item.ItemID);
+				}
+				break;
+			}
+			}
+		}
+
+		public void Send8_1(bool levelup = false)
+		{
+			lock (m_Lock)
+			{
+				if (Send == null) return;
+				Send(Tools.FromFormat("bbbbl", 8, 1, 36, 1, TotalExp));
+				if (levelup)
+				{
+					Send(Tools.FromFormat("bbbbdd", 8, 1, 35, 1, Level, 0));
+					Send(Tools.FromFormat("bbbbdd", 8, 1, 37, 1, Math.Max(0, Level - 1), 0));
+					Send(Tools.FromFormat("bbbbdd", 8, 1, 38, 1, SkillPoints, 0));
+					CurHP = FullHP;
+					CurSP = FullSP;
+				}
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 207, 1, EquippedMaxHP, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 25, 1, (CurHP > FullHP) ? FullHP : CurHP, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 208, 1, EquippedMaxSP, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 26, 1, (CurSP > FullSP) ? FullSP : CurSP, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 210, 1, EquippedATK, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 41, 1, FullAtk, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 28, 1, Str, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 211, 1, EquippedDEF, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 42, 1, FullDef, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 205, 1, FullHP, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 29, 1, Con, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 214, 1, EquippedSPD, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 45, 1, FullSpd, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 30, 1, Agi, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 215, 1, EquippedMAT, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 43, 1, FullMatk, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 27, 1, Int, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 216, 1, EquippedMDF, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 44, 1, FullMdef, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 206, 1, FullSP, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 33, 1, Wis, 0));
+			}
+		}
+
+		private void SendExp()
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.PackArray(new byte[2] { 8, 1 });
+			sendPacket.Pack8(36);
+			sendPacket.Pack8(1);
+			sendPacket.Pack64((ulong)TotalExp);
+			Send(sendPacket);
+		}
+
+		public void SetBeginnerOutfit()
+		{
+			switch (Body)
+			{
+			case BodyStyle.Big_Female:
+			{
+				HairStyle_BigF hairStyle_BigF = HairStyle_BigF.Iris;
+				switch (Enum.GetName(hairStyle_BigF.GetType(), (HairStyle_BigF)Head))
+				{
+				case "Iris":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(22005)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21006)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(23001)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24006)));
+					break;
+				case "Lique":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21007)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(23002)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24007)));
+					break;
+				case "Maria":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(22006)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21011)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(10004)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24011)));
+					break;
+				case "Vanessa":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21008)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24008)));
+					break;
+				case "Breillat":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(22007)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21009)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(10002)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24009)));
+					break;
+				case "Karin":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21015)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(22008)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24015)));
+					break;
+				case "Konnotsuroko":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24013)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21013)));
+					break;
+				case "Jessica":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(22002)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21010)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(10003)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24010)));
+					break;
+				}
+				break;
+			}
+			case BodyStyle.Big_Male:
+			{
+				HairStyle_BigM hairStyle_BigM = HairStyle_BigM.Daniel;
+				switch (Enum.GetName(hairStyle_BigM.GetType(), (HairStyle_BigM)Head))
+				{
+				case "Daniel":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21004)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24004)));
+					break;
+				case "Sid":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21005)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24005)));
+					break;
+				case "More":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21012)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24012)));
+					break;
+				case "Kurogane":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(22009)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21014)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(18002)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24014)));
+					break;
+				}
+				break;
+			}
+			case BodyStyle.Small_Female:
+			{
+				HairStyle_SmallF hairStyle_SmallF = HairStyle_SmallF.Nina;
+				switch (Enum.GetName(hairStyle_SmallF.GetType(), (HairStyle_SmallF)Head))
+				{
+				case "Nina":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(22003)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21002)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24002)));
+					break;
+				case "Betty":
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(22001)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21003)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24003)));
+					break;
+				}
+				break;
+			}
+			case BodyStyle.Small_Male:
+			{
+				HairStyle_SmallM hairStyle_SmallM = HairStyle_SmallM.Rocco;
+				string name = Enum.GetName(hairStyle_SmallM.GetType(), (HairStyle_SmallM)Head);
+				if (name != null && name == "Rocco")
+				{
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(21001)));
+					Wear(new Item((PhxItemInfo)_ItemManager.GetObject(24001)));
+				}
+				break;
+			}
+			}
+		}
+
+		public void SendGold()
+		{
+			Send(new SendPacket(Tools.FromFormat("bbd", 26, 4, Gold)));
+		}
+
+		public bool AddGold(int g)
+		{
+			lock (m_Lock)
+			{
+				if (gold >= 999999)
+				{
+					return false;
+				}
+				gold += g;
+				return true;
+			}
+		}
+
+		public bool TakeGold(int g)
+		{
+			lock (m_Lock)
+			{
+				if (gold < g)
+				{
+					return false;
+				}
+				Send(new SendPacket(Tools.FromFormat("bbd", 26, 2, g)));
+				gold -= g;
+				return true;
+			}
+		}
+
+		public void SetGold(int g)
+		{
+			gold = g;
+		}
+
+		private int CalcMaxExp(byte rebirth, int Level)
+		{
+			if (rebirth == 0)
+			{
+				return (int)Math.Round(Math.Pow(Level + 1, 3.1) + 5.0);
+			}
+			if (Level < 150)
+			{
+				return (int)Math.Pow(Level + 1, 3.3) + 50;
+			}
+			return (int)Math.Pow(Level + 1, 3.3) + (int)Math.Pow(Level + 1 - 150, 4.9);
+		}
+
+		public void FillHP()
+		{
+			m_curhp = FullHP;
+		}
+
+		public void FillSP()
+		{
+			m_cursp = FullSP;
+		}
+
+		public bool IsEquipped(ushort src)
+		{
+			return equippedItems.Count((Equip c) => c.ItemID == src) > 0;
+		}
+
+		public void SetBaseStat(object stat, object value)
+		{
+			switch (byte.Parse(stat.ToString()))
+			{
+			case 28:
+				baseStr = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+				break;
+			case 29:
+				baseCon = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+				break;
+			case 30:
+				baseAgi = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+				break;
+			case 27:
+				baseInt = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+				break;
+			case 33:
+				baseWis = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+				break;
+			case 31:
+			case 32:
+				break;
+			}
+		}
+
+		public IEnumerable<object[]> GetStatArray()
+		{
+			List<object[]> list = new List<object[]>();
+			list.Add(new object[2] { 36, TotalExp });
+			list.Add(new object[2] { 38, SkillPoints });
+			list.Add(new object[2] { 25, CurHP });
+			list.Add(new object[2] { 26, CurSP });
+			list.Add(new object[2] { 28, baseStr });
+			list.Add(new object[2] { 29, baseCon });
+			list.Add(new object[2] { 30, baseAgi });
+			list.Add(new object[2] { 27, baseInt });
+			list.Add(new object[2] { 33, baseWis });
+			return list;
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game\GameMap.cs
+======================================================================
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using Game.Code;
+using Game.Maps;
+using Network;
+using Plugin;
+using RCLibrary.Core.Networking;
+
+namespace Game
+{
+	public class GameMap : PluginObj, IDisposable, IMap
+	{
+		private readonly object mlock = new object();
+
+		private Queue<Task> QueuedTasks = new Queue<Task>(252);
+
+		protected List<Player> m_playerlist;
+
+		protected List<Item> ItemsDropped;
+
+		protected ConcurrentDictionary<uint, Tent> Tents;
+
+		protected Dictionary<byte, WarpDest> Destinations;
+
+		protected Dictionary<byte, WarpPortal> Portals;
+
+		protected Queue<Player> DisconnectedQueue;
+
+		protected Queue<KeyValuePair<DateTime, Action>> WaitingtoLogin;
+
+		protected uint m_mapid;
+
+		protected string m_name;
+
+		private bool shutdown = false;
+
+		public Action<byte, byte> onItemDropped_fromMap;
+
+		public Func<Item, bool> onItemPickup_fromMap;
+
+		public virtual MapType Type
+		{
+			get
+			{
+				return MapType.RegularMap;
+			}
+		}
+
+		public virtual uint MapID
+		{
+			get
+			{
+				lock (mlock)
+				{
+					return m_mapid;
+				}
+			}
+			set
+			{
+				lock (mlock)
+				{
+					m_mapid = value;
+				}
+			}
+		}
+
+		public virtual string MapName
+		{
+			get
+			{
+				return "";
+			}
+		}
+
+		public GameMap()
+		{
+			m_playerlist = new List<Player>();
+			ItemsDropped = new List<Item>(255);
+			DisconnectedQueue = new Queue<Player>(50);
+			WaitingtoLogin = new Queue<KeyValuePair<DateTime, Action>>(105);
+			Tents = new ConcurrentDictionary<uint, Tent>();
+			Destinations = new Dictionary<byte, WarpDest>();
+			Portals = new Dictionary<byte, WarpPortal>();
+		}
+
+		public GameMap(PluginHost host, FileInfo src)
+			: base(src)
+		{
+			myhost = host;
+			m_playerlist = new List<Player>();
+			ItemsDropped = new List<Item>(255);
+			DisconnectedQueue = new Queue<Player>(50);
+			WaitingtoLogin = new Queue<KeyValuePair<DateTime, Action>>(105);
+			Tents = new ConcurrentDictionary<uint, Tent>();
+			Destinations = new Dictionary<byte, WarpDest>();
+			Portals = new Dictionary<byte, WarpPortal>();
+			LoadData();
+		}
+
+		protected virtual void LoadData()
+		{
+			this.LogInfo("tesT");
+			DebugSystem.Write("[" + Assembly.GetAssembly(GetType()).FullName + "] - Initializing Map " + MapID + " - " + MapName);
+			Assembly assembly = Assembly.GetAssembly(GetType());
+			foreach (Type item in from c in assembly.GetTypes()
+				where c.IsClass && c.IsPublic && typeof(WarpDest).IsAssignableFrom(c)
+				select c)
+			{
+				WarpDest warpDest = null;
+				try
+				{
+					warpDest = Activator.CreateInstance(item) as WarpDest;
+				}
+				catch
+				{
+					DebugSystem.Write("failed to load Warp Destination " + (Activator.CreateInstance(item) as WarpDest).clickID);
+				}
+				if (!Destinations.ContainsKey((byte)warpDest.clickID))
+				{
+					Destinations.Add((byte)warpDest.clickID, warpDest);
+				}
+			}
+			foreach (Type item2 in from c in assembly.GetTypes()
+				where c.IsClass && c.IsPublic && typeof(WarpPortal).IsAssignableFrom(c)
+				select c)
+			{
+				WarpPortal warpPortal = null;
+				try
+				{
+					warpPortal = Activator.CreateInstance(item2) as WarpPortal;
+				}
+				catch
+				{
+					DebugSystem.Write("failed to load Warp Portal " + (Activator.CreateInstance(item2) as MapObject).CickID);
+				}
+				if (!Portals.ContainsKey((byte)warpPortal.CickID))
+				{
+					Portals.Add((byte)warpPortal.CickID, warpPortal);
+				}
+			}
+		}
+
+		public void Dispose()
+		{
+		}
+
+		public virtual void Process(Player src, RecievePacket data)
+		{
+			try
+			{
+			}
+			catch
+			{
+			}
+			if (QueuedTasks.Count > 0)
+			{
+				if (QueuedTasks.Peek().IsCompleted)
+				{
+					DebugSystem.Write(DebugItemType.Info_Heavy, "Map {0} Task ID: {1} " + ((!QueuedTasks.Peek().IsFaulted) ? "has completed successfully" : ("has faulted with Exception " + string.Join(",", QueuedTasks.Peek().Exception.InnerExceptions))), MapID, QueuedTasks.Peek().Id);
+					if (QueuedTasks.Peek().IsFaulted)
+					{
+						DebugSystem.Write(new ExceptionData(QueuedTasks.Peek().Exception, ExceptionSeverity.Error, "Process", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\Game\\Maps\\Map.cs", 191));
+					}
+					QueuedTasks.Dequeue();
+				}
+				else if (QueuedTasks.Peek().Status == TaskStatus.Created)
+				{
+					QueuedTasks.Peek().Start();
+				}
+				else if (shutdown && QueuedTasks.Peek().Status != 0)
+				{
+					QueuedTasks.Enqueue(QueuedTasks.Dequeue());
+				}
+			}
+			if (WaitingtoLogin.Count > 0 && WaitingtoLogin.Peek().Key < DateTime.Now)
+			{
+				WaitingtoLogin.Dequeue().Value();
+			}
+			while (DisconnectedQueue.Count > 0)
+			{
+				Player item = DisconnectedQueue.Dequeue();
+				m_playerlist.Remove(item);
+			}
+		}
+
+		public void onItemDrop(Player src, byte loc, byte ammt)
+		{
+			Task item = new Task(delegate
+			{
+				byte b = ammt;
+				if (src.Inv[loc].ItemID > 0)
+				{
+					Random random = new Random();
+					int num = 0;
+					for (int i = 0; i < 256; i++)
+					{
+						if (num < b && ItemsDropped[i].ItemID == 0)
+						{
+							DroppedItem droppedItem = new DroppedItem();
+							droppedItem.CopyFrom(src.Inv[loc]);
+							droppedItem.Ammt = 1;
+							droppedItem.X = src.CurX;
+							droppedItem.Y = src.CurY;
+							num++;
+						}
+						else if (num >= b)
+						{
+							break;
+						}
+					}
+					onItemDropped_fromMap(loc, (byte)num);
+				}
+			}, TaskCreationOptions.PreferFairness);
+			QueuedTasks.Enqueue(item);
+		}
+
+		public void onItemPickup(Player src, byte pos)
+		{
+			Task item = new Task(delegate
+			{
+				byte b = pos;
+				if (ItemsDropped[b - 1].ItemID > 0)
+				{
+					Item item2 = new Item();
+					item2.CopyFrom(ItemsDropped[b - 1]);
+					ItemsDropped[b - 1].Clear();
+					if (onItemPickup_fromMap(item2))
+					{
+						src.Send(Tools.FromFormat("bbwb", 23, 2, item2.ItemID, 1));
+						Broadcast(Tools.FromFormat("bbwb", 23, 2, item2.ItemID, 0), "Ex", src.CharID);
+					}
+				}
+			});
+			QueuedTasks.Enqueue(item);
+		}
+
+		public virtual void Warp_In(TeleportType teletype, Player src, WarpData from = null, byte portalID = 0)
+		{
+			DebugSystem.Write(DebugItemType.Info_Heavy, "{0} warping into {1}", src.CharName, MapName);
+			src.CurMap = this;
+			src.CurX = from.DstX_Axis;
+			src.CurY = from.DstY_Axis;
+			if (!m_playerlist.Contains(src))
+			{
+				m_playerlist.Add(src);
+			}
+			if (teletype != TeleportType.Login)
+			{
+				SendAc12(src, portalID, from);
+			}
+			foreach (Player item in m_playerlist)
+			{
+				if (item != src)
+				{
+					if (teletype == TeleportType.Login)
+					{
+						Broadcast(src.ToAC3Packet(), "Ex", src.CharID);
+					}
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(5);
+					sendPacket.Pack8(0);
+					sendPacket.Pack32(src.CharID);
+					sendPacket.PackArray(src.Worn_Equips);
+					item.Send(sendPacket);
+					sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(10);
+					sendPacket.Pack8(3);
+					sendPacket.Pack32(src.CharID);
+					sendPacket.Pack8(byte.MaxValue);
+					item.Send(sendPacket);
+					if (teletype == TeleportType.Login)
+					{
+						sendPacket = new SendPacket(17652);
+						sendPacket.Pack8(5);
+						sendPacket.Pack8(8);
+						sendPacket.Pack32(src.CharID);
+						sendPacket.Pack8(0);
+						Broadcast(sendPacket);
+					}
+					sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(7);
+					sendPacket.Pack32(item.CharID);
+					sendPacket.Pack16((ushort)MapID);
+					sendPacket.Pack16(item.CurX);
+					sendPacket.Pack16(item.CurY);
+					src.Send(sendPacket);
+					sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(5);
+					sendPacket.Pack8(0);
+					sendPacket.Pack32(item.CharID);
+					sendPacket.PackArray(item.Worn_Equips);
+					src.Send(sendPacket);
+				}
+			}
+			SendMapInfo(src);
+		}
+
+		public virtual void Warp_Out(byte portalID, Player src, WarpData To, bool toTent = false)
+		{
+			src.PrevMap = new WarpData();
+			src.PrevMap.DstMap = (ushort)MapID;
+			src.PrevMap.DstX_Axis = src.CurX;
+			src.PrevMap.DstY_Axis = src.CurY;
+			SendAc12(src, portalID, To, toTent);
+			m_playerlist.Remove(src);
+		}
+
+		public virtual bool Teleport(TeleportType teletype, Player sender, byte portalID = 0, WarpData warp = null)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			if (teletype != TeleportType.Login)
+			{
+				if (teletype == TeleportType.Regular || teletype == TeleportType.CmD)
+				{
+					sender.Send(Tools.FromFormat("bb", 20, 7));
+				}
+				sendPacket.Pack8(23);
+				sendPacket.Pack8(32);
+				sendPacket.Pack32(sender.CharID);
+				sender.Send(sendPacket);
+				sendPacket = new SendPacket(17652);
+				sendPacket.Pack8(23);
+				sendPacket.Pack8(112);
+				sendPacket.Pack32(sender.CharID);
+				sender.Send(sendPacket);
+				sendPacket = new SendPacket(17652);
+				sendPacket.Pack8(23);
+				sendPacket.Pack8(132);
+				sendPacket.Pack32(sender.CharID);
+				sender.Send(sendPacket);
+			}
+			sender.Flags.Add(PlayerFlag.Warping);
+			switch (teletype)
+			{
+			case TeleportType.Regular:
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Teleport Regular portal={1} map={2} ports={3} dsts={4}\r\n", DateTime.Now.ToString("HH:mm:ss"), portalID, MapID, (Portals == null) ? (-1) : Portals.Count, (Destinations == null) ? (-1) : Destinations.Count));
+				}
+				catch
+				{
+				}
+				if (!Portals.ContainsKey(portalID))
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Teleport Regular NO portal {1}\r\n", DateTime.Now.ToString("HH:mm:ss"), portalID));
+					try
+					{
+						sender.Send(Tools.FromFormat("bb", 20, 8));
+					}
+					catch
+					{
+					}
+					return false;
+				}
+				WarpDest warpDest = null;
+				try
+				{
+					warpDest = Destinations[(byte)Portals[portalID].DstID];
+				}
+				catch (Exception ex)
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Teleport Regular dst EX: {1}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+					try
+					{
+						sender.Send(Tools.FromFormat("bb", 20, 8));
+					}
+					catch
+					{
+					}
+					return false;
+				}
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Teleport Regular portal={1} portalDst={2} targetDstID={3} targetDstMap={4} x={5} y={6}\r\n", DateTime.Now.ToString("HH:mm:ss"), portalID, Portals[portalID].DstID, warpDest.DstID, warpDest.DstID, warpDest.DstX, warpDest.DstY));
+				}
+				catch
+				{
+				}
+				GameMap gameMap = myhost.gMapManager.GetMap((ushort)warpDest.DstID);
+				if (Type != 0 && portalID == 1)
+				{
+					Warp_Out(portalID, sender, sender.PrevMap);
+					if ((gameMap = myhost.gMapManager.GetMap((ushort)warpDest.DstID)) != null)
+					{
+						gameMap.Warp_In(teletype, sender, new WarpData
+						{
+							DstMap = (ushort)warpDest.DstID,
+							DstX_Axis = (ushort)warpDest.DstX,
+							DstY_Axis = (ushort)warpDest.DstY
+						}, portalID);
+					}
+					break;
+				}
+				if (!Portals.ContainsKey(portalID))
+				{
+					sendPacket = new SendPacket(17652);
+					sendPacket.PackArray(new byte[2] { 20, 8 });
+					sender.Send(sendPacket);
+					return false;
+				}
+				if (gameMap != null)
+				{
+					Warp_Out(portalID, sender, new WarpData
+					{
+						DstMap = (ushort)warpDest.DstID,
+						DstX_Axis = (ushort)warpDest.DstX,
+						DstY_Axis = (ushort)warpDest.DstY
+					});
+					gameMap.Warp_In(teletype, sender, new WarpData
+					{
+						DstMap = (ushort)warpDest.DstID,
+						DstX_Axis = (ushort)warpDest.DstX,
+						DstY_Axis = (ushort)warpDest.DstY
+					}, portalID);
+				}
+				break;
+			}
+			case TeleportType.Tent:
+				Warp_Out(portalID, sender, warp, teletype == TeleportType.Tent);
+				sender.CurX = warp.DstX_Axis;
+				sender.CurY = warp.DstY_Axis;
+				Tents[warp.DstMap].Warp_In(TeleportType.Tent, sender, warp, 0);
+				break;
+			case TeleportType.CmD:
+			{
+				GameMap gameMap = null;
+				if ((gameMap = myhost.gMapManager.GetMap(warp.DstMap)) != null)
+				{
+					Warp_Out(portalID, sender, warp, gameMap.Type == MapType.Tent);
+					gameMap.Warp_In(teletype, sender, new WarpData
+					{
+						DstMap = warp.DstMap,
+						DstX_Axis = warp.DstX_Axis,
+						DstY_Axis = warp.DstY_Axis
+					}, portalID);
+					break;
+				}
+				sendPacket = new SendPacket(17652);
+				sendPacket.PackArray(new byte[2] { 20, 8 });
+				sender.Send(sendPacket);
+				return false;
+			}
+			case TeleportType.Login:
+				Warp_In(teletype, sender, new WarpData
+				{
+					DstMap = warp.DstMap,
+					DstX_Axis = warp.DstX_Axis,
+					DstY_Axis = warp.DstY_Axis
+				}, 0);
+				break;
+			}
+			return true;
+		}
+
+		public bool TryResolvePortal(byte portalID, out WarpData wd)
+		{
+			wd = null;
+			try
+			{
+				if (Portals == null || !Portals.ContainsKey(portalID))
+				{
+					return false;
+				}
+				if (Destinations == null)
+				{
+					return false;
+				}
+				WarpDest warpDest = Destinations[(byte)Portals[portalID].DstID];
+				if (warpDest == null)
+				{
+					return false;
+				}
+				wd = new WarpData
+				{
+					DstMap = (ushort)warpDest.DstID,
+					DstX_Axis = (ushort)warpDest.DstX,
+					DstY_Axis = (ushort)warpDest.DstY
+				};
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
+		protected virtual void SendMapInfo(Player t, bool login = false)
+		{
+			PacketBuilder packetBuilder = new PacketBuilder();
+			packetBuilder.Begin(null);
+			packetBuilder.Add(Tools.FromFormat("bb", 23, 138));
+			SendMapObjects(packetBuilder);
+			foreach (Player item in m_playerlist)
+			{
+				packetBuilder.Add(Tools.FromFormat("bbd", 23, 122, item.CharID));
+				packetBuilder.Add(Tools.FromFormat("bbdb", 10, 3, item.CharID, 255));
+				if (item.CharID != t.CharID && item.Emote != 0)
+				{
+					packetBuilder.Add(Tools.FromFormat("bbdb", 32, 2, item.CharID, item.Emote));
+				}
+				packetBuilder.Add(Tools.FromFormat("bbd", 23, 76, item.CharID));
+			}
+			packetBuilder.Add(Tools.FromFormat("bb", 23, 102));
+			packetBuilder.Add(Tools.FromFormat("bb", 20, 8));
+			t.Flags.Add(PlayerFlag.InMap);
+			t.Send(new SendPacket(packetBuilder.End()));
+		}
+
+		protected virtual void SendMapObjects(PacketBuilder tmp)
+		{
+		}
+
+		public void onTentOpened(Tent Tentsrc)
+		{
+			if (Tents.TryAdd(Tentsrc.MapID, Tentsrc))
+			{
+				Broadcast(Tools.FromFormat("bbdWddW", 65, 1, Tentsrc.MapID, 36002, Tentsrc.X, Tentsrc.Y, 0));
+			}
+		}
+
+		public void onTentClosing(Tent tent)
+		{
+			if (Tents.TryRemove(tent.MapID, out tent))
+			{
+				Broadcast(Tools.FromFormat("bbd", 65, 4, tent.MapID));
+			}
+		}
+
+		public void onEnterTent(uint ID, Player p)
+		{
+			WarpData warpData = new WarpData();
+			warpData.DstMap = (ushort)ID;
+			warpData.DstX_Axis = 460;
+			warpData.DstY_Axis = 700;
+			Teleport(TeleportType.Tent, p, 0, warpData);
+		}
+
+		private void SendOpenTents(Player p)
+		{
+			if (Tents.Count > 0)
+			{
+				SendPacket tmp = new SendPacket(17652);
+				tmp.Pack8(65);
+				tmp.Pack8(3);
+				Parallel.ForEach(Tents.Values, delegate(Tent r)
+				{
+					tmp.Pack32(r.MapID);
+					tmp.Pack16(36002);
+					tmp.Pack32(r.X);
+					tmp.Pack32(r.Y);
+					tmp.Pack8(0);
+					tmp.Pack8(0);
+				});
+				p.Send(tmp);
+			}
+		}
+
+		public void Broadcast(SendPacket pkt)
+		{
+			Broadcast(pkt, "ALL");
+		}
+
+		public void Broadcast(SendPacket pkt, string parameter, params object[] To)
+		{
+			switch (parameter)
+			{
+			case "ALL":
+				m_playerlist.ForEach(delegate(Player c)
+				{
+					c.Send(pkt);
+				});
+				break;
+			case "Ex":
+				m_playerlist.Where((Player c) => To.Count((object d) => Convert.ToUInt32(d) == c.CharID) == 0).ToList().ForEach(delegate(Player c)
+				{
+					c.Send(pkt);
+				});
+				break;
+			case "To":
+				m_playerlist.Where((Player c) => To.Count((object d) => Convert.ToUInt32(d) == c.CharID) > 0).ToList().ForEach(delegate(Player c)
+				{
+					c.Send(pkt);
+				});
+				break;
+			}
+		}
+
+		private void SendAc12(Player target, byte portalID, WarpData To, bool toTent = false)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(12);
+			sendPacket.Pack32(target.CharID);
+			sendPacket.Pack16((ushort)(toTent ? 63507 : To.DstMap));
+			sendPacket.Pack16(To.DstX_Axis);
+			sendPacket.Pack16(To.DstY_Axis);
+			sendPacket.Pack16(portalID);
+			sendPacket.Pack8(0);
+			if (toTent)
+			{
+				sendPacket.Pack16(1);
+				sendPacket.Pack8(1);
+				sendPacket.Pack8(1);
+			}
+			Broadcast(sendPacket);
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Server\GenericMap.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using Game;
+using Game.Maps;
+using Network;
+using RCLibrary.Core.Networking;
+
+namespace Server
+{
+	public class GenericMap : GameMap
+	{
+		private readonly uint _mapID;
+		private DateTime _nextWander = DateTime.MinValue;
+		private readonly Random _wanderRng = new Random();
+		private List<EvNpc> _battleMobs;
+
+		public override uint MapID
+		{
+			get
+			{
+				return _mapID;
+			}
+		}
+
+		public override string MapName
+		{
+			get
+			{
+				return "Map " + _mapID;
+			}
+		}
+
+		public GenericMap(ushort mapID)
+		{
+			_mapID = mapID;
+			m_mapid = mapID;
+		}
+
+		protected override void SendMapInfo(Player t, bool login = false)
+		{
+			base.SendMapInfo(t, login);
+			for (byte b = 1; b < 101; b++)
+			{
+				t.Send(Tools.FromFormat("bbbw", 5, 13, b, 1));
+			}
+		}
+
+		protected override void SendMapObjects(PacketBuilder tmp)
+		{
+			List<EvGroundItem> groundItems = EveEventLoader.GetGroundItems((ushort)_mapID);
+			if (groundItems == null || groundItems.Count == 0)
+			{
+				return;
+			}
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(23);
+			sendPacket.Pack8(4);
+			foreach (EvGroundItem item in groundItems)
+			{
+				ushort num = (ushort)((item.clickId < 256) ? item.clickId : 0);
+				if (num != 0)
+				{
+					sendPacket.Pack8(3);
+					sendPacket.Pack16(num);
+					sendPacket.Pack32(item.itemID);
+					sendPacket.Pack16((ushort)item.x);
+					sendPacket.Pack16((ushort)item.y);
+					sendPacket.Pack32(0u);
+				}
+			}
+			tmp.Add(sendPacket);
+		}
+
+		public override bool Teleport(TeleportType teletype, Player sender, byte portalID = 0, WarpData warp = null)
+		{
+			switch (teletype)
+			{
+			case TeleportType.Login:
+				Warp_In(TeleportType.Login, sender, new WarpData
+				{
+					DstMap = (ushort)_mapID,
+					DstX_Axis = sender.CurX,
+					DstY_Axis = sender.CurY
+				}, 0);
+				return true;
+			default:
+				if (teletype != TeleportType.CmD)
+				{
+					return false;
+				}
+				break;
+			case TeleportType.Regular:
+				break;
+			}
+			sender.Send(Tools.FromFormat("bb", 20, 7));
+			SendTransition(sender, 32);
+			SendTransition(sender, 112);
+			SendTransition(sender, 132);
+			sender.Flags.Add(PlayerFlag.Warping);
+			WarpData warpData = EveWarpLoader.GetWarp((ushort)_mapID, portalID);
+			if (warpData == null)
+			{
+				if (teletype == TeleportType.CmD && warp != null)
+				{
+					warpData = warp;
+				}
+				if (warpData == null)
+				{
+					sender.Send(Tools.FromFormat("bb", 20, 8));
+					return false;
+				}
+			}
+			GameMap map = cGlobal.gWorld.GetMap(warpData.DstMap);
+			if (map == null)
+			{
+				sender.Send(Tools.FromFormat("bb", 20, 8));
+				return false;
+			}
+			Warp_Out(portalID, sender, warpData);
+			map.Warp_In(TeleportType.Regular, sender, warpData, portalID);
+			return true;
+		}
+
+		public void TickMobWandering()
+		{
+			if (DateTime.Now < _nextWander) return;
+			_nextWander = DateTime.Now.AddMilliseconds(_wanderRng.Next(1800, 2600));
+
+			if (m_playerlist == null || m_playerlist.Count == 0) return;
+
+			if (_battleMobs == null)
+			{
+				_battleMobs = new List<EvNpc>();
+				EvMap evMap = EveEventLoader.GetMap((ushort)_mapID);
+				if (evMap != null && evMap.npcs != null)
+				{
+					foreach (EvNpc npc in evMap.npcs.Values)
+					{
+						if (npc.ev == null || npc.ev.Count == 0) continue;
+						bool isMob = false;
+						foreach (byte evId in npc.ev)
+						{
+							EvEvent ev = EveEventLoader.GetEvent((ushort)_mapID, evId);
+							if (ev == null || ev.subs == null) continue;
+							foreach (EvSub sub in ev.subs)
+							{
+								if (sub.items == null) continue;
+								foreach (EvSubSub ss in sub.items)
+								{
+									if (ss.dialogPtr == 4) { isMob = true; break; }
+								}
+								if (isMob) break;
+							}
+							if (isMob) break;
+						}
+						if (isMob) _battleMobs.Add(npc);
+					}
+				}
+			}
+
+			if (_battleMobs.Count == 0) return;
+
+			// Prefer mobs near active players on this map (within 700px)
+			List<EvNpc> candidates = new List<EvNpc>();
+			Player[] players = m_playerlist.ToArray();
+			for (int i = 0; i < _battleMobs.Count; i++)
+			{
+				EvNpc m = _battleMobs[i];
+				for (int j = 0; j < players.Length; j++)
+				{
+					Player pl = players[j];
+					if (pl == null || pl.isDisconnected()) continue;
+					if (Math.Abs((int)m.x - (int)pl.CurX) <= 700 && Math.Abs((int)m.y - (int)pl.CurY) <= 700)
+					{
+						candidates.Add(m);
+						break;
+					}
+				}
+			}
+			if (candidates.Count == 0) candidates = _battleMobs;
+
+			int picks = Math.Min(candidates.Count, _wanderRng.Next(3, 6));
+			for (int i = 0; i < picks; i++)
+			{
+				EvNpc mob = candidates[_wanderRng.Next(candidates.Count)];
+				int dx = _wanderRng.Next(-90, 91);
+				int dy = _wanderRng.Next(-90, 91);
+				if (Math.Abs(dx) < 20 && Math.Abs(dy) < 20) dx = (dx >= 0) ? 45 : -45;
+				int nx = Math.Max(40, (int)mob.x + dx);
+				int ny = Math.Max(40, (int)mob.y + dy);
+				byte dir = (dx >= 0) ? ((dy >= 0) ? (byte)5 : (byte)7) : ((dy >= 0) ? (byte)3 : (byte)1);
+				// Exact client format from aLogin.exe 0x006D91FF: AC 22, 2, clickId(2B), X(2B), Y(2B), dir(1B)
+				SendPacket movePkt = new SendPacket(17652);
+				movePkt.Pack8(22);
+				movePkt.Pack8(2);
+				movePkt.Pack16(mob.clickId);
+				movePkt.Pack16((ushort)nx);
+				movePkt.Pack16((ushort)ny);
+				movePkt.Pack8(dir);
+				Broadcast(movePkt);
+			}
+		}
+
+		private static void SendTransition(Player sender, byte sub)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(23);
+			sendPacket.Pack8(sub);
+			sendPacket.Pack32(sender.CharID);
+			sender.Send(sendPacket);
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Network.ActionCodes\AC02.cs
+======================================================================
+using System;
+using Game;
+using Game.Maps;
+using RCLibrary.Core.Networking;
+
+namespace Network.ActionCodes
+{
+	public class AC02 : AC
+	{
+		public override int ID
+		{
+			get
+			{
+				return 2;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			byte b = p.Unpack8();
+			if (b == 2)
+			{
+				Recv2(r, p);
+			}
+		}
+
+		private void Recv1(Player p, RecievePacket r)
+		{
+		}
+
+		private void Recv2(Player p, RecievePacket r)
+		{
+			try
+			{
+				string text = r.UnpackStringN();
+				string[] array = text.Split(' ');
+				if (array.Length < 1)
+				{
+					return;
+				}
+				switch (array[0])
+				{
+				case ":item":
+				{
+					string text2 = array[1];
+					if (text2 == null || !(text2 == "add"))
+					{
+						break;
+					}
+					byte amt = 1;
+					int num = array.Length;
+					ushort num2 = 0;
+					if (num <= 2)
+					{
+						break;
+					}
+					try
+					{
+						num2 = ushort.Parse(array[2]);
+					}
+					catch
+					{
+					}
+					if (num > 2)
+					{
+						try
+						{
+							amt = byte.Parse(array[3]);
+						}
+						catch
+						{
+						}
+					}
+					ushort num3 = num2;
+					if (num3 == 34076)
+					{
+						if (!p.Inv.ContainsItem(34076) && !p.Eqs.IsEquipped(34076))
+						{
+							p.Inv.AddItem(num2, amt);
+						}
+					}
+					else
+					{
+						p.Inv.AddItem(num2, amt);
+					}
+					break;
+				}
+				case ":warp":
+					try
+					{
+						WarpData warpData = new WarpData();
+						warpData.DstMap = ushort.Parse(array[1]);
+						warpData.DstX_Axis = ushort.Parse(array[2]);
+						warpData.DstY_Axis = ushort.Parse(array[3]);
+						p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
+						break;
+					}
+					catch
+					{
+						break;
+					}
+				case ":battle":
+					try
+					{
+						System.Collections.Generic.List<DataFiles.NpcInfo> mobs = new System.Collections.Generic.List<DataFiles.NpcInfo>();
+						if (array.Length > 1)
+						{
+							ushort npcId = ushort.Parse(array[1]);
+							DataFiles.NpcInfo one = DataFiles.NpcDatLoader.Get(npcId);
+							if (one != null)
+							{
+								mobs.Add(one);
+							}
+						}
+						if (mobs.Count == 0)
+						{
+							ushort mapId = (ushort)(p.CurMap != null ? p.CurMap.MapID : 10001u);
+							mobs = DataFiles.NpcDatLoader.PickWildMobs(mapId, p.Level, new Random());
+						}
+						Server.BattleManager.StartWildBattle(p, mobs, 140);
+						break;
+					}
+					catch
+					{
+						break;
+					}
+				case ":btest":
+					try
+					{
+						int v = (array.Length > 1) ? int.Parse(array[1]) : 1;
+						System.Collections.Generic.List<DataFiles.NpcInfo> mobs = new System.Collections.Generic.List<DataFiles.NpcInfo>();
+						DataFiles.NpcInfo jelly = DataFiles.NpcDatLoader.Get(17001) ?? DataFiles.NpcDatLoader.Get(11001);
+						if (jelly != null) mobs.Add(jelly);
+						Server.BattleManager.StartWildBattleVariant(p, mobs, 140, v);
+						break;
+					}
+					catch
+					{
+						break;
+					}
+				case ":bround":
+					try
+					{
+						int rm = (array.Length > 1) ? int.Parse(array[1]) : 1;
+						Server.BattleManager.TestRoundMode(p, rm);
+						break;
+					}
+					catch
+					{
+						break;
+					}
+				case ":rtest":
+					try
+					{
+						int rm = (array.Length > 1) ? int.Parse(array[1]) : 1;
+						Server.BattleManager.TestRoundPacket(p, rm);
+						break;
+					}
+					catch
+					{
+						break;
+					}
+				case ":mtest":
+					try
+					{
+						int mv = (array.Length > 1) ? int.Parse(array[1]) : 1;
+						ushort cid = (array.Length > 2) ? ushort.Parse(array[2]) : (ushort)13;
+						ushort tx = (ushort)Math.Max(40, p.CurX - 60);
+						ushort ty = (ushort)Math.Max(40, p.CurY - 40);
+						Network.SendPacket mp = new Network.SendPacket(17652);
+						if (mv == 1) { mp.Pack8(22); mp.Pack8(1); mp.Pack16(cid); mp.Pack8(2); mp.Pack16(tx); mp.Pack16(ty); }
+						else if (mv == 2) { mp.Pack8(22); mp.Pack8(2); mp.Pack16(cid); mp.Pack16(tx); mp.Pack16(ty); }
+						else if (mv == 3) { mp.Pack8(22); mp.Pack8(2); mp.Pack16(cid); mp.Pack8(2); mp.Pack16(tx); mp.Pack16(ty); }
+						else { mp.Pack8(22); mp.Pack8(1); mp.Pack8((byte)cid); mp.Pack8(2); mp.Pack16(tx); mp.Pack16(ty); }
+						p.Send(mp);
+						break;
+					}
+					catch
+					{
+						break;
+					}
+				case ":heal":
+					p.FillHP();
+					p.FillSP();
+					p.Send8_1(false);
+					break;
+				default:
+				{
+					PacketBuilder packetBuilder = new PacketBuilder();
+					packetBuilder.Begin(17652);
+					packetBuilder.Add((byte)2);
+					packetBuilder.Add((byte)2);
+					packetBuilder.Add(p.CharID);
+					packetBuilder.Add(text, true);
+					p.CurMap.Broadcast(new SendPacket(packetBuilder.End()), "Ex", p.CharID);
+					break;
+				}
+				}
+			}
+			catch (Exception ex)
+			{
+				log.Error(ex.Message, ex);
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Network.ActionCodes\AC06.cs
+======================================================================
+using System;
+using Game;
+
+namespace Network.ActionCodes
+{
+	public class AC06 : AC
+	{
+		public override int ID
+		{
+			get
+			{
+				return 6;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			byte b = p.Unpack8();
+			if (b == 1)
+			{
+				Recv1(r, p);
+			}
+		}
+
+		private void Recv1(Player p, RecievePacket g)
+		{
+			if (Server.BattleManager.IsInBattle(p.CharID))
+			{
+				return;
+			}
+			if (g.Count > 5)
+			{
+				byte b = g.Unpack8();
+				p.CurX = g.Unpack16();
+				p.CurY = g.Unpack16();
+				p.CurMap.Broadcast(Tools.FromFormat("bbdbww", 6, 1, p.CharID, b, p.CurX, p.CurY));
+			}
+		}
+
+		private void Recv2(Player p, RecievePacket r)
+		{
+		}
+
+		private void Recv3(Player p, RecievePacket r)
+		{
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Network.ActionCodes\AC09.cs
+======================================================================
+using System;
+using System.IO;
+using Game;
+using Game.Code;
+using RCLibrary.Core.Networking;
+
+namespace Network.ActionCodes
+{
+	public class AC09 : AC
+	{
+		public override int ID
+		{
+			get
+			{
+				return 9;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			switch (p.Unpack8())
+			{
+			case 1:
+				Recv1(ref r, p);
+				break;
+			case 2:
+				Recv2(r, p);
+				break;
+			}
+		}
+
+		private void Recv1(ref Player tp, RecievePacket e)
+		{
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Recv1 start Slot=" + tp.Slot + " CharID=" + tp.CharID + " DBID=" + tp.UserAcc.DataBaseID + "\r\n");
+				tp.Eqs.Body = (BodyStyle)e.Unpack16();
+				tp.Eqs.Head = (byte)e.Unpack16();
+				tp.HairColor = e.Unpack16();
+				tp.SkinColor = e.Unpack16();
+				tp.ClothingColor = e.Unpack16();
+				tp.EyeColor = e.Unpack16();
+				tp.Eqs.Element = (Affinity)e.Unpack8();
+				tp.Eqs.Str = e.Unpack8();
+				tp.Eqs.Agi = e.Unpack8();
+				tp.Eqs.Wis = e.Unpack8();
+				tp.Eqs.Int = e.Unpack8();
+				tp.Eqs.Con = e.Unpack8();
+				if (string.IsNullOrEmpty(tp.UserAcc.Cipher))
+				{
+					tp.UserAcc.Cipher = e.UnpackString();
+					if (tp.UserAcc.Cipher.Length < 6 || tp.UserAcc.Cipher.Length > 14)
+					{
+						tp.Clear();
+						tp.Send(Tools.FromFormat("bb", 0, 30));
+						return;
+					}
+				}
+				tp.SetBeginnerOutfit();
+				tp.FillHP();
+				tp.FillSP();
+				tp.Settings.ChannelCode = ChannelCodeType.localchannel | ChannelCodeType.whisperchannel | ChannelCodeType.teamchannel | ChannelCodeType.guildchannel | ChannelCodeType.worldchannel;
+				tp.Settings.TRADABLE = true;
+				tp.Settings.PKABLE = false;
+				tp.Settings.JOINABLE = true;
+				tp.Eqs.TotalExp = 6L;
+				tp.LoginMap = 10001;
+				tp.CurX = 674;
+				tp.CurY = 1067;
+				tp.SetGold(10000);
+				File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Recv1 parsed, WriteNewPlayer call\r\n");
+				if (cGlobal.gCharacterDataBase.WriteNewPlayer(tp.CharID, tp))
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] WriteNewPlayer OK CharID=" + tp.CharID + " Slot=" + tp.Slot + " DBID=" + tp.UserAcc.DataBaseID + "\r\n");
+					cGlobal.gUserDataBase.Update_Player_ID(tp.UserAcc.DataBaseID, tp.CharID, tp.Slot);
+					File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Update_Player_ID OK\r\n");
+					cGlobal.gUserDataBase.UpdateUser(tp.UserAcc.DataBaseID, tp.UserAcc.Cipher);
+					File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] UpdateUser OK, OnLogin call\r\n");
+					cGlobal.gWorld.OnLogin(tp);
+					File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] OnLogin done\r\n");
+					return;
+				}
+				throw new Exception("unable to write player");
+			}
+			catch (Exception ex)
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), string.Concat("[", DateTime.Now.ToString("HH:mm:ss"), "] RECV1 ERR: ", ex, "\r\n"));
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "Recv1", "d:\\Wonderland-Private-Server-Develop\\Src\\Network\\ActionCodes\\AC09.cs", 96));
+				tp.Send(Tools.FromFormat("bb", 0, 30));
+			}
+		}
+
+		private void Recv2(Player tp, Packet e)
+		{
+			int num = e.Count - 2;
+			string text = e.UnpackStringN();
+			if (num < 4 || num > 14 || !cGlobal.gCharacterDataBase.LockName(tp.UserAcc.DataBaseID, text))
+			{
+				tp.Send(Tools.FromFormat("bbb", 9, 3, 1));
+			}
+			else
+			{
+				tp.CharName = text;
+				tp.Send(Tools.FromFormat("bbb", 9, 3, 0));
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Wonderland_Private_Server.ActionCodes\AC32.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Game;
+using Game.Maps;
+using Network;
+using Network.ActionCodes;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC32 : AC
+	{
+		public static Dictionary<uint, DateTime> _lastDialog = new Dictionary<uint, DateTime>();
+
+		public override int ID
+		{
+			get
+			{
+				return 32;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			switch (p.Unpack8())
+			{
+			case 2:
+				Recv2(r, p);
+				break;
+			case 3:
+				Recv3(r, p);
+				break;
+			}
+		}
+
+		private void Recv2(Player p, RecievePacket r)
+		{
+			try
+			{
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				_lastDialog[p.CharID] = DateTime.Now;
+				File.AppendAllText(System.ServerLog.LogPath("_ac32_debug.log"), string.Format("[{0}] Recv2 dialog advance ack\r\n", DateTime.Now.ToString("HH:mm:ss")));
+			}
+			catch
+			{
+			}
+		}
+
+		private void Recv3(Player p, RecievePacket r)
+		{
+			try
+			{
+				p.Send(Tools.FromFormat("bb", 32, 3));
+				DateTime value;
+				if (_lastDialog.TryGetValue(p.CharID, out value) && (DateTime.Now - value).TotalSeconds < 90.0)
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac32_debug.log"), string.Format("[{0}] Recv3 dialog-close ack (lastDialog={1})\r\n", DateTime.Now.ToString("HH:mm:ss"), value.ToString("HH:mm:ss")));
+					return;
+				}
+				if (AC23._lastTeleport.TryGetValue(p.CharID, out value) && (DateTime.Now - value).TotalSeconds < 10.0)
+				{
+					WarpData warpData = new WarpData();
+					warpData.DstMap = (ushort)p.CurMap.MapID;
+					warpData.DstX_Axis = p.CurX;
+					warpData.DstY_Axis = p.CurY;
+					bool flag = p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
+					AC23._lastTeleport[p.CharID] = DateTime.Now;
+					File.AppendAllText(System.ServerLog.LogPath("_ac32_debug.log"), string.Format("[{0}] Recv3 cooldown in-place warp map={1} x={2} y={3} ret={4} (last={5})\r\n", DateTime.Now.ToString("HH:mm:ss"), warpData.DstMap, warpData.DstX_Axis, warpData.DstY_Axis, flag, value.ToString("HH:mm:ss")));
+					if (p.Flags.HasFlag(PlayerFlag.Warping))
+					{
+						p.Flags.Add(PlayerFlag.InMap);
+						p.Send(Tools.FromFormat("bb", 5, 4));
+					}
+					p.Send(Tools.FromFormat("bb", 20, 8));
+					try
+					{
+						p.CurHP = p.FullHP;
+						p.CurSP = p.FullSP;
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send8_1();
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send_5_3();
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send(Tools.FromFormat("bbbw", 24, 5, 183, 0));
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send(Tools.FromFormat("bbbw", 24, 5, 53, 0));
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send(Tools.FromFormat("bbbw", 24, 5, 52, 0));
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send(Tools.FromFormat("bbbw", 24, 5, 54, 0));
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send(Tools.FromFormat("bbbswb", 70, 1, 23, "Something", 194, 0));
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send(Tools.FromFormat("bbb", 20, 33, 0));
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send(Tools.FromFormat("bbb", 14, 13, 3));
+					}
+					catch
+					{
+					}
+					try
+					{
+						p.Send(Tools.FromFormat("bbw", 75, 8, 0));
+						return;
+					}
+					catch
+					{
+						return;
+					}
+				}
+				WarpData warpData2 = new WarpData();
+				warpData2.DstMap = 11016;
+				warpData2.DstX_Axis = 582;
+				warpData2.DstY_Axis = 975;
+				bool flag2 = p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData2);
+				AC23._lastTeleport[p.CharID] = DateTime.Now;
+				File.AppendAllText(System.ServerLog.LogPath("_ac32_debug.log"), string.Format("[{0}] Recv3 warp map={1} x={2} y={3} ret={4}\r\n", DateTime.Now.ToString("HH:mm:ss"), warpData2.DstMap, warpData2.DstX_Axis, warpData2.DstY_Axis, flag2));
+				if (p.Flags.HasFlag(PlayerFlag.Warping))
+				{
+					p.Flags.Add(PlayerFlag.InMap);
+					p.Send(Tools.FromFormat("bb", 5, 4));
+				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				try
+				{
+					p.CurHP = p.FullHP;
+					p.CurSP = p.FullSP;
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send8_1();
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send_5_3();
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send(Tools.FromFormat("bbbw", 24, 5, 183, 0));
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send(Tools.FromFormat("bbbw", 24, 5, 53, 0));
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send(Tools.FromFormat("bbbw", 24, 5, 52, 0));
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send(Tools.FromFormat("bbbw", 24, 5, 54, 0));
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send(Tools.FromFormat("bbbswb", 70, 1, 23, "Something", 194, 0));
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send(Tools.FromFormat("bbb", 20, 33, 0));
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send(Tools.FromFormat("bbb", 14, 13, 3));
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send(Tools.FromFormat("bbw", 75, 8, 0));
+				}
+				catch
+				{
+				}
+			}
+			catch (Exception ex)
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac32_debug.log"), string.Format("[{0}] Recv3 EX: {1}\r\n{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\System\Tools.cs
+======================================================================
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using Network;
+
+namespace System
+{
+	public static class Tools
+	{
+		public class PacketBuilder
+		{
+			private List<byte> tmp;
+
+			private ushort? header;
+
+			public void Begin(ushort? header = 17652)
+			{
+				this.header = header;
+				tmp = new List<byte>();
+			}
+
+			public void Add(object src)
+			{
+				if (src is byte)
+				{
+					tmp.AddRange(BitConverter.GetBytes((byte)src).Take(1).ToArray());
+				}
+				else if (src is ushort)
+				{
+					tmp.AddRange(BitConverter.GetBytes((ushort)src).Take(2).ToArray());
+				}
+				else if (src is uint)
+				{
+					tmp.AddRange(BitConverter.GetBytes((uint)src).Take(4).ToArray());
+				}
+				else if (src is ulong)
+				{
+					tmp.AddRange(BitConverter.GetBytes((ulong)src).Take(8).ToArray());
+				}
+				else if (src is long)
+				{
+					tmp.AddRange(BitConverter.GetBytes((long)src).Take(8).ToArray());
+				}
+				else if (src is int)
+				{
+					tmp.AddRange(BitConverter.GetBytes((int)src).Take(4).ToArray());
+				}
+				else if (src is short)
+				{
+					tmp.AddRange(BitConverter.GetBytes((short)src).Take(2).ToArray());
+				}
+				else if (src is bool)
+				{
+					tmp.AddRange(BitConverter.GetBytes((bool)src).Take(1).ToArray());
+				}
+			}
+
+			public void Add(string obj, bool nullstring = false)
+			{
+				if (obj != null)
+				{
+					if (!nullstring)
+					{
+						tmp.Add((byte)obj.Length);
+					}
+					tmp.AddRange(Encoding.ASCII.GetBytes(obj));
+				}
+			}
+
+			public void Add(byte[] obj)
+			{
+				tmp.AddRange(obj);
+			}
+
+			public void Add(IEnumerable<byte> obj)
+			{
+				tmp.AddRange(obj.ToArray());
+			}
+
+			public byte[] End()
+			{
+				try
+				{
+					if (header.HasValue)
+					{
+						tmp.InsertRange(0, BitConverter.GetBytes((ushort)tmp.Count));
+						tmp.InsertRange(0, BitConverter.GetBytes(header.Value));
+						return tmp.ToArray();
+					}
+					return tmp.ToArray();
+				}
+				finally
+				{
+					tmp = null;
+				}
+			}
+		}
+
+		public static SendPacket FromFormat(string packetFormat, params object[] list)
+		{
+			IEnumerable<byte> enumerable = new byte[0];
+			int num = 0;
+			int num2 = 0;
+			for (int i = 0; i < packetFormat.Length; i++)
+			{
+				switch (packetFormat[i])
+				{
+				case 'D':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt32(list[num])));
+					num2 += 4;
+					break;
+				case 'd':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt32(list[num])));
+					num2 += 4;
+					break;
+				case 'W':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt16(list[num])));
+					num2 += 2;
+					break;
+				case 'w':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt16(list[num])));
+					num2 += 2;
+					break;
+				case 'B':
+				{
+					List<byte> list2 = enumerable.ToList();
+					list2.Add(Convert.ToByte(list[num]));
+					enumerable = list2;
+					num2++;
+					break;
+				}
+				case 'b':
+				{
+					List<byte> list2 = enumerable.ToList();
+					list2.Add(Convert.ToByte(list[num]));
+					enumerable = list2;
+					num2++;
+					break;
+				}
+				case 'L':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt64(list[num])));
+					num2 += 8;
+					break;
+				case 'l':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt64(list[num])));
+					num2 += 8;
+					break;
+				case 'S':
+				case 's':
+				{
+					string text = Convert.ToString(list[num]);
+					List<byte> list2 = enumerable.ToList();
+					list2.Add((byte)text.Length);
+					list2.AddRange(Encoding.ASCII.GetBytes(text));
+					enumerable = list2;
+					num2 += text.Length + 1;
+					break;
+				}
+				}
+				num++;
+			}
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.PackArray(enumerable.ToArray());
+			return sendPacket;
+		}
+
+		public static byte[] FromFormatToArray(string packetFormat, params object[] list)
+		{
+			IEnumerable<byte> enumerable = new byte[0];
+			int num = 0;
+			int num2 = 0;
+			for (int i = 0; i < packetFormat.Length; i++)
+			{
+				switch (packetFormat[i])
+				{
+				case 'D':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt32(list[num])));
+					num2 += 4;
+					break;
+				case 'd':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt32(list[num])));
+					num2 += 4;
+					break;
+				case 'W':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt16(list[num])));
+					num2 += 2;
+					break;
+				case 'w':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt16(list[num])));
+					num2 += 2;
+					break;
+				case 'B':
+				{
+					List<byte> list2 = enumerable.ToList();
+					list2.Add(Convert.ToByte(list[num]));
+					enumerable = list2;
+					num2++;
+					break;
+				}
+				case 'b':
+				{
+					List<byte> list2 = enumerable.ToList();
+					list2.Add(Convert.ToByte(list[num]));
+					enumerable = list2;
+					num2++;
+					break;
+				}
+				case 'L':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt64(list[num])));
+					num2 += 8;
+					break;
+				case 'l':
+					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt64(list[num])));
+					num2 += 8;
+					break;
+				case 'S':
+				case 's':
+				{
+					string text = Convert.ToString(list[num]);
+					List<byte> list2 = enumerable.ToList();
+					list2.Add((byte)text.Length);
+					list2.AddRange(Encoding.ASCII.GetBytes(text));
+					enumerable = list2;
+					num2 += text.Length + 1;
+					break;
+				}
+				}
+				num++;
+			}
+			return enumerable.ToArray();
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Network\SendPacket.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using RCLibrary.Core.Networking;
+
+namespace Network
+{
+	public class SendPacket : Packet
+	{
+		public SendPacket(byte[] init, int initLength = -1)
+			: base(init, initLength)
+		{
+		}
+
+		public SendPacket(IPacket src)
+			: base(src.Buffer.ToArray())
+		{
+		}
+
+		public SendPacket(ushort header = 17652)
+		{
+			m_buffer = new byte[0];
+			CopyToBuffer(BitConverter.GetBytes(header), 2);
+			CopyToBuffer(new byte[2], 2);
+		}
+
+		public override void Pack16(ushort nVal)
+		{
+			base.Pack16(nVal);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+
+		public override void Pack32(uint nVal)
+		{
+			base.Pack32(nVal);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+
+		public override void Pack64(ulong nVal)
+		{
+			base.Pack64(nVal);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+
+		public override void Pack8(byte nVal)
+		{
+			base.Pack8(nVal);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+
+		public override void PackArray(byte[] nVal)
+		{
+			base.PackArray(nVal);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+
+		public override void PackArray(IEnumerable<byte> nVal)
+		{
+			base.PackArray(nVal);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+
+		public override void PackBool(bool val)
+		{
+			base.PackBool(val);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+
+		public override void PackStringN(string strVal)
+		{
+			base.PackStringN(strVal);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+
+		public override void PackDouble(double nVal)
+		{
+			base.PackDouble(nVal);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+
+		public override void PackString(string strVal)
+		{
+			base.PackString(strVal);
+			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Network\RecievePacket.cs
+======================================================================
+using System.Linq;
+using RCLibrary.Core.Networking;
+
+namespace Network
+{
+	public class RecievePacket : Packet
+	{
+		public byte A
+		{
+			get
+			{
+				return base[4];
+			}
+		}
+
+		public byte? B
+		{
+			get
+			{
+				if (Buffer.Count() > 5)
+				{
+					return base[5];
+				}
+				return null;
+			}
+		}
+
+		public RecievePacket(byte[] init, int initLength = -1)
+			: base(init, initLength)
+		{
+			SetPtr();
+		}
+
+		public RecievePacket(IPacket src)
+			: base(src.Buffer.ToArray())
+		{
+			SetPtr();
+		}
+
+		public RecievePacket()
+		{
+		}
+
+		public new void SetPtr(int ptr = 4)
+		{
+			base.SetPtr(ptr);
+		}
+	}
+}
+
+

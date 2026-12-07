@@ -1,0 +1,17 @@
+/client/
+/DLAJOYOnline_CLIENT/
+/mysql/
+/server/
+/server_src/build/
+/server_src/ilspy/
+*.bak*
+*.log
+*.dat
+*.Dat
+*.MMG
+*.Emg
+*.MBTM
+*.exe
+*.dll
+*.pdb
+*.tmp

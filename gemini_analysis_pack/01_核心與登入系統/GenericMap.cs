@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using Game;
+using Game.Maps;
+using Network;
+using RCLibrary.Core.Networking;
+
+namespace Server
+{
+	public class GenericMap : GameMap
+	{
+		private readonly uint _mapID;
+		private DateTime _nextWander = DateTime.MinValue;
+		private readonly Random _wanderRng = new Random();
+		private List<EvNpc> _battleMobs;
+
+		public override uint MapID
+		{
+			get
+			{
+				return _mapID;
+			}
+		}
+
+		public override string MapName
+		{
+			get
+			{
+				return "Map " + _mapID;
+			}
+		}
+
+		public GenericMap(ushort mapID)
+		{
+			_mapID = mapID;
+			m_mapid = mapID;
+		}
+
+		protected override void SendMapInfo(Player t, bool login = false)
+		{
+			base.SendMapInfo(t, login);
+			for (byte b = 1; b < 101; b++)
+			{
+				t.Send(Tools.FromFormat("bbbw", 5, 13, b, 1));
+			}
+		}
+
+		protected override void SendMapObjects(PacketBuilder tmp)
+		{
+			List<EvGroundItem> groundItems = EveEventLoader.GetGroundItems((ushort)_mapID);
+			if (groundItems == null || groundItems.Count == 0)
+			{
+				return;
+			}
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(23);
+			sendPacket.Pack8(4);
+			foreach (EvGroundItem item in groundItems)
+			{
+				ushort num = (ushort)((item.clickId < 256) ? item.clickId : 0);
+				if (num != 0)
+				{
+					sendPacket.Pack8(3);
+					sendPacket.Pack16(num);
+					sendPacket.Pack32(item.itemID);
+					sendPacket.Pack16((ushort)item.x);
+					sendPacket.Pack16((ushort)item.y);
+					sendPacket.Pack32(0u);
+				}
+			}
+			tmp.Add(sendPacket);
+		}
+
+		public override bool Teleport(TeleportType teletype, Player sender, byte portalID = 0, WarpData warp = null)
+		{
+			switch (teletype)
+			{
+			case TeleportType.Login:
+				Warp_In(TeleportType.Login, sender, new WarpData
+				{
+					DstMap = (ushort)_mapID,
+					DstX_Axis = sender.CurX,
+					DstY_Axis = sender.CurY
+				}, 0);
+				return true;
+			default:
+				if (teletype != TeleportType.CmD)
+				{
+					return false;
+				}
+				break;
+			case TeleportType.Regular:
+				break;
+			}
+			sender.Send(Tools.FromFormat("bb", 20, 7));
+			SendTransition(sender, 32);
+			SendTransition(sender, 112);
+			SendTransition(sender, 132);
+			sender.Flags.Add(PlayerFlag.Warping);
+			WarpData warpData = EveWarpLoader.GetWarp((ushort)_mapID, portalID);
+			if (warpData == null)
+			{
+				if (teletype == TeleportType.CmD && warp != null)
+				{
+					warpData = warp;
+				}
+				if (warpData == null)
+				{
+					sender.Send(Tools.FromFormat("bb", 20, 8));
+					return false;
+				}
+			}
+			GameMap map = cGlobal.gWorld.GetMap(warpData.DstMap);
+			if (map == null)
+			{
+				sender.Send(Tools.FromFormat("bb", 20, 8));
+				return false;
+			}
+			Warp_Out(portalID, sender, warpData);
+			map.Warp_In(TeleportType.Regular, sender, warpData, portalID);
+			return true;
+		}
+
+		public void TickMobWandering()
+		{
+			if (DateTime.Now < _nextWander) return;
+			_nextWander = DateTime.Now.AddMilliseconds(_wanderRng.Next(1800, 2600));
+
+			if (m_playerlist == null || m_playerlist.Count == 0) return;
+
+			if (_battleMobs == null)
+			{
+				_battleMobs = new List<EvNpc>();
+				EvMap evMap = EveEventLoader.GetMap((ushort)_mapID);
+				if (evMap != null && evMap.npcs != null)
+				{
+					foreach (EvNpc npc in evMap.npcs.Values)
+					{
+						if (npc.ev == null || npc.ev.Count == 0) continue;
+						bool isMob = false;
+						foreach (byte evId in npc.ev)
+						{
+							EvEvent ev = EveEventLoader.GetEvent((ushort)_mapID, evId);
+							if (ev == null || ev.subs == null) continue;
+							foreach (EvSub sub in ev.subs)
+							{
+								if (sub.items == null) continue;
+								foreach (EvSubSub ss in sub.items)
+								{
+									if (ss.dialogPtr == 4) { isMob = true; break; }
+								}
+								if (isMob) break;
+							}
+							if (isMob) break;
+						}
+						if (isMob) _battleMobs.Add(npc);
+					}
+				}
+			}
+
+			if (_battleMobs.Count == 0) return;
+
+			// Prefer mobs near active players on this map (within 700px)
+			List<EvNpc> candidates = new List<EvNpc>();
+			Player[] players = m_playerlist.ToArray();
+			for (int i = 0; i < _battleMobs.Count; i++)
+			{
+				EvNpc m = _battleMobs[i];
+				for (int j = 0; j < players.Length; j++)
+				{
+					Player pl = players[j];
+					if (pl == null || pl.isDisconnected()) continue;
+					if (Math.Abs((int)m.x - (int)pl.CurX) <= 700 && Math.Abs((int)m.y - (int)pl.CurY) <= 700)
+					{
+						candidates.Add(m);
+						break;
+					}
+				}
+			}
+			if (candidates.Count == 0) candidates = _battleMobs;
+
+			int picks = Math.Min(candidates.Count, _wanderRng.Next(3, 6));
+			for (int i = 0; i < picks; i++)
+			{
+				EvNpc mob = candidates[_wanderRng.Next(candidates.Count)];
+				int dx = _wanderRng.Next(-90, 91);
+				int dy = _wanderRng.Next(-90, 91);
+				if (Math.Abs(dx) < 20 && Math.Abs(dy) < 20) dx = (dx >= 0) ? 45 : -45;
+				int nx = Math.Max(40, (int)mob.x + dx);
+				int ny = Math.Max(40, (int)mob.y + dy);
+				byte dir = (dx >= 0) ? ((dy >= 0) ? (byte)5 : (byte)7) : ((dy >= 0) ? (byte)3 : (byte)1);
+				// Exact client format from aLogin.exe 0x006D91FF: AC 22, 2, clickId(2B), X(2B), Y(2B), dir(1B)
+				SendPacket movePkt = new SendPacket(17652);
+				movePkt.Pack8(22);
+				movePkt.Pack8(2);
+				movePkt.Pack16(mob.clickId);
+				movePkt.Pack16((ushort)nx);
+				movePkt.Pack16((ushort)ny);
+				movePkt.Pack8(dir);
+				Broadcast(movePkt);
+			}
+		}
+
+		private static void SendTransition(Player sender, byte sub)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(23);
+			sendPacket.Pack8(sub);
+			sendPacket.Pack32(sender.CharID);
+			sender.Send(sendPacket);
+		}
+	}
+}

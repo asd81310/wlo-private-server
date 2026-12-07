@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+  <PropertyGroup>
+    <AssemblyName>Wonderland Private Server</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>True</UseWindowsForms>
+    <TargetFramework>net45</TargetFramework>
+    <Prefer32Bit>True</Prefer32Bit>
+  </PropertyGroup>
+  <PropertyGroup>
+    <LangVersion>5</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <PropertyGroup>
+    <RootNamespace />
+  </PropertyGroup>
+  <ItemGroup>
+    <None Remove="Wonderland_Private_Server.Resources.1383936576_refresh.png" />
+    <None Remove="Wonderland_Private_Server.Resources.bullet_green.png" />
+    <None Remove="Wonderland_Private_Server.Resources.bullet_red.png" />
+    <None Remove="Wonderland_Private_Server.Resources.checkmark-24-48.png" />
+    <None Remove="Wonderland_Private_Server.Resources.install_button.png" />
+    <EmbeddedResource Include="Wonderland_Private_Server.Resources.1383936576_refresh.png" LogicalName="Wonderland_Private_Server.Resources.1383936576_refresh.png" />
+    <EmbeddedResource Include="Wonderland_Private_Server.Resources.bullet_green.png" LogicalName="Wonderland_Private_Server.Resources.bullet_green.png" />
+    <EmbeddedResource Include="Wonderland_Private_Server.Resources.bullet_red.png" LogicalName="Wonderland_Private_Server.Resources.bullet_red.png" />
+    <EmbeddedResource Include="Wonderland_Private_Server.Resources.checkmark-24-48.png" LogicalName="Wonderland_Private_Server.Resources.checkmark-24-48.png" />
+    <EmbeddedResource Include="Wonderland_Private_Server.Resources.install_button.png" LogicalName="Wonderland_Private_Server.Resources.install_button.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="wlo.pserver.core">
+      <HintPath>..\..\server\wlo.pserver.core.dll</HintPath>
+    </Reference>
+    <Reference Include="RCLibrary">
+      <HintPath>..\..\server\RCLibrary.dll</HintPath>
+    </Reference>
+    <Reference Include="PhoenixData">
+      <HintPath>..\..\server\PhoenixData.dll</HintPath>
+    </Reference>
+    <Reference Include="log4net">
+      <HintPath>..\..\server\log4net.dll</HintPath>
+    </Reference>
+    <Reference Include="Octokit">
+      <HintPath>..\..\server\Octokit.dll</HintPath>
+    </Reference>
+    <Reference Include="System.Xml" />
+    <Reference Include="GupdtSrv">
+      <HintPath>..\..\server\GupdtSrv.dll</HintPath>
+    </Reference>
+    <Reference Include="System.Core" />
+  </ItemGroup>
+</Project>

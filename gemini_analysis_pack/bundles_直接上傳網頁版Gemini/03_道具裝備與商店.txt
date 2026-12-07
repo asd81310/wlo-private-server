@@ -1,0 +1,2227 @@
+﻿======================================================================
+FILE: wlo.pserver.core\Game.Code\Inventory.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using DataFiles;
+using Network;
+
+namespace Game.Code
+{
+	public class Inventory
+	{
+		private PhxItemDat ItemDat;
+
+		private Player owner;
+
+		private readonly object mylock;
+
+		private InvItem[] m_Items;
+
+		public InvItem this[byte key]
+		{
+			get
+			{
+				lock (mylock)
+				{
+					return m_Items[key - 1];
+				}
+			}
+		}
+
+		public int FilledCount
+		{
+			get
+			{
+				lock (mylock)
+				{
+					return m_Items.Count((InvItem c) => c.ItemID > 0);
+				}
+			}
+		}
+
+		public int unFilledCount
+		{
+			get
+			{
+				lock (mylock)
+				{
+					return 50 - FilledCount;
+				}
+			}
+		}
+
+		public Dictionary<byte, uint[]> InventoryDBData
+		{
+			get
+			{
+				lock (mylock)
+				{
+					Dictionary<byte, uint[]> dictionary = new Dictionary<byte, uint[]>();
+					for (byte b = 1; b < 51; b++)
+					{
+						dictionary.Add(b, new uint[8]
+						{
+							this[b].ItemID,
+							this[b].Damage,
+							this[b].Ammt,
+							b,
+							0u,
+							0u,
+							0u,
+							0u
+						});
+					}
+					return dictionary;
+				}
+			}
+		}
+
+		public Inventory(Player src, PhxItemDat ItemDat)
+		{
+			owner = src;
+			this.ItemDat = ItemDat;
+			mylock = new object();
+			m_Items = new InvItem[50];
+			for (int i = 0; i < 50; i++)
+			{
+				m_Items[i] = new InvItem();
+			}
+		}
+
+		public Item onWearEquip(byte loc)
+		{
+			if (loc > 0 && loc < 51)
+			{
+				if (this[loc].ItemID > 0)
+				{
+					InvItem invItem = new InvItem();
+					invItem.CopyFrom(this[loc]);
+					this[loc].Clear();
+					return invItem;
+				}
+				return null;
+			}
+			return null;
+		}
+
+		public bool onUnEquip(Item src, byte loc, bool senddata)
+		{
+			if (src == null)
+			{
+				return false;
+			}
+			return AddItem(src, loc, senddata) > 0;
+		}
+
+		public void onItemDropped_fromMap(byte loc, byte ammt)
+		{
+			RemoveItem(loc, ammt);
+		}
+
+		public bool onItemPickedUp_fromMap(Item item)
+		{
+			return AddItem(item, 0) > 0;
+		}
+
+		public bool ContainsItem(ushort ItemID)
+		{
+			lock (mylock)
+			{
+				for (byte b = 1; b < 51; b++)
+				{
+					if (this[b].ItemID == ItemID)
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+		}
+
+		public bool ContainsItem(ushort ItemID, out byte slot)
+		{
+			lock (mylock)
+			{
+				for (byte b = 1; b < 51; b++)
+				{
+					if (this[b].ItemID == ItemID)
+					{
+						slot = b;
+						return true;
+					}
+				}
+				slot = 0;
+				return false;
+			}
+		}
+
+		public void RemoveAll(bool force)
+		{
+			lock (mylock)
+			{
+				for (byte b = 1; b < 51; b++)
+				{
+					if (!force)
+					{
+						if (this[b].ItemID > 0)
+						{
+							RemoveItem(b, this[b].Ammt);
+						}
+					}
+					else
+					{
+						this[b].Clear();
+					}
+				}
+			}
+		}
+
+		public InvItem RemoveItem(byte at, byte ammt, bool senddata = true)
+		{
+			lock (mylock)
+			{
+				InvItem invItem = new InvItem();
+				invItem.CopyFrom(this[at]);
+				try
+				{
+					if (invItem.ItemID > 0)
+					{
+						byte[] array = NumbertoMatrix(at);
+						for (byte b = 0; b < invItem.Height; b++)
+						{
+							for (byte b2 = 0; b2 < invItem.Width; b2++)
+							{
+								byte key = (byte)MatrixtoNumber(array[0] + b, array[1] + b2);
+								if (b2 == 0 && b == 0)
+								{
+									if (this[key].Parent == 0 && (this[at].Ammt == 1 || this[at].Ammt - ammt == 0))
+									{
+										this[key].Clear();
+									}
+									else
+									{
+										this[key].Ammt -= ammt;
+									}
+								}
+								else
+								{
+									this[key].Clear();
+								}
+							}
+						}
+						if (senddata)
+						{
+							owner.Send(Tools.FromFormat("bbbb", 23, 9, at, ammt));
+						}
+						return invItem;
+					}
+				}
+				catch (Exception ex)
+				{
+					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "RemoveItem", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\Game\\Inventory.cs", 169));
+				}
+				return null;
+			}
+		}
+
+		public void AddItem(ushort ID, byte amt)
+		{
+			InvItem invItem = new InvItem();
+			invItem.CopyFrom(ItemDat.GetItemByID(ID));
+			invItem.Ammt = amt;
+			AddItem(invItem, 0);
+		}
+
+		public int AddItem(Item item, byte at = 0, bool sendData = true)
+		{
+			lock (mylock)
+			{
+				if (item == null || item.ItemID == 0)
+				{
+					return 0;
+				}
+				int num = item.Ammt;
+				int num2 = 0;
+				for (byte b = 1; b < 51; b++)
+				{
+					if (at != 0)
+					{
+						b = at;
+					}
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(23);
+					sendPacket.Pack8(6);
+					sendPacket.Pack16(item.ItemID);
+					byte b2 = 0;
+					for (int i = 0; i < num; i++)
+					{
+						if (!CanPlace(b, item))
+						{
+							break;
+						}
+						byte[] array = NumbertoMatrix(b);
+						for (byte b3 = 0; b3 < item.Height; b3++)
+						{
+							for (byte b4 = 0; b4 < item.Width; b4++)
+							{
+								byte key = (byte)MatrixtoNumber(array[0] + b3, array[1] + b4);
+								if (b4 == 0 && b3 == 0)
+								{
+									if (this[key].ItemID == 0 && this[key].Parent == 0)
+									{
+										this[key].CopyFrom(item);
+										this[key].Ammt = 1;
+									}
+									else
+									{
+										if (this[key].SpaceLeft == 0)
+										{
+											goto end_IL_01c8;
+										}
+										this[key].Ammt++;
+									}
+									b2++;
+									num2++;
+								}
+								else
+								{
+									this[key].Parent = b;
+								}
+							}
+						}
+						continue;
+						end_IL_01c8:
+						break;
+					}
+					if (b2 > 0 && sendData)
+					{
+						num -= b2;
+						sendPacket.Pack8(b2);
+						sendPacket.Pack32(0u);
+						sendPacket.Pack32(0u);
+						sendPacket.Pack32(0u);
+						sendPacket.Pack32(0u);
+						sendPacket.Pack32(0u);
+						sendPacket.Pack32(0u);
+						sendPacket.Pack16(0);
+						owner.Send(sendPacket);
+					}
+					if (num2 == item.Ammt || at != 0)
+					{
+						return b2;
+					}
+				}
+				return 0;
+			}
+		}
+
+		public void MoveItem(byte from, byte to, byte ammt)
+		{
+			lock (mylock)
+			{
+				if (this[from].ItemID == 0 || from == to)
+				{
+					return;
+				}
+				SendPacket sendPacket = new SendPacket(17652);
+				sendPacket.Pack8(23);
+				sendPacket.Pack8(10);
+				sendPacket.Pack8(from);
+				InvItem invItem = RemoveItem(from, ammt, false);
+				if (invItem != null && (this[to].ItemID == 0 || this[to].ItemID == invItem.ItemID))
+				{
+					byte b = (byte)AddItem(invItem, to, false);
+					if (b > 0)
+					{
+						sendPacket.Pack8(b);
+						sendPacket.Pack8(to);
+						owner.Send(sendPacket);
+					}
+				}
+			}
+		}
+
+		public void ProcessSocket(RecievePacket p)
+		{
+			p.SetPtr();
+			byte b = p.Unpack8();
+			byte b2 = p.Unpack8();
+			if (b != 23)
+			{
+				return;
+			}
+			switch (b2)
+			{
+			case 10:
+			{
+				byte b6 = p.Unpack8();
+				byte b7 = p.Unpack8();
+				byte b8 = p.Unpack8();
+				if (b6 > 0 && b6 < 51 && b8 > 0 && b8 < 51 && b7 > 0 && b7 < 51)
+				{
+					MoveItem(b6, b8, b7);
+				}
+				break;
+			}
+			case 15:
+			{
+				byte b3 = p.Unpack8();
+				if (this[b3].ItemID > 0)
+				{
+					eItemType type = this[b3].Type;
+					if (type == eItemType.Tent)
+					{
+						owner.Tent.Open();
+					}
+				}
+				break;
+			}
+			case 124:
+			{
+				byte b3 = p.Unpack8();
+				byte b4 = p.Unpack8();
+				byte b5 = p.Unpack8();
+				if (this[b3].ItemID > 0)
+				{
+					owner.Send(Tools.FromFormat("bbwb", 23, 26, this[b3].ItemID, b4));
+					RemoveItem(b3, b4);
+				}
+				break;
+			}
+			}
+		}
+
+		private bool CanPlace(byte cell, Item item)
+		{
+			lock (mylock)
+			{
+				byte[] array = NumbertoMatrix(cell);
+				for (int i = 0; i < item.Height; i++)
+				{
+					for (int j = 0; j < item.Width; j++)
+					{
+						byte key = (byte)MatrixtoNumber(array[0] + i, array[1] + j);
+						if (this[key].ItemID != 0 || this[key].Parent != 0)
+						{
+							if (array[0] + (item.Height - 1) > 51 && array[1] + (item.Width - 1) > 6)
+							{
+								return false;
+							}
+							if (this[key].ItemID != 0 && this[key].Parent != 0)
+							{
+								return false;
+							}
+							if (this[key].ItemID != 0 && this[key].ItemID != item.ItemID)
+							{
+								return false;
+							}
+						}
+					}
+				}
+				return true;
+			}
+		}
+
+		public byte[] GetAC23_5()
+		{
+			lock (mylock)
+			{
+				SendPacket sendPacket = new SendPacket(17652);
+				sendPacket.Pack8(23);
+				sendPacket.Pack8(5);
+				if (FilledCount > 0)
+				{
+					for (byte b = 1; b < 51; b++)
+					{
+						if (this[b].ItemID != 0)
+						{
+							sendPacket.Pack8(b);
+							sendPacket.Pack16(this[b].ItemID);
+							sendPacket.Pack8(this[b].Ammt);
+							sendPacket.Pack8(this[b].Damage);
+							byte[] nVal = new byte[26];
+							sendPacket.PackArray(nVal);
+						}
+					}
+				}
+				return sendPacket.Buffer;
+			}
+		}
+
+		public void onItemUsed(byte slot, byte tgrt, byte ammt)
+		{
+		}
+
+		public void onItemCanceled(byte slot)
+		{
+			if (m_Items[slot].ItemID > 0)
+			{
+				eItemType type = m_Items[slot].Type;
+			}
+		}
+
+		private int MatrixtoNumber(int a, int b)
+		{
+			return a * 5 + (b - 5);
+		}
+
+		private byte[] NumbertoMatrix(int a)
+		{
+			int num = 0;
+			num = ((a != 5 && a != 10 && a != 15 && a != 20 && a != 25 && a != 30 && a != 35 && a != 40 && a != 45 && a != 50) ? (1 + a / 5) : (a / 5));
+			int num2 = 0;
+			num2 = ((a == 5 || a == 10 || a == 15 || a == 20 || a == 25 || a == 30 || a == 35 || a == 40 || a == 45 || a == 50) ? 5 : ((a <= 5) ? a : (5 - ((1 + a / 5) * 5 - a))));
+			return new byte[2]
+			{
+				(byte)num,
+				(byte)num2
+			};
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game.Code\Item.cs
+======================================================================
+using System.Text;
+using DataFiles;
+using Phoenix.Core.Controls;
+
+namespace Game.Code
+{
+	public class Item : IUpdatableControl
+	{
+		private PhxItemInfo data;
+
+		private byte ammt;
+
+		private byte damage;
+
+		private byte parentSlot;
+
+		private bool locked;
+
+		public byte Ammt
+		{
+			get
+			{
+				return ammt;
+			}
+			set
+			{
+				SetField(ref ammt, value, "Ammt");
+			}
+		}
+
+		public byte Damage
+		{
+			get
+			{
+				return damage;
+			}
+			set
+			{
+				SetField(ref damage, value, "Damage");
+			}
+		}
+
+		public byte Parent
+		{
+			get
+			{
+				return parentSlot;
+			}
+			set
+			{
+				SetField(ref parentSlot, value, "Parent");
+			}
+		}
+
+		public bool isLocked
+		{
+			get
+			{
+				return locked;
+			}
+			set
+			{
+				SetField(ref locked, value, "isLocked");
+			}
+		}
+
+		public eItemType Type
+		{
+			get
+			{
+				return (eItemType)Data.ItemType;
+			}
+		}
+
+		protected PhxItemInfo Data
+		{
+			get
+			{
+				return data ?? new PhxItemInfo();
+			}
+		}
+
+		public string Name
+		{
+			get
+			{
+				return Encoding.ASCII.GetString(Data.ItemName);
+			}
+		}
+
+		public ushort ItemID
+		{
+			get
+			{
+				return (ushort)((Data != null) ? Data.ItemID : 0);
+			}
+		}
+
+		public int Height
+		{
+			get
+			{
+				return (Data != null) ? Data.cellheight : 0;
+			}
+		}
+
+		public int Width
+		{
+			get
+			{
+				return (Data != null) ? Data.cellwidth : 0;
+			}
+		}
+
+		public eWearSlot Wear_At
+		{
+			get
+			{
+				return (eWearSlot)Data.Equippos;
+			}
+		}
+
+		public byte Level
+		{
+			get
+			{
+				return (byte)Data.level;
+			}
+		}
+
+		public bool Dropable
+		{
+			get
+			{
+				switch ((byte)Type)
+				{
+				case 1:
+				case 2:
+				case 3:
+				case 4:
+				case 5:
+				case 6:
+				case 8:
+				case 9:
+				case 10:
+				case 12:
+				case 13:
+				case 14:
+				case 15:
+				case 23:
+				case 31:
+				case 32:
+				case 33:
+				case 34:
+				case 35:
+				case 36:
+				case 37:
+					return true;
+				default:
+					return false;
+				}
+			}
+		}
+
+		public bool Stackable
+		{
+			get
+			{
+				switch ((byte)Type)
+				{
+				case 10:
+				case 17:
+				case 20:
+				case 21:
+				case 23:
+				case 24:
+				case 25:
+				case 26:
+				case 28:
+				case 30:
+				case 31:
+				case 32:
+				case 33:
+				case 34:
+				case 35:
+				case 36:
+				case 37:
+				case 38:
+				case 40:
+				case 41:
+				case 51:
+				case 52:
+				case 54:
+					return true;
+				default:
+					return false;
+				}
+			}
+		}
+
+		public bool Tradeable
+		{
+			get
+			{
+				switch ((byte)Type)
+				{
+				case 29:
+					return false;
+				case 28:
+					return true;
+				default:
+					return false;
+				}
+			}
+		}
+
+		public bool Repairable
+		{
+			get
+			{
+				return false;
+			}
+		}
+
+		public Item()
+		{
+			Clear();
+		}
+
+		public Item(PhxItemInfo i)
+		{
+			Clear();
+			CopyFrom(i);
+		}
+
+		public Item(Item i)
+		{
+			Clear();
+			CopyFrom(i);
+		}
+
+		public void Clear()
+		{
+			data = null;
+			ammt = 0;
+			damage = 0;
+			parentSlot = 0;
+			locked = false;
+		}
+
+		public void CopyFrom(Item i)
+		{
+			if (i != null)
+			{
+				data = i.Data;
+				ammt = i.Ammt;
+				damage = i.Damage;
+				parentSlot = i.Parent;
+				locked = i.isLocked;
+			}
+		}
+
+		public void CopyFrom(PhxItemInfo i)
+		{
+			if (i != null)
+			{
+				data = i;
+				ammt = 1;
+				damage = 0;
+				parentSlot = 0;
+				locked = false;
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game.Code\Equip.cs
+======================================================================
+using System.Collections.Generic;
+using Network;
+
+namespace Game.Code
+{
+	public class Equip : Item
+	{
+		private int GetStatBonus(byte statType)
+		{
+			int num = 0;
+			if (base.Data != null && base.Data.StatusType != null && base.Data.StatusUp != null)
+			{
+				if (base.Data.StatusType.Length > 0 && base.Data.StatusType[0] == statType && base.Data.StatusUp[0] > 0)
+				{
+					num += (base.Data.StatusUp[0] >= 100 ? base.Data.StatusUp[0] - 100 : base.Data.StatusUp[0]);
+				}
+				if (base.Data.StatusType.Length > 1 && base.Data.StatusType[1] == statType && base.Data.StatusUp[1] > 0)
+				{
+					num += (base.Data.StatusUp[1] >= 100 ? base.Data.StatusUp[1] - 100 : base.Data.StatusUp[1]);
+				}
+			}
+			return num;
+		}
+
+		public int HP { get { return GetStatBonus(207); } }
+		public int SP { get { return GetStatBonus(208); } }
+		public int ATK { get { return GetStatBonus(210); } }
+		public int DEF { get { return GetStatBonus(211); } }
+		public int MAT { get { return GetStatBonus(215); } }
+		public int MDF { get { return GetStatBonus(216); } }
+		public int SPD { get { return GetStatBonus(214); } }
+
+		public int Resist
+		{
+			get
+			{
+				return 0;
+			}
+		}
+
+		public int Crit
+		{
+			get
+			{
+				return 0;
+			}
+		}
+
+		public IEnumerable<byte> ToArray()
+		{
+			if (base.ItemID == 0)
+			{
+				return null;
+			}
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack16(base.ItemID);
+			sendPacket.Pack8(base.Damage);
+			byte[] nVal = new byte[16];
+			sendPacket.PackArray(nVal);
+			return sendPacket.Buffer;
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\DataFiles\ItemDatLoader.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace DataFiles
+{
+	public static class ItemDatLoader
+	{
+		private const int RecordBytes = 451;
+
+		private const int HeaderRecords = 1;
+
+		private const byte ByteMask = 154;
+
+		private const ushort WordMask = 61379;
+
+		private const uint DwordMask = 193000628u;
+
+		private const int ValueBias = 9;
+
+		private static Dictionary<ushort, ItemPriceInfo> _items = new Dictionary<ushort, ItemPriceInfo>();
+
+		private static readonly int[] ByteOffsets = new int[23]
+		{
+			15, 34, 35, 44, 45, 46, 47, 112, 113, 122,
+			129, 401, 402, 403, 406, 407, 408, 415, 416, 417,
+			418, 419, 420
+		};
+
+		private static readonly int[] WordOffsets = new int[25]
+		{
+			16, 18, 20, 22, 24, 26, 28, 30, 32, 123,
+			134, 136, 138, 140, 142, 144, 404, 409, 411, 413,
+			421, 423, 425, 427, 429
+		};
+
+		private static readonly int[] DwordOffsets = new int[27]
+		{
+			36, 40, 48, 52, 56, 60, 64, 68, 72, 76,
+			80, 84, 88, 92, 96, 100, 104, 108, 114, 118,
+			125, 130, 431, 435, 439, 443, 447
+		};
+
+		public static bool Loaded { get; private set; }
+
+		public static int Count
+		{
+			get
+			{
+				return _items.Count;
+			}
+		}
+
+		public static bool Load(string filename)
+		{
+			Dictionary<ushort, ItemPriceInfo> dictionary = new Dictionary<ushort, ItemPriceInfo>();
+			try
+			{
+				byte[] array = File.ReadAllBytes(filename);
+				if (array.Length < 902 || array.Length % 451 != 0)
+				{
+					return false;
+				}
+				for (int i = 451; i < array.Length; i += 451)
+				{
+					byte[] array2 = Decrypt(array, i);
+					int num = array2[0];
+					if (num > 14)
+					{
+						continue;
+					}
+					ushort num2 = U16(array2, 16);
+					if (num2 != 0)
+					{
+						ItemPriceInfo itemPriceInfo = new ItemPriceInfo();
+						itemPriceInfo.ItemID = num2;
+						itemPriceInfo.Type = array2[15];
+						itemPriceInfo.BuyPrice = U32(array2, 114);
+						itemPriceInfo.SellPrice = U32(array2, 118);
+						itemPriceInfo.Name = DecodeName(array2, num);
+						if (!dictionary.ContainsKey(num2))
+						{
+							dictionary[num2] = itemPriceInfo;
+						}
+					}
+				}
+			}
+			catch
+			{
+				return false;
+			}
+			_items = dictionary;
+			Loaded = true;
+			return true;
+		}
+
+		private static byte[] Decrypt(byte[] data, int offset)
+		{
+			byte[] array = new byte[451];
+			Array.Copy(data, offset, array, 0, 451);
+			Array.Reverse(array, 1, 14);
+			Array.Reverse(array, 147, 254);
+			for (int i = 0; i < ByteOffsets.Length; i++)
+			{
+				int num = ByteOffsets[i];
+				array[num] = (byte)((array[num] ^ 0x9A) - 9);
+			}
+			for (int i = 0; i < WordOffsets.Length; i++)
+			{
+				int num = WordOffsets[i];
+				ushort num2 = (ushort)((U16(array, num) ^ 0xEFC3) - 9);
+				array[num] = (byte)(num2 & 0xFFu);
+				array[num + 1] = (byte)((uint)(num2 >> 8) & 0xFFu);
+			}
+			for (int i = 0; i < DwordOffsets.Length; i++)
+			{
+				int num = DwordOffsets[i];
+				uint num3 = (U32(array, num) ^ 0xB80F4B4) - 9;
+				array[num] = (byte)(num3 & 0xFFu);
+				array[num + 1] = (byte)((num3 >> 8) & 0xFFu);
+				array[num + 2] = (byte)((num3 >> 16) & 0xFFu);
+				array[num + 3] = (byte)((num3 >> 24) & 0xFFu);
+			}
+			return array;
+		}
+
+		private static string DecodeName(byte[] rec, int len)
+		{
+			try
+			{
+				return Encoding.Default.GetString(rec, 1, len);
+			}
+			catch
+			{
+				return Encoding.ASCII.GetString(rec, 1, len);
+			}
+		}
+
+		public static ItemPriceInfo Get(ushort id)
+		{
+			ItemPriceInfo value;
+			return _items.TryGetValue(id, out value) ? value : null;
+		}
+
+		private static ushort U16(byte[] d, int p)
+		{
+			return (ushort)(d[p] | (d[p + 1] << 8));
+		}
+
+		private static uint U32(byte[] d, int p)
+		{
+			return (uint)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (uint)(d[p + 3] << 24));
+		}
+	}
+}
+
+
+======================================================================
+FILE: PhoenixData\DataFiles\PhxItemDat.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace DataFiles
+{
+	public class PhxItemDat : IDataManager
+	{
+		private List<PhxItemInfo> m_List = new List<PhxItemInfo>();
+
+		private readonly object m_Lock = new object();
+
+		private long m_nSize;
+
+		public Action<int, int, float> onWritePercentChange;
+
+		public Action<object> onDebug;
+
+		public long Size
+		{
+			get
+			{
+				return m_nSize;
+			}
+		}
+
+		public event ProgressChangedEventHandler onLoadProgressChanged;
+
+		private void DecodeItem32(ref uint val)
+		{
+			val = Convert.ToUInt32((val ^ 0xB80F4B4) - 9);
+		}
+
+		private void DecodeItem32(ref int val)
+		{
+			val = Convert.ToInt32((val ^ 0xB80F4B4) - 9);
+		}
+
+		private void DecodeItem16(ref ushort val)
+		{
+			val = Convert.ToUInt16((val ^ 0xEFC3) - 9);
+		}
+
+		private void DecodeItem8(ref byte val)
+		{
+			val = Convert.ToByte((val ^ 0x9A) - 9);
+		}
+
+		public bool bit_set(ushort value, ushort index)
+		{
+			return (value & (1 << (int)index)) != 0;
+		}
+
+		public PhxItemInfo GetItemByID(ushort ItemID)
+		{
+			PhxItemInfo result = new PhxItemInfo();
+			bool flag = false;
+			lock (m_Lock)
+			{
+				foreach (PhxItemInfo item in m_List)
+				{
+					if (item.ItemID == ItemID)
+					{
+						result = item;
+						flag = true;
+						break;
+					}
+				}
+			}
+			if (!flag)
+			{
+				onDebug(new ItemNotFoundException("Item => " + ItemID + " could not be found."));
+			}
+			return result;
+		}
+
+		public PhxItemInfo GetItemByName(string Name)
+		{
+			PhxItemInfo result = new PhxItemInfo();
+			bool flag = false;
+			lock (m_Lock)
+			{
+				foreach (PhxItemInfo item in m_List)
+				{
+					if (string.Compare(Name, Encoding.ASCII.GetString(item.ItemName)) == 0)
+					{
+						result = item;
+						flag = true;
+						break;
+					}
+				}
+			}
+			if (!flag)
+			{
+				onDebug(new ItemNotFoundException("Item => \"" + Name + "\" could not be found."));
+			}
+			return result;
+		}
+
+		public object GetObject(object a)
+		{
+			if (a.GetType().IsValueType)
+			{
+				return GetItemByID(ushort.Parse(a.ToString()));
+			}
+			return GetItemByName(a.ToString());
+		}
+
+		public List<PhxItemInfo> GetItemList()
+		{
+			List<PhxItemInfo> result = new List<PhxItemInfo>();
+			lock (m_Lock)
+			{
+				result = m_List;
+			}
+			return result;
+		}
+
+		public Task<bool> Load(string file)
+		{
+			return Task.Factory.StartNew(delegate
+			{
+				try
+				{
+					if (onDebug != null)
+					{
+						onDebug("Beginning to Load Item Dat");
+					}
+					if (!File.Exists(file))
+					{
+						if (onDebug != null)
+						{
+							onDebug(file + " has not been found");
+						}
+						return false;
+					}
+					if (onDebug != null)
+					{
+						onDebug("Loading from " + file);
+					}
+					using (FileStream fileStream = new FileStream(file, FileMode.Open, FileAccess.Read))
+					{
+						long num = fileStream.Length;
+						m_nSize = fileStream.Length;
+						object @lock = default(object);
+						if (m_List.Count > 0)
+						{
+							bool lockTaken = false;
+							try
+							{
+								Monitor.Enter(@lock = m_Lock, ref lockTaken);
+								m_List.Clear();
+							}
+							finally
+							{
+								if (lockTaken)
+								{
+									Monitor.Exit(@lock);
+								}
+							}
+						}
+						while (num >= Marshal.SizeOf(typeof(PhxItemInfo)))
+						{
+							PhxItemInfo item = Generics.ConvertTo<PhxItemInfo>(fileStream);
+							bool lockTaken2 = false;
+							try
+							{
+								Monitor.Enter(@lock = m_Lock, ref lockTaken2);
+								m_List.Add(item);
+							}
+							finally
+							{
+								if (lockTaken2)
+								{
+									Monitor.Exit(@lock);
+								}
+							}
+							num -= Marshal.SizeOf(typeof(PhxItemInfo));
+						}
+						fileStream.Close();
+						fileStream.Dispose();
+						if (onDebug != null)
+						{
+							onDebug("Loaded " + m_List.Count + " Items");
+						}
+						if (onDebug != null)
+						{
+							onDebug("Loading of ItemDat has completed");
+						}
+					}
+					return true;
+				}
+				catch (Exception obj)
+				{
+					if (onDebug != null)
+					{
+						onDebug(obj);
+					}
+					return false;
+				}
+			});
+		}
+
+		public bool WriteItems(string file)
+		{
+			int num = 0;
+			try
+			{
+				using (FileStream fileStream = new FileStream(file, FileMode.Create, FileAccess.Write))
+				{
+					for (int i = 0; i < m_List.Count; i++)
+					{
+						fileStream.Write(Generics.ConvertTo(m_List[i]), 0, Marshal.SizeOf((object)m_List[i]));
+						num += Marshal.SizeOf((object)m_List[i]);
+						if (onWritePercentChange != null)
+						{
+							onWritePercentChange(i + 1, m_List.Count, (i + 1) / m_List.Count * 100);
+						}
+					}
+					fileStream.Flush();
+				}
+			}
+			catch
+			{
+				return false;
+			}
+			return true;
+		}
+
+		public void UnloadItems()
+		{
+			lock (m_Lock)
+			{
+				m_List.Clear();
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: PhoenixData\PhoenixData.Models\PhxItemModel.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Text;
+using DataFiles;
+
+namespace PhoenixData.Models
+{
+	public class PhxItemModel : INotifyPropertyChanged
+	{
+		public PhxItemInfo Datasrc { get; private set; }
+
+		public ushort ItemID
+		{
+			get
+			{
+				return Datasrc.ItemID;
+			}
+			set
+			{
+				SetField(ref Datasrc.ItemID, value, "ItemID");
+			}
+		}
+
+		public string Name
+		{
+			get
+			{
+				return Encoding.Default.GetString(Datasrc.ItemName);
+			}
+			set
+			{
+				if (SetField(ref Datasrc.ItemName, value.ToByteArray(), "Name"))
+				{
+					Datasrc.ItemNameLength = (byte)value.Length;
+				}
+			}
+		}
+
+		public byte Type
+		{
+			get
+			{
+				return Datasrc.ItemType;
+			}
+			set
+			{
+				Datasrc.ItemType = value;
+			}
+		}
+
+		public ushort Sml_Icon
+		{
+			get
+			{
+				return Datasrc.IconNum;
+			}
+			set
+			{
+				SetField(ref Datasrc.IconNum, value, "Sml_Icon");
+			}
+		}
+
+		public ushort Lrg_Icon
+		{
+			get
+			{
+				return Datasrc.LargeIconNum;
+			}
+			set
+			{
+				SetField(ref Datasrc.LargeIconNum, value, "Lrg_Icon");
+			}
+		}
+
+		public ushort Equip_Pos
+		{
+			get
+			{
+				return Datasrc.Equippos;
+			}
+			set
+			{
+				SetField(ref Datasrc.Equippos, value, "Equip_Pos");
+			}
+		}
+
+		public ushort Level
+		{
+			get
+			{
+				return Datasrc.level;
+			}
+			set
+			{
+				SetField(ref Datasrc.level, value, "Level");
+			}
+		}
+
+		public byte Rank
+		{
+			get
+			{
+				return Datasrc.rank;
+			}
+			set
+			{
+				SetField(ref Datasrc.rank, value, "Rank");
+			}
+		}
+
+		public byte CellWidth
+		{
+			get
+			{
+				return Datasrc.cellwidth;
+			}
+			set
+			{
+				SetField(ref Datasrc.cellwidth, value, "CellWidth");
+			}
+		}
+
+		public byte CellHeight
+		{
+			get
+			{
+				return Datasrc.cellheight;
+			}
+			set
+			{
+				SetField(ref Datasrc.cellheight, value, "CellHeight");
+			}
+		}
+
+		public ushort[] StatusType
+		{
+			get
+			{
+				return Datasrc.StatusType;
+			}
+			set
+			{
+				SetField(ref Datasrc.StatusType, value, "StatusType");
+			}
+		}
+
+		public int[] StatusUp
+		{
+			get
+			{
+				return Datasrc.StatusUp;
+			}
+			set
+			{
+				SetField(ref Datasrc.StatusUp, value, "StatusUp");
+			}
+		}
+
+		public event PropertyChangedEventHandler PropertyChanged;
+
+		public PhxItemModel(PhxItemInfo src = null)
+		{
+			if (src == null)
+			{
+				Datasrc = new PhxItemInfo();
+			}
+			else
+			{
+				Datasrc = src;
+			}
+		}
+
+		protected virtual void OnPropertyChanged(string propertyName)
+		{
+			PropertyChangedEventHandler propertyChanged = this.PropertyChanged;
+			if (propertyChanged != null)
+			{
+				propertyChanged(this, new PropertyChangedEventArgs(propertyName));
+			}
+		}
+
+		protected bool SetField<T>(ref T field, T value, [CallerMemberName] string propertyName = null)
+		{
+			if (EqualityComparer<T>.Default.Equals(field, value))
+			{
+				return false;
+			}
+			field = value;
+			OnPropertyChanged(propertyName);
+			return true;
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Wonderland_Private_Server.ActionCodes\AC23.cs
+======================================================================
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using Game;
+using Network;
+using Network.ActionCodes;
+using Server;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC23 : AC
+	{
+		private static ConcurrentDictionary<uint, DateTime> _lastWarp = new ConcurrentDictionary<uint, DateTime>();
+
+		internal static ConcurrentDictionary<uint, DateTime> _lastTeleport = new ConcurrentDictionary<uint, DateTime>();
+
+		public override int ID
+		{
+			get
+			{
+				return 23;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			byte b = p.Unpack8();
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac23_debug.log"), string.Format("[{0}] ProcessPkt sub={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), b));
+			}
+			catch
+			{
+			}
+			switch (b)
+			{
+			case 2:
+				Recv2(r, p);
+				break;
+			case 54:
+				Recv36(r, p);
+				break;
+			}
+		}
+
+		private void Recv2(Player p, RecievePacket r)
+		{
+			try
+			{
+				byte b = r.Unpack8();
+				byte b2 = r.Unpack8();
+				ushort num = (ushort)p.CurMap.MapID;
+				EvGroundItem evGroundItem = null;
+				List<EvGroundItem> groundItems = EveEventLoader.GetGroundItems(num);
+				if (groundItems != null)
+				{
+					foreach (EvGroundItem item in groundItems)
+					{
+						if (item.clickId == b)
+						{
+							evGroundItem = item;
+							break;
+						}
+					}
+				}
+				if (evGroundItem == null)
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac23_debug.log"), string.Format("[{0}] Recv2 clickID={1} map={2} flag={3} -> no grounditem, ignore\r\n", DateTime.Now.ToString("HH:mm:ss"), b, num, b2));
+					return;
+				}
+				p.Inv.AddItem((ushort)evGroundItem.itemID, 1);
+				p.Send(Tools.FromFormat("bbWb", 23, 2, (ushort)evGroundItem.itemID, 1));
+				File.AppendAllText(System.ServerLog.LogPath("_ac23_debug.log"), string.Format("[{0}] Recv2 clickID={1} map={2} flag={3} -> grant itemID={4}\r\n", DateTime.Now.ToString("HH:mm:ss"), b, num, b2, evGroundItem.itemID));
+			}
+			catch (Exception ex)
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac23_debug.log"), string.Format("[{0}] Recv2 EX: {1}\r\n{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+			}
+		}
+
+		private void Recv36(Player p, RecievePacket r)
+		{
+			try
+			{
+				DateTime now = DateTime.Now;
+				DateTime value;
+				if (!_lastWarp.TryGetValue(p.CharID, out value) || !((now - value).TotalSeconds < 5.0))
+				{
+					_lastWarp[p.CharID] = now;
+					File.AppendAllText(System.ServerLog.LogPath("_ac23_debug.log"), string.Format("[{0}] Recv36 ignore (54=open respawn selector; teleport via AC32)\r\n", now.ToString("HH:mm:ss")));
+				}
+			}
+			catch (Exception ex)
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac23_debug.log"), string.Format("[{0}] Recv36 EX: {1}\r\n{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Wonderland_Private_Server.ActionCodes\AC27.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using DataFiles;
+using Game;
+using Game.Code;
+using Network;
+using Network.ActionCodes;
+using Server;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC27 : AC
+	{
+		private class CartEntry
+		{
+			public ushort itemID;
+
+			public byte count;
+		}
+
+		private const int BagSize = 50;
+
+		private const uint FallbackPrice = 10u;
+
+		public override int ID
+		{
+			get
+			{
+				return 27;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			switch (p.Unpack8())
+			{
+			case 1:
+				Buy(r, p);
+				break;
+			case 2:
+				Sell(r, p);
+				break;
+			}
+		}
+
+		private void Buy(Player p, RecievePacket r)
+		{
+			try
+			{
+				BuyInner(p, r);
+			}
+			catch (Exception ex)
+			{
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "Buy", "d:\\Wonderland-Private-Server-Develop\\Src\\Network\\ActionCodes\\AC27.cs", 49));
+				ReplyBuy(p, 1);
+			}
+		}
+
+		private void BuyInner(Player p, RecievePacket r)
+		{
+			byte[] p2 = r.Buffer.Skip(6).ToArray();
+			byte result = 1;
+			List<CartEntry> list = DecodeCart(p2);
+			if (list == null)
+			{
+				ReplyBuy(p, result);
+				return;
+			}
+			Dictionary<ushort, ushort> dictionary = CurrentShopItems(p);
+			if (dictionary.Count == 0)
+			{
+				ReplyBuy(p, result);
+				return;
+			}
+			ulong num = 0uL;
+			foreach (CartEntry item in list)
+			{
+				ushort value;
+				if (!dictionary.TryGetValue(item.itemID, out value))
+				{
+					value = 0;
+					foreach (KeyValuePair<ushort, ushort> item2 in dictionary)
+					{
+						if (item2.Value == item.itemID)
+						{
+							value = item2.Value;
+							break;
+						}
+					}
+				}
+				if (value == 0)
+				{
+					ReplyBuy(p, result);
+					return;
+				}
+				PhxItemInfo phxItemInfo = null;
+				try
+				{
+					phxItemInfo = cGlobal.ItemDatManager.GetItemByID(value);
+				}
+				catch
+				{
+					phxItemInfo = null;
+				}
+				if (phxItemInfo == null)
+				{
+					ReplyBuy(p, result);
+					return;
+				}
+				ItemPriceInfo itemPriceInfo = ItemDatLoader.Get(value);
+				uint num2 = ((itemPriceInfo != null) ? itemPriceInfo.BuyPrice : 10u);
+				if (num2 == 0)
+				{
+					num2 = 10u;
+				}
+				num += (ulong)((long)num2 * (long)item.count);
+				item.itemID = value;
+			}
+			if (num > 999999)
+			{
+				ReplyBuy(p, 2);
+				return;
+			}
+			if (p.Gold < num)
+			{
+				ReplyBuy(p, 2);
+				return;
+			}
+			if (!HasSpace(p, list))
+			{
+				ReplyBuy(p, 3);
+				return;
+			}
+			p.SetGold((int)p.Gold - (int)num);
+			p.SendGold();
+			foreach (CartEntry item3 in list)
+			{
+				p.Inv.AddItem(item3.itemID, item3.count);
+			}
+			for (byte b = 1; b < 51; b++)
+			{
+				if (p.Inv[b].ItemID != 0)
+				{
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(23);
+					sendPacket.Pack8(6);
+					sendPacket.Pack16(p.Inv[b].ItemID);
+					sendPacket.Pack8(p.Inv[b].Ammt);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack16(0);
+					p.Send(sendPacket);
+				}
+			}
+			ReplyBuy(p, 0);
+		}
+
+		private void ReplyBuy(Player p, byte result)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(27);
+			sendPacket.Pack8(1);
+			sendPacket.Pack8(result);
+			p.Send(sendPacket);
+		}
+
+		private void Sell(Player p, RecievePacket r)
+		{
+			byte[] array = r.Buffer.Skip(6).ToArray();
+			byte result = 4;
+			if (array.Length >= 2 && array[array.Length - 1] <= 1)
+			{
+				byte[] array2 = new byte[array.Length - 1];
+				Array.Copy(array, 0, array2, 0, array.Length - 1);
+				result = SellSlots(p, array2);
+			}
+			ReplySell(p, result);
+		}
+
+		private byte SellSlots(Player p, byte[] slots)
+		{
+			if (slots.Length > 50)
+			{
+				return 3;
+			}
+			bool[] array = new bool[51];
+			ulong num = 0uL;
+			foreach (byte b in slots)
+			{
+				if (b < 1 || b > 50 || array[b])
+				{
+					return 4;
+				}
+				array[b] = true;
+				InvItem invItem = p.Inv[b];
+				if (invItem == null || invItem.ItemID == 0)
+				{
+					return 2;
+				}
+				ItemPriceInfo itemPriceInfo = ItemDatLoader.Get(invItem.ItemID);
+				uint num2 = ((itemPriceInfo == null) ? 1u : itemPriceInfo.SellPrice);
+				if (num2 == 0)
+				{
+					num2 = 1u;
+				}
+				num += (ulong)((long)num2 * (long)invItem.Ammt);
+			}
+			if (num > 999999 || p.Gold + num > 999999)
+			{
+				return 1;
+			}
+			p.SetGold((int)p.Gold + (int)num);
+			p.SendGold();
+			for (int i = 0; i < slots.Length; i++)
+			{
+				p.Inv.RemoveItem(slots[i], p.Inv[slots[i]].Ammt);
+			}
+			return 0;
+		}
+
+		private void ReplySell(Player p, byte result)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(27);
+			sendPacket.Pack8(2);
+			sendPacket.Pack8(result);
+			p.Send(sendPacket);
+		}
+
+		private static List<CartEntry> DecodeCart(byte[] p)
+		{
+			if (p.Length == 0)
+			{
+				return null;
+			}
+			int num = 0;
+			int num2 = 0;
+			if (p.Length >= 3 && (p.Length - 1) % 2 == 0 && p[0] == (p.Length - 1) / 2)
+			{
+				num = 2;
+				num2 = 1;
+			}
+			else if (p.Length >= 4 && (p.Length - 1) % 3 == 0 && p[0] == (p.Length - 1) / 3)
+			{
+				num = 3;
+				num2 = 1;
+			}
+			else if (p.Length % 3 == 0)
+			{
+				num = 3;
+			}
+			else
+			{
+				if (p.Length % 2 != 0)
+				{
+					return null;
+				}
+				num = 2;
+			}
+			if ((p.Length - num2) / num > 10)
+			{
+				return null;
+			}
+			List<CartEntry> list = new List<CartEntry>();
+			for (int i = num2; i < p.Length; i += num)
+			{
+				ushort num3;
+				byte b;
+				if (num == 3)
+				{
+					num3 = (ushort)(p[i] | (p[i + 1] << 8));
+					b = p[i + 2];
+				}
+				else
+				{
+					num3 = p[i];
+					b = p[i + 1];
+				}
+				if (num3 == 0 || b == 0)
+				{
+					return null;
+				}
+				CartEntry cartEntry = new CartEntry();
+				cartEntry.itemID = num3;
+				cartEntry.count = b;
+				list.Add(cartEntry);
+			}
+			return list;
+		}
+
+		private static Dictionary<ushort, ushort> CurrentShopItems(Player p)
+		{
+			Dictionary<ushort, ushort> dictionary = new Dictionary<ushort, ushort>();
+			List<EvShopGroup> shops = EveEventLoader.GetShops((ushort)p.CurMap.MapID);
+			if (shops == null)
+			{
+				return dictionary;
+			}
+			byte b = 0;
+			int value;
+			if (AC20._lastClick.TryGetValue(p.CharID, out value))
+			{
+				switch (value)
+				{
+				case 23:
+					b = 3;
+					break;
+				case 24:
+					b = 2;
+					break;
+				}
+			}
+			foreach (EvShopGroup item in shops)
+			{
+				if (b != 0 && item.kind != b)
+				{
+					continue;
+				}
+				foreach (KeyValuePair<byte, ushort> item2 in item.items)
+				{
+					if (!dictionary.ContainsKey(item2.Key))
+					{
+						dictionary[item2.Key] = item2.Value;
+					}
+				}
+			}
+			return dictionary;
+		}
+
+		private static bool HasSpace(Player p, List<CartEntry> entries)
+		{
+			int num = 0;
+			for (byte b = 1; b <= 50; b++)
+			{
+				InvItem invItem = p.Inv[b];
+				if (invItem == null || (invItem.ItemID == 0 && invItem.Parent == 0))
+				{
+					num++;
+				}
+			}
+			int num2 = 0;
+			foreach (CartEntry entry in entries)
+			{
+				int num3 = 1;
+				try
+				{
+					PhxItemInfo itemByID = cGlobal.ItemDatManager.GetItemByID(entry.itemID);
+					if (itemByID != null && itemByID.cellwidth > 0 && itemByID.cellheight > 0)
+					{
+						num3 = itemByID.cellwidth * itemByID.cellheight;
+					}
+				}
+				catch
+				{
+				}
+				num2 += num3 * entry.count;
+			}
+			return num >= num2;
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Wonderland_Private_Server.ActionCodes\AC75.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.IO;
+using DataFiles;
+using Game;
+using Network;
+using Network.ActionCodes;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC75 : AC
+	{
+		private class MallItem
+		{
+			public ushort ItemID;
+
+			public byte Count;
+
+			public ushort Cost;
+
+			public byte Category;
+
+			public ushort Order;
+		}
+
+		private static readonly MallItem[] MallItems = new MallItem[4]
+		{
+			new MallItem
+			{
+				ItemID = 16401,
+				Count = 1,
+				Cost = 10,
+				Category = 4,
+				Order = 10
+			},
+			new MallItem
+			{
+				ItemID = 18368,
+				Count = 1,
+				Cost = 20,
+				Category = 4,
+				Order = 20
+			},
+			new MallItem
+			{
+				ItemID = 20400,
+				Count = 1,
+				Cost = 30,
+				Category = 4,
+				Order = 30
+			},
+			new MallItem
+			{
+				ItemID = 23529,
+				Count = 1,
+				Cost = 40,
+				Category = 4,
+				Order = 40
+			}
+		};
+
+		public override int ID
+		{
+			get
+			{
+				return 75;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			byte b = p.Unpack8();
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] AC75 sub={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), b));
+			}
+			catch
+			{
+			}
+			switch (b)
+			{
+			case 1:
+			case 5:
+				Buy(r, p);
+				return;
+			case 2:
+				SendCatalogAndBalance(r);
+				return;
+			case 3:
+				SendBalance(r);
+				return;
+			}
+			r.Send(Tools.FromFormat("bb", 20, 8));
+		}
+
+		internal static SendPacket CatalogPacket()
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(75);
+			sendPacket.Pack8(1);
+			sendPacket.Pack16((ushort)MallItems.Length);
+			MallItem[] mallItems = MallItems;
+			foreach (MallItem mallItem in mallItems)
+			{
+				sendPacket.Pack16(mallItem.ItemID);
+				sendPacket.Pack16(mallItem.Cost);
+				sendPacket.Pack8(0);
+				sendPacket.Pack8(3);
+				sendPacket.Pack8(mallItem.Count);
+				sendPacket.Pack8(0);
+				sendPacket.Pack16(0);
+			}
+			return sendPacket;
+		}
+
+		internal static SendPacket BalancePacket(byte sub, int points)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(75);
+			sendPacket.Pack8(sub);
+			sendPacket.Pack32((uint)Math.Max(0, points));
+			sendPacket.Pack32(0u);
+			sendPacket.Pack16(0);
+			sendPacket.Pack8(0);
+			return sendPacket;
+		}
+
+		internal static void SendCatalogAndBalance(Player r)
+		{
+			r.Send(CatalogPacket());
+			r.Send(Tools.FromFormat("bbb", 75, 7, 1));
+			SendBalance(r);
+		}
+
+		internal static void SendBalance(Player r)
+		{
+			int num = 0;
+			try
+			{
+				num = ((r.UserAcc != null) ? r.UserAcc.IM : 0);
+			}
+			catch
+			{
+				num = 0;
+			}
+			r.Send(BalancePacket(3, num));
+			r.Send(BalancePacket(9, num));
+		}
+
+		private void Buy(Player r, RecievePacket p)
+		{
+			byte b = 0;
+			try
+			{
+				b = p.Unpack8();
+			}
+			catch
+			{
+			}
+			if (b < 1 || b > 7)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy bad rows={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), b));
+				}
+				catch
+				{
+				}
+				r.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			List<Tuple<MallItem, byte>> list = new List<Tuple<MallItem, byte>>();
+			long num = 0L;
+			for (int i = 0; i < b; i++)
+			{
+				ushort num2 = p.Unpack16();
+				byte b2 = p.Unpack8();
+				byte b3 = p.Unpack8();
+				ushort num3 = p.Unpack16();
+				MallItem mallItem = null;
+				MallItem[] mallItems = MallItems;
+				foreach (MallItem mallItem2 in mallItems)
+				{
+					if (mallItem2.ItemID == num2)
+					{
+						mallItem = mallItem2;
+						break;
+					}
+				}
+				if (mallItem == null || b3 == 0)
+				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy reject unknown item={1} cat={2} qty={3} order={4}\r\n", DateTime.Now.ToString("HH:mm:ss"), num2, b2, b3, num3));
+					}
+					catch
+					{
+					}
+					Receipt(r, list, false);
+					return;
+				}
+				num += (long)mallItem.Cost * (long)b3;
+				list.Add(Tuple.Create(mallItem, b3));
+			}
+			int num4 = 0;
+			try
+			{
+				num4 = ((r.UserAcc != null) ? r.UserAcc.IM : 0);
+			}
+			catch
+			{
+				num4 = 0;
+			}
+			if (num4 < num)
+			{
+				Receipt(r, list, false);
+				SendBalance(r);
+				return;
+			}
+			foreach (Tuple<MallItem, byte> item in list)
+			{
+				PhxItemInfo phxItemInfo = null;
+				try
+				{
+					phxItemInfo = cGlobal.ItemDatManager.GetItemByID(item.Item1.ItemID);
+				}
+				catch
+				{
+					phxItemInfo = null;
+				}
+				if (phxItemInfo == null)
+				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy reject missing itemid={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), item.Item1.ItemID));
+					}
+					catch
+					{
+					}
+					Receipt(r, list, false);
+					return;
+				}
+			}
+			r.UserAcc.IM = num4 - (int)num;
+			try
+			{
+				cGlobal.gUserDataBase.UpdateUser(r.UserAcc.DataBaseID, null, r.UserAcc.IM);
+				File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy deduct im={1} total={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), r.UserAcc.IM, num));
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy DB update FAIL {1}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+				}
+				catch
+				{
+				}
+			}
+			foreach (Tuple<MallItem, byte> item2 in list)
+			{
+				r.Inv.AddItem(item2.Item1.ItemID, item2.Item2);
+			}
+			for (byte b4 = 1; b4 < 51; b4++)
+			{
+				if (r.Inv[b4] != null && r.Inv[b4].ItemID != 0)
+				{
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(23);
+					sendPacket.Pack8(6);
+					sendPacket.Pack16(r.Inv[b4].ItemID);
+					sendPacket.Pack8(r.Inv[b4].Ammt);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack32(0u);
+					sendPacket.Pack16(0);
+					r.Send(sendPacket);
+				}
+			}
+			Receipt(r, list, true);
+			SendBalance(r);
+		}
+
+		private void Receipt(Player r, List<Tuple<MallItem, byte>> cart, bool success)
+		{
+			byte nVal = (byte)(success ? 1u : 0u);
+			foreach (Tuple<MallItem, byte> item in cart)
+			{
+				SendPacket sendPacket = new SendPacket(17652);
+				sendPacket.Pack8(75);
+				sendPacket.Pack8(4);
+				sendPacket.Pack16(item.Item1.ItemID);
+				sendPacket.Pack8(item.Item1.Category);
+				sendPacket.Pack8(item.Item2);
+				sendPacket.Pack16(item.Item1.Order);
+				sendPacket.Pack8(nVal);
+				r.Send(sendPacket);
+			}
+		}
+	}
+}
+
+

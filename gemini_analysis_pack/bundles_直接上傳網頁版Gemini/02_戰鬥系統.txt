@@ -1,0 +1,1901 @@
+﻿======================================================================
+FILE: WonderlandPrivateServer\Server\BattleManager.cs
+======================================================================
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using DataFiles;
+using Game;
+using Game.Battle;
+using Network;
+
+namespace Server
+{
+	public static class BattleManager
+	{
+		private class PendingTurn
+		{
+			public int ActorIndex; // 0 = player, 1..N = mob index+1
+			public byte DstX;
+			public byte DstY;
+			public ushort SkillId;
+		}
+
+		private class BattleSession
+		{
+			public readonly object Sync = new object();
+			public Player Player;
+			public List<MobFighter> Mobs = new List<MobFighter>();
+			public ushort Background;
+			public byte PlayerGridX = 4;
+			public byte PlayerGridY = 2;
+			public bool WaitingForAction;
+			public bool WaitingForAnim;
+			public bool PendingEnd;
+			public bool PendingWin;
+			public bool PendingFlee;
+			public DateTime RoundDeadline;
+			public DateTime AnimDeadline;
+			public DateTime LastActionSentAt;
+			public bool PlayerDefending;
+			public Queue<PendingTurn> TurnQueue = new Queue<PendingTurn>();
+		}
+
+		private static readonly ConcurrentDictionary<uint, BattleSession> _sessions = new ConcurrentDictionary<uint, BattleSession>();
+		private static readonly ConcurrentDictionary<uint, int> _stepCounters = new ConcurrentDictionary<uint, int>();
+		private static readonly ConcurrentDictionary<uint, int> _stepThresholds = new ConcurrentDictionary<uint, int>();
+		private static readonly HashSet<ushort> _safeMaps = new HashSet<ushort>
+		{
+			10002, // Ship cabin
+			12000, // Wellington town
+			12001, // Wellington house
+			12002, 12003, 12004, 12005, // Town interiors
+			63507  // Tent
+		};
+		private static readonly Random _rng = new Random();
+		private static readonly object _rngLock = new object();
+
+		private static int NextRand(int min, int max)
+		{
+			lock (_rngLock)
+			{
+				return _rng.Next(min, max);
+			}
+		}
+
+		private static double NextDouble()
+		{
+			lock (_rngLock)
+			{
+				return _rng.NextDouble();
+			}
+		}
+
+		private static void Log(string msg)
+		{
+			try
+			{
+				File.AppendAllText(
+					global::System.ServerLog.LogPath("_battle_debug.log"),
+					string.Format("[{0}] {1}\r\n", DateTime.Now.ToString("HH:mm:ss"), msg)
+				);
+			}
+			catch
+			{
+			}
+		}
+
+		public static bool IsInBattle(uint charId)
+		{
+			return _sessions.ContainsKey(charId);
+		}
+
+		public static void ForceClear(uint charId)
+		{
+			BattleSession dummy;
+			_sessions.TryRemove(charId, out dummy);
+		}
+
+		public static bool StartWildBattleVariant(Player p, List<NpcInfo> mobInfos, ushort background, int variant)
+		{
+			ForceClear(p.CharID);
+			if (p == null || p.isDisconnected() || mobInfos == null || mobInfos.Count == 0) return false;
+
+			BattleSession session = new BattleSession();
+			session.Player = p;
+			session.Background = background;
+			byte[] mobYs = new byte[] { 2, 3, 1, 4, 0 };
+			for (int i = 0; i < mobInfos.Count && i < mobYs.Length; i++)
+			{
+				NpcInfo info = mobInfos[i];
+				MobFighter mob = new MobFighter(info.NpcID, info.Name, info.Level, (int)info.HP, (int)info.SP, info.STR, info.CON, info.INT, info.WIS, info.AGI, info.Element);
+				mob.GridX = 1;
+				mob.GridY = mobYs[i];
+				session.Mobs.Add(mob);
+			}
+			_sessions[p.CharID] = session;
+
+			if (p.CurHP <= 0) p.CurHP = Math.Max(1, p.FullHP / 4);
+
+			Log(string.Format("StartWildBattleVariant v={0} char={1} mobs={2}", variant, p.CharID, session.Mobs.Count));
+
+			SendPacket init = new SendPacket();
+			init.Pack8(11);
+			init.Pack8(250);
+			init.Pack16(session.Background);
+			init.Pack8(2); // proven working battleType after bg!
+
+			// Probe exact fighter entry stride = 29 + variant (30..35 bytes)
+			// Spawn 2 mobs simultaneously: (1,2) with type=7 and (1,3) with type=5
+			int pad = Math.Max(0, Math.Min(16, variant));
+
+			// Fighter 1: Player (type=2) at (4,2)
+			init.Pack8(2);
+			init.Pack32(p.CharID);
+			init.Pack16(0);
+			init.Pack32(0);
+			init.Pack8(session.PlayerGridX);
+			init.Pack8(session.PlayerGridY);
+			init.Pack32((uint)Math.Max(1, p.FullHP));
+			init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, p.FullSP)));
+			init.Pack32((uint)Math.Max(1, p.CurHP));
+			init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, p.CurSP)));
+			init.Pack8(p.Level);
+			init.Pack8((byte)p.Element);
+			init.Pack8((byte)(p.Reborn ? 1 : 0));
+			init.Pack8((byte)p.Job);
+			for (int k = 0; k < pad; k++) init.Pack8(0);
+
+			// Fighter 2: Mob with type=7 at (1,2)
+			MobFighter m1 = session.Mobs[0];
+			init.Pack8(7);
+			init.Pack32(m1.ID);
+			init.Pack16(0);
+			init.Pack32(0);
+			init.Pack8(1);
+			init.Pack8(2);
+			init.Pack32((uint)m1.MaxHP);
+			init.Pack16((ushort)Math.Max(0, (int)m1.MaxSP));
+			init.Pack32((uint)m1.CurHP);
+			init.Pack16((ushort)Math.Max(0, m1.CurSP));
+			init.Pack8(m1.Level);
+			init.Pack8((byte)m1.Element);
+			init.Pack8(0);
+			init.Pack8(0);
+			for (int k = 0; k < pad; k++) init.Pack8(0);
+
+			// Fighter 3: Mob with type=5 at (1,3)
+			init.Pack8(5);
+			init.Pack32(m1.ID);
+			init.Pack16(0);
+			init.Pack32(0);
+			init.Pack8(1);
+			init.Pack8(3);
+			init.Pack32((uint)m1.MaxHP);
+			init.Pack16((ushort)Math.Max(0, (int)m1.MaxSP));
+			init.Pack32((uint)m1.CurHP);
+			init.Pack16((ushort)Math.Max(0, m1.CurSP));
+			init.Pack8(m1.Level);
+			init.Pack8((byte)m1.Element);
+			init.Pack8(0);
+			init.Pack8(0);
+			for (int k = 0; k < pad; k++) init.Pack8(0);
+
+			p.Send(init);
+			StartRound(session);
+			return true;
+		}
+
+		public static void OnStep(Player p)
+		{
+			if (p == null || p.CurMap == null || p.isDisconnected()) return;
+			if (IsInBattle(p.CharID)) return;
+
+			ushort mapId = (ushort)p.CurMap.MapID;
+			if (_safeMaps.Contains(mapId) || p.CurMap.Type == MapType.Tent)
+			{
+				return;
+			}
+
+			int threshold = _stepThresholds.GetOrAdd(p.CharID, id => NextRand(12, 22));
+			int steps = _stepCounters.AddOrUpdate(p.CharID, 1, (id, cur) => cur + 1);
+			if (steps >= threshold)
+			{
+				_stepCounters[p.CharID] = 0;
+				_stepThresholds[p.CharID] = NextRand(12, 22);
+				List<NpcInfo> mobs;
+				lock (_rngLock)
+				{
+					mobs = NpcDatLoader.PickWildMobs(mapId, p.Level, _rng);
+				}
+				StartWildBattle(p, mobs, 140);
+			}
+		}
+
+		public static bool StartWildBattle(Player p, List<NpcInfo> mobInfos, ushort background = 140)
+		{
+			if (p == null || p.isDisconnected() || mobInfos == null || mobInfos.Count == 0)
+			{
+				return false;
+			}
+			if (IsInBattle(p.CharID))
+			{
+				return false;
+			}
+
+			BattleSession session = new BattleSession();
+			session.Player = p;
+			session.Background = background;
+
+			// Place mobs in enemy front column (GridX = 1, GridY = 2, 3, 1, 4, 0)
+			byte[] mobYs = new byte[] { 2, 3, 1, 4, 0 };
+			for (int i = 0; i < mobInfos.Count && i < mobYs.Length; i++)
+			{
+				NpcInfo info = mobInfos[i];
+				MobFighter mob = new MobFighter(
+					info.NpcID,
+					info.Name,
+					info.Level,
+					(int)info.HP,
+					(int)info.SP,
+					info.STR,
+					info.CON,
+					info.INT,
+					info.WIS,
+					info.AGI,
+					info.Element
+				);
+				mob.GridX = 1;
+				mob.GridY = mobYs[i];
+				session.Mobs.Add(mob);
+			}
+
+			if (!_sessions.TryAdd(p.CharID, session))
+			{
+				return false;
+			}
+
+			if (p.CurHP <= 0)
+			{
+				p.CurHP = Math.Max(1, p.FullHP / 4);
+			}
+
+			Log(string.Format("StartWildBattle char={0} map={1} mobs=[{2}]",
+				p.CharID,
+				p.CurMap != null ? p.CurMap.MapID : 0,
+				string.Join(",", session.Mobs.Select(m => m.ID + "(Lv" + m.Level + " HP" + m.MaxHP + ")").ToArray())));
+
+			// 1. Broadcast map battle icon (AC 11,4) to other players
+			if (p.CurMap != null)
+			{
+				SendPacket mapIcon = new SendPacket();
+				mapIcon.Pack8(11);
+				mapIcon.Pack8(4);
+				mapIcon.Pack8(2);
+				mapIcon.Pack32(p.CharID);
+				mapIcon.Pack16(0);
+				mapIcon.Pack8(0);
+				p.CurMap.Broadcast(mapIcon, "Ex", p.CharID);
+			}
+
+			// 2. Send AC 11,250 (Enter battle + fighter list, exact 32-byte fighter stride)
+			SendPacket init = new SendPacket();
+			init.Pack8(11);
+			init.Pack8(250);
+			init.Pack16(session.Background);
+			init.Pack8((byte)eBattleType.normal); // 3 = normal wild battle
+
+			// Player fighter entry (32 bytes)
+			init.Pack8((byte)eFighterType.player);
+			init.Pack32(p.CharID);
+			init.Pack16(0);
+			init.Pack32(0);
+			init.Pack8(session.PlayerGridX);
+			init.Pack8(session.PlayerGridY);
+			init.Pack32((uint)Math.Max(1, p.FullHP));
+			init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, p.FullSP)));
+			init.Pack32((uint)Math.Max(1, p.CurHP));
+			init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, p.CurSP)));
+			init.Pack8(p.Level);
+			init.Pack8((byte)p.Element);
+			init.Pack8((byte)(p.Reborn ? 1 : 0));
+			init.Pack8((byte)p.Job);
+			init.Pack8(0);
+			init.Pack8(0);
+			init.Pack8(0);
+
+			// Mob fighter entries (32 bytes each, type=7)
+			foreach (MobFighter m in session.Mobs)
+			{
+				init.Pack8((byte)eFighterType.Npc_Mob);
+				init.Pack32(m.ID);
+				init.Pack16(m.ClickID);
+				init.Pack32(0);
+				init.Pack8(m.GridX);
+				init.Pack8(m.GridY);
+				init.Pack32((uint)m.MaxHP);
+				init.Pack16((ushort)Math.Max(0, (int)m.MaxSP));
+				init.Pack32((uint)m.CurHP);
+				init.Pack16((ushort)Math.Max(0, m.CurSP));
+				init.Pack8(m.Level);
+				init.Pack8((byte)m.Element);
+				init.Pack8(0);
+				init.Pack8(0);
+				init.Pack8(0);
+				init.Pack8(0);
+				init.Pack8(0);
+			}
+			p.Send(init);
+
+			// 2.5 Set battle round duration (AC 11,10,1 -> sets client [gBattleObj+0xCE2] = 20 seconds!)
+			p.Send(Tools.FromFormat("bbb", 11, 10, 1));
+
+			// 3. Start first round (AC 51,1 + 2-byte AC 52,1)
+			StartRound(session, true);
+			return true;
+		}
+
+		private static void StartRound(BattleSession session, bool send52 = true)
+		{
+			lock (session.Sync)
+			{
+				session.PlayerDefending = false;
+				session.WaitingForAction = true;
+				session.WaitingForAnim = false;
+				session.TurnQueue.Clear();
+				session.RoundDeadline = DateTime.Now.AddSeconds(21);
+
+				Player p = session.Player;
+				SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 25, Math.Max(0, p.CurHP));
+				SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 26, Math.Max(0, p.CurSP));
+				foreach (MobFighter m in session.Mobs)
+				{
+					if (m.CurHP > 0)
+					{
+						SendBattleStat(p, m.GridX, m.GridY, 25, Math.Max(0, m.CurHP));
+					}
+				}
+				if (send52)
+				{
+					p.Send(Tools.FromFormat("bbb", 11, 10, 1));
+					p.Send(Tools.FromFormat("bb", 52, 1));
+				}
+			}
+		}
+
+		public static void TestRoundMode(Player p, int mode)
+		{
+			ForceClear(p.CharID);
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			NpcInfo jelly = NpcDatLoader.Get(17002) ?? NpcDatLoader.Get(17001) ?? NpcDatLoader.Get(11001);
+			if (jelly != null) mobs.Add(jelly);
+			if (mobs.Count == 0) return;
+
+			BattleSession session = new BattleSession();
+			session.Player = p;
+			session.Background = 140;
+			NpcInfo info = mobs[0];
+			MobFighter mob = new MobFighter(info.NpcID, info.Name, info.Level, (int)info.HP, (int)info.SP, info.STR, info.CON, info.INT, info.WIS, info.AGI, info.Element);
+			mob.GridX = 1;
+			mob.GridY = 2;
+			session.Mobs.Add(mob);
+			_sessions[p.CharID] = session;
+
+			if (p.CurHP <= 0) p.CurHP = Math.Max(1, p.FullHP / 4);
+
+			Log(string.Format("TestRoundMode mode={0} char={1}", mode, p.CharID));
+
+			// Proven 32-byte AC 11,250
+			SendPacket init = new SendPacket();
+			init.Pack8(11);
+			init.Pack8(250);
+			init.Pack16(session.Background);
+			init.Pack8((byte)eBattleType.normal);
+
+			init.Pack8((byte)eFighterType.player);
+			init.Pack32(p.CharID);
+			init.Pack16(0);
+			init.Pack32(0);
+			init.Pack8(session.PlayerGridX);
+			init.Pack8(session.PlayerGridY);
+			init.Pack32((uint)Math.Max(1, p.FullHP));
+			init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, p.FullSP)));
+			init.Pack32((uint)Math.Max(1, p.CurHP));
+			init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, p.CurSP)));
+			init.Pack8(p.Level);
+			init.Pack8((byte)p.Element);
+			init.Pack8((byte)(p.Reborn ? 1 : 0));
+			init.Pack8((byte)p.Job);
+			init.Pack8(0); init.Pack8(0); init.Pack8(0);
+
+			init.Pack8((byte)eFighterType.Npc_Mob);
+			init.Pack32(mob.ID);
+			init.Pack16(0);
+			init.Pack32(0);
+			init.Pack8(mob.GridX);
+			init.Pack8(mob.GridY);
+			init.Pack32((uint)mob.MaxHP);
+			init.Pack16((ushort)Math.Max(0, (int)mob.MaxSP));
+			init.Pack32((uint)mob.CurHP);
+			init.Pack16((ushort)Math.Max(0, mob.CurSP));
+			init.Pack8(mob.Level);
+			init.Pack8((byte)mob.Element);
+			init.Pack8(0); init.Pack8(0); init.Pack8(0); init.Pack8(0); init.Pack8(0);
+
+			p.Send(init);
+
+			// HP/SP sync
+			SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 25, Math.Max(0, p.CurHP));
+			SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 26, Math.Max(0, p.CurSP));
+			SendBattleStat(p, mob.GridX, mob.GridY, 25, Math.Max(0, mob.CurHP));
+
+			session.WaitingForAction = true;
+			session.RoundDeadline = DateTime.Now.AddSeconds(21);
+
+			SendPacket rp = new SendPacket();
+			if (mode == 1) { rp.Pack8(52); rp.Pack8(2); }
+			else if (mode == 2) { rp.Pack8(52); rp.Pack8(2); rp.Pack8(20); }
+			else if (mode == 3) { rp.Pack8(52); rp.Pack8(1); rp.Pack8(20); }
+			else if (mode == 4) { rp.Pack8(52); rp.Pack8(1); rp.Pack32(20000); }
+			else if (mode == 5) { rp.Pack8(52); rp.Pack8(0); }
+			else { rp.Pack8(53); rp.Pack8(1); }
+			p.Send(rp);
+		}
+
+		public static void TestRoundPacket(Player p, int mode)
+		{
+			if (mode == 1)
+			{
+				// 52, 1 (2 bytes)
+				p.Send(Tools.FromFormat("bb", 52, 1));
+			}
+			else if (mode == 2)
+			{
+				// 52, 1 + OADate(now + 20s)
+				SendPacket sp = new SendPacket();
+				sp.Pack8(52); sp.Pack8(1); sp.PackDouble(DateTime.Now.AddSeconds(20).ToOADate());
+				p.Send(sp);
+			}
+			else if (mode == 3)
+			{
+				// 53, 1 + 52, 1
+				p.Send(Tools.FromFormat("bb", 53, 1));
+				p.Send(Tools.FromFormat("bb", 52, 1));
+			}
+			else if (mode == 4)
+			{
+				// 52, 2, 20 + 52, 1
+				p.Send(Tools.FromFormat("bbb", 52, 2, 20));
+				p.Send(Tools.FromFormat("bb", 52, 1));
+			}
+		}
+
+		private static void SendBattleStat(Player p, byte gx, byte gy, byte statType, int val)
+		{
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(51);
+			pkt.Pack8(1);
+			pkt.Pack8(gx);
+			pkt.Pack8(gy);
+			pkt.Pack8(statType);
+			pkt.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, val)));
+			pkt.Pack32(0);
+			p.Send(pkt);
+		}
+
+		public static void OnPlayerAction(Player p, byte srcX, byte srcY, byte dstX, byte dstY, ushort skillId)
+		{
+			BattleSession session;
+			if (p == null || !_sessions.TryGetValue(p.CharID, out session))
+			{
+				return;
+			}
+
+			lock (session.Sync)
+			{
+				if (!session.WaitingForAction)
+				{
+					return;
+				}
+				session.WaitingForAction = false;
+
+				Log(string.Format("Action char={0} src=({1},{2}) dst=({3},{4}) skill={5}", p.CharID, srcX, srcY, dstX, dstY, skillId));
+
+				// Acknowledge command (AC 53,5)
+				p.Send(Tools.FromFormat("bbbb", 53, 5, session.PlayerGridX, session.PlayerGridY));
+
+				ResolveRound(session, dstX, dstY, skillId);
+			}
+		}
+
+		public static void OnClientAnimDone(Player p)
+		{
+			BattleSession session;
+			if (p == null || !_sessions.TryGetValue(p.CharID, out session))
+			{
+				return;
+			}
+
+			lock (session.Sync)
+			{
+				if (!session.WaitingForAnim)
+				{
+					return;
+				}
+				// Avoid cutting off an animation if a stale anim-done packet arrives too early
+				if ((DateTime.Now - session.LastActionSentAt).TotalMilliseconds < 700)
+				{
+					return;
+				}
+				AdvanceAfterAnim(session);
+			}
+		}
+
+		private static void ResolveRound(BattleSession session, byte dstX, byte dstY, ushort skillId)
+		{
+			Player p = session.Player;
+			bool isDefend = (skillId == 60021 || skillId == 17001 || skillId == 17003);
+			session.PlayerDefending = isDefend;
+			session.TurnQueue.Clear();
+			session.PendingEnd = false;
+			session.PendingWin = false;
+			session.PendingFlee = false;
+
+			// Build speed-ordered turn queue: 0 = player, 1..N = alive mobs
+			List<int> order = new List<int>();
+			order.Add(0);
+			for (int i = 0; i < session.Mobs.Count; i++)
+			{
+				if (session.Mobs[i].CurHP > 0)
+				{
+					order.Add(i + 1);
+				}
+			}
+			order.Sort((a, b) =>
+			{
+				int spdA = (a == 0) ? p.FullSpd : session.Mobs[a - 1].FullSpd;
+				int spdB = (b == 0) ? p.FullSpd : session.Mobs[b - 1].FullSpd;
+				return spdB.CompareTo(spdA);
+			});
+
+			foreach (int actor in order)
+			{
+				PendingTurn pt = new PendingTurn();
+				pt.ActorIndex = actor;
+				pt.DstX = dstX;
+				pt.DstY = dstY;
+				pt.SkillId = skillId;
+				session.TurnQueue.Enqueue(pt);
+			}
+
+			DispatchNextTurn(session);
+		}
+
+		private static void DispatchNextTurn(BattleSession session)
+		{
+			Player p = session.Player;
+
+			while (session.TurnQueue.Count > 0)
+			{
+				// Stop immediately if battle is already decided
+				if (session.PendingEnd || p.CurHP <= 0 || session.Mobs.All(m => m.CurHP <= 0))
+				{
+					session.TurnQueue.Clear();
+					break;
+				}
+
+				PendingTurn turn = session.TurnQueue.Dequeue();
+
+				if (turn.ActorIndex == 0)
+				{
+					// Player's turn
+					bool isFlee = (turn.SkillId == 18001 || turn.SkillId == 60041);
+					bool isDefend = (turn.SkillId == 60021 || turn.SkillId == 17001 || turn.SkillId == 17003);
+
+					if (isFlee)
+					{
+						int maxMobLv = session.Mobs.Where(m => m.CurHP > 0).Max(m => (int)m.Level);
+						bool ok = (p.Level >= maxMobLv) || (NextRand(0, 100) < 75);
+						SendSingleAction(p, session.PlayerGridX, session.PlayerGridY, session.PlayerGridX, session.PlayerGridY, turn.SkillId, ok ? (byte)1 : (byte)0, 17, 25, 0, 0);
+						Log(string.Format("Flee char={0} ok={1}", p.CharID, ok));
+						if (ok)
+						{
+							session.TurnQueue.Clear();
+							session.PendingEnd = true;
+							session.PendingFlee = true;
+							session.PendingWin = false;
+						}
+						ScheduleAnimWait(session, 1200);
+						return;
+					}
+					else if (isDefend)
+					{
+						SendSingleAction(p, session.PlayerGridX, session.PlayerGridY, session.PlayerGridX, session.PlayerGridY, turn.SkillId, 1, 1, 25, 0, 0);
+						Log(string.Format("Player defend char={0} skill={1}", p.CharID, turn.SkillId));
+						ScheduleAnimWait(session, 800);
+						return;
+					}
+					else
+					{
+						MobFighter target = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == turn.DstX && m.GridY == turn.DstY);
+						if (target == null)
+						{
+							target = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+						}
+						if (target == null)
+						{
+							continue;
+						}
+						int dmg = CalcDamage(p.FullAtk, target.FullDef, p.Element, target.Element, false);
+						target.CurHP = Math.Max(0, target.CurHP - dmg);
+						ushort animSkill = (turn.SkillId == 0) ? (ushort)10001 : turn.SkillId;
+						// atkType = 4 -> immediate HP bar drop & floating damage number on impact (aLogin.exe 0x0078E801)
+						// sign = 1 -> client negates dmg (subtracts HP) at aLogin.exe 0x0078E53B & 0x0078F979
+						SendSingleAction(p, session.PlayerGridX, session.PlayerGridY, target.GridX, target.GridY, animSkill, 1, 4, 25, (uint)dmg, 1);
+						Log(string.Format("Player hit mob {0}({1},{2}) dmg={3} mobHP={4}/{5}", target.ID, target.GridX, target.GridY, dmg, target.CurHP, target.MaxHP));
+
+						if (session.Mobs.All(m => m.CurHP <= 0))
+						{
+							session.TurnQueue.Clear();
+							session.PendingEnd = true;
+							session.PendingWin = true;
+							session.PendingFlee = false;
+						}
+						ScheduleAnimWait(session, 1300);
+						return;
+					}
+				}
+				else
+				{
+					// Mob's turn (skip if killed earlier this round!)
+					MobFighter mob = session.Mobs[turn.ActorIndex - 1];
+					if (mob.CurHP <= 0)
+					{
+						continue;
+					}
+
+					int dmg = CalcDamage(mob.FullAtk, p.FullDef, mob.Element, p.Element, session.PlayerDefending);
+					p.CurHP = Math.Max(0, p.CurHP - dmg);
+					// atkType = 4 (immediate impact HP drop + number), sign = 1 (subtract HP)
+					SendSingleAction(p, mob.GridX, mob.GridY, session.PlayerGridX, session.PlayerGridY, 10001, 1, 4, 25, (uint)dmg, 1);
+					Log(string.Format("Mob {0} hit player dmg={1} playerHP={2}/{3}", mob.ID, dmg, p.CurHP, p.FullHP));
+
+					if (p.CurHP <= 0)
+					{
+						session.TurnQueue.Clear();
+						session.PendingEnd = true;
+						session.PendingWin = false;
+						session.PendingFlee = false;
+					}
+					ScheduleAnimWait(session, 1300);
+					return;
+				}
+			}
+
+			// All queued turns completed
+			session.WaitingForAnim = false;
+			if (session.PendingEnd)
+			{
+				FinishBattle(session, session.PendingWin, session.PendingFlee);
+			}
+			else if (session.Mobs.All(m => m.CurHP <= 0))
+			{
+				FinishBattle(session, true, false);
+			}
+			else if (p.CurHP <= 0)
+			{
+				FinishBattle(session, false, false);
+			}
+			else
+			{
+				StartRound(session);
+			}
+		}
+
+		private static void ScheduleAnimWait(BattleSession session, int ms)
+		{
+			session.WaitingForAnim = true;
+			session.LastActionSentAt = DateTime.Now;
+			session.AnimDeadline = session.LastActionSentAt.AddMilliseconds(ms);
+		}
+
+		private static void SendSingleAction(Player p, byte srcX, byte srcY, byte dstX, byte dstY, ushort skillId, byte hit, byte atkType, byte dmgType, uint dmg, byte sign)
+		{
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(50);
+			pkt.Pack8(1);
+			AppendBattleAction(pkt, srcX, srcY, dstX, dstY, skillId, hit, atkType, dmgType, dmg, sign);
+			p.Send(pkt);
+		}
+
+		private static void AdvanceAfterAnim(BattleSession session)
+		{
+			session.WaitingForAnim = false;
+			if (session.TurnQueue.Count > 0 && !session.PendingEnd)
+			{
+				DispatchNextTurn(session);
+				return;
+			}
+			if (session.PendingEnd)
+			{
+				FinishBattle(session, session.PendingWin, session.PendingFlee);
+			}
+			else
+			{
+				StartRound(session);
+			}
+		}
+
+		private static void FinishBattle(BattleSession session, bool won, bool fled)
+		{
+			BattleSession removed;
+			_sessions.TryRemove(session.Player.CharID, out removed);
+
+			Player p = session.Player;
+			if (p.isDisconnected()) return;
+
+			if (won)
+			{
+				long expGain = 0;
+				int goldGain = 0;
+				foreach (MobFighter m in session.Mobs)
+				{
+					expGain += (long)m.Level * 25L + 15L;
+					goldGain += m.Level * 5 + 3;
+				}
+				byte oldLv = p.Level;
+				p.TotalExp += expGain;
+				byte newLv = p.Level;
+				bool leveledUp = newLv > oldLv;
+				if (leveledUp)
+				{
+					p.SkillPoints = (ushort)(p.SkillPoints + (newLv - oldLv) * 3);
+					p.FillHP();
+					p.FillSP();
+				}
+				if (p.CurHP > p.FullHP) p.CurHP = p.FullHP;
+				p.AddGold(goldGain);
+				p.SendGold();
+				p.Send8_1(leveledUp);
+				Log(string.Format("Victory char={0} exp=+{1} gold=+{2} lv={3}->{4}", p.CharID, expGain, goldGain, oldLv, newLv));
+			}
+			else if (!fled)
+			{
+				// Defeated: recover 25% HP so player can continue locally
+				p.CurHP = Math.Max(1, p.FullHP / 4);
+				p.Send8_1(false);
+				Log(string.Format("Defeat char={0} restoredHP={1}", p.CharID, p.CurHP));
+			}
+			else
+			{
+				if (p.CurHP > p.FullHP) p.CurHP = p.FullHP;
+				p.Send8_1(false);
+				Log(string.Format("Fled char={0}", p.CharID));
+			}
+
+			// Exact fighter exit battle packet verified at aLogin.exe 0x00786FC8 (AC 11,1):
+			// Triggers exit action 0x27 -> 0x0078F9A0 -> 0x0078FC30 -> fadeout -> ExitBattle (0x00784310)
+			SendPacket pLeave = new SendPacket();
+			pLeave.Pack8(11);
+			pLeave.Pack8(1);
+			pLeave.Pack8(session.PlayerGridX);
+			pLeave.Pack8(session.PlayerGridY);
+			p.Send(pLeave);
+
+			// Clear map battle icon & restore BGM (AC 11,0)
+			SendPacket pEnd = new SendPacket();
+			pEnd.Pack8(11);
+			pEnd.Pack8(0);
+			pEnd.Pack32(p.CharID);
+			pEnd.Pack16(0);
+			p.Send(pEnd);
+			if (p.CurMap != null)
+			{
+				p.CurMap.Broadcast(pEnd, "Ex", p.CharID);
+			}
+		}
+
+		private static void AppendBattleAction(SendPacket pkt, byte srcX, byte srcY, byte dstX, byte dstY, ushort skillId, byte hit, byte atkType, byte dmgType, uint dmg, byte sign)
+		{
+			// Exact WLO AC 50,1 action record verified at aLogin.exe 0x00786580 & 0x0078D1C0
+			pkt.Pack16(17); // body length: 6 + 11
+			pkt.Pack8(srcX);
+			pkt.Pack8(srcY);
+			pkt.Pack16(skillId);
+			pkt.Pack8(0);
+			pkt.Pack8(1); // target count
+			pkt.Pack8(dstX);
+			pkt.Pack8(dstY);
+			pkt.Pack8(hit);
+			pkt.Pack8(atkType);
+			pkt.Pack8(1); // effect count
+			pkt.Pack8(dmgType);
+			pkt.Pack32(dmg);
+			pkt.Pack8(sign); // 1 = subtract HP (damage), 0 = add HP (heal) -- verified at 0x0078E53B & 0x0078F979
+		}
+
+		private static int CalcDamage(int atk, int def, Affinity hitter, Affinity target, bool targetDefending)
+		{
+			double elem = GetElementMultiplier(hitter, target);
+			double raw = (atk * (0.85 + NextDouble() * 0.35) - def * 0.65) * elem;
+			if (targetDefending)
+			{
+				raw *= 0.5;
+			}
+			int dmg = (int)Math.Round(raw);
+			if (dmg < 1) dmg = NextRand(1, 5);
+			return dmg;
+		}
+
+		private static double GetElementMultiplier(Affinity h, Affinity t)
+		{
+			if (h == Affinity.Fire && t == Affinity.Wind) return 1.5;
+			if (h == Affinity.Fire && t == Affinity.Water) return 0.6;
+			if (h == Affinity.Water && t == Affinity.Fire) return 1.5;
+			if (h == Affinity.Water && t == Affinity.Earth) return 0.6;
+			if (h == Affinity.Earth && t == Affinity.Water) return 1.5;
+			if (h == Affinity.Earth && t == Affinity.Wind) return 0.6;
+			if (h == Affinity.Wind && t == Affinity.Earth) return 1.5;
+			if (h == Affinity.Wind && t == Affinity.Fire) return 0.6;
+			return 1.0;
+		}
+
+		public static void TickAll()
+		{
+			if (_sessions.IsEmpty) return;
+
+			DateTime now = DateTime.Now;
+			foreach (KeyValuePair<uint, BattleSession> kv in _sessions.ToArray())
+			{
+				BattleSession session = kv.Value;
+				if (session.Player == null || session.Player.isDisconnected())
+				{
+					BattleSession dummy;
+					_sessions.TryRemove(kv.Key, out dummy);
+					continue;
+				}
+				lock (session.Sync)
+				{
+					if (session.WaitingForAnim && now >= session.AnimDeadline)
+					{
+						AdvanceAfterAnim(session);
+					}
+					else if (session.WaitingForAction && now >= session.RoundDeadline)
+					{
+						// Auto-attack on turn timeout
+						session.WaitingForAction = false;
+						MobFighter first = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+						byte tx = first != null ? first.GridX : (byte)1;
+						byte ty = first != null ? first.GridY : (byte)2;
+						ResolveRound(session, tx, ty, 10001);
+					}
+				}
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game.Battle\Battle.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Game.Battle
+{
+	public class Battle
+	{
+		private readonly object mylock = new object();
+
+		private bool blockupdt;
+
+		private DateTime roundend_time;
+
+		public Dictionary<byte, BattleScene> Side;
+
+		public eBattleType TypeofBattle;
+
+		public eBattleState BattleState;
+
+		public eBattleRoundState RoundState;
+
+		public ushort Background;
+
+		public ushort battleID;
+
+		public Fighter startedby;
+
+		public ushort BattleID
+		{
+			get
+			{
+				return battleID;
+			}
+		}
+
+		public BattleScene this[BattleRole key]
+		{
+			get
+			{
+				return Side[(byte)key];
+			}
+		}
+
+		public int FighterCnt
+		{
+			get
+			{
+				return 0;
+			}
+		}
+
+		public IEnumerable<IReadOnlyList<Fighter>> AllFighters
+		{
+			get
+			{
+				return from cell in Side.Values
+					select cell.FighterList into list
+					select (list);
+			}
+		}
+
+		private bool AllReady
+		{
+			get
+			{
+				return Side[2].EveryoneReady && Side[5].EveryoneReady;
+			}
+		}
+
+		public Battle(ushort BG, int BattleID)
+		{
+			Background = BG;
+			Side = new Dictionary<byte, BattleScene>();
+			Side.Add(2, new BattleScene(BattleRole.Defending, this));
+			Side.Add(4, new BattleScene(BattleRole.Watching, this));
+			Side.Add(5, new BattleScene(BattleRole.Attacking, this));
+		}
+
+		public void Process()
+		{
+			if (blockupdt)
+			{
+				return;
+			}
+			blockupdt = true;
+			if (BattleState == eBattleState.Active)
+			{
+				if ((Side[2].Total_Fighters_Alive <= 0 || Side[5].Total_Fighters_Alive <= 0) && RoundState != eBattleRoundState.CalculatingState)
+				{
+					BattleState = eBattleState.Ended;
+					EndBattle(eBattleLeaveType.BattleFinished);
+					return;
+				}
+				if (AllReady && RoundState == eBattleRoundState.ReadyState)
+				{
+					RoundState = eBattleRoundState.EndedState;
+				}
+				else if (RoundState == eBattleRoundState.EndedState)
+				{
+					RoundState = eBattleRoundState.ReadyState;
+				}
+				else if (RoundState == eBattleRoundState.EndedState)
+				{
+					StartRound();
+				}
+				else if ((roundend_time < DateTime.Now && RoundState == eBattleRoundState.PrepState) || (AllReady && RoundState == eBattleRoundState.PrepState))
+				{
+					RoundState = eBattleRoundState.ReadyState;
+				}
+			}
+			blockupdt = false;
+		}
+
+		public void StartRound()
+		{
+			RoundState = eBattleRoundState.PrepState;
+			Side[2].OnNewRound();
+			Side[5].OnNewRound();
+		}
+
+		public void PLayer_BattleAction(BattleAction data)
+		{
+		}
+
+		public void StartBattle()
+		{
+			foreach (Player item in Side[2].FighterList.Where((Fighter c) => c is Player))
+			{
+			}
+			foreach (Player item2 in Side[5].FighterList.Where((Fighter c) => c is Player))
+			{
+			}
+			BattleState = eBattleState.Active;
+		}
+
+		public void EndBattle(eBattleLeaveType t)
+		{
+			BattleState = eBattleState.Ended;
+		}
+
+		public void onJoinBattle(Fighter f)
+		{
+		}
+
+		public void onWatchBattle(Fighter f)
+		{
+		}
+
+		public void RemFighter(eBattleLeaveType o, Fighter src)
+		{
+		}
+
+		public void RemFighter(eBattleLeaveType o, uint ID)
+		{
+			RemFighter(o, FindFighter(ID));
+		}
+
+		public Fighter FindFighter(uint ID)
+		{
+			return null;
+		}
+
+		public Fighter FindFighter(byte x, byte y)
+		{
+			foreach (BattleScene item in Side.Values.ToList())
+			{
+				foreach (Fighter fighter in item.FighterList)
+				{
+					if (fighter.GridX == x && fighter.GridY == y)
+					{
+						return fighter;
+					}
+				}
+			}
+			return null;
+		}
+
+		private double GetAtkDamage(ushort atk_matk, ushort SkillPower, ushort Def_mdef, float elementCorr)
+		{
+			double num = 0.0;
+			if (atk_matk >= Def_mdef)
+			{
+				num = Math.Round(((double)(int)atk_matk * (0.5 + new Random().NextDouble()) + (double)(int)SkillPower - (double)(int)Def_mdef * 0.98) * (double)elementCorr);
+			}
+			else if (atk_matk <= Def_mdef)
+			{
+				num = ((double)(int)atk_matk * (0.5 + new Random().NextDouble()) + (double)(int)SkillPower - (double)(int)Def_mdef * 0.98) * (double)elementCorr;
+				if (num < 0.0)
+				{
+					num = 1.0;
+				}
+			}
+			if (num < 0.0)
+			{
+				return Def_mdef / 3;
+			}
+			return num;
+		}
+
+		private double GetMatkDamage(int atk_matk, int SkillPower, int Def_mdef, float elementCorr)
+		{
+			double num = 0.0;
+			if (atk_matk >= Def_mdef)
+			{
+				num = ((double)atk_matk * (1.0 + new Random().NextDouble()) + (double)SkillPower - (double)Def_mdef * 0.98) * (double)elementCorr;
+			}
+			else if (atk_matk <= Def_mdef)
+			{
+				num = ((double)atk_matk * (1.1 + new Random().NextDouble()) + (double)SkillPower - (double)Def_mdef * 1.3) * (double)elementCorr;
+			}
+			if (num < 0.0)
+			{
+				return Def_mdef / 3;
+			}
+			return num;
+		}
+
+		private double GetElementCorrection(Affinity hitter, Affinity target)
+		{
+			switch (hitter)
+			{
+			case Affinity.Fire:
+				switch (target)
+				{
+				case Affinity.Normal:
+					return 1.0;
+				case Affinity.Fire:
+					return 1.0;
+				case Affinity.Earth:
+					return 1.0;
+				case Affinity.Water:
+					return 0.6;
+				case Affinity.Wind:
+					return 1.5;
+				}
+				break;
+			case Affinity.Earth:
+				switch (target)
+				{
+				case Affinity.Normal:
+					return 1.0;
+				case Affinity.Fire:
+					return 1.0;
+				case Affinity.Earth:
+					return 1.0;
+				case Affinity.Water:
+					return 1.7;
+				case Affinity.Wind:
+					return 0.6;
+				}
+				break;
+			case Affinity.Water:
+				switch (target)
+				{
+				case Affinity.Normal:
+					return 1.0;
+				case Affinity.Fire:
+					return 1.7;
+				case Affinity.Earth:
+					return 0.6;
+				case Affinity.Water:
+					return 1.0;
+				case Affinity.Wind:
+					return 1.0;
+				}
+				break;
+			case Affinity.Wind:
+				switch (target)
+				{
+				case Affinity.Normal:
+					return 1.0;
+				case Affinity.Fire:
+					return 0.4;
+				case Affinity.Earth:
+					return 1.7;
+				case Affinity.Water:
+					return 1.0;
+				case Affinity.Wind:
+					return 1.0;
+				}
+				break;
+			case Affinity.Normal:
+				switch (target)
+				{
+				case Affinity.Normal:
+					return 1.0;
+				case Affinity.Fire:
+					return 1.3;
+				case Affinity.Earth:
+					return 1.3;
+				case Affinity.Water:
+					return 1.3;
+				case Affinity.Wind:
+					return 1.3;
+				}
+				break;
+			}
+			return 0.0;
+		}
+
+		private bool CanFlee(byte srclvel, byte dstlevl)
+		{
+			if (srclvel < dstlevl)
+			{
+				int num = dstlevl / 6;
+				return Succuss_miss(75 - num, 100, 0.0);
+			}
+			return true;
+		}
+
+		private bool Apply_Crit(byte crit_perc)
+		{
+			return true;
+		}
+
+		private bool Succuss_miss(double pert, int outof, double bonus)
+		{
+			if ((double)new Random().Next(0, outof) + new Random().NextDouble() + bonus >= (double)outof - pert * 100.0 / (double)outof)
+			{
+				return true;
+			}
+			return false;
+		}
+
+		private void Send_11_5(Player target)
+		{
+			List<Fighter> list = new List<Fighter>();
+		}
+
+		public void Send_11_250(ushort background, List<Fighter> flist, Player target)
+		{
+		}
+
+		private List<Fighter> AttackableTargets(List<byte[]> kl, BattleRole loc)
+		{
+			List<Fighter> list = new List<Fighter>();
+			foreach (byte[] item in kl)
+			{
+				Fighter fighter = FindFighter(item[0], item[1]);
+				if (fighter != null && fighter.BattlePosition == loc && fighter.BattleState != FighterState.Dead)
+				{
+					list.Add(fighter);
+				}
+			}
+			if (list.Count == 0)
+			{
+			}
+			return list;
+		}
+
+		private byte Atktype(EffectLayer q)
+		{
+			switch (q)
+			{
+			case EffectLayer.Physical:
+			case EffectLayer.Magical:
+			case EffectLayer.Seals1:
+			case EffectLayer.Buffs1:
+			case EffectLayer.Healing1:
+			case EffectLayer.Defend:
+			case EffectLayer.Flee:
+				return 17;
+			case EffectLayer.Mana:
+				return 28;
+			case EffectLayer.None:
+				return 23;
+			default:
+				return 0;
+			}
+		}
+
+		private byte DmgType(EffectLayer q)
+		{
+			switch (q)
+			{
+			case EffectLayer.Physical:
+			case EffectLayer.Magical:
+			case EffectLayer.Defend:
+			case EffectLayer.Flee:
+				return 25;
+			default:
+				return 0;
+			}
+		}
+
+		private bool SucessRate(BattleAction t)
+		{
+			return false;
+		}
+
+		private bool inSpdRange(Fighter chk, List<Fighter> agst)
+		{
+			bool result = false;
+			foreach (Fighter item in agst.Where((Fighter c) => c != chk))
+			{
+				if (item.FullSpd.CompareTo((ushort)(chk.FullSpd - 100)) >= 0 && chk.FullSpd.CompareTo((ushort)(item.FullSpd - 100)) >= 0)
+				{
+					result = true;
+				}
+			}
+			return result;
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game.Battle\BattleScene.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Network;
+
+namespace Game.Battle
+{
+	public class BattleScene
+	{
+		private readonly Battle _battleref;
+
+		private readonly BattleRole role;
+
+		private int round;
+
+		private List<Fighter> fighterlist;
+
+		public IReadOnlyList<Fighter> FighterList
+		{
+			get
+			{
+				return fighterlist;
+			}
+		}
+
+		public int Total_Fighters
+		{
+			get
+			{
+				return fighterlist.Count;
+			}
+		}
+
+		public int Total_Fighters_Alive
+		{
+			get
+			{
+				return fighterlist.Count((Fighter c) => c.CurHP > 0);
+			}
+		}
+
+		public bool EveryoneReady
+		{
+			get
+			{
+				if (fighterlist.Count((Fighter c) => c.ActionDone) == fighterlist.Count)
+				{
+					return true;
+				}
+				return false;
+			}
+		}
+
+		public event BattleRoundInfo onRoundStart;
+
+		public event EventHandler onBattleOver;
+
+		public BattleScene(BattleRole sideRole, Battle owner)
+		{
+			_battleref = owner;
+			role = sideRole;
+			round = 0;
+			fighterlist = new List<Fighter>();
+		}
+
+		private bool AvailableSlot(bool IsPlayer, bool IsPet, bool IsMob, out byte[] location)
+		{
+			if (IsPlayer)
+			{
+				byte b = 0;
+				byte b2 = 2;
+				switch (role)
+				{
+				case BattleRole.Defending:
+					b = 1;
+					break;
+				case BattleRole.Attacking:
+					b = 4;
+					break;
+				}
+				switch (fighterlist.Count)
+				{
+				case 1:
+					b2++;
+					break;
+				case 2:
+					b2--;
+					break;
+				case 3:
+					b2 += 2;
+					break;
+				}
+				location = new byte[2] { b, b2 };
+				return HasFighter(location);
+			}
+			location = new byte[0];
+			return false;
+		}
+
+		private bool HasFighter(byte[] location)
+		{
+			return false;
+		}
+
+		private bool HasFighter(byte[] location, out bool IsAlive)
+		{
+			IsAlive = false;
+			return false;
+		}
+
+		public void OnNewRound()
+		{
+			if (this.onRoundStart != null)
+			{
+				BattleRole key = ((role == BattleRole.Attacking) ? BattleRole.Defending : BattleRole.Attacking);
+				this.onRoundStart(fighterlist, _battleref[key].fighterlist);
+			}
+		}
+
+		private bool OnNewFighter(Fighter src)
+		{
+			src.OnNewBattle(this);
+			byte[] location;
+			if (src.TypeofFighter == eFighterType.player && AvailableSlot(true, false, false, out location))
+			{
+				src.GridX = location[0];
+				src.GridY = location[1];
+				fighterlist.Add(src);
+			}
+			else if (src.TypeofFighter == eFighterType.Npc_Mob && AvailableSlot(false, false, true, out location))
+			{
+				src.GridX = location[0];
+				src.GridY = location[1];
+				fighterlist.Add(src);
+			}
+			return false;
+		}
+
+		private void FighterLeft(eBattleLeaveType exit, Fighter fighter)
+		{
+		}
+
+		public void ProcessSocket(RecievePacket g)
+		{
+		}
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game.Battle\Fighter.cs
+======================================================================
+using System;
+
+namespace Game.Battle
+{
+	public interface Fighter
+	{
+		uint ID { get; }
+
+		BattleRole BattlePosition { get; set; }
+
+		eFighterType TypeofFighter { get; }
+
+		FighterState BattleState { get; }
+
+		ushort ClickID { get; set; }
+
+		uint OwnerID { get; set; }
+
+		byte Level { get; }
+
+		byte GridX { get; set; }
+
+		byte GridY { get; set; }
+
+		bool ActionDone { get; }
+
+		int CurHP { get; set; }
+
+		int CurSP { get; set; }
+
+		DateTime RdEndTime { set; }
+
+		int MaxHP { get; }
+
+		short MaxSP { get; }
+
+		Affinity Element { get; }
+
+		RebornJob Job { get; }
+
+		bool Reborn { get; }
+
+		int FullMatk { get; }
+
+		int FullAtk { get; }
+
+		int FullDef { get; }
+
+		int FullMdef { get; }
+
+		int FullSpd { get; }
+
+		void OnNewBattle(BattleScene battle);
+	}
+}
+
+
+======================================================================
+FILE: wlo.pserver.core\Game.Battle\MobFighter.cs
+======================================================================
+using System;
+
+namespace Game.Battle
+{
+	public class MobFighter : Fighter
+	{
+		public uint ID { get; private set; }
+		public string Name { get; private set; }
+		public BattleRole BattlePosition { get; set; }
+		public eFighterType TypeofFighter { get { return eFighterType.Npc_Mob; } }
+		public FighterState BattleState { get { return CurHP > 0 ? FighterState.Alive : FighterState.Dead; } }
+		public ushort ClickID { get; set; }
+		public uint OwnerID { get; set; }
+		public byte Level { get; private set; }
+		public byte GridX { get; set; }
+		public byte GridY { get; set; }
+		public bool ActionDone { get; set; }
+		public int CurHP { get; set; }
+		public int CurSP { get; set; }
+		public DateTime RdEndTime { get; set; }
+		public int MaxHP { get; private set; }
+		public short MaxSP { get; private set; }
+		public Affinity Element { get; private set; }
+		public RebornJob Job { get { return RebornJob.none; } }
+		public bool Reborn { get { return false; } }
+		public int FullMatk { get; private set; }
+		public int FullAtk { get; private set; }
+		public int FullDef { get; private set; }
+		public int FullMdef { get; private set; }
+		public int FullSpd { get; private set; }
+
+		public MobFighter(uint npcId, string name, byte level, int maxHp, int maxSp, ushort str, ushort con, ushort intel, ushort wis, ushort agi, byte elem)
+		{
+			ID = npcId;
+			Name = name ?? "Mob";
+			Level = level > 0 ? level : (byte)1;
+			MaxHP = maxHp > 0 ? maxHp : (Level * 25 + 20);
+			CurHP = MaxHP;
+			MaxSP = (short)Math.Min(short.MaxValue, Math.Max(0, maxSp));
+			CurSP = MaxSP;
+			FullAtk = Math.Max(5, str * 2 + Level * 2);
+			FullDef = Math.Max(3, con * 2 + Level);
+			FullMatk = Math.Max(5, intel * 2 + Level * 2);
+			FullMdef = Math.Max(3, wis * 2 + Level);
+			FullSpd = Math.Max(2, agi * 2 + Level);
+			Element = (elem >= 1 && elem <= 4) ? (Affinity)elem : Affinity.Normal;
+			BattlePosition = BattleRole.Defending;
+		}
+
+		public void OnNewBattle(BattleScene battle)
+		{
+			ActionDone = false;
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Wonderland_Private_Server.ActionCodes\AC11.cs
+======================================================================
+using System;
+using System.IO;
+using Game;
+using Network;
+using Network.ActionCodes;
+using Server;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC11 : AC
+	{
+		public override int ID
+		{
+			get { return 11; }
+		}
+
+		public override void ProcessPkt(Player p, RecievePacket r)
+		{
+			try
+			{
+				byte sub = r.Unpack8();
+				try
+				{
+					File.AppendAllText(
+						System.ServerLog.LogPath("_battle_debug.log"),
+						string.Format("[{0}] RECV AC11 sub={1} pkt={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), sub, r.ToString())
+					);
+				}
+				catch
+				{
+				}
+
+				if (sub == 1 || sub == 10)
+				{
+					BattleManager.OnClientAnimDone(p);
+				}
+				else if (sub == 2)
+				{
+					// Client attack/PK click on map monster: sub=2, kind(1B), npcId(4B), clickId(2B)
+					byte kind = r.Unpack8();
+					uint targetId = r.Unpack32();
+					if (kind == 3 && targetId > 0 && targetId <= 65535)
+					{
+						DataFiles.NpcInfo mob = DataFiles.NpcDatLoader.Get((ushort)targetId);
+						if (mob != null)
+						{
+							System.Collections.Generic.List<DataFiles.NpcInfo> mobs = new System.Collections.Generic.List<DataFiles.NpcInfo>();
+							int cnt = new Random().Next(1, 4);
+							for (int i = 0; i < cnt; i++) mobs.Add(mob);
+							BattleManager.StartWildBattle(p, mobs, 140);
+						}
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(
+						System.ServerLog.LogPath("_battle_debug.log"),
+						string.Format("[{0}] AC11 EX: {1}\r\n{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace)
+					);
+				}
+				catch
+				{
+				}
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Wonderland_Private_Server.ActionCodes\AC50.cs
+======================================================================
+using System;
+using System.IO;
+using Game;
+using Network;
+using Network.ActionCodes;
+using Server;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC50 : AC
+	{
+		public override int ID
+		{
+			get { return 50; }
+		}
+
+		public override void ProcessPkt(Player p, RecievePacket r)
+		{
+			try
+			{
+				byte sub = r.Unpack8();
+				try
+				{
+					File.AppendAllText(
+						System.ServerLog.LogPath("_battle_debug.log"),
+						string.Format("[{0}] RECV AC50 sub={1} pkt={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), sub, r.ToString())
+					);
+				}
+				catch
+				{
+				}
+
+				if (sub == 1)
+				{
+					// Client battle command: srcX, srcY, dstX, dstY, skillID
+					byte srcX = r.Unpack8();
+					byte srcY = r.Unpack8();
+					byte dstX = r.Unpack8();
+					byte dstY = r.Unpack8();
+					ushort skillId = r.Unpack16();
+					BattleManager.OnPlayerAction(p, srcX, srcY, dstX, dstY, skillId);
+				}
+				else if (sub == 6)
+				{
+					BattleManager.OnClientAnimDone(p);
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(
+						System.ServerLog.LogPath("_battle_debug.log"),
+						string.Format("[{0}] AC50 EX: {1}\r\n{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace)
+					);
+				}
+				catch
+				{
+				}
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\DataFiles\NpcDatLoader.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace DataFiles
+{
+	public class NpcInfo
+	{
+		public ushort NpcID;
+		public string Name;
+		public byte Type;
+		public byte Level;
+		public uint HP;
+		public uint SP;
+		public ushort STR;
+		public ushort CON;
+		public ushort INT;
+		public ushort WIS;
+		public ushort AGI;
+		public byte Element;
+	}
+
+	public static class NpcDatLoader
+	{
+		private const int RecordBytes = 138;
+		private static Dictionary<ushort, NpcInfo> _npcs = new Dictionary<ushort, NpcInfo>();
+		private static List<NpcInfo> _mobs = new List<NpcInfo>();
+
+		public static bool Loaded { get; private set; }
+
+		public static int Count
+		{
+			get { return _npcs.Count; }
+		}
+
+		public static bool Load(string filename)
+		{
+			Dictionary<ushort, NpcInfo> dict = new Dictionary<ushort, NpcInfo>();
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			try
+			{
+				if (!File.Exists(filename))
+				{
+					return false;
+				}
+				byte[] data = File.ReadAllBytes(filename);
+				if (data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
+				{
+					return false;
+				}
+				Encoding big5 = Encoding.GetEncoding(950);
+				for (int off = RecordBytes; off < data.Length; off += RecordBytes)
+				{
+					byte nlen = data[off];
+					if (nlen > 10)
+					{
+						nlen = 10;
+					}
+					byte[] nb = new byte[10];
+					Array.Copy(data, off + 1, nb, 0, 10);
+					Array.Reverse(nb);
+					string name = big5.GetString(nb, 0, nlen);
+
+					ushort id = (ushort)(U16(data, off + 12) ^ 0x5209);
+					if (id == 0)
+					{
+						continue;
+					}
+
+					NpcInfo info = new NpcInfo();
+					info.NpcID = id;
+					info.Name = name;
+					info.Type = DecodeByte(data[off + 11]);
+					info.Level = DecodeByte(data[off + 37]);
+					info.HP = DecodeDword(U32(data, off + 38));
+					info.SP = DecodeDword(U32(data, off + 42));
+					info.STR = (ushort)(U16(data, off + 46) ^ 0x5209);
+					info.CON = (ushort)(U16(data, off + 48) ^ 0x5209);
+					info.INT = (ushort)(U16(data, off + 50) ^ 0x5209);
+					info.WIS = (ushort)(U16(data, off + 52) ^ 0x5209);
+					info.AGI = (ushort)(U16(data, off + 54) ^ 0x5209);
+					info.Element = DecodeByte(data[off + 57]);
+
+					if (info.Level == 0) info.Level = 1;
+					if (info.HP == 0 || info.HP > 500000) info.HP = (uint)(info.Level * 20 + 25);
+					if (info.SP > 50000) info.SP = 50;
+
+					if (!dict.ContainsKey(id))
+					{
+						dict[id] = info;
+						// Collect reasonable wild mobs (IDs 11001..16999 with sane stats)
+						if (id >= 11001 && id <= 16999 && info.Level >= 1 && info.Level <= 150 && info.HP >= 15 && info.HP <= 50000)
+						{
+							mobs.Add(info);
+						}
+					}
+				}
+			}
+			catch
+			{
+				return false;
+			}
+			_npcs = dict;
+			_mobs = mobs;
+			Loaded = true;
+			return true;
+		}
+
+		public static NpcInfo Get(ushort id)
+		{
+			NpcInfo val;
+			return _npcs.TryGetValue(id, out val) ? val : null;
+		}
+
+		public static List<NpcInfo> PickWildMobs(ushort mapId, byte playerLevel, Random rng)
+		{
+			List<NpcInfo> result = new List<NpcInfo>();
+			int count = rng.Next(1, 4); // 1 to 3 mobs
+
+			// Starter island maps: gentle Lv 1-5 mobs (波斯貓, 虎斑貓, 小拉拉, 柴犬 etc.)
+			int minLv = Math.Max(1, playerLevel - 2);
+			int maxLv = Math.Min(150, playerLevel + 3);
+			if (mapId == 10001 || mapId == 10003 || mapId == 10004 || mapId == 11000 || mapId == 11001)
+			{
+				minLv = 1;
+				maxLv = Math.Max(3, Math.Min(8, playerLevel + 2));
+			}
+
+			List<NpcInfo> pool = new List<NpcInfo>();
+			for (int i = 0; i < _mobs.Count; i++)
+			{
+				NpcInfo m = _mobs[i];
+				if (m.Level >= minLv && m.Level <= maxLv)
+				{
+					pool.Add(m);
+				}
+			}
+			if (pool.Count == 0 && _mobs.Count > 0)
+			{
+				pool = _mobs;
+			}
+
+			for (int i = 0; i < count; i++)
+			{
+				if (pool.Count > 0)
+				{
+					result.Add(pool[rng.Next(pool.Count)]);
+				}
+				else
+				{
+					// Fallback slime if Npc.dat wasn't loaded
+					NpcInfo fallback = new NpcInfo();
+					fallback.NpcID = 11001;
+					fallback.Name = "Mob";
+					fallback.Level = (byte)Math.Max(1, (int)playerLevel);
+					fallback.HP = (uint)(fallback.Level * 25 + 20);
+					fallback.SP = 50;
+					fallback.STR = (ushort)(fallback.Level * 2 + 2);
+					fallback.CON = (ushort)(fallback.Level + 2);
+					fallback.INT = 2;
+					fallback.WIS = 2;
+					fallback.AGI = (ushort)(fallback.Level + 1);
+					fallback.Element = 1;
+					result.Add(fallback);
+				}
+			}
+			return result;
+		}
+
+		private static byte DecodeByte(byte raw)
+		{
+			return (byte)(((raw - 9) & 0xFF) ^ 0xC0);
+		}
+
+		private static uint DecodeDword(uint raw)
+		{
+			return (raw ^ 0x0BAEB716u) - 9u;
+		}
+
+		private static ushort U16(byte[] d, int p)
+		{
+			return (ushort)(d[p] | (d[p + 1] << 8));
+		}
+
+		private static uint U32(byte[] d, int p)
+		{
+			return (uint)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (d[p + 3] << 24));
+		}
+	}
+}
+
+

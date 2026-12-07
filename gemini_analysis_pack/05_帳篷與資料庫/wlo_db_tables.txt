@@ -1,0 +1,12 @@
+﻿
+======================================================================
+DB TABLES IN D:\Game\WLO\mysql\data\wlo
+======================================================================
+characters
+charactersextdata
+charquest
+chartent
+charunlocks
+inventory
+stats
+user

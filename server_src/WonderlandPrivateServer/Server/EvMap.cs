@@ -1,0 +1,15 @@
+using System.Collections.Generic;
+
+namespace Server
+{
+	public class EvMap
+	{
+		public Dictionary<ushort, EvNpc> npcs = new Dictionary<ushort, EvNpc>();
+
+		public Dictionary<ushort, EvEvent> events = new Dictionary<ushort, EvEvent>();
+
+		public List<EvGroundItem> groundItems = new List<EvGroundItem>();
+
+		public List<EvShopGroup> shops = new List<EvShopGroup>();
+	}
+}

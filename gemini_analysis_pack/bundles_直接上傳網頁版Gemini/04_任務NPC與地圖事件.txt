@@ -1,0 +1,2259 @@
+﻿======================================================================
+FILE: WonderlandPrivateServer\Wonderland_Private_Server.ActionCodes\AC20.cs
+======================================================================
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Game;
+using Game.Maps;
+using Network;
+using Network.ActionCodes;
+using Server;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC20 : AC
+	{
+		private static class ShopCatalogID
+		{
+			public const uint Weapons = 129924u;
+
+			public const uint Armor = 129923u;
+
+			public const uint Props = 129925u;
+		}
+
+		internal static Dictionary<uint, int> _lastClick = new Dictionary<uint, int>();
+
+		internal static Dictionary<uint, DateTime> _lastBuyWindow = new Dictionary<uint, DateTime>();
+
+		internal static Dictionary<uint, DateTime> _lastSellWindow = new Dictionary<uint, DateTime>();
+
+		internal static Dictionary<string, DateTime> _lastNpcClick = new Dictionary<string, DateTime>();
+
+		public override int ID
+		{
+			get
+			{
+				return 20;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			switch (p.Unpack8())
+			{
+			case 1:
+				Recv1(r, p);
+				break;
+			case 6:
+				Recv6(r, p);
+				break;
+			case 9:
+				Recv9(r, p);
+				break;
+			case 8:
+				Recv8(r, p);
+				break;
+			}
+		}
+
+		private void Recv8(Player p, RecievePacket r)
+		{
+			ushort num = r.Unpack16();
+			try
+			{
+				string arg = ((p.CurMap == null) ? "-1" : p.CurMap.MapID.ToString());
+				File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv8 door map={1} portal={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), arg, num));
+			}
+			catch
+			{
+			}
+			if (p.CurMap != null && p.CurMap.MapID == 10001 && num == 1)
+			{
+				WarpData warpData = new WarpData();
+				warpData.DstMap = 10002;
+				warpData.DstX_Axis = 674;
+				warpData.DstY_Axis = 1067;
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv8 ship door -> cabin 10002\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				catch
+				{
+				}
+				p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
+				AC23._lastTeleport[p.CharID] = DateTime.Now;
+			}
+			else if (p.CurMap != null && p.CurMap.MapID == 12001)
+			{
+				WarpData warpData = new WarpData();
+				warpData.DstMap = 12000;
+				warpData.DstX_Axis = 1634;
+				warpData.DstY_Axis = 1526;
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv8 house 12001 -> 12000 (portal={1})\r\n", DateTime.Now.ToString("HH:mm:ss"), num));
+				}
+				catch
+				{
+				}
+				p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
+				AC23._lastTeleport[p.CharID] = DateTime.Now;
+			}
+			else if (!p.CurMap.Teleport(TeleportType.Regular, p, (byte)num))
+			{
+				p.Send(Tools.FromFormat("bb", 20, 8));
+			}
+			else
+			{
+				AC23._lastTeleport[p.CharID] = DateTime.Now;
+			}
+		}
+
+		private void Recv1(Player p, RecievePacket r)
+		{
+			ushort num = r.Unpack16();
+			try
+			{
+				string text = ((p.CurMap == null) ? "NULL" : p.CurMap.MapID.ToString());
+				File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv1 click={1} CurMap={2} eveLoaded={3} maps={4}\r\n", DateTime.Now.ToString("HH:mm:ss"), num, text, EveEventLoader.Loaded, EveEventLoader.MapCount));
+			}
+			catch
+			{
+			}
+			if (p.CurMap == null)
+			{
+				return;
+			}
+			ushort num2 = (ushort)p.CurMap.MapID;
+			EvNpc npc = EveEventLoader.GetNpc(num2, num);
+			if (npc != null)
+			{
+				_lastClick[p.CharID] = num;
+			}
+			string key = p.CharID + ":" + num2 + ":" + num;
+			DateTime value;
+			if (_lastNpcClick.TryGetValue(key, out value) && (DateTime.Now - value).TotalSeconds < 1.5)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv1 dup click={1} cooldown -> skip\r\n", DateTime.Now.ToString("HH:mm:ss"), num));
+				}
+				catch
+				{
+				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			_lastNpcClick[key] = DateTime.Now;
+			if (num2 == 10003 && npc != null && npc.npcId == 12032)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Robinson click -> beach warp\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				catch
+				{
+				}
+				WarpData warpData = new WarpData();
+				warpData.DstMap = 11016;
+				warpData.DstX_Axis = 582;
+				warpData.DstY_Axis = 975;
+				p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
+				AC23._lastTeleport[p.CharID] = DateTime.Now;
+				return;
+			}
+			if (num2 == 10001 && npc != null && npc.npcId == 14003)
+			{
+				WarpData warpData = new WarpData();
+				warpData.DstMap = 10003;
+				warpData.DstX_Axis = 1038;
+				warpData.DstY_Axis = 2235;
+				bool flag = p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
+				if (flag)
+				{
+					AC23._lastTeleport[p.CharID] = DateTime.Now;
+				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Captain pre-questwarp -> 10003 ok={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), flag));
+					return;
+				}
+				catch
+				{
+					return;
+				}
+			}
+			if (num2 == 12001 && npc != null && npc.npcId == 14162)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Loka special -> text 30365\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				catch
+				{
+				}
+				SendPacket sendPacket = new SendPacket(17652);
+				sendPacket.Pack8(20);
+				sendPacket.Pack32(1u);
+				sendPacket.Pack8(1);
+				sendPacket.Pack8(1);
+				sendPacket.Pack8(3);
+				sendPacket.Pack16(1);
+				sendPacket.Pack32(1u);
+				sendPacket.Pack8(0);
+				sendPacket.Pack16(30365);
+				sendPacket.Pack8(1);
+				p.Send(sendPacket);
+				AC32._lastDialog[p.CharID] = DateTime.Now;
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			if (npc != null && npc.npcId == 10000 && (num2 == 10002 || (num2 >= 10021 && num2 <= 10026)))
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Buleiya special -> text 50030\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				catch
+				{
+				}
+				SendPacket sendPacket2 = new SendPacket(17652);
+				sendPacket2.Pack8(20);
+				sendPacket2.Pack32(1u);
+				sendPacket2.Pack8(1);
+				sendPacket2.Pack8(1);
+				sendPacket2.Pack8(3);
+				sendPacket2.Pack16(1);
+				sendPacket2.Pack32(0u);
+				sendPacket2.Pack8(0);
+				sendPacket2.Pack16(50030);
+				sendPacket2.Pack8(1);
+				p.Send(sendPacket2);
+				AC32._lastDialog[p.CharID] = DateTime.Now;
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] npc={1} evCount={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), (npc == null) ? "NULL" : npc.npcId.ToString(), (npc != null) ? npc.ev.Count : 0));
+			}
+			catch
+			{
+			}
+			if (npc == null || npc.ev.Count == 0)
+			{
+				try
+				{
+					StringBuilder stringBuilder = new StringBuilder();
+					stringBuilder.AppendLine(string.Format("[{0}] NPCDUMP map={1} click={2} no-entry", DateTime.Now.ToString("HH:mm:ss"), num2, num));
+					EvMap map = EveEventLoader.GetMap(num2);
+					if (map != null && map.npcs != null)
+					{
+						foreach (KeyValuePair<ushort, EvNpc> npc2 in map.npcs)
+						{
+							stringBuilder.AppendLine(string.Format("  npc click={0} npcId={1} ev=[{2}]", npc2.Key, npc2.Value.npcId, string.Join(",", npc2.Value.ev)));
+						}
+					}
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder.ToString());
+					if (num2 == 12001 && npc != null && npc.npcId == 14162)
+					{
+						foreach (byte item in npc.ev)
+						{
+							EvEvent @event = EveEventLoader.GetEvent(num2, item);
+							if (@event == null)
+							{
+								continue;
+							}
+							StringBuilder stringBuilder2 = new StringBuilder();
+							stringBuilder2.AppendLine(string.Format("[{0}] EVDUMP-ALL map={1} evclick={2} subs={3}", DateTime.Now.ToString("HH:mm:ss"), num2, item, @event.subs.Count));
+							foreach (EvSub sub in @event.subs)
+							{
+								stringBuilder2.AppendLine(string.Format("  SUB idx={0} w=[{1},{2},{3},{4},{5},{6}] dw=[{7},{8}] items={9}", sub.subIndex, sub.words[0], sub.words[1], sub.words[2], sub.words[3], sub.words[4], sub.words[5], sub.dwords[0], sub.dwords[1], sub.items.Count));
+								foreach (EvSubSub item2 in sub.items)
+								{
+									stringBuilder2.AppendLine(string.Format("    ITEM i={0} dp={1} d1={2} d2={3} d3={4} d4={5} dw1={6} dw2={7} dw3={8}", item2.subsubIndex, item2.dialogPtr, item2.d1, item2.d2, item2.d3, item2.d4, item2.dw1, item2.dw2, item2.dw3));
+								}
+							}
+							File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder2.ToString());
+						}
+					}
+				}
+				catch
+				{
+				}
+				EvGroundItem evGroundItem = null;
+				try
+				{
+					List<EvGroundItem> groundItems = EveEventLoader.GetGroundItems(num2);
+					if (groundItems != null)
+					{
+						foreach (EvGroundItem item3 in groundItems)
+						{
+							if (item3.clickId == num)
+							{
+								evGroundItem = item3;
+								break;
+							}
+						}
+					}
+				}
+				catch
+				{
+				}
+				if (evGroundItem == null)
+				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] npc null or empty ev -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss")));
+					}
+					catch
+					{
+					}
+					p.Send(Tools.FromFormat("bb", 20, 8));
+					return;
+				}
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] grounditem click={1} itemID={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), num, evGroundItem.itemID));
+				}
+				catch
+				{
+				}
+			}
+			ushort num3 = 0;
+			List<EvEvent> list = new List<EvEvent>();
+			foreach (byte item4 in npc.ev)
+			{
+				EvEvent event2 = EveEventLoader.GetEvent(num2, item4);
+				if (event2 == null || event2.subs.Count == 0)
+				{
+					continue;
+				}
+				list.Add(event2);
+				bool flag2 = false;
+				EvSub evSub = event2.subs[0];
+				if (evSub != null)
+				{
+					foreach (EvSubSub item5 in evSub.items)
+					{
+						if (item5.dialogPtr != 1 || item5.d1 != 3)
+						{
+							flag2 = true;
+							break;
+						}
+					}
+				}
+				if (event2.subs.Count <= 0)
+				{
+					continue;
+				}
+				num3 = item4;
+				break;
+			}
+			try
+			{
+				StringBuilder stringBuilder = new StringBuilder();
+				stringBuilder.AppendLine(string.Format("[{0}] EVCANDS map={1} click={2} evList=[{3}] chosen={4}", DateTime.Now.ToString("HH:mm:ss"), num2, num, string.Join(",", npc.ev), num3));
+				foreach (EvEvent item6 in list)
+				{
+					string text2 = "";
+					if (item6.subs.Count > 0 && item6.subs[0].items != null)
+					{
+						foreach (EvSubSub item7 in item6.subs[0].items)
+						{
+							text2 += string.Format("(dp={0},d1={1},d2={2})", item7.dialogPtr, item7.d1, item7.d2);
+						}
+					}
+					stringBuilder.AppendLine(string.Format("  ev={0} subs={1} first=[{2}]", item6.clickID, item6.subs.Count, text2));
+				}
+				File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder.ToString());
+				if (num2 == 12001 && npc != null && npc.npcId == 14162)
+				{
+					foreach (byte item8 in npc.ev)
+					{
+						EvEvent @event = EveEventLoader.GetEvent(num2, item8);
+						if (@event == null)
+						{
+							continue;
+						}
+						StringBuilder stringBuilder2 = new StringBuilder();
+						stringBuilder2.AppendLine(string.Format("[{0}] EVDUMP-ALL map={1} evclick={2} subs={3}", DateTime.Now.ToString("HH:mm:ss"), num2, item8, @event.subs.Count));
+						foreach (EvSub sub2 in @event.subs)
+						{
+							stringBuilder2.AppendLine(string.Format("  SUB idx={0} w=[{1},{2},{3},{4},{5},{6}] dw=[{7},{8}] items={9}", sub2.subIndex, sub2.words[0], sub2.words[1], sub2.words[2], sub2.words[3], sub2.words[4], sub2.words[5], sub2.dwords[0], sub2.dwords[1], sub2.items.Count));
+							foreach (EvSubSub item9 in sub2.items)
+							{
+								stringBuilder2.AppendLine(string.Format("    ITEM i={0} dp={1} d1={2} d2={3} d3={4} d4={5} dw1={6} dw2={7} dw3={8}", item9.subsubIndex, item9.dialogPtr, item9.d1, item9.d2, item9.d3, item9.d4, item9.dw1, item9.dw2, item9.dw3));
+							}
+						}
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder2.ToString());
+					}
+				}
+			}
+			catch
+			{
+			}
+			if (num3 == 0)
+			{
+				num3 = npc.ev[0];
+			}
+			EvEvent event3 = EveEventLoader.GetEvent(num2, num3);
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] ev click={1} subs={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), num3, (event3 != null) ? event3.subs.Count : 0));
+			}
+			catch
+			{
+			}
+			if (event3 != null && event3.subs.Count > 0)
+			{
+				try
+				{
+					StringBuilder stringBuilder = new StringBuilder();
+					stringBuilder.AppendLine(string.Format("[{0}] EVDUMP map={1} evclick={2} subs={3}", DateTime.Now.ToString("HH:mm:ss"), num2, num3, event3.subs.Count));
+					foreach (EvSub sub3 in event3.subs)
+					{
+						stringBuilder.AppendLine(string.Format("  SUB idx={0} w=[{1},{2},{3},{4},{5},{6}] dw=[{7},{8}] items={9}", sub3.subIndex, sub3.words[0], sub3.words[1], sub3.words[2], sub3.words[3], sub3.words[4], sub3.words[5], sub3.dwords[0], sub3.dwords[1], sub3.items.Count));
+						foreach (EvSubSub item10 in sub3.items)
+						{
+							stringBuilder.AppendLine(string.Format("    ITEM i={0} dp={1} d1={2} d2={3} d3={4} d4={5} dw1={6} dw2={7} dw3={8}", item10.subsubIndex, item10.dialogPtr, item10.d1, item10.d2, item10.d3, item10.d4, item10.dw1, item10.dw2, item10.dw3));
+						}
+					}
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder.ToString());
+					if (num2 == 12001 && npc != null && npc.npcId == 14162)
+					{
+						foreach (byte item11 in npc.ev)
+						{
+							EvEvent @event = EveEventLoader.GetEvent(num2, item11);
+							if (@event == null)
+							{
+								continue;
+							}
+							StringBuilder stringBuilder2 = new StringBuilder();
+							stringBuilder2.AppendLine(string.Format("[{0}] EVDUMP-ALL map={1} evclick={2} subs={3}", DateTime.Now.ToString("HH:mm:ss"), num2, item11, @event.subs.Count));
+							foreach (EvSub sub4 in @event.subs)
+							{
+								stringBuilder2.AppendLine(string.Format("  SUB idx={0} w=[{1},{2},{3},{4},{5},{6}] dw=[{7},{8}] items={9}", sub4.subIndex, sub4.words[0], sub4.words[1], sub4.words[2], sub4.words[3], sub4.words[4], sub4.words[5], sub4.dwords[0], sub4.dwords[1], sub4.items.Count));
+								foreach (EvSubSub item12 in sub4.items)
+								{
+									stringBuilder2.AppendLine(string.Format("    ITEM i={0} dp={1} d1={2} d2={3} d3={4} d4={5} dw1={6} dw2={7} dw3={8}", item12.subsubIndex, item12.dialogPtr, item12.d1, item12.d2, item12.d3, item12.d4, item12.dw1, item12.dw2, item12.dw3));
+								}
+							}
+							File.AppendAllText(System.ServerLog.LogPath("_ac20_evdump.log"), stringBuilder2.ToString());
+						}
+					}
+				}
+				catch
+				{
+				}
+			}
+			if (event3 == null || event3.subs.Count == 0)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] event {1} null or no subs -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), num3));
+				}
+				catch
+				{
+				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			EvSub evSub2 = event3.subs[0];
+			bool flag3 = false;
+			bool flag4 = false;
+			foreach (EvSubSub item13 in evSub2.items)
+			{
+				if ((item13.dialogPtr == 2 || item13.dialogPtr == 8) && (item13.d3 < 100 || item13.d4 != 0))
+				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] skip param item dp={1} d3={2} d4={3} (not text)\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.dialogPtr, item13.d3, item13.d4));
+					}
+					catch
+					{
+					}
+					continue;
+				}
+				if ((item13.dialogPtr == 2 || item13.dialogPtr == 8) && flag4)
+				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] skip dup text dp={1} d3={2} (text already sent)\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.dialogPtr, item13.d3));
+					}
+					catch
+					{
+					}
+					continue;
+				}
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] ss idx={1} dp={2} d1={3} d2={4} d3={5} d4={6}\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.subsubIndex, item13.dialogPtr, item13.d1, item13.d2, item13.d3, item13.d4));
+				}
+				catch
+				{
+				}
+				if (item13.dialogPtr == 4 && npc != null)
+				{
+					DataFiles.NpcInfo mob = DataFiles.NpcDatLoader.Get(npc.npcId);
+					if (mob == null)
+					{
+						mob = DataFiles.NpcDatLoader.Get((ushort)(npc.npcId + 1));
+					}
+					p.Send(Tools.FromFormat("bb", 20, 8));
+					System.Collections.Generic.List<DataFiles.NpcInfo> mobs = new System.Collections.Generic.List<DataFiles.NpcInfo>();
+					if (mob != null)
+					{
+						int cnt = new Random().Next(1, 4);
+						for (int i = 0; i < cnt; i++) mobs.Add(mob);
+					}
+					else
+					{
+						mobs = DataFiles.NpcDatLoader.PickWildMobs((ushort)num2, p.Level, new Random());
+					}
+					Server.BattleManager.ForceClear(p.CharID);
+					Server.BattleManager.StartWildBattle(p, mobs, 140);
+					return;
+				}
+				if (item13.dialogPtr == 5)
+				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] skip dp=5 (empty)\r\n", DateTime.Now.ToString("HH:mm:ss")));
+					}
+					catch
+					{
+					}
+					continue;
+				}
+				if (item13.dialogPtr == 1 && item13.d1 != 3)
+				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] skip dp=1 d1={1} (non-text func)\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.d1));
+					}
+					catch
+					{
+					}
+					continue;
+				}
+				if (item13.dialogPtr == 7)
+				{
+					OpenShop(p, item13);
+					flag3 = true;
+					AC32._lastDialog[p.CharID] = DateTime.Now;
+					continue;
+				}
+				if (item13.dialogPtr == 1 && item13.d1 == 3)
+				{
+					bool flag;
+					if (num2 == 10001 && npc != null && npc.npcId == 14003 && item13.d2 == 1)
+					{
+						WarpData warpData = new WarpData();
+						warpData.DstMap = 10003;
+						warpData.DstX_Axis = 1038;
+						warpData.DstY_Axis = 2235;
+						flag = p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
+					}
+					else
+					{
+						flag = false;
+						AC32._lastDialog[p.CharID] = DateTime.Now;
+						try
+						{
+							File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] questwarp skip portal={1} (non-captain)\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.d2));
+						}
+						catch
+						{
+						}
+					}
+					if (flag)
+					{
+						AC23._lastTeleport[p.CharID] = DateTime.Now;
+					}
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] questwarp portal={1} ok={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), item13.d2, flag));
+					}
+					catch
+					{
+					}
+					if (flag)
+					{
+						flag3 = true;
+					}
+					continue;
+				}
+				SendPacket sendPacket3 = BuildDialog(event3, item13);
+				if (sendPacket3 != null)
+				{
+					p.Send(sendPacket3);
+					flag3 = true;
+					AC32._lastDialog[p.CharID] = DateTime.Now;
+					if (item13.dialogPtr == 2 || item13.dialogPtr == 8)
+					{
+						flag4 = true;
+					}
+				}
+			}
+			if (flag3)
+			{
+				return;
+			}
+			bool flag5 = false;
+			EvSubSub evSubSub = null;
+			int num4 = -1;
+			for (int i = 1; i < event3.subs.Count; i++)
+			{
+				if (evSubSub != null)
+				{
+					break;
+				}
+				EvSub current8 = event3.subs[i];
+				if (current8 == null || current8.items == null)
+				{
+					continue;
+				}
+				foreach (EvSubSub item14 in current8.items)
+				{
+					if (item14.dialogPtr == 7)
+					{
+						evSubSub = item14;
+						num4 = i;
+						break;
+					}
+				}
+			}
+			if (evSubSub != null)
+			{
+				if (num == 23 || num == 24)
+				{
+					p.Send(Tools.FromFormat("bb", 20, 8));
+					p.Send(ShopWindow((byte)((num == 23) ? 3u : 4u)));
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] fallback shop click={1} -> 20,8 + sell window 27,{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), num, (num == 23) ? 3 : 4));
+					}
+					catch
+					{
+					}
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] fallback shop click={1} -> sell window 27,{2} (cn client safe)\r\n", DateTime.Now.ToString("HH:mm:ss"), num, (num == 23) ? 3 : 4));
+					}
+					catch
+					{
+					}
+				}
+				else
+				{
+					OpenShop(p, evSubSub);
+				}
+				flag5 = true;
+				AC32._lastDialog[p.CharID] = DateTime.Now;
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] fallback shop sub={1} dp=7 d1={2} (open shop)\r\n", DateTime.Now.ToString("HH:mm:ss"), num4, evSubSub.d1));
+				}
+				catch
+				{
+				}
+			}
+			if (flag5)
+			{
+				return;
+			}
+			bool flag6 = false;
+			EvSubSub evSubSub2 = null;
+			int num5 = -1;
+			int num6 = -1;
+			for (int i = 1; i < event3.subs.Count; i++)
+			{
+				if (flag6)
+				{
+					break;
+				}
+				EvSub current8 = event3.subs[i];
+				if (current8 == null || current8.items == null)
+				{
+					continue;
+				}
+				foreach (EvSubSub item15 in current8.items)
+				{
+					if ((item15.dialogPtr == 2 || item15.dialogPtr == 8) && item15.d3 >= 30000 && item15.d3 != 30964 && item15.d3 != 60047 && item15.d3 != 30663 && item15.d3 > num6)
+					{
+						evSubSub2 = item15;
+						num5 = i;
+						num6 = item15.d3;
+					}
+				}
+			}
+			if (evSubSub2 != null)
+			{
+				SendPacket sendPacket4 = BuildDialog(event3, evSubSub2);
+				if (sendPacket4 != null)
+				{
+					p.Send(sendPacket4);
+					flag6 = true;
+					AC32._lastDialog[p.CharID] = DateTime.Now;
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] fallback text sub={1} dp={2} d1={3} d2={4} d3={5}\r\n", DateTime.Now.ToString("HH:mm:ss"), num5, evSubSub2.dialogPtr, evSubSub2.d1, evSubSub2.d2, evSubSub2.d3));
+					}
+					catch
+					{
+					}
+				}
+			}
+			if (!flag6)
+			{
+				p.Send(Tools.FromFormat("bb", 20, 8));
+			}
+		}
+
+		private static SendPacket BuildDialog(EvEvent ev, EvSubSub ss)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(20);
+			sendPacket.Pack32(1u);
+			sendPacket.Pack8(ss.subsubIndex);
+			switch (ss.dialogPtr)
+			{
+			case 1:
+				sendPacket.Pack8((byte)ss.d3);
+				sendPacket.Pack8(7);
+				sendPacket.Pack16(0);
+				sendPacket.Pack32(ss.dw2);
+				sendPacket.Pack8(0);
+				sendPacket.Pack16(ss.d2);
+				sendPacket.Pack8(ev.ubyte1);
+				break;
+			case 2:
+				sendPacket.Pack8((byte)ss.d2);
+				sendPacket.Pack8(3);
+				sendPacket.Pack16(ss.d1);
+				sendPacket.Pack32(ss.dw2);
+				sendPacket.Pack8(0);
+				sendPacket.Pack16(ss.d3);
+				sendPacket.Pack8(ev.ubyte1);
+				break;
+			case 8:
+				sendPacket.Pack8(5);
+				sendPacket.Pack8(0);
+				sendPacket.Pack16(0);
+				sendPacket.Pack8((byte)ss.d1);
+				sendPacket.Pack8((byte)(ss.d4 >> 8));
+				sendPacket.Pack32(ss.dw1);
+				sendPacket.Pack16(0);
+				break;
+			case 5:
+				sendPacket.Pack8((byte)ss.d2);
+				sendPacket.Pack8(3);
+				sendPacket.Pack16(ss.d1);
+				sendPacket.Pack32(ss.dw2);
+				sendPacket.Pack8(0);
+				sendPacket.Pack16(ss.d3);
+				sendPacket.Pack8(ev.ubyte1);
+				break;
+			case 7:
+				return null;
+			default:
+				return null;
+			}
+			return sendPacket;
+		}
+
+		private void Recv6(Player p, RecievePacket r)
+		{
+			try
+			{
+				ushort mapID = ((p.CurMap.Type == MapType.RegularMap) ? ((ushort)p.CurMap.MapID) : p.PrevMap.DstMap);
+				ushort x = ((p.CurMap.Type == MapType.RegularMap) ? p.CurX : p.PrevMap.DstX_Axis);
+				ushort y = ((p.CurMap.Type == MapType.RegularMap) ? p.CurY : p.PrevMap.DstY_Axis);
+				cGlobal.gCharacterDataBase.UpdatePosition(p.CharID, mapID, x, y);
+			}
+			catch
+			{
+			}
+			p.Send(Tools.FromFormat("bb", 20, 8));
+			if (p.Flags.HasFlag(PlayerFlag.Warping))
+			{
+				p.Flags.Add(PlayerFlag.InMap);
+				p.Send(Tools.FromFormat("bb", 5, 4));
+			}
+			p.ContinueInteraction();
+		}
+
+		private static void OpenShop(Player p, EvSubSub ss)
+		{
+			switch (ss.d1)
+			{
+			case 1:
+				p.Send(ShopCatalog(129924u));
+				return;
+			case 2:
+				p.Send(ShopCatalog(129925u));
+				return;
+			case 4:
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=4 keeper -> storage open\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				catch
+				{
+				}
+				AC30.SendStorageOpen(p);
+				return;
+			}
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1={1} not implemented -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), ss.d1));
+			}
+			catch
+			{
+			}
+			p.Send(Tools.FromFormat("bb", 20, 8));
+		}
+
+		private static SendPacket ShopWindow(byte sub)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(27);
+			sendPacket.Pack8(sub);
+			return sendPacket;
+		}
+
+		private static SendPacket ShopCatalog(uint catalog)
+		{
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(35);
+			sendPacket.Pack8(12);
+			sendPacket.Pack32(catalog);
+			return sendPacket;
+		}
+
+		private void Recv9(Player p, RecievePacket r)
+		{
+			byte b = r.Unpack8();
+			ushort mapID = (ushort)p.CurMap.MapID;
+			int value;
+			if (!_lastClick.TryGetValue(p.CharID, out value))
+			{
+				value = 0;
+			}
+			EvNpc evNpc = ((value > 0) ? EveEventLoader.GetNpc(mapID, (ushort)value) : null);
+			EvEvent evEvent = null;
+			EvSubSub evSubSub = null;
+			if (evNpc != null && evNpc.ev.Count > 0)
+			{
+				evEvent = EveEventLoader.GetEvent(mapID, evNpc.ev[0]);
+				if (evEvent != null)
+				{
+					foreach (EvSub sub in evEvent.subs)
+					{
+						if (sub.items.Count > 0 && sub.words.Length >= 2 && sub.words[1] == b)
+						{
+							evSubSub = sub.items[0];
+							break;
+						}
+					}
+					if (evSubSub == null && (value == 23 || value == 24) && evEvent.subs.Count >= 3)
+					{
+						evSubSub = evEvent.subs[2].items[0];
+					}
+				}
+			}
+			DateTime value2;
+			if ((value == 23 || value == 24) && b == 40)
+			{
+				bool flag = _lastBuyWindow.TryGetValue(p.CharID, out value2) && (DateTime.Now - value2).TotalSeconds < 5.0;
+				_lastBuyWindow[p.CharID] = DateTime.Now;
+				if (flag)
+				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param=40 click={1} shop-cooldown -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), value));
+					}
+					catch
+					{
+					}
+					p.Send(Tools.FromFormat("bb", 20, 8));
+					AC32._lastDialog[p.CharID] = DateTime.Now;
+				}
+				else
+				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param=40 click={1} -> buy window catalog\r\n", DateTime.Now.ToString("HH:mm:ss"), value));
+					}
+					catch
+					{
+					}
+					p.Send(ShopCatalog((value == 23) ? 129925u : 129924u));
+					AC32._lastDialog[p.CharID] = DateTime.Now;
+				}
+			}
+			else if (evSubSub != null)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param={1} click={2} -> dp={3} d1={4}\r\n", DateTime.Now.ToString("HH:mm:ss"), b, value, evSubSub.dialogPtr, evSubSub.d1));
+				}
+				catch
+				{
+				}
+				if (evSubSub.dialogPtr == 7)
+				{
+					if (value == 23 || value == 24)
+					{
+						bool flag = _lastSellWindow.TryGetValue(p.CharID, out value2) && (DateTime.Now - value2).TotalSeconds < 5.0;
+						_lastSellWindow[p.CharID] = DateTime.Now;
+						if (!flag)
+						{
+							p.Send(ShopWindow((byte)((value == 23) ? 3u : 4u)));
+						}
+						else
+						{
+							try
+							{
+								File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param={1} click={2} sell-cooldown -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), b, value));
+							}
+							catch
+							{
+							}
+							p.Send(Tools.FromFormat("bb", 20, 8));
+						}
+					}
+					else
+					{
+						OpenShop(p, evSubSub);
+					}
+				}
+				else
+				{
+					SendPacket sendPacket = BuildDialog(evEvent, evSubSub);
+					if (sendPacket != null)
+					{
+						p.Send(sendPacket);
+					}
+					else
+					{
+						p.Send(Tools.FromFormat("bb", 20, 8));
+					}
+				}
+				AC32._lastDialog[p.CharID] = DateTime.Now;
+			}
+			else
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param={1} no eve match -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), b));
+				}
+				catch
+				{
+				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				AC32._lastDialog[p.CharID] = DateTime.Now;
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Server\EveEventLoader.cs
+======================================================================
+#define DEBUG
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+
+namespace Server
+{
+	public static class EveEventLoader
+	{
+		private class MapEntry
+		{
+			public ushort mapID;
+
+			public uint dataptr;
+
+			public ushort datalen;
+		}
+
+		private static Dictionary<ushort, EvMap> _maps = new Dictionary<ushort, EvMap>();
+
+		public static bool Loaded { get; private set; }
+
+		public static int MapCount
+		{
+			get
+			{
+				return _maps.Count;
+			}
+		}
+
+		public static bool Load(string filename)
+		{
+			Dictionary<ushort, EvMap> dictionary = new Dictionary<ushort, EvMap>();
+			try
+			{
+				byte[] d = File.ReadAllBytes(filename);
+				int num = 8;
+				uint num2 = U32(d, num);
+				num += 4;
+				List<MapEntry> list = new List<MapEntry>((int)num2);
+				for (int i = 0; i < num2; i++)
+				{
+					ushort mapID = U16(d, num);
+					num += 2;
+					ushort num3 = U16(d, num);
+					num += 2;
+					uint dataptr = U32(d, num);
+					num += 4;
+					ushort datalen = U16(d, num);
+					num += 2;
+					list.Add(new MapEntry
+					{
+						mapID = mapID,
+						dataptr = dataptr,
+						datalen = datalen
+					});
+				}
+				foreach (MapEntry item in list)
+				{
+					EvMap evMap = new EvMap();
+					try
+					{
+						int num4 = (int)(item.dataptr + item.datalen - 44);
+						int p = (int)(item.dataptr + U32(d, num4));
+						int num5 = (int)U32(d, num4 + 12);
+						int p2 = (int)(item.dataptr + U32(d, num4 + 16));
+						int num6 = (int)U32(d, num4 + 28);
+						LoadNpcs(d, p, evMap);
+						if (num5 != 0)
+						{
+							LoadGroundItems(d, (int)item.dataptr + num5, evMap);
+						}
+						LoadEvents(d, p2, evMap);
+						if (num6 != 0)
+						{
+							LoadShops(d, (int)item.dataptr + num6, evMap);
+						}
+					}
+					catch
+					{
+					}
+					dictionary[item.mapID] = evMap;
+				}
+			}
+			catch (Exception ex)
+			{
+				Debug.WriteLine("EveEventLoader load failed: " + ex.Message);
+				return false;
+			}
+			_maps = dictionary;
+			Loaded = true;
+			return true;
+		}
+
+		private static void LoadNpcs(byte[] d, int p, EvMap m)
+		{
+			int num = U16(d, p);
+			p += 2;
+			for (int i = 0; i < num; i++)
+			{
+				EvNpc evNpc = new EvNpc();
+				evNpc.clickId = U16(d, p);
+				p += 2;
+				p += 20;
+				p++;
+				evNpc.x = U32(d, p);
+				p += 4;
+				evNpc.y = U32(d, p);
+				p += 4;
+				int num2 = d[p];
+				p++;
+				for (int j = 0; j < num2; j++)
+				{
+					evNpc.ev.Add(d[p + j]);
+				}
+				p += num2;
+				int num3 = d[p];
+				p++;
+				p += num3;
+				p++;
+				evNpc.npcId = U16(d, p);
+				p += 4;
+				p++;
+				p++;
+				p++;
+				int num4 = d[p];
+				p++;
+				p += num4 * 12;
+				p++;
+				p++;
+				p += 4;
+				p += 4;
+				p++;
+				p++;
+				p++;
+				int num5 = d[p];
+				p++;
+				p += num5 * 92;
+				p += 8;
+				m.npcs[evNpc.clickId] = evNpc;
+			}
+		}
+
+		private static void LoadGroundItems(byte[] d, int p, EvMap m)
+		{
+			int num = U16(d, p);
+			p += 2;
+			for (int i = 0; i < num; i++)
+			{
+				EvGroundItem evGroundItem = new EvGroundItem();
+				evGroundItem.clickId = U16(d, p);
+				p += 2;
+				p++;
+				p += 19;
+				p++;
+				evGroundItem.x = U32(d, p);
+				p += 4;
+				evGroundItem.y = U32(d, p);
+				p += 4;
+				int num2 = d[p];
+				p++;
+				p += num2;
+				int num3 = d[p];
+				p++;
+				p += num3;
+				p++;
+				evGroundItem.itemID = U32(d, p);
+				p += 4;
+				p += 3;
+				evGroundItem.respawn = U16(d, p);
+				p += 2;
+				p += 2;
+				m.groundItems.Add(evGroundItem);
+			}
+		}
+
+		private static void LoadEvents(byte[] d, int p, EvMap m)
+		{
+			int num = U16(d, p);
+			p += 2;
+			for (int i = 0; i < num; i++)
+			{
+				EvEvent evEvent = new EvEvent();
+				evEvent.clickID = U16(d, p);
+				p += 2;
+				evEvent.ubyte1 = d[p];
+				p++;
+				p += 20;
+				int num2 = d[p];
+				p++;
+				for (int j = 0; j < num2; j++)
+				{
+					EvSub evSub = new EvSub();
+					evSub.subIndex = d[p];
+					p++;
+					p++;
+					for (int k = 0; k < 6; k++)
+					{
+						evSub.words[k] = U16(d, p);
+						p += 2;
+					}
+					evSub.dwords[0] = U32(d, p);
+					p += 4;
+					evSub.dwords[1] = U32(d, p);
+					p += 4;
+					int num3 = d[p];
+					p++;
+					for (int l = 0; l < num3; l++)
+					{
+						EvSubSub evSubSub = new EvSubSub();
+						evSubSub.subsubIndex = d[p];
+						p++;
+						evSubSub.dialogPtr = d[p];
+						p++;
+						evSubSub.d1 = U16(d, p);
+						p += 2;
+						evSubSub.d2 = U16(d, p);
+						p += 2;
+						evSubSub.d3 = U16(d, p);
+						p += 2;
+						evSubSub.d4 = U16(d, p);
+						p += 2;
+						evSubSub.dw1 = U32(d, p);
+						p += 4;
+						evSubSub.dw2 = U32(d, p);
+						p += 4;
+						evSubSub.dw3 = U32(d, p);
+						p += 4;
+						evSub.items.Add(evSubSub);
+					}
+					evEvent.subs.Add(evSub);
+				}
+				m.events[evEvent.clickID] = evEvent;
+			}
+		}
+
+		private static void LoadShops(byte[] d, int p, EvMap m)
+		{
+			int num = U16(d, p);
+			p += 2;
+			for (int i = 0; i < num; i++)
+			{
+				EvShopGroup evShopGroup = new EvShopGroup();
+				evShopGroup.clickId = U16(d, p);
+				p += 2;
+				p += 20;
+				evShopGroup.kind = d[p];
+				p++;
+				p += 2;
+				int num2 = d[p];
+				p++;
+				for (int j = 0; j < num2; j++)
+				{
+					byte b = d[p];
+					p++;
+					ushort num3 = U16(d, p);
+					p += 2;
+					p += 2;
+					if (b != 0 && num3 != 0 && !evShopGroup.items.ContainsKey(b))
+					{
+						evShopGroup.items[b] = num3;
+					}
+				}
+				m.shops.Add(evShopGroup);
+			}
+		}
+
+		public static EvMap GetMap(ushort mapID)
+		{
+			EvMap value;
+			return _maps.TryGetValue(mapID, out value) ? value : null;
+		}
+
+		public static EvNpc GetNpc(ushort mapID, ushort clickId)
+		{
+			EvMap map = GetMap(mapID);
+			if (map == null)
+			{
+				return null;
+			}
+			EvNpc value;
+			return map.npcs.TryGetValue(clickId, out value) ? value : null;
+		}
+
+		public static EvEvent GetEvent(ushort mapID, ushort clickID)
+		{
+			EvMap map = GetMap(mapID);
+			if (map == null)
+			{
+				return null;
+			}
+			EvEvent value;
+			return map.events.TryGetValue(clickID, out value) ? value : null;
+		}
+
+		public static List<EvGroundItem> GetGroundItems(ushort mapID)
+		{
+			EvMap map = GetMap(mapID);
+			if (map == null)
+			{
+				return null;
+			}
+			return map.groundItems;
+		}
+
+		public static List<EvShopGroup> GetShops(ushort mapID)
+		{
+			EvMap map = GetMap(mapID);
+			if (map == null)
+			{
+				return null;
+			}
+			return map.shops;
+		}
+
+		private static ushort U16(byte[] d, int p)
+		{
+			return (ushort)(d[p] | (d[p + 1] << 8));
+		}
+
+		private static uint U32(byte[] d, int p)
+		{
+			return (uint)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (uint)(d[p + 3] << 24));
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Server\EveWarpLoader.cs
+======================================================================
+#define DEBUG
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using Game.Maps;
+
+namespace Server
+{
+	public static class EveWarpLoader
+	{
+		private class MapEntry
+		{
+			public ushort mapID;
+
+			public uint dataptr;
+
+			public ushort datalen;
+		}
+
+		private static Dictionary<ushort, Dictionary<ushort, WarpData>> _warps = new Dictionary<ushort, Dictionary<ushort, WarpData>>();
+
+		private static HashSet<ushort> _mapIDs = new HashSet<ushort>();
+
+		public static bool Loaded { get; private set; }
+
+		public static int MapCount
+		{
+			get
+			{
+				return _mapIDs.Count;
+			}
+		}
+
+		public static int WarpCount { get; private set; }
+
+		public static bool Load(string filename)
+		{
+			Dictionary<ushort, Dictionary<ushort, WarpData>> dictionary = new Dictionary<ushort, Dictionary<ushort, WarpData>>();
+			HashSet<ushort> hashSet = new HashSet<ushort>();
+			int num = 0;
+			try
+			{
+				byte[] d = File.ReadAllBytes(filename);
+				int num2 = 8;
+				uint num3 = U32(d, num2);
+				num2 += 4;
+				List<MapEntry> list = new List<MapEntry>((int)num3);
+				for (int i = 0; i < num3; i++)
+				{
+					ushort num4 = U16(d, num2);
+					num2 += 2;
+					ushort num5 = U16(d, num2);
+					num2 += 2;
+					uint dataptr = U32(d, num2);
+					num2 += 4;
+					ushort datalen = U16(d, num2);
+					num2 += 2;
+					list.Add(new MapEntry
+					{
+						mapID = num4,
+						dataptr = dataptr,
+						datalen = datalen
+					});
+					hashSet.Add(num4);
+				}
+				foreach (MapEntry item in list)
+				{
+					Dictionary<ushort, WarpData> dictionary2 = new Dictionary<ushort, WarpData>();
+					try
+					{
+						int num6 = (int)(item.dataptr + item.datalen - 44);
+						int num7 = (int)U32(d, num6 + 24);
+						int num8 = (int)item.dataptr + num7;
+						ushort num9 = U16(d, num8);
+						num8 += 2;
+						for (int i = 0; i < num9; i++)
+						{
+							int num10 = num8 + i * 35;
+							ushort key = U16(d, num10);
+							ushort dstMap = U16(d, num10 + 22);
+							uint v = U32(d, num10 + 24);
+							uint v2 = U32(d, num10 + 28);
+							dictionary2[key] = new WarpData
+							{
+								DstMap = dstMap,
+								DstX_Axis = ClampAxis(v),
+								DstY_Axis = ClampAxis(v2)
+							};
+						}
+					}
+					catch
+					{
+					}
+					dictionary[item.mapID] = dictionary2;
+					num += dictionary2.Count;
+				}
+			}
+			catch (Exception ex)
+			{
+				Debug.WriteLine("EveWarpLoader load failed: " + ex.Message);
+				return false;
+			}
+			_warps = dictionary;
+			_mapIDs = hashSet;
+			WarpCount = num;
+			Loaded = true;
+			return true;
+		}
+
+		public static WarpData GetWarp(ushort mapID, ushort clickID)
+		{
+			Dictionary<ushort, WarpData> value;
+			WarpData value2;
+			if (_warps.TryGetValue(mapID, out value) && value.TryGetValue(clickID, out value2))
+			{
+				return value2;
+			}
+			return null;
+		}
+
+		public static bool IsKnownMap(ushort mapID)
+		{
+			return _mapIDs.Contains(mapID);
+		}
+
+		private static ushort ClampAxis(uint v)
+		{
+			if (v > 65535)
+			{
+				return ushort.MaxValue;
+			}
+			return (ushort)v;
+		}
+
+		private static ushort U16(byte[] d, int p)
+		{
+			return (ushort)(d[p] | (d[p + 1] << 8));
+		}
+
+		private static uint U32(byte[] d, int p)
+		{
+			return (uint)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (uint)(d[p + 3] << 24));
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Wonderland_Private_Server.ActionCodes\AC30.cs
+======================================================================
+using System;
+using System.IO;
+using System.Linq;
+using Game;
+using Game.Code;
+using Network;
+using Network.ActionCodes;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC30 : AC
+	{
+		public override int ID
+		{
+			get
+			{
+				return 30;
+			}
+		}
+
+		public override void ProcessPkt(Player p, RecievePacket r)
+		{
+			try
+			{
+				byte[] array = r.Buffer.ToArray();
+				byte b = (byte)((array.Length > 5) ? array[5] : 0);
+				byte[] array2 = new byte[0];
+				if (array.Length > 6)
+				{
+					array2 = new byte[array.Length - 6];
+					Array.Copy(array, 6, array2, 0, array2.Length);
+				}
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac30_debug.log"), "[ac30] sub=" + b + " data=" + BitConverter.ToString(array2) + "\r\n");
+				}
+				catch
+				{
+				}
+				switch (b)
+				{
+				default:
+					return;
+				case 1:
+				{
+					byte[] array3 = array2;
+					foreach (byte b2 in array3)
+					{
+						if (b2 >= 1 && b2 <= 50)
+						{
+							TransferStorageToBag(p, b2);
+						}
+					}
+					break;
+				}
+				case 2:
+				{
+					byte[] array3 = array2;
+					foreach (byte b2 in array3)
+					{
+						if (b2 >= 1 && b2 <= 50)
+						{
+							TransferBagToStorage(p, b2);
+						}
+					}
+					break;
+				}
+				case 3:
+					if (array2.Length >= 2 && array2[0] >= 1 && array2[0] <= 50 && array2[1] >= 1 && array2[1] <= 50 && array2[0] != array2[1])
+					{
+						MoveInStorage(p, array2[0], array2[1]);
+					}
+					break;
+				case 4:
+					if (array2.Length >= 2 && array2[0] >= 1 && array2[0] <= 50 && array2[1] >= 1 && array2[1] <= 50)
+					{
+						DepositToSlot(p, array2[0], array2[1]);
+					}
+					break;
+				case 5:
+					if (array2.Length >= 2 && array2[0] >= 1 && array2[0] <= 50 && array2[1] >= 1 && array2[1] <= 50)
+					{
+						WithdrawToSlot(p, array2[0], array2[1]);
+					}
+					break;
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac30_debug.log"), string.Concat("[ac30 catch] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
+					return;
+				}
+				catch
+				{
+					return;
+				}
+			}
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac30_debug.log"), "[ac30 ok]\r\n");
+			}
+			catch
+			{
+			}
+			SendStorageSnapshot(p);
+		}
+
+		private void TransferBagToStorage(Player p, byte bagSlot)
+		{
+			byte b = (byte)((p.Inv[bagSlot].ItemID != 0) ? p.Inv[bagSlot].Ammt : 0);
+			Log("[ac30] transfer bag->stor slot=" + bagSlot + " invID=" + p.Inv[bagSlot].ItemID + " ammt=" + b);
+			if (b != 0)
+			{
+				InvItem invItem = p.Inv.RemoveItem(bagSlot, b);
+				if (invItem == null || invItem.ItemID == 0)
+				{
+					Log("[ac30] transfer FAILED null");
+				}
+				else
+				{
+					AddToStorage(p, invItem, b);
+				}
+			}
+		}
+
+		private void TransferStorageToBag(Player p, byte storSlot)
+		{
+			byte b = (byte)((p.Storage[storSlot].ItemID != 0) ? p.Storage[storSlot].Ammt : 0);
+			Log("[ac30] transfer stor->bag slot=" + storSlot + " storID=" + p.Storage[storSlot].ItemID + " ammt=" + b);
+			if (b != 0)
+			{
+				InvItem invItem = p.Storage.RemoveItem(storSlot, b, false);
+				if (invItem == null || invItem.ItemID == 0)
+				{
+					Log("[ac30] withdraw FAILED null");
+				}
+				else
+				{
+					p.Inv.AddItem(invItem, 0);
+				}
+			}
+		}
+
+		private void MoveInStorage(Player p, byte from, byte to)
+		{
+			if (p.Storage[from].ItemID == 0)
+			{
+				return;
+			}
+			if (p.Storage[to].ItemID == p.Storage[from].ItemID)
+			{
+				int num = Math.Min(p.Storage[from].Ammt, 50 - p.Storage[to].Ammt);
+				if (num > 0)
+				{
+					p.Storage[to].Ammt += (byte)num;
+					p.Storage[from].Ammt -= (byte)num;
+					if (p.Storage[from].Ammt == 0)
+					{
+						p.Storage[from].Clear();
+					}
+				}
+			}
+			else
+			{
+				InvItem invItem = new InvItem();
+				invItem.CopyFrom(p.Storage[from]);
+				p.Storage[from].CopyFrom(p.Storage[to]);
+				p.Storage[to].CopyFrom(invItem);
+			}
+		}
+
+		private void DepositToSlot(Player p, byte storSlot, byte bagSlot)
+		{
+			byte b = (byte)((p.Inv[bagSlot].ItemID != 0) ? p.Inv[bagSlot].Ammt : 0);
+			if (b == 0)
+			{
+				return;
+			}
+			InvItem invItem = p.Inv.RemoveItem(bagSlot, b);
+			if (invItem == null || invItem.ItemID == 0)
+			{
+				return;
+			}
+			if (p.Storage[storSlot].ItemID == 0)
+			{
+				p.Storage[storSlot].CopyFrom(invItem);
+			}
+			else if (p.Storage[storSlot].ItemID == invItem.ItemID)
+			{
+				int num = Math.Min(b, 50 - p.Storage[storSlot].Ammt);
+				p.Storage[storSlot].Ammt += (byte)num;
+				if (num < b)
+				{
+					p.Inv.AddItem(invItem, 0);
+				}
+			}
+		}
+
+		private void WithdrawToSlot(Player p, byte bagSlot, byte storSlot)
+		{
+			byte b = (byte)((p.Storage[storSlot].ItemID != 0) ? p.Storage[storSlot].Ammt : 0);
+			if (b == 0)
+			{
+				return;
+			}
+			InvItem invItem = p.Storage.RemoveItem(storSlot, b, false);
+			if (invItem == null || invItem.ItemID == 0)
+			{
+				return;
+			}
+			if (p.Inv[bagSlot].ItemID == 0 || p.Inv[bagSlot].ItemID == invItem.ItemID)
+			{
+				p.Inv.AddItem(invItem, bagSlot);
+				return;
+			}
+			int num = p.Inv.AddItem(invItem, 0);
+			if (num <= 0)
+			{
+				AddToStorage(p, invItem, b);
+			}
+		}
+
+		private void AddToStorage(Player p, InvItem item, byte ammt)
+		{
+			int num = 0;
+			for (byte b = 1; b < 51; b++)
+			{
+				if (p.Storage[b].ItemID == item.ItemID && p.Storage[b].Ammt < 50)
+				{
+					int num2 = Math.Min(ammt, 50 - p.Storage[b].Ammt);
+					p.Storage[b].Ammt += (byte)num2;
+					ammt -= (byte)num2;
+					num += num2;
+					if (ammt == 0)
+					{
+						break;
+					}
+				}
+			}
+			if (ammt > 0)
+			{
+				for (byte b = 1; b < 51; b++)
+				{
+					if (p.Storage[b].ItemID == 0)
+					{
+						p.Storage[b].CopyFrom(item);
+						p.Storage[b].Ammt = Math.Min(ammt, (byte)50);
+						ammt -= p.Storage[b].Ammt;
+						num += p.Storage[b].Ammt;
+						if (ammt == 0)
+						{
+							break;
+						}
+					}
+				}
+			}
+			Log("[ac30] AddToStorage placed=" + num + " left=" + ammt);
+			if (ammt > 0)
+			{
+				p.Inv.AddItem(item, 0);
+			}
+		}
+
+		private void Log(string s)
+		{
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac30_debug.log"), s + "\r\n");
+			}
+			catch
+			{
+			}
+		}
+
+		public static void SendStorageOpen(Player p)
+		{
+			try
+			{
+				p.Send(Tools.FromFormat("bb", 30, 8));
+				SendStorageItems(p);
+				p.Send(Tools.FromFormat("bb", 29, 6));
+				p.Send(Tools.FromFormat("bb", 20, 9));
+				p.Send(Tools.FromFormat("bbbbbb", 35, 12, 152, 152, 1, 0, 0));
+				p.Send(Tools.FromFormat("bb", 20, 8));
+			}
+			catch
+			{
+			}
+		}
+
+		public static void SendStorageSnapshot(Player p)
+		{
+			try
+			{
+				p.Send(Tools.FromFormat("bb", 30, 8));
+				SendStorageItems(p);
+				p.Send(Tools.FromFormat("bb", 30, 6));
+				p.Send(Tools.FromFormat("bb", 30, 7));
+			}
+			catch
+			{
+			}
+		}
+
+		private static void SendStorageItems(Player p)
+		{
+			try
+			{
+				SendPacket sendPacket = new SendPacket(17652);
+				sendPacket.Pack8(30);
+				sendPacket.Pack8(1);
+				for (byte b = 1; b < 51; b++)
+				{
+					if (p.Storage[b].ItemID != 0)
+					{
+						sendPacket.Pack8(b);
+						sendPacket.Pack16(p.Storage[b].ItemID);
+						sendPacket.Pack8(p.Storage[b].Ammt);
+						sendPacket.Pack8(p.Storage[b].Damage);
+						byte[] nVal = new byte[26];
+						sendPacket.PackArray(nVal);
+					}
+				}
+				p.Send(sendPacket);
+			}
+			catch
+			{
+			}
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Wonderland_Private_Server.ActionCodes\AC34.cs
+======================================================================
+using System;
+using System.IO;
+using Game;
+using Network;
+using Network.ActionCodes;
+
+namespace Wonderland_Private_Server.ActionCodes
+{
+	public class AC34 : AC
+	{
+		public override int ID
+		{
+			get
+			{
+				return 34;
+			}
+		}
+
+		public override void ProcessPkt(Player r, RecievePacket p)
+		{
+			byte b = 0;
+			try
+			{
+				b = p.Unpack8();
+			}
+			catch
+			{
+			}
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] AC34 sub={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), b));
+			}
+			catch
+			{
+			}
+			if (b != 1)
+			{
+				r.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			try
+			{
+				p.Unpack8();
+			}
+			catch
+			{
+			}
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(35);
+			sendPacket.Pack8(4);
+			int num = 0;
+			try
+			{
+				num = ((r.UserAcc != null) ? r.UserAcc.IM : 0);
+			}
+			catch
+			{
+				num = 0;
+			}
+			sendPacket.Pack32((uint)Math.Max(0, num));
+			sendPacket.Pack32(0u);
+			sendPacket.PackArray(new byte[8]);
+			r.Send(sendPacket);
+			r.Send(AC75.CatalogPacket());
+			r.Send(AC75.BalancePacket(3, num));
+			r.Send(AC75.BalancePacket(9, num));
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Network.ActionCodes\AC35.cs
+======================================================================
+using System;
+using System.IO;
+using Game;
+
+namespace Network.ActionCodes
+{
+	public class AC35 : AC
+	{
+		public override int ID
+		{
+			get
+			{
+				return 35;
+			}
+		}
+
+		public override void ProcessPkt(Player p, RecievePacket r)
+		{
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] ProcessPkt AC35\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				byte b = r.Unpack8();
+				byte b2 = b;
+				if (b2 == 2)
+				{
+					Recv2(ref p, r);
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] ProcessPkt EX: {1}\r\n{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+				}
+				catch
+				{
+				}
+			}
+		}
+
+		private void Recv2(ref Player p, RecievePacket e)
+		{
+			byte b = e.Unpack8();
+			string text = e.UnpackString();
+			string text2 = e.UnpackString();
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] Recv2 slot={1} uknw='{2}' pw='{3}' Cipher='{4}'\r\n", DateTime.Now.ToString("HH:mm:ss"), b, text, text2, p.UserAcc.Cipher));
+				if (p.UserAcc.Cipher == text2)
+				{
+					uint num = ((b == 1) ? p.UserAcc.Character1ID : p.UserAcc.Character2ID);
+					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] deleting charID={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), num));
+					cGlobal.gCharacterDataBase.DeleteCharacter(num);
+					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] DeleteCharacter OK, sending success frames\r\n", DateTime.Now.ToString("HH:mm:ss")));
+					cGlobal.gUserDataBase.Update_Player_ID(p.UserAcc.DataBaseID, 0u, b);
+					if (cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character1ID) == null && cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character2ID) == null)
+					{
+						p.UserAcc.Cipher = "";
+					}
+					p.Send(Tools.FromFormat("bbbb", 24, 5, 53, 0));
+					p.Send(Tools.FromFormat("bbbb", 24, 5, 52, 0));
+					p.Send(Tools.FromFormat("bbbb", 24, 5, 54, 0));
+					p.Send(Tools.FromFormat("bbbb", 24, 5, 183, 0));
+					p.Send(Tools.FromFormat("bb", 20, 8));
+					p.Send(Tools.FromFormat("bbbb", 35, 2, 1, b));
+					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] success frames sent\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				else
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] cipher mismatch -> fail frame\r\n", DateTime.Now.ToString("HH:mm:ss")));
+					p.Send(Tools.FromFormat("bbbb", 35, 2, 3, b));
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] Recv2 EX: {1}\r\n{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+				}
+				catch
+				{
+				}
+				try
+				{
+					p.Send(Tools.FromFormat("bbbb", 35, 2, 3, b));
+				}
+				catch
+				{
+				}
+			}
+		}
+
+		private void Send_24_5(Player player, byte value)
+		{
+			player.Send(Tools.FromFormat("bbbb", 24, 5, value, 0));
+		}
+	}
+}
+
+
+======================================================================
+FILE: WonderlandPrivateServer\Network.ActionCodes\AC63.cs
+======================================================================
+using System;
+using System.IO;
+using Game;
+
+namespace Network.ActionCodes
+{
+	public class AC63 : AC
+	{
+		public override int ID
+		{
+			get
+			{
+				return 63;
+			}
+		}
+
+		public override void ProcessPkt(Player p, RecievePacket r)
+		{
+			switch (r.Unpack8())
+			{
+			case 0:
+				Recv0(ref p, r);
+				break;
+			case 2:
+				Recv2(ref p, r);
+				break;
+			case 4:
+				Recv4(ref p, r);
+				break;
+			case 1:
+			case 3:
+				break;
+			}
+		}
+
+		private void Recv0(ref Player p, RecievePacket r)
+		{
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac63_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Recv0 logout, name='" + p.CharName + "' slot=" + p.Slot + "\r\n");
+			}
+			catch
+			{
+			}
+			try
+			{
+				if (!string.IsNullOrEmpty(p.CharName))
+				{
+					cGlobal.gCharacterDataBase.unLockName(p.CharName);
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac63_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] unLockName EX: " + ex.Message + "\r\n");
+				}
+				catch
+				{
+				}
+			}
+			p.Slot = 0;
+			p.UserAcc.UserName = "";
+			p.UserAcc.DataBaseID = 0u;
+			try
+			{
+				p.Send(Tools.FromFormat("bb", 63, 3));
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac63_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] send EX: " + ex.Message + "\r\n");
+				}
+				catch
+				{
+				}
+			}
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac63_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Recv0 done\r\n");
+			}
+			catch
+			{
+			}
+		}
+
+		private void Recv3(ref Player p, RecievePacket r)
+		{
+		}
+
+		private void Recv2(ref Player p, RecievePacket e)
+		{
+			try
+			{
+				byte b = e.Unpack8();
+				if (b < 1 || b > 2)
+				{
+					p.Send(Tools.FromFormat("bb", 0, 32));
+					return;
+				}
+				p.Slot = b;
+				if (!cGlobal.gCharacterDataBase.GetCharacterData((p.Slot == 1) ? p.UserAcc.Character1ID : p.UserAcc.Character2ID, ref p))
+				{
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(1);
+					sendPacket.Pack8(3);
+					sendPacket.PackBool(!string.IsNullOrEmpty(p.UserAcc.Cipher));
+					p.Send(sendPacket);
+				}
+				else
+				{
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(63);
+					sendPacket.Pack8(2);
+					sendPacket.Pack32(p.UserAcc.UserID);
+					p.Send(sendPacket);
+					cGlobal.gWorld.OnLogin(p);
+				}
+			}
+			catch (Exception ex)
+			{
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "Recv2", "d:\\Wonderland-Private-Server-Develop\\Src\\Network\\ActionCodes\\AC63.cs", 119));
+				throw;
+			}
+		}
+
+		private void Recv4(ref Player p, RecievePacket r)
+		{
+			try
+			{
+				int num = 0;
+				ushort num2 = r.Unpack16();
+				string text = r.UnpackString();
+				string text2 = r.UnpackString();
+				text = text.ToLower();
+				string[] userData = null;
+				byte b = r.Unpack8();
+				byte b2 = r.Unpack8();
+				char[] array = new char[20];
+				Array.Copy(r.Buffer, r.GetPtr(), array, 0, b);
+				for (int i = 0; i < b; i++)
+				{
+					array[i] = (char)((byte)array[i] ^ b2);
+				}
+				r.SetPtr(r.GetPtr() + b);
+				if (text.Length < 4 || text.Length > 14)
+				{
+					num = 1;
+				}
+				else if (text2.Length < 4 || text2.Length > 14)
+				{
+					num = 1;
+				}
+				else if (num2 < 1096)
+				{
+					num = 3;
+				}
+				else if (b < 2 || b > 15)
+				{
+					num = 4;
+				}
+				if (num == 0)
+				{
+					uint userID = 0u;
+					if (cGlobal.gUserDataBase.GetUserData(text, text2, out userID, out userData))
+					{
+						if ((p.UserAcc.DataBaseID = userID) != 0)
+						{
+							if (cGlobal.gLoginServer.IsOnline(p.UserAcc.UserID))
+							{
+								num = 2;
+							}
+							else if (userData != null)
+							{
+								p.UserAcc.UserName = userData[0];
+								p.UserAcc.Cipher = userData[1];
+								p.UserAcc.IM = int.Parse(userData[2]);
+							}
+							else
+							{
+								num = 1;
+							}
+						}
+					}
+					else
+					{
+						num = 1;
+					}
+				}
+				switch (num)
+				{
+				case 0:
+				{
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(63);
+					sendPacket.Pack8(2);
+					sendPacket.Pack32(p.UserAcc.UserID);
+					p.Send(sendPacket);
+					sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(63);
+					sendPacket.Pack8(1);
+					sendPacket.PackArray(cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character1ID).ToArray());
+					sendPacket.PackArray(cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character2ID).ToArray());
+					p.Send(sendPacket);
+					p.Send(Tools.FromFormat("bb", 35, 11));
+					break;
+				}
+				case 1:
+					p.Send(Tools.FromFormat("bb", 63, 2));
+					p.Send(Tools.FromFormat("bb", 1, 6));
+					break;
+				case 2:
+					p.Send(Tools.FromFormat("bb", 63, 2));
+					p.Send(Tools.FromFormat("bb", 0, 19));
+					cGlobal.gLoginServer.Disconnect(p.UserAcc.UserID);
+					break;
+				case 3:
+				{
+					SendPacket src = new SendPacket(17652);
+					p.Send(Tools.FromFormat("bb", 0, 17));
+					p.Send(src);
+					break;
+				}
+				case 4:
+				{
+					SendPacket src = new SendPacket(17652);
+					p.Send(Tools.FromFormat("bb", 0, 65));
+					p.Send(src);
+					break;
+				}
+				case 5:
+				{
+					SendPacket src = new SendPacket(17652);
+					p.Send(Tools.FromFormat("bb", 1, 7));
+					p.Send(src);
+					break;
+				}
+				case 6:
+				{
+					SendPacket src = new SendPacket(17652);
+					p.Send(Tools.FromFormat("bb", 0, 79));
+					p.Send(src);
+					break;
+				}
+				}
+			}
+			catch (Exception)
+			{
+				throw;
+			}
+		}
+
+		private void Send_SingleByte_AC(ref Player player, byte ac, byte subac, object byteval)
+		{
+		}
+
+		private void Send_SingleByte_AC(ref Player player, byte ac, object byteval)
+		{
+		}
+
+		private void Send_57(string text, ref Player o)
+		{
+		}
+
+		private void Send_24_5(Player player, byte value)
+		{
+		}
+
+		private void Send_70_1(ref Player player, byte value, string name, ushort id)
+		{
+		}
+
+		private void Send_23_140(ref Player player, byte val, double t)
+		{
+		}
+
+		private void Send_25_44(ref Player player, byte val, double v)
+		{
+		}
+
+		private void Send_5_13(ref Player player, byte value, ushort wVal)
+		{
+		}
+
+		private void Send_5_24(ref Player player, byte Val, ushort wVal)
+		{
+		}
+	}
+}
+
+
