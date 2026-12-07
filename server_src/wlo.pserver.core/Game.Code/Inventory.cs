@@ -545,14 +545,13 @@ namespace Game.Code
 			}
 			case 15:
 			{
-				byte b3 = p.Unpack8();
-				if (b3 >= 1 && b3 <= 50 && this[b3].ItemID > 0)
+				byte slot = p.Unpack8();
+				byte qty = p.Unpack8();
+				byte target = p.Unpack8();
+				if (qty == 0) qty = 1;
+				if (slot >= 1 && slot <= 50 && this[slot].ItemID > 0)
 				{
-					eItemType type = this[b3].Type;
-					if (type == eItemType.Tent)
-					{
-						owner.Tent.Open();
-					}
+					onItemUsed(slot, target, qty);
 				}
 				break;
 			}
@@ -643,6 +642,64 @@ namespace Game.Code
 
 		public void onItemUsed(byte slot, byte tgrt, byte ammt)
 		{
+			if (slot < 1 || slot > 50 || owner == null)
+			{
+				return;
+			}
+			if (ammt == 0) ammt = 1;
+			InvItem src;
+			lock (mylock)
+			{
+				src = this[slot];
+				if (src == null || src.ItemID == 0 || src.Ammt == 0)
+				{
+					return;
+				}
+				if (src.Type == eItemType.Tent)
+				{
+					owner.Tent.Open();
+					return;
+				}
+				int hpPer = src.RestoreHP;
+				int spPer = src.RestoreSP;
+				bool isConsumable = (hpPer > 0 || spPer > 0) &&
+					(src.Type == eItemType.Prepared_Food ||
+					 src.Type == eItemType.Dropped_Food ||
+					 src.Type == eItemType.Battle_Item ||
+					 src.Type == eItemType.Item ||
+					 src.Type == eItemType.Pet_Fruit);
+				if (!isConsumable || tgrt != 0)
+				{
+					return;
+				}
+				if (owner.CurHP >= owner.FullHP && hpPer > 0 && spPer == 0)
+				{
+					return;
+				}
+				if (owner.CurSP >= owner.FullSP && spPer > 0 && hpPer == 0)
+				{
+					return;
+				}
+				if (owner.CurHP >= owner.FullHP && owner.CurSP >= owner.FullSP)
+				{
+					return;
+				}
+				InvItem used = RemoveItem(slot, ammt, true);
+				if (used == null || used.Ammt == 0)
+				{
+					return;
+				}
+				if (hpPer > 0)
+				{
+					owner.CurHP = Math.Min(owner.FullHP, owner.CurHP + hpPer * used.Ammt);
+				}
+				if (spPer > 0)
+				{
+					owner.CurSP = Math.Min(owner.FullSP, owner.CurSP + spPer * used.Ammt);
+				}
+			}
+			owner.Send8_1(false);
+			owner.Send(Tools.FromFormat("bb", 23, 15));
 		}
 
 		public void onItemCanceled(byte slot)

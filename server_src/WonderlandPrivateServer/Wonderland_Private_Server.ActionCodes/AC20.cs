@@ -26,6 +26,8 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static ConcurrentDictionary<uint, byte> _lastShopKind = new ConcurrentDictionary<uint, byte>();
 
+		internal static ConcurrentDictionary<uint, ushort> _lastShopGroupId = new ConcurrentDictionary<uint, ushort>();
+
 		internal static ConcurrentDictionary<uint, DateTime> _lastBuyWindow = new ConcurrentDictionary<uint, DateTime>();
 
 		internal static ConcurrentDictionary<uint, DateTime> _lastSellWindow = new ConcurrentDictionary<uint, DateTime>();
@@ -475,7 +477,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			bool flag4 = false;
 			foreach (EvSubSub item13 in evSub2.items)
 			{
-				if ((item13.dialogPtr == 2 || item13.dialogPtr == 8) && (item13.d3 < 100 || item13.d4 != 0))
+				bool isShopOrMenu = (item13.dialogPtr == 2 && item13.d2 == 6 && item13.d3 > 0);
+				if (!isShopOrMenu && (item13.dialogPtr == 2 || item13.dialogPtr == 8) && (item13.d3 < 100 || item13.d4 != 0))
 				{
 					try
 					{
@@ -598,6 +601,22 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendPacket sendPacket3 = BuildDialog(event3, item13);
 				if (sendPacket3 != null)
 				{
+					if (isShopOrMenu)
+					{
+						_lastShopGroupId[p.CharID] = item13.d3;
+						List<EvShopGroup> mapShops = EveEventLoader.GetShops(num2);
+						if (mapShops != null)
+						{
+							foreach (EvShopGroup sg in mapShops)
+							{
+								if (sg.clickId == item13.d3 && sg.kind >= 2)
+								{
+									_lastShopKind[p.CharID] = sg.kind;
+									break;
+								}
+							}
+						}
+					}
 					p.Send(sendPacket3);
 					flag3 = true;
 					AC32._lastDialog[p.CharID] = DateTime.Now;
@@ -637,29 +656,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (evSubSub != null)
 			{
-				if (num == 23 || num == 24)
-				{
-					p.Send(Tools.FromFormat("bb", 20, 8));
-					p.Send(ShopWindow((byte)((num == 23) ? 3u : 4u)));
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] fallback shop click={1} -> 20,8 + sell window 27,{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), num, (num == 23) ? 3 : 4));
-					}
-					catch
-					{
-					}
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] fallback shop click={1} -> sell window 27,{2} (cn client safe)\r\n", DateTime.Now.ToString("HH:mm:ss"), num, (num == 23) ? 3 : 4));
-					}
-					catch
-					{
-					}
-				}
-				else
-				{
-					OpenShop(p, evSubSub);
-				}
+				OpenShop(p, evSubSub);
 				flag5 = true;
 				AC32._lastDialog[p.CharID] = DateTime.Now;
 				try
@@ -803,12 +800,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			switch (ss.d1)
 			{
 			case 1:
-				_lastShopKind[p.CharID] = 2;
-				p.Send(ShopCatalog(129924u));
+				p.Send(ShopWindow(4));
 				return;
 			case 2:
-				_lastShopKind[p.CharID] = 3;
-				p.Send(ShopCatalog(129925u));
+				p.Send(ShopWindow(3));
 				return;
 			case 4:
 				try
@@ -862,6 +857,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				value = 0;
 			}
+			ushort prevGroupId = 0;
+			_lastShopGroupId.TryGetValue(p.CharID, out prevGroupId);
 			EvNpc evNpc = ((value > 0) ? EveEventLoader.GetNpc(mapID, (ushort)value) : null);
 			EvEvent evEvent = null;
 			EvSubSub evSubSub = null;
@@ -870,89 +867,59 @@ namespace Wonderland_Private_Server.ActionCodes
 				evEvent = EveEventLoader.GetEvent(mapID, evNpc.ev[0]);
 				if (evEvent != null)
 				{
+					EvSubSub firstMatch = null;
 					foreach (EvSub sub in evEvent.subs)
 					{
 						if (sub.items.Count > 0 && sub.words.Length >= 2 && sub.words[1] == b)
 						{
-							evSubSub = sub.items[0];
-							break;
+							if (firstMatch == null)
+							{
+								firstMatch = sub.items[0];
+							}
+							if (prevGroupId != 0 && sub.words[0] == prevGroupId)
+							{
+								evSubSub = sub.items[0];
+								break;
+							}
 						}
 					}
-					if (evSubSub == null && (value == 23 || value == 24) && evEvent.subs.Count >= 3)
+					if (evSubSub == null)
 					{
-						evSubSub = evEvent.subs[2].items[0];
+						evSubSub = firstMatch;
 					}
 				}
 			}
-			DateTime value2;
-			if ((value == 23 || value == 24) && b == 40)
-			{
-				bool flag = _lastBuyWindow.TryGetValue(p.CharID, out value2) && (DateTime.Now - value2).TotalSeconds < 5.0;
-				_lastBuyWindow[p.CharID] = DateTime.Now;
-				if (flag)
-				{
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param=40 click={1} shop-cooldown -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), value));
-					}
-					catch
-					{
-					}
-					p.Send(Tools.FromFormat("bb", 20, 8));
-					AC32._lastDialog[p.CharID] = DateTime.Now;
-				}
-				else
-				{
-					try
-					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param=40 click={1} -> buy window catalog\r\n", DateTime.Now.ToString("HH:mm:ss"), value));
-					}
-					catch
-					{
-					}
-					_lastShopKind[p.CharID] = (byte)((value == 23) ? 3 : 2);
-					p.Send(ShopCatalog((value == 23) ? 129925u : 129924u));
-					AC32._lastDialog[p.CharID] = DateTime.Now;
-				}
-			}
-			else if (evSubSub != null)
+			if (evSubSub != null)
 			{
 				try
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param={1} click={2} -> dp={3} d1={4}\r\n", DateTime.Now.ToString("HH:mm:ss"), b, value, evSubSub.dialogPtr, evSubSub.d1));
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param={1} click={2} -> dp={3} d1={4} d2={5} d3={6}\r\n", DateTime.Now.ToString("HH:mm:ss"), b, value, evSubSub.dialogPtr, evSubSub.d1, evSubSub.d2, evSubSub.d3));
 				}
 				catch
 				{
 				}
 				if (evSubSub.dialogPtr == 7)
 				{
-					if (value == 23 || value == 24)
-					{
-						bool flag = _lastSellWindow.TryGetValue(p.CharID, out value2) && (DateTime.Now - value2).TotalSeconds < 5.0;
-						_lastSellWindow[p.CharID] = DateTime.Now;
-						if (!flag)
-						{
-							p.Send(ShopWindow((byte)((value == 23) ? 3u : 4u)));
-						}
-						else
-						{
-							try
-							{
-								File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv9 param={1} click={2} sell-cooldown -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), b, value));
-							}
-							catch
-							{
-							}
-							p.Send(Tools.FromFormat("bb", 20, 8));
-						}
-					}
-					else
-					{
-						OpenShop(p, evSubSub);
-					}
+					OpenShop(p, evSubSub);
 				}
 				else
 				{
+					if (evSubSub.dialogPtr == 2 && evSubSub.d2 == 6 && evSubSub.d3 > 0)
+					{
+						_lastShopGroupId[p.CharID] = evSubSub.d3;
+						List<EvShopGroup> mapShops = EveEventLoader.GetShops(mapID);
+						if (mapShops != null)
+						{
+							foreach (EvShopGroup sg in mapShops)
+							{
+								if (sg.clickId == evSubSub.d3 && sg.kind >= 2)
+								{
+									_lastShopKind[p.CharID] = sg.kind;
+									break;
+								}
+							}
+						}
+					}
 					SendPacket sendPacket = BuildDialog(evEvent, evSubSub);
 					if (sendPacket != null)
 					{

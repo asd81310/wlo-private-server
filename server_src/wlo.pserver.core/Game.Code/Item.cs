@@ -1,3 +1,4 @@
+using System;
 using System.Text;
 using DataFiles;
 using Phoenix.Core.Controls;
@@ -142,6 +143,39 @@ namespace Game.Code
 			get
 			{
 				return (data != null) ? (byte)data.level : (byte)0;
+			}
+		}
+
+		private int GetConsumeBonus(byte statType)
+		{
+			int num = 0;
+			if (data != null && data.StatusType != null && data.StatusUp != null)
+			{
+				int len = Math.Min(data.StatusType.Length, data.StatusUp.Length);
+				for (int i = 0; i < len; i++)
+				{
+					if (data.StatusType[i] == statType && data.StatusUp[i] > 100)
+					{
+						num += data.StatusUp[i] - 100;
+					}
+				}
+			}
+			return num;
+		}
+
+		public int RestoreHP
+		{
+			get
+			{
+				return GetConsumeBonus(25);
+			}
+		}
+
+		public int RestoreSP
+		{
+			get
+			{
+				return GetConsumeBonus(26);
 			}
 		}
 

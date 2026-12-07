@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using DataFiles;
 using Game;
@@ -64,12 +65,14 @@ namespace Wonderland_Private_Server.ActionCodes
 			List<CartEntry> list = DecodeCart(p2);
 			if (list == null)
 			{
+				LogBuy(p2, list, 0uL, result);
 				ReplyBuy(p, result);
 				return;
 			}
 			Dictionary<ushort, ushort> dictionary = CurrentShopItems(p);
 			if (dictionary.Count == 0)
 			{
+				LogBuy(p2, list, 0uL, result);
 				ReplyBuy(p, result);
 				return;
 			}
@@ -91,6 +94,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				if (value == 0)
 				{
+					LogBuy(p2, list, num, result);
 					ReplyBuy(p, result);
 					return;
 				}
@@ -105,6 +109,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				if (phxItemInfo == null || phxItemInfo.ItemID == 0)
 				{
+					LogBuy(p2, list, num, result);
 					ReplyBuy(p, result);
 					return;
 				}
@@ -119,16 +124,19 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (num > 999999)
 			{
+				LogBuy(p2, list, num, 2);
 				ReplyBuy(p, 2);
 				return;
 			}
 			if (p.Gold < num)
 			{
+				LogBuy(p2, list, num, 2);
 				ReplyBuy(p, 2);
 				return;
 			}
 			if (!HasSpace(p, list))
 			{
+				LogBuy(p2, list, num, 3);
 				ReplyBuy(p, 3);
 				return;
 			}
@@ -138,7 +146,23 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				p.Inv.AddItem(item3.itemID, item3.count);
 			}
+			LogBuy(p2, list, num, 0);
 			ReplyBuy(p, 0);
+		}
+
+		private static void LogBuy(byte[] raw, List<CartEntry> list, ulong totalGold, byte res)
+		{
+			try
+			{
+				int count = (list != null) ? list.Count : 0;
+				File.AppendAllText(System.ServerLog.LogPath("_ac27_debug.log"),
+					string.Format("[{0}] BuyInner raw=[{1}] count={2} totalGold={3} result={4}\r\n",
+						DateTime.Now.ToString("HH:mm:ss"),
+						BitConverter.ToString(raw), count, totalGold, res));
+			}
+			catch
+			{
+			}
 		}
 
 		private void ReplyBuy(Player p, byte result)
@@ -290,13 +314,27 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return dictionary;
 			}
-			byte shopKind = 0;
-			AC20._lastShopKind.TryGetValue(p.CharID, out shopKind);
-			if (shopKind != 0)
+			ushort shopGroupId = 0;
+			if (AC20._lastShopGroupId.TryGetValue(p.CharID, out shopGroupId) && shopGroupId > 0)
 			{
 				foreach (EvShopGroup item in shops)
 				{
-					if (item.kind != shopKind) continue;
+					if (item.clickId != shopGroupId || item.kind < 2) continue;
+					foreach (KeyValuePair<byte, ushort> item2 in item.items)
+					{
+						if (!dictionary.ContainsKey(item2.Key))
+						{
+							dictionary[item2.Key] = item2.Value;
+						}
+					}
+				}
+			}
+			byte shopKind = 0;
+			if (dictionary.Count == 0 && AC20._lastShopKind.TryGetValue(p.CharID, out shopKind) && shopKind >= 2)
+			{
+				foreach (EvShopGroup item in shops)
+				{
+					if (item.kind != shopKind || item.kind < 2) continue;
 					foreach (KeyValuePair<byte, ushort> item2 in item.items)
 					{
 						if (!dictionary.ContainsKey(item2.Key))
@@ -311,7 +349,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				foreach (EvShopGroup item in shops)
 				{
-					if (item.clickId != lastClick) continue;
+					if (item.clickId != lastClick || item.kind < 2) continue;
 					foreach (KeyValuePair<byte, ushort> item2 in item.items)
 					{
 						if (!dictionary.ContainsKey(item2.Key))
@@ -325,6 +363,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				foreach (EvShopGroup item in shops)
 				{
+					if (item.kind < 2) continue;
 					foreach (KeyValuePair<byte, ushort> item2 in item.items)
 					{
 						if (!dictionary.ContainsKey(item2.Key))

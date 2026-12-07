@@ -1342,11 +1342,11 @@ namespace Game.Code
 			{
 				if (Send == null) return;
 				Send(Tools.FromFormat("bbbbl", 8, 1, 36, 1, TotalExp));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 38, 1, SkillPoints, 0));
 				if (levelup)
 				{
 					Send(Tools.FromFormat("bbbbdd", 8, 1, 35, 1, Level, 0));
 					Send(Tools.FromFormat("bbbbdd", 8, 1, 37, 1, Math.Max(0, Level - 1), 0));
-					Send(Tools.FromFormat("bbbbdd", 8, 1, 38, 1, SkillPoints, 0));
 					CurHP = FullHP;
 					CurSP = FullSP;
 				}
@@ -1590,6 +1590,77 @@ namespace Game.Code
 			case 31:
 			case 32:
 				break;
+			}
+		}
+
+		public bool AllocateStatPoints(Dictionary<byte, ushort> deltas)
+		{
+			if (deltas == null || deltas.Count == 0)
+			{
+				return false;
+			}
+			lock (m_Lock)
+			{
+				int total = 0;
+				foreach (KeyValuePair<byte, ushort> kv in deltas)
+				{
+					if (kv.Value == 0)
+					{
+						return false;
+					}
+					switch (kv.Key)
+					{
+					case 27:
+						if ((int)baseInt + kv.Value > 30000) return false;
+						break;
+					case 28:
+						if ((int)baseStr + kv.Value > 30000) return false;
+						break;
+					case 29:
+						if ((int)baseCon + kv.Value > 30000) return false;
+						break;
+					case 30:
+						if ((int)baseAgi + kv.Value > 30000) return false;
+						break;
+					case 33:
+						if ((int)baseWis + kv.Value > 30000) return false;
+						break;
+					default:
+						return false;
+					}
+					total += kv.Value;
+				}
+				if (total <= 0 || total > m_skillpoint)
+				{
+					return false;
+				}
+				foreach (KeyValuePair<byte, ushort> kv in deltas)
+				{
+					switch (kv.Key)
+					{
+					case 27:
+						baseInt += kv.Value;
+						break;
+					case 28:
+						baseStr += kv.Value;
+						break;
+					case 29:
+						baseCon += kv.Value;
+						break;
+					case 30:
+						baseAgi += kv.Value;
+						break;
+					case 33:
+						baseWis += kv.Value;
+						break;
+					}
+				}
+				m_skillpoint -= total;
+				if (m_curhp > FullHP)
+				{
+					m_curhp = FullHP;
+				}
+				return true;
 			}
 		}
 
