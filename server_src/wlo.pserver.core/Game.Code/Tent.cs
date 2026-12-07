@@ -79,6 +79,10 @@ namespace Game.Code
 		{
 			if (_closed)
 			{
+				if (_owner == null || !(_owner.CurMap is GameMap))
+				{
+					return;
+				}
 				_mapx = _owner.CurX;
 				_mapy = _owner.CurY;
 				_ownerMap = (GameMap)_owner.CurMap;
@@ -92,11 +96,23 @@ namespace Game.Code
 		{
 			if (!_closed)
 			{
-				_ownerMap.onTentClosing(this);
-				WarpData warpData = new WarpData();
-				warpData.DstMap = (ushort)_ownerMap.MapID;
-				warpData.DstX_Axis = (ushort)_mapx;
-				warpData.DstY_Axis = (ushort)_mapy;
+				if (_ownerMap != null)
+				{
+					_ownerMap.onTentClosing(this);
+					WarpData warpData = new WarpData();
+					warpData.DstMap = (ushort)_ownerMap.MapID;
+					warpData.DstX_Axis = (ushort)_mapx;
+					warpData.DstY_Axis = (ushort)_mapy;
+					Player[] occupants = GetPlayersSnapshot();
+					foreach (Player pl in occupants)
+					{
+						if (pl != null)
+						{
+							Warp_Out(0, pl, warpData, false);
+							_ownerMap.Warp_In(TeleportType.Regular, pl, warpData, 0);
+						}
+					}
+				}
 				_closed = true;
 			}
 		}
@@ -116,35 +132,34 @@ namespace Game.Code
 			base.Warp_Out(portalID, src, To, toTent);
 		}
 
-		protected override async void SendMapInfo(Player t, bool login = false)
+		protected override void SendMapInfo(Player t, bool login = false)
 		{
-			new SendPacket(17652);
 			t.Send(Tools.FromFormat("bbw", 62, 14, _floorcolor));
 			t.Send(Tools.FromFormat("bbw", 62, 15, _wallcolor));
 			SendPacket sendPacket = new SendPacket(17652);
 			sendPacket.PackArray(new byte[2] { 65, 7 });
 			sendPacket.Pack16(0);
 			t.Send(sendPacket);
-			PacketBuilder packetBuilder = new PacketBuilder();
-			packetBuilder.Begin(null);
-			packetBuilder.Add(Tools.FromFormat("bb", 23, 138));
-			foreach (Player item in m_playerlist)
+			t.Send(Tools.FromFormat("bb", 23, 138));
+			Player[] snapshot = GetPlayersSnapshot();
+			foreach (Player item in snapshot)
 			{
-				packetBuilder.Add(Tools.FromFormat("bbd", 23, 122, item.CharID));
-				packetBuilder.Add(Tools.FromFormat("bbdb", 10, 3, item.CharID, 255));
+				if (item == null) continue;
+				t.Send(Tools.FromFormat("bbd", 23, 122, item.CharID));
+				t.Send(Tools.FromFormat("bbdb", 10, 3, item.CharID, 255));
 				if (item.CharID != t.CharID)
 				{
 					item.Send(Tools.FromFormat("bbd", 23, 122, t.CharID));
 					item.Send(Tools.FromFormat("bbdb", 10, 3, t.CharID, 255));
 					if (item.Emote != 0)
 					{
-						packetBuilder.Add(Tools.FromFormat("bbdb", 32, 2, item.CharID, item.Emote));
+						t.Send(Tools.FromFormat("bbdb", 32, 2, item.CharID, item.Emote));
 					}
 				}
-				packetBuilder.Add(Tools.FromFormat("bbd", 23, 76, item.CharID));
+				t.Send(Tools.FromFormat("bbd", 23, 76, item.CharID));
 			}
-			packetBuilder.Add(Tools.FromFormat("bb", 23, 102));
-			packetBuilder.Add(Tools.FromFormat("bb", 20, 8));
+			t.Send(Tools.FromFormat("bb", 23, 102));
+			t.Send(Tools.FromFormat("bb", 20, 8));
 			t.Flags.Add(PlayerFlag.InTent);
 		}
 

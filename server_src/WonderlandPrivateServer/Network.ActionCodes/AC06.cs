@@ -28,12 +28,19 @@ namespace Network.ActionCodes
 			{
 				return;
 			}
-			if (g.Count > 5)
+			if (p.CurMap != null && g.Count >= 11)
 			{
 				byte b = g.Unpack8();
 				p.CurX = g.Unpack16();
 				p.CurY = g.Unpack16();
-				p.CurMap.Broadcast(Tools.FromFormat("bbdbww", 6, 1, p.CharID, b, p.CurX, p.CurY));
+				Network.SendPacket move = new Network.SendPacket(17652);
+				move.Pack8(6);
+				move.Pack8(1);
+				move.Pack32(p.CharID);
+				move.Pack8(b);
+				move.Pack16(p.CurX);
+				move.Pack16(p.CurY);
+				p.CurMap.Broadcast(move, "Ex", p.CharID);
 			}
 		}
 

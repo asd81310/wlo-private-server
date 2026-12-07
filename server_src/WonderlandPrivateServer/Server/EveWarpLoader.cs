@@ -71,7 +71,17 @@ namespace Server
 					{
 						int num6 = (int)(item.dataptr + item.datalen - 44);
 						int num7 = (int)U32(d, num6 + 24);
+						if (num7 == 0)
+						{
+							dictionary[item.mapID] = dictionary2;
+							continue;
+						}
 						int num8 = (int)item.dataptr + num7;
+						if (num8 < 0 || num8 + 2 > d.Length)
+						{
+							dictionary[item.mapID] = dictionary2;
+							continue;
+						}
 						ushort num9 = U16(d, num8);
 						num8 += 2;
 						for (int i = 0; i < num9; i++)

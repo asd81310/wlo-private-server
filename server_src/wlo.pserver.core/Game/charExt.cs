@@ -12,7 +12,7 @@ namespace Game
 			{
 				return null;
 			}
-			PacketBuilder packetBuilder = new PacketBuilder();
+			global::System.Tools.PacketBuilder packetBuilder = new global::System.Tools.PacketBuilder();
 			packetBuilder.Begin(null);
 			packetBuilder.Add(src.Slot);
 			packetBuilder.Add(src.CharName);
@@ -45,14 +45,14 @@ namespace Game
 			{
 				return null;
 			}
-			PacketBuilder packetBuilder = new PacketBuilder();
+			global::System.Tools.PacketBuilder packetBuilder = new global::System.Tools.PacketBuilder();
 			packetBuilder.Begin(17652);
 			packetBuilder.Add((byte)3);
 			packetBuilder.Add(src.CharID);
 			packetBuilder.Add((byte)src.Body);
 			packetBuilder.Add((byte)src.Element);
 			packetBuilder.Add(src.Level);
-			packetBuilder.Add((ushort)src.CurMap.MapID);
+			packetBuilder.Add((src.CurMap != null) ? (ushort)src.CurMap.MapID : src.LoginMap);
 			packetBuilder.Add(src.CurX);
 			packetBuilder.Add(src.CurY);
 			packetBuilder.Add((byte)0);

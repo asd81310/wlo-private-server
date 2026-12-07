@@ -83,6 +83,8 @@ namespace Server
 					DstY_Axis = sender.CurY
 				}, 0);
 				return true;
+			case TeleportType.Tent:
+				return base.Teleport(teletype, sender, portalID, warp);
 			default:
 				if (teletype != TeleportType.CmD)
 				{
@@ -92,23 +94,17 @@ namespace Server
 			case TeleportType.Regular:
 				break;
 			}
-			sender.Send(Tools.FromFormat("bb", 20, 7));
-			SendTransition(sender, 32);
-			SendTransition(sender, 112);
-			SendTransition(sender, 132);
-			sender.Flags.Add(PlayerFlag.Warping);
-			WarpData warpData = EveWarpLoader.GetWarp((ushort)_mapID, portalID);
+			WarpData warpData = (teletype == TeleportType.CmD && warp != null)
+				? warp
+				: EveWarpLoader.GetWarp((ushort)_mapID, portalID);
+			if (warpData == null && warp != null)
+			{
+				warpData = warp;
+			}
 			if (warpData == null)
 			{
-				if (teletype == TeleportType.CmD && warp != null)
-				{
-					warpData = warp;
-				}
-				if (warpData == null)
-				{
-					sender.Send(Tools.FromFormat("bb", 20, 8));
-					return false;
-				}
+				sender.Send(Tools.FromFormat("bb", 20, 8));
+				return false;
 			}
 			GameMap map = cGlobal.gWorld.GetMap(warpData.DstMap);
 			if (map == null)
@@ -116,6 +112,11 @@ namespace Server
 				sender.Send(Tools.FromFormat("bb", 20, 8));
 				return false;
 			}
+			sender.Send(Tools.FromFormat("bb", 20, 7));
+			SendTransition(sender, 32);
+			SendTransition(sender, 112);
+			SendTransition(sender, 132);
+			sender.Flags.Add(PlayerFlag.Warping);
 			Warp_Out(portalID, sender, warpData);
 			map.Warp_In(TeleportType.Regular, sender, warpData, portalID);
 			return true;
@@ -126,7 +127,8 @@ namespace Server
 			if (DateTime.Now < _nextWander) return;
 			_nextWander = DateTime.Now.AddMilliseconds(_wanderRng.Next(1800, 2600));
 
-			if (m_playerlist == null || m_playerlist.Count == 0) return;
+			Player[] players = GetPlayersSnapshot();
+			if (players == null || players.Length == 0) return;
 
 			if (_battleMobs == null)
 			{
@@ -160,16 +162,15 @@ namespace Server
 
 			if (_battleMobs.Count == 0) return;
 
-			// Prefer mobs near active players on this map (within 700px)
+			// Prefer mobs near active non-battle players on this map (within 700px)
 			List<EvNpc> candidates = new List<EvNpc>();
-			Player[] players = m_playerlist.ToArray();
 			for (int i = 0; i < _battleMobs.Count; i++)
 			{
 				EvNpc m = _battleMobs[i];
 				for (int j = 0; j < players.Length; j++)
 				{
 					Player pl = players[j];
-					if (pl == null || pl.isDisconnected()) continue;
+					if (pl == null || pl.isDisconnected() || BattleManager.IsInBattle(pl.CharID)) continue;
 					if (Math.Abs((int)m.x - (int)pl.CurX) <= 700 && Math.Abs((int)m.y - (int)pl.CurY) <= 700)
 					{
 						candidates.Add(m);
@@ -177,17 +178,19 @@ namespace Server
 					}
 				}
 			}
-			if (candidates.Count == 0) candidates = _battleMobs;
+			if (candidates.Count == 0) return;
 
 			int picks = Math.Min(candidates.Count, _wanderRng.Next(3, 6));
+			HashSet<ushort> moved = new HashSet<ushort>();
 			for (int i = 0; i < picks; i++)
 			{
 				EvNpc mob = candidates[_wanderRng.Next(candidates.Count)];
+				if (!moved.Add(mob.clickId)) continue;
 				int dx = _wanderRng.Next(-90, 91);
 				int dy = _wanderRng.Next(-90, 91);
 				if (Math.Abs(dx) < 20 && Math.Abs(dy) < 20) dx = (dx >= 0) ? 45 : -45;
-				int nx = Math.Max(40, (int)mob.x + dx);
-				int ny = Math.Max(40, (int)mob.y + dy);
+				int nx = Math.Min(ushort.MaxValue, Math.Max(40, (int)mob.x + dx));
+				int ny = Math.Min(ushort.MaxValue, Math.Max(40, (int)mob.y + dy));
 				byte dir = (dx >= 0) ? ((dy >= 0) ? (byte)5 : (byte)7) : ((dy >= 0) ? (byte)3 : (byte)1);
 				// Exact client format from aLogin.exe 0x006D91FF: AC 22, 2, clickId(2B), X(2B), Y(2B), dir(1B)
 				SendPacket movePkt = new SendPacket(17652);

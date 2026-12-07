@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
@@ -28,7 +29,7 @@ namespace Game
 
 		private PlayerFlagManager m_Flags;
 
-		private Queue<SendPacket> QueueData;
+		private ConcurrentQueue<SendPacket> QueueData;
 
 		private SendMode m_sendMode;
 
@@ -94,7 +95,10 @@ namespace Game
 		{
 			get
 			{
-				return (base.Slot == 1) ? UserAcc.Character1ID : UserAcc.Character2ID;
+				if (UserAcc == null) return base.CharID;
+				if (base.Slot == 1) return UserAcc.Character1ID;
+				if (base.Slot == 2) return UserAcc.Character2ID;
+				return 0u;
 			}
 			set
 			{
@@ -182,19 +186,15 @@ namespace Game
 			{
 				if (base.CurMap != null && base.CurMap is GameMap)
 				{
-					prevMap = new WarpData();
-					prevMap.DstMap = (ushort)base.CurMap.MapID;
-					prevMap.DstX_Axis = base.CurX;
-					prevMap.DstY_Axis = base.CurY;
-					(base.CurMap as GameMap).onItemDropped_fromMap = null;
-					(base.CurMap as GameMap).onItemPickup_fromMap = null;
+					lock (mlock)
+					{
+						prevMap = new WarpData();
+						prevMap.DstMap = (ushort)base.CurMap.MapID;
+						prevMap.DstX_Axis = base.CurX;
+						prevMap.DstY_Axis = base.CurY;
+					}
 				}
 				base.CurMap = value;
-				if (base.CurMap is GameMap)
-				{
-					(base.CurMap as GameMap).onItemDropped_fromMap = m_inv.onItemDropped_fromMap;
-					(base.CurMap as GameMap).onItemPickup_fromMap = m_inv.onItemPickedUp_fromMap;
-				}
 			}
 		}
 
@@ -220,7 +220,9 @@ namespace Game
 		{
 			get
 			{
-				return SockAddress() + " ID: " + UserAcc.UserID + " User: " + UserAcc.UserName + " Char: " + base.CharName;
+				uint uid = (UserAcc != null) ? UserAcc.UserID : 0u;
+				string uname = (UserAcc != null) ? UserAcc.UserName : "";
+				return SockAddress() + " ID: " + uid + " User: " + uname + " Char: " + base.CharName;
 			}
 		}
 
@@ -235,7 +237,7 @@ namespace Game
 			SocketClient socket = m_socket;
 			socket.onConnectionLost = (Action)Delegate.Combine(socket.onConnectionLost, new Action(m_socket_onConnectionLost));
 			m_socket.onPacketRecved = ProcessSocket;
-			QueueData = new Queue<SendPacket>(25);
+			QueueData = new ConcurrentQueue<SendPacket>();
 			m_inv = new Inventory(this, itemdat);
 			m_storage = new Inventory(this, itemdat);
 			onWearEquip = m_inv.onWearEquip;
@@ -244,11 +246,13 @@ namespace Game
 			m_useracc = new User();
 			Flags = new PlayerFlagManager();
 			m_settings = new ClientSettings();
-			while (m_socket.m_IncomingPackets.Count > 0)
+			IPacket result;
+			while (m_socket.m_IncomingPackets.TryDequeue(out result))
 			{
-				IPacket result;
-				m_socket.m_IncomingPackets.TryDequeue(out result);
-				ProcessSocket(result);
+				if (result != null)
+				{
+					ProcessSocket(result);
+				}
 			}
 		}
 
@@ -264,9 +268,10 @@ namespace Game
 		public override void Clear()
 		{
 			m_Flags = new PlayerFlagManager();
-			m_inv.RemoveAll(true);
-			QueueData = new Queue<SendPacket>(25);
-			UserAcc.Clear();
+			if (m_inv != null) m_inv.RemoveAll(true);
+			if (m_storage != null) m_storage.RemoveAll(true);
+			QueueData = new ConcurrentQueue<SendPacket>();
+			if (UserAcc != null) UserAcc.Clear();
 			base.Clear();
 		}
 
@@ -387,23 +392,6 @@ namespace Game
 		{
 		}
 
-		private void Battle_OnNewRound(List<Fighter> fighters_on_my_side, List<Fighter> fighters_on_other_side)
-		{
-			PacketBuilder packetBuilder = new PacketBuilder();
-			packetBuilder.Begin(null);
-			foreach (Fighter item in fighters_on_my_side)
-			{
-				packetBuilder.Add(Tools.FromFormat("bbbbbwd", 51, 1, item.GridX, item.GridY, 25, item.CurHP, 0));
-				packetBuilder.Add(Tools.FromFormat("bbbbbwd", 51, 1, item.GridX, item.GridY, 26, item.CurSP, 0));
-			}
-			foreach (Fighter item2 in fighters_on_other_side)
-			{
-				packetBuilder.Add(Tools.FromFormat("bbbbbwd", 51, 1, item2.GridX, item2.GridY, 25, item2.CurHP, 0));
-			}
-			packetBuilder.Add(Tools.FromFormat("bb", 52, 1));
-			Send(packetBuilder.End());
-		}
-
 		public bool Load_CharacterInfo(Character data)
 		{
 			if (data == null)
@@ -415,8 +403,8 @@ namespace Game
 			base.Slot = data.Slot;
 			base.Head = data.Head;
 			base.Body = data.Body;
-			base.TotalExp = 0L;
-			base.CharName = data.CharName;
+			base.TotalExp = data.TotalExp;
+			base.SkillPoints = data.SkillPoints;
 			base.NickName = data.NickName;
 			base.LoginMap = data.LoginMap;
 			CurSP = data.CurSP;
@@ -439,32 +427,28 @@ namespace Game
 			{
 				base[b].CopyFrom(data[b]);
 			}
-			FillHP();
-			FillSP();
+			if (CurHP <= 0) CurHP = Math.Max(1, FullHP);
+			if (CurHP > FullHP) CurHP = FullHP;
+			if (CurSP > FullSP) CurSP = FullSP;
 			return true;
 		}
 
 		public bool ContinueInteraction()
 		{
-			if (QueueData.Count == 1)
+			SendPacket pkt;
+			if (QueueData.TryDequeue(out pkt))
 			{
-				m_socket.SendPacket(QueueData.Dequeue());
-				return false;
-			}
-			if (QueueData.Count > 1)
-			{
-				m_socket.SendPacket(QueueData.Dequeue());
-				return true;
+				if (pkt != null)
+				{
+					m_socket.SendPacket(pkt);
+				}
+				return !QueueData.IsEmpty;
 			}
 			return false;
 		}
 
 		private void m_socket_onConnectionLost()
 		{
-			if (net != null && net.IsAlive)
-			{
-				net.Abort();
-			}
 			if (this.Disconnected != null)
 			{
 				this.Disconnected(this);

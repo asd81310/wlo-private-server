@@ -4,6 +4,7 @@
 /server/
 /server_src/build/
 /server_src/ilspy/
+/ghidra_out/
 *.bak*
 *.log
 *.dat

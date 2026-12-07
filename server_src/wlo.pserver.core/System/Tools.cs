@@ -2,11 +2,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Network;
+using RCLibrary.Core.Networking;
 
 namespace System
 {
 	public static class Tools
 	{
+		private static readonly Encoding Big5 = Encoding.GetEncoding(950);
+
 		public class PacketBuilder
 		{
 			private List<byte> tmp;
@@ -19,62 +22,93 @@ namespace System
 				tmp = new List<byte>();
 			}
 
+			public void Add(IPacket pkt)
+			{
+				if (pkt != null && pkt.Buffer != null && pkt.Buffer.Length > 0)
+				{
+					tmp.AddRange(pkt.Buffer);
+				}
+			}
+
 			public void Add(object src)
 			{
-				if (src is byte)
+				if (src == null)
 				{
-					tmp.AddRange(BitConverter.GetBytes((byte)src).Take(1).ToArray());
+					return;
+				}
+				if (src is IPacket)
+				{
+					Add((IPacket)src);
+				}
+				else if (src is byte)
+				{
+					tmp.Add((byte)src);
 				}
 				else if (src is ushort)
 				{
-					tmp.AddRange(BitConverter.GetBytes((ushort)src).Take(2).ToArray());
+					tmp.AddRange(BitConverter.GetBytes((ushort)src));
 				}
 				else if (src is uint)
 				{
-					tmp.AddRange(BitConverter.GetBytes((uint)src).Take(4).ToArray());
+					tmp.AddRange(BitConverter.GetBytes((uint)src));
 				}
 				else if (src is ulong)
 				{
-					tmp.AddRange(BitConverter.GetBytes((ulong)src).Take(8).ToArray());
+					tmp.AddRange(BitConverter.GetBytes((ulong)src));
 				}
 				else if (src is long)
 				{
-					tmp.AddRange(BitConverter.GetBytes((long)src).Take(8).ToArray());
+					tmp.AddRange(BitConverter.GetBytes((long)src));
 				}
 				else if (src is int)
 				{
-					tmp.AddRange(BitConverter.GetBytes((int)src).Take(4).ToArray());
+					tmp.AddRange(BitConverter.GetBytes((int)src));
 				}
 				else if (src is short)
 				{
-					tmp.AddRange(BitConverter.GetBytes((short)src).Take(2).ToArray());
+					tmp.AddRange(BitConverter.GetBytes((short)src));
 				}
 				else if (src is bool)
 				{
-					tmp.AddRange(BitConverter.GetBytes((bool)src).Take(1).ToArray());
+					tmp.Add((byte)(((bool)src) ? 1 : 0));
+				}
+				else if (src is byte[])
+				{
+					tmp.AddRange((byte[])src);
+				}
+				else if (src is string)
+				{
+					Add((string)src, false);
 				}
 			}
 
 			public void Add(string obj, bool nullstring = false)
 			{
-				if (obj != null)
+				byte[] bytes = string.IsNullOrEmpty(obj) ? new byte[0] : Big5.GetBytes(obj);
+				if (!nullstring)
 				{
-					if (!nullstring)
-					{
-						tmp.Add((byte)obj.Length);
-					}
-					tmp.AddRange(Encoding.ASCII.GetBytes(obj));
+					tmp.Add((byte)Math.Min(255, bytes.Length));
+				}
+				if (bytes.Length > 0)
+				{
+					tmp.AddRange(bytes);
 				}
 			}
 
 			public void Add(byte[] obj)
 			{
-				tmp.AddRange(obj);
+				if (obj != null && obj.Length > 0)
+				{
+					tmp.AddRange(obj);
+				}
 			}
 
 			public void Add(IEnumerable<byte> obj)
 			{
-				tmp.AddRange(obj.ToArray());
+				if (obj != null)
+				{
+					tmp.AddRange(obj);
+				}
 			}
 
 			public byte[] End()
@@ -98,136 +132,78 @@ namespace System
 
 		public static SendPacket FromFormat(string packetFormat, params object[] list)
 		{
-			IEnumerable<byte> enumerable = new byte[0];
-			int num = 0;
-			int num2 = 0;
-			for (int i = 0; i < packetFormat.Length; i++)
-			{
-				switch (packetFormat[i])
-				{
-				case 'D':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt32(list[num])));
-					num2 += 4;
-					break;
-				case 'd':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt32(list[num])));
-					num2 += 4;
-					break;
-				case 'W':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt16(list[num])));
-					num2 += 2;
-					break;
-				case 'w':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt16(list[num])));
-					num2 += 2;
-					break;
-				case 'B':
-				{
-					List<byte> list2 = enumerable.ToList();
-					list2.Add(Convert.ToByte(list[num]));
-					enumerable = list2;
-					num2++;
-					break;
-				}
-				case 'b':
-				{
-					List<byte> list2 = enumerable.ToList();
-					list2.Add(Convert.ToByte(list[num]));
-					enumerable = list2;
-					num2++;
-					break;
-				}
-				case 'L':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt64(list[num])));
-					num2 += 8;
-					break;
-				case 'l':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt64(list[num])));
-					num2 += 8;
-					break;
-				case 'S':
-				case 's':
-				{
-					string text = Convert.ToString(list[num]);
-					List<byte> list2 = enumerable.ToList();
-					list2.Add((byte)text.Length);
-					list2.AddRange(Encoding.ASCII.GetBytes(text));
-					enumerable = list2;
-					num2 += text.Length + 1;
-					break;
-				}
-				}
-				num++;
-			}
 			SendPacket sendPacket = new SendPacket(17652);
-			sendPacket.PackArray(enumerable.ToArray());
+			sendPacket.PackArray(FromFormatToArray(packetFormat, list));
 			return sendPacket;
 		}
 
 		public static byte[] FromFormatToArray(string packetFormat, params object[] list)
 		{
-			IEnumerable<byte> enumerable = new byte[0];
+			List<byte> buf = new List<byte>(32);
 			int num = 0;
-			int num2 = 0;
 			for (int i = 0; i < packetFormat.Length; i++)
 			{
+				if (num >= list.Length)
+				{
+					break;
+				}
 				switch (packetFormat[i])
 				{
 				case 'D':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt32(list[num])));
-					num2 += 4;
+					buf.AddRange(BitConverter.GetBytes(Convert.ToUInt32(list[num])));
 					break;
 				case 'd':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt32(list[num])));
-					num2 += 4;
+				{
+					long v = Convert.ToInt64(list[num]);
+					if (v >= 0 && v <= uint.MaxValue)
+					{
+						buf.AddRange(BitConverter.GetBytes((uint)v));
+					}
+					else
+					{
+						buf.AddRange(BitConverter.GetBytes((int)v));
+					}
 					break;
+				}
 				case 'W':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt16(list[num])));
-					num2 += 2;
+					buf.AddRange(BitConverter.GetBytes(Convert.ToUInt16(list[num])));
 					break;
 				case 'w':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt16(list[num])));
-					num2 += 2;
+				{
+					int v = Convert.ToInt32(list[num]);
+					if (v >= 0 && v <= ushort.MaxValue)
+					{
+						buf.AddRange(BitConverter.GetBytes((ushort)v));
+					}
+					else
+					{
+						buf.AddRange(BitConverter.GetBytes((short)v));
+					}
 					break;
+				}
 				case 'B':
-				{
-					List<byte> list2 = enumerable.ToList();
-					list2.Add(Convert.ToByte(list[num]));
-					enumerable = list2;
-					num2++;
-					break;
-				}
 				case 'b':
-				{
-					List<byte> list2 = enumerable.ToList();
-					list2.Add(Convert.ToByte(list[num]));
-					enumerable = list2;
-					num2++;
+					buf.Add(Convert.ToByte(list[num]));
 					break;
-				}
 				case 'L':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToUInt64(list[num])));
-					num2 += 8;
+					buf.AddRange(BitConverter.GetBytes(Convert.ToUInt64(list[num])));
 					break;
 				case 'l':
-					enumerable = enumerable.Concat(BitConverter.GetBytes(Convert.ToInt64(list[num])));
-					num2 += 8;
+					buf.AddRange(BitConverter.GetBytes(Convert.ToInt64(list[num])));
 					break;
 				case 'S':
 				case 's':
 				{
-					string text = Convert.ToString(list[num]);
-					List<byte> list2 = enumerable.ToList();
-					list2.Add((byte)text.Length);
-					list2.AddRange(Encoding.ASCII.GetBytes(text));
-					enumerable = list2;
-					num2 += text.Length + 1;
+					string text = Convert.ToString(list[num]) ?? "";
+					byte[] bytes = Big5.GetBytes(text);
+					buf.Add((byte)Math.Min(255, bytes.Length));
+					buf.AddRange(bytes);
 					break;
 				}
 				}
 				num++;
 			}
-			return enumerable.ToArray();
+			return buf.ToArray();
 		}
 	}
 }

@@ -1,6 +1,8 @@
 using System;
+using System.Text;
 using Game;
 using Game.Maps;
+using Network;
 using RCLibrary.Core.Networking;
 
 namespace Network.ActionCodes
@@ -42,6 +44,10 @@ namespace Network.ActionCodes
 				{
 				case ":item":
 				{
+					if (array.Length < 2)
+					{
+						break;
+					}
 					string text2 = array[1];
 					if (text2 == null || !(text2 == "add"))
 					{
@@ -54,22 +60,15 @@ namespace Network.ActionCodes
 					{
 						break;
 					}
-					try
+					ushort.TryParse(array[2], out num2);
+					if (num2 == 0)
 					{
-						num2 = ushort.Parse(array[2]);
+						break;
 					}
-					catch
+					if (num > 3)
 					{
-					}
-					if (num > 2)
-					{
-						try
-						{
-							amt = byte.Parse(array[3]);
-						}
-						catch
-						{
-						}
+						byte.TryParse(array[3], out amt);
+						if (amt == 0) amt = 1;
 					}
 					ushort num3 = num2;
 					if (num3 == 34076)
@@ -186,13 +185,14 @@ namespace Network.ActionCodes
 					break;
 				default:
 				{
-					PacketBuilder packetBuilder = new PacketBuilder();
-					packetBuilder.Begin(17652);
-					packetBuilder.Add((byte)2);
-					packetBuilder.Add((byte)2);
-					packetBuilder.Add(p.CharID);
-					packetBuilder.Add(text, true);
-					p.CurMap.Broadcast(new SendPacket(packetBuilder.End()), "Ex", p.CharID);
+					if (p.CurMap == null) break;
+					SendPacket chatPkt = new SendPacket(17652);
+					chatPkt.Pack8(2);
+					chatPkt.Pack8(2);
+					chatPkt.Pack32(p.CharID);
+					byte[] msgBytes = Encoding.GetEncoding(950).GetBytes(text ?? "");
+					if (msgBytes.Length > 0) chatPkt.PackArray(msgBytes);
+					p.CurMap.Broadcast(chatPkt, "Ex", p.CharID);
 					break;
 				}
 				}

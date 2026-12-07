@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Text;
 using Game;
 using Game.Code;
 using RCLibrary.Core.Networking;
@@ -33,7 +34,7 @@ namespace Network.ActionCodes
 		{
 			try
 			{
-				File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Recv1 start Slot=" + tp.Slot + " CharID=" + tp.CharID + " DBID=" + tp.UserAcc.DataBaseID + "\r\n");
+				try { File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Recv1 start Slot=" + tp.Slot + " CharID=" + tp.CharID + " DBID=" + tp.UserAcc.DataBaseID + "\r\n"); } catch { }
 				tp.Eqs.Body = (BodyStyle)e.Unpack16();
 				tp.Eqs.Head = (byte)e.Unpack16();
 				tp.HairColor = e.Unpack16();
@@ -48,13 +49,14 @@ namespace Network.ActionCodes
 				tp.Eqs.Con = e.Unpack8();
 				if (string.IsNullOrEmpty(tp.UserAcc.Cipher))
 				{
-					tp.UserAcc.Cipher = e.UnpackString();
-					if (tp.UserAcc.Cipher.Length < 6 || tp.UserAcc.Cipher.Length > 14)
+					string cipher = e.UnpackString();
+					if (cipher.Length < 6 || cipher.Length > 14)
 					{
-						tp.Clear();
+						cGlobal.gCharacterDataBase.unLockName(tp.CharName);
 						tp.Send(Tools.FromFormat("bb", 0, 30));
 						return;
 					}
+					tp.UserAcc.Cipher = cipher;
 				}
 				tp.SetBeginnerOutfit();
 				tp.FillHP();
@@ -68,23 +70,25 @@ namespace Network.ActionCodes
 				tp.CurX = 674;
 				tp.CurY = 1067;
 				tp.SetGold(10000);
-				File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Recv1 parsed, WriteNewPlayer call\r\n");
+				try { File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Recv1 parsed, WriteNewPlayer call\r\n"); } catch { }
 				if (cGlobal.gCharacterDataBase.WriteNewPlayer(tp.CharID, tp))
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] WriteNewPlayer OK CharID=" + tp.CharID + " Slot=" + tp.Slot + " DBID=" + tp.UserAcc.DataBaseID + "\r\n");
+					try { File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] WriteNewPlayer OK CharID=" + tp.CharID + " Slot=" + tp.Slot + " DBID=" + tp.UserAcc.DataBaseID + "\r\n"); } catch { }
 					cGlobal.gUserDataBase.Update_Player_ID(tp.UserAcc.DataBaseID, tp.CharID, tp.Slot);
-					File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Update_Player_ID OK\r\n");
+					try { File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Update_Player_ID OK\r\n"); } catch { }
 					cGlobal.gUserDataBase.UpdateUser(tp.UserAcc.DataBaseID, tp.UserAcc.Cipher);
-					File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] UpdateUser OK, OnLogin call\r\n");
+					try { File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] UpdateUser OK, OnLogin call\r\n"); } catch { }
 					cGlobal.gWorld.OnLogin(tp);
-					File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] OnLogin done\r\n");
+					try { File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] OnLogin done\r\n"); } catch { }
 					return;
 				}
+				cGlobal.gCharacterDataBase.unLockName(tp.CharName);
 				throw new Exception("unable to write player");
 			}
 			catch (Exception ex)
 			{
-				File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), string.Concat("[", DateTime.Now.ToString("HH:mm:ss"), "] RECV1 ERR: ", ex, "\r\n"));
+				cGlobal.gCharacterDataBase.unLockName(tp.CharName);
+				try { File.AppendAllText(System.ServerLog.LogPath("_ac09_debug.log"), string.Concat("[", DateTime.Now.ToString("HH:mm:ss"), "] RECV1 ERR: ", ex, "\r\n")); } catch { }
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "Recv1", "d:\\Wonderland-Private-Server-Develop\\Src\\Network\\ActionCodes\\AC09.cs", 96));
 				tp.Send(Tools.FromFormat("bb", 0, 30));
 			}
@@ -92,9 +96,14 @@ namespace Network.ActionCodes
 
 		private void Recv2(Player tp, Packet e)
 		{
-			int num = e.Count - 2;
+			if (!string.IsNullOrEmpty(tp.CharName))
+			{
+				cGlobal.gCharacterDataBase.unLockName(tp.CharName);
+				tp.CharName = "";
+			}
 			string text = e.UnpackStringN();
-			if (num < 4 || num > 14 || !cGlobal.gCharacterDataBase.LockName(tp.UserAcc.DataBaseID, text))
+			int byteLen = string.IsNullOrEmpty(text) ? 0 : Encoding.GetEncoding(950).GetByteCount(text);
+			if (byteLen < 4 || byteLen > 14 || !cGlobal.gCharacterDataBase.LockName(tp.UserAcc.DataBaseID, text))
 			{
 				tp.Send(Tools.FromFormat("bbb", 9, 3, 1));
 			}

@@ -59,6 +59,38 @@ namespace Network.ActionCodes
 				{
 				}
 			}
+			try
+			{
+				Server.BattleManager.ForceClear(p.CharID);
+			}
+			catch
+			{
+			}
+			try
+			{
+				GameMap gm = p.CurMap as GameMap;
+				if (gm != null)
+				{
+					gm.RemovePlayer(p);
+				}
+			}
+			catch
+			{
+			}
+			try
+			{
+				cGlobal.gCharacterDataBase.OnCharacterLeave(p);
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac63_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] OnCharacterLeave EX: " + ex.Message + "\r\n");
+				}
+				catch
+				{
+				}
+			}
 			p.Slot = 0;
 			p.UserAcc.UserName = "";
 			p.UserAcc.DataBaseID = 0u;
@@ -138,25 +170,32 @@ namespace Network.ActionCodes
 				byte b = r.Unpack8();
 				byte b2 = r.Unpack8();
 				char[] array = new char[20];
-				Array.Copy(r.Buffer, r.GetPtr(), array, 0, b);
-				for (int i = 0; i < b; i++)
+				if (b > 20 || r.GetPtr() + b > r.Buffer.Length)
 				{
-					array[i] = (char)((byte)array[i] ^ b2);
+					num = 4;
 				}
-				r.SetPtr(r.GetPtr() + b);
-				if (text.Length < 4 || text.Length > 14)
+				else
+				{
+					Array.Copy(r.Buffer, r.GetPtr(), array, 0, b);
+					for (int i = 0; i < b; i++)
+					{
+						array[i] = (char)((byte)array[i] ^ b2);
+					}
+					r.SetPtr(r.GetPtr() + b);
+				}
+				if (num == 0 && (text.Length < 4 || text.Length > 14))
 				{
 					num = 1;
 				}
-				else if (text2.Length < 4 || text2.Length > 14)
+				else if (num == 0 && (text2.Length < 4 || text2.Length > 14))
 				{
 					num = 1;
 				}
-				else if (num2 < 1096)
+				else if (num == 0 && num2 < 1096)
 				{
 					num = 3;
 				}
-				else if (b < 2 || b > 15)
+				else if (num == 0 && (b < 2 || b > 15))
 				{
 					num = 4;
 				}
@@ -175,7 +214,9 @@ namespace Network.ActionCodes
 							{
 								p.UserAcc.UserName = userData[0];
 								p.UserAcc.Cipher = userData[1];
-								p.UserAcc.IM = int.Parse(userData[2]);
+								int imVal = 0;
+								int.TryParse(userData[2], out imVal);
+								p.UserAcc.IM = imVal;
 							}
 							else
 							{
@@ -200,8 +241,10 @@ namespace Network.ActionCodes
 					sendPacket = new SendPacket(17652);
 					sendPacket.Pack8(63);
 					sendPacket.Pack8(1);
-					sendPacket.PackArray(cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character1ID).ToArray());
-					sendPacket.PackArray(cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character2ID).ToArray());
+					var c1 = cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character1ID).ToArray();
+					if (c1 != null) sendPacket.PackArray(c1);
+					var c2 = cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character2ID).ToArray();
+					if (c2 != null) sendPacket.PackArray(c2);
 					p.Send(sendPacket);
 					p.Send(Tools.FromFormat("bb", 35, 11));
 					break;

@@ -24,41 +24,44 @@ namespace DataBase
 
 		public void LoadFinalData(Player c)
 		{
-			DataTable dataTable = null;
-			dataTable = GetDataTable("SELECT * FROM inventory where charID = '" + c.CharID + "'");
+			if (c == null) return;
+			DataTable dataTable = GetDataTable("SELECT * FROM inventory WHERE charID = @cid", new DbParam("@cid", c.CharID));
 			try
 			{
-				File.AppendAllText(System.ServerLog.LogPath("_loadfinal_debug.log"), "[LOAD] " + DateTime.Now.ToString("HH:mm:ss") + " rows=" + dataTable.Rows.Count + "\r\n");
+				File.AppendAllText(System.ServerLog.LogPath("_loadfinal_debug.log"), "[LOAD] " + DateTime.Now.ToString("HH:mm:ss") + " rows=" + (dataTable != null ? dataTable.Rows.Count : 0) + "\r\n");
 			}
 			catch
 			{
 			}
-			if (dataTable.Rows.Count > 0)
+			if (dataTable != null && dataTable.Rows.Count > 0)
 			{
 				for (int i = 0; i < dataTable.Rows.Count; i++)
 				{
-					ushort num = ushort.Parse(dataTable.Rows[i]["itemID"].ToString());
-					switch (uint.Parse(dataTable.Rows[i]["storID"].ToString()))
+					ushort num = 0;
+					ushort.TryParse(dataTable.Rows[i]["itemID"].ToString(), out num);
+					uint storId = 0u;
+					uint.TryParse(dataTable.Rows[i]["storID"].ToString(), out storId);
+					byte slotPos = 0;
+					byte.TryParse(dataTable.Rows[i]["pos"].ToString(), out slotPos);
+					if (num == 0 || slotPos < 1 || slotPos > 50) continue;
+
+					PhxItemInfo info = ItemDat.GetItemByID(num);
+					if (info == null || info.ItemID == 0) continue;
+
+					switch (storId)
 					{
 					case 0u:
-						if (num == 0)
-						{
-							break;
-						}
 						try
 						{
 							InvItem invItem = new InvItem();
-							invItem.CopyFrom(ItemDat.GetItemByID(num));
-							invItem.Ammt = byte.Parse(dataTable.Rows[i]["qty"].ToString());
-							invItem.Damage = byte.Parse(dataTable.Rows[i]["dmg"].ToString());
-							c.Inv[byte.Parse(dataTable.Rows[i]["pos"].ToString())].CopyFrom(invItem);
-							try
-							{
-								File.AppendAllText(System.ServerLog.LogPath("_loadfinal_debug.log"), string.Concat("[LOAD] ok slot=", dataTable.Rows[i]["pos"], " id=", num, " qty=", dataTable.Rows[i]["qty"], "\r\n"));
-							}
-							catch
-							{
-							}
+							invItem.CopyFrom(info);
+							byte qtyVal = 1;
+							byte.TryParse(dataTable.Rows[i]["qty"].ToString(), out qtyVal);
+							byte dmgVal = 0;
+							byte.TryParse(dataTable.Rows[i]["dmg"].ToString(), out dmgVal);
+							invItem.Ammt = qtyVal;
+							invItem.Damage = dmgVal;
+							c.Inv[slotPos].CopyFrom(invItem);
 						}
 						catch (Exception ex)
 						{
@@ -72,17 +75,17 @@ namespace DataBase
 						}
 						break;
 					case 2u:
-						if (num == 0)
-						{
-							break;
-						}
 						try
 						{
 							InvItem invItem = new InvItem();
-							invItem.CopyFrom(ItemDat.GetItemByID(num));
-							invItem.Ammt = byte.Parse(dataTable.Rows[i]["qty"].ToString());
-							invItem.Damage = byte.Parse(dataTable.Rows[i]["dmg"].ToString());
-							c.Storage[byte.Parse(dataTable.Rows[i]["pos"].ToString())].CopyFrom(invItem);
+							invItem.CopyFrom(info);
+							byte qtyVal = 1;
+							byte.TryParse(dataTable.Rows[i]["qty"].ToString(), out qtyVal);
+							byte dmgVal = 0;
+							byte.TryParse(dataTable.Rows[i]["dmg"].ToString(), out dmgVal);
+							invItem.Ammt = qtyVal;
+							invItem.Damage = dmgVal;
+							c.Storage[slotPos].CopyFrom(invItem);
 						}
 						catch (Exception ex)
 						{
@@ -98,18 +101,11 @@ namespace DataBase
 					}
 				}
 			}
-			dataTable = null;
-			dataTable = null;
-			dataTable = GetDataTable("SELECT * FROM charactersextdata where charID = '" + c.CharID + "'");
-			if (dataTable.Rows.Count > 0)
-			{
-			}
-			dataTable = GetDataTable("SELECT * FROM charactersextdata where charID = '" + c.CharID + "'");
-			if (dataTable.Rows.Count > 0)
+			dataTable = GetDataTable("SELECT Settings FROM charactersextdata WHERE charID = @cid", new DbParam("@cid", c.CharID));
+			if (dataTable != null && dataTable.Rows.Count > 0 && dataTable.Rows[0]["Settings"] != DBNull.Value)
 			{
 				c.Settings.Load(dataTable.Rows[0]["Settings"].ToString());
 			}
-			dataTable = null;
 		}
 
 		public ushort GetBattleBG(ushort map)

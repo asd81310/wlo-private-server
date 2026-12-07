@@ -18,11 +18,11 @@ namespace Server
 
 		private Thread Eventthrd;
 
-		private bool killFlag;
+		private volatile bool killFlag;
 
 		private readonly ManualResetEvent mylock;
 
-		private Queue<Player> QueuedPlayerLogin;
+		private ConcurrentQueue<Player> QueuedPlayerLogin;
 
 		private new ConcurrentDictionary<ushort, GameMap> MapList;
 
@@ -30,7 +30,7 @@ namespace Server
 			: base(src)
 		{
 			mylock = new ManualResetEvent(false);
-			QueuedPlayerLogin = new Queue<Player>();
+			QueuedPlayerLogin = new ConcurrentQueue<Player>();
 			MapList = new ConcurrentDictionary<ushort, GameMap>();
 		}
 
@@ -72,21 +72,42 @@ namespace Server
 
 		private void MainLoop()
 		{
-			Queue<Player> queue = new Queue<Player>();
 			do
 			{
 				Player src;
-				if (QueuedPlayerLogin.Count > 0 && !(src = QueuedPlayerLogin.Dequeue()).isDisconnected())
+				while (QueuedPlayerLogin.TryDequeue(out src))
 				{
-					CommenceLogin(src);
+					if (src == null || src.isDisconnected()) continue;
+					try
+					{
+						CommenceLogin(src);
+					}
+					catch (Exception ex)
+					{
+						DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "CommenceLogin", "WorldServer.cs", 80));
+					}
 				}
-				BattleManager.TickAll();
-				foreach (GameMap gm in MapList.Values)
+				try
 				{
-					GenericMap gen = gm as GenericMap;
+					BattleManager.TickAll();
+				}
+				catch (Exception ex)
+				{
+					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "BattleManager.TickAll", "WorldServer.cs", 88));
+				}
+				foreach (KeyValuePair<ushort, GameMap> kv in MapList)
+				{
+					GenericMap gen = kv.Value as GenericMap;
 					if (gen != null)
 					{
-						gen.TickMobWandering();
+						try
+						{
+							gen.TickMobWandering();
+						}
+						catch (Exception ex)
+						{
+							DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "TickMobWandering", "WorldServer.cs", 98));
+						}
 					}
 				}
 				Thread.Sleep(2);
@@ -123,25 +144,22 @@ namespace Server
 
 		public new GameMap GetMap(ushort ID)
 		{
-			GameMap gameMap = null;
-			if (MapList.Values.Count((GameMap c) => c.MapID == ID) == 0)
+			GameMap existing;
+			if (MapList.TryGetValue(ID, out existing))
 			{
-				if ((gameMap = base.GetMap(ID)) != null)
-				{
-					if (MapList.TryAdd((ushort)gameMap.MapID, gameMap))
-					{
-						DebugSystem.Write(DebugItemType.Info_Heavy, "Loaded Map {0}", gameMap.MapID);
-					}
-					return gameMap;
-				}
-				GenericMap genericMap = new GenericMap(ID);
-				if (MapList.TryAdd(ID, genericMap))
-				{
-					DebugSystem.Write(DebugItemType.Info_Heavy, "Created Generic Map {0}", ID);
-				}
-				return genericMap;
+				return existing;
 			}
-			return MapList.Values.Single((GameMap c) => c.MapID == ID);
+			GameMap created = base.GetMap(ID);
+			if (created == null)
+			{
+				created = new GenericMap(ID);
+				DebugSystem.Write(DebugItemType.Info_Heavy, "Created Generic Map {0}", ID);
+			}
+			else
+			{
+				DebugSystem.Write(DebugItemType.Info_Heavy, "Loaded Map {0}", created.MapID);
+			}
+			return MapList.GetOrAdd(ID, created);
 		}
 
 		public void Broadcast(SendPacket pkt)
@@ -163,10 +181,9 @@ namespace Server
 			src.Send(Tools.FromFormat("bbbswb", 70, 1, 23, "Something", 194, 0));
 			src.Send(Tools.FromFormat("bbb", 20, 33, 0));
 			src.Send8_1();
-			Thread.Sleep(5);
 			src.Send(Tools.FromFormat("bbb", 14, 13, 3));
 			src.Send(AC75.CatalogPacket());
-			src.Send(Tools.FromFormat("bb", 75, 7, 1));
+			src.Send(Tools.FromFormat("bbb", 75, 7, 1));
 			src.Send(AC75.BalancePacket(3, src.UserAcc.IM));
 			src.Send(AC75.BalancePacket(9, src.UserAcc.IM));
 			src.Send(Tools.FromFormat("bbw", 75, 8, 0));
@@ -183,7 +200,8 @@ namespace Server
 			src.SendCharacterData();
 			cGlobal.gCharacterDataBase.SendOnlineCharacters(src);
 			cGlobal.gCharacterDataBase.OnCharacterJoin(src);
-			src.Disconnected += cGlobal.gCharacterDataBase.OnCharacterLeave;
+			src.Disconnected -= OnPlayerDisconnected;
+			src.Disconnected += OnPlayerDisconnected;
 			src.Send_5_3();
 			src.Send(new SendPacket(src.Inv.GetAC23_5()));
 			src.Send(new SendPacket(src._23_11Data));
@@ -248,6 +266,19 @@ namespace Server
 			src.Send(Tools.FromFormat("bbbbbb", 90, 1, 0, 2, 2, 3));
 			src.Send(Tools.FromFormat("bb", 5, 4));
 			src.Flags.Add(PlayerFlag.InMap);
+		}
+
+		private void OnPlayerDisconnected(Player p)
+		{
+			if (p == null) return;
+			try { BattleManager.ForceClear(p.CharID); } catch { }
+			try
+			{
+				GameMap gm = p.CurMap as GameMap;
+				if (gm != null) gm.RemovePlayer(p);
+			}
+			catch { }
+			try { cGlobal.gCharacterDataBase.OnCharacterLeave(p); } catch { }
 		}
 	}
 }

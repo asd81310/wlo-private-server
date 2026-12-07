@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -21,13 +22,13 @@ namespace Wonderland_Private_Server.ActionCodes
 			public const uint Props = 129925u;
 		}
 
-		internal static Dictionary<uint, int> _lastClick = new Dictionary<uint, int>();
+		internal static ConcurrentDictionary<uint, int> _lastClick = new ConcurrentDictionary<uint, int>();
 
-		internal static Dictionary<uint, DateTime> _lastBuyWindow = new Dictionary<uint, DateTime>();
+		internal static ConcurrentDictionary<uint, DateTime> _lastBuyWindow = new ConcurrentDictionary<uint, DateTime>();
 
-		internal static Dictionary<uint, DateTime> _lastSellWindow = new Dictionary<uint, DateTime>();
+		internal static ConcurrentDictionary<uint, DateTime> _lastSellWindow = new ConcurrentDictionary<uint, DateTime>();
 
-		internal static Dictionary<string, DateTime> _lastNpcClick = new Dictionary<string, DateTime>();
+		internal static ConcurrentDictionary<string, DateTime> _lastNpcClick = new ConcurrentDictionary<string, DateTime>();
 
 		public override int ID
 		{
@@ -67,7 +68,12 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch
 			{
 			}
-			if (p.CurMap != null && p.CurMap.MapID == 10001 && num == 1)
+			if (p.CurMap == null)
+			{
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			if (p.CurMap.MapID == 10001 && num == 1)
 			{
 				WarpData warpData = new WarpData();
 				warpData.DstMap = 10002;
@@ -320,6 +326,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				catch
 				{
 				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
 			}
 			ushort num3 = 0;
 			List<EvEvent> list = new List<EvEvent>();
@@ -768,10 +776,13 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			try
 			{
-				ushort mapID = ((p.CurMap.Type == MapType.RegularMap) ? ((ushort)p.CurMap.MapID) : p.PrevMap.DstMap);
-				ushort x = ((p.CurMap.Type == MapType.RegularMap) ? p.CurX : p.PrevMap.DstX_Axis);
-				ushort y = ((p.CurMap.Type == MapType.RegularMap) ? p.CurY : p.PrevMap.DstY_Axis);
-				cGlobal.gCharacterDataBase.UpdatePosition(p.CharID, mapID, x, y);
+				if (p.CurMap != null)
+				{
+					ushort mapID = ((p.CurMap.Type == MapType.RegularMap) ? ((ushort)p.CurMap.MapID) : (p.PrevMap != null ? p.PrevMap.DstMap : p.LoginMap));
+					ushort x = ((p.CurMap.Type == MapType.RegularMap) ? p.CurX : (p.PrevMap != null ? p.PrevMap.DstX_Axis : p.CurX));
+					ushort y = ((p.CurMap.Type == MapType.RegularMap) ? p.CurY : (p.PrevMap != null ? p.PrevMap.DstY_Axis : p.CurY));
+					cGlobal.gCharacterDataBase.UpdatePosition(p.CharID, mapID, x, y);
+				}
 			}
 			catch
 			{
@@ -836,6 +847,11 @@ namespace Wonderland_Private_Server.ActionCodes
 		private void Recv9(Player p, RecievePacket r)
 		{
 			byte b = r.Unpack8();
+			if (p.CurMap == null)
+			{
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
 			ushort mapID = (ushort)p.CurMap.MapID;
 			int value;
 			if (!_lastClick.TryGetValue(p.CharID, out value))

@@ -340,7 +340,8 @@ namespace Game
 
 		public void SendCharacterData()
 		{
-			PacketBuilder packetBuilder = new PacketBuilder();
+			if (Send == null) return;
+			Tools.PacketBuilder packetBuilder = new Tools.PacketBuilder();
 			packetBuilder.Begin(17652);
 			packetBuilder.Add((byte)3);
 			packetBuilder.Add(CharID);
@@ -365,6 +366,7 @@ namespace Game
 
 		public void Send_5_3()
 		{
+			if (Send == null) return;
 			PacketBuilder packetBuilder = new PacketBuilder();
 			packetBuilder.Begin(17652);
 			packetBuilder.Add((byte)5);

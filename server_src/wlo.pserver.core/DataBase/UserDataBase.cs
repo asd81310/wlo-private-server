@@ -31,7 +31,7 @@ namespace DataBase
 
 		public VerifyPassType PassVerification;
 
-		private List<User> GOnlineUsers;
+		private List<User> GOnlineUsers = new List<User>();
 
 		private bool shutdown = false;
 
@@ -59,23 +59,22 @@ namespace DataBase
 
 		public bool Update_Player_ID(uint user, uint id, byte slot)
 		{
-			if (user == 0)
+			if (user == 0 || (slot != 1 && slot != 2))
 			{
 				return false;
 			}
-			string key = "";
-			switch (slot)
+			string col = (slot == 1) ? CharacterID1_Ref : CharacterID2_Ref;
+			try
 			{
-			case 1:
-				key = CharacterID1_Ref;
-				break;
-			case 2:
-				key = CharacterID2_Ref;
-				break;
+				string sql = string.Format("UPDATE {0} SET {1} = @cid WHERE {2} = @uid", TableName, col, DataBaseID_Ref);
+				ExecuteNonQuery(sql, new DbParam("@cid", id), new DbParam("@uid", user));
+				return true;
 			}
-			Dictionary<string, string> dictionary = new Dictionary<string, string>();
-			dictionary.Add(key, id.ToString());
-			return true;
+			catch (Exception ex)
+			{
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "Update_Player_ID", "UserDataBase.cs", 76));
+				return false;
+			}
 		}
 
 		public bool GetUserData(string user, string pass, out uint userID, out string[] userData)
@@ -84,7 +83,7 @@ namespace DataBase
 			userData = null;
 			DataRow[] array = new DataRow[0];
 			DataTable dataTable = GetDataTable("SELECT * FROM " + TableName + " WHERE " + Username_Ref + " = @id", new DbParam("@id", user));
-			if (dataTable.Rows.Count > 0)
+			if (dataTable != null && dataTable.Rows.Count > 0)
 			{
 				array = new DataRow[dataTable.Rows.Count];
 				dataTable.Rows.CopyTo(array, 0);
@@ -136,21 +135,23 @@ namespace DataBase
 		public int GetIMPoints(uint user)
 		{
 			DataTable dataTable = null;
-			DataRow[] array = new DataRow[0];
 			try
 			{
-				dataTable = GetDataTable("SELECT * FROM " + TableName + " where " + DataBaseID_Ref + " = '" + user + "'");
+				dataTable = GetDataTable("SELECT " + IM_Ref + " FROM " + TableName + " WHERE " + DataBaseID_Ref + " = @uid", new DbParam("@uid", user));
 			}
-			catch (MySqlException ex)
+			catch (Exception ex)
 			{
-				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "GetIMPoints", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\UserDataBase.cs", 138));
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "GetIMPoints", "UserDataBase.cs", 145));
 				return 0;
 			}
-			if (dataTable.Rows.Count > 0)
+			if (dataTable != null && dataTable.Rows.Count > 0)
 			{
-				array = new DataRow[dataTable.Rows.Count];
-				dataTable.Rows.CopyTo(array, 0);
-				return int.Parse(array[0][IM_Ref].ToString());
+				int val = 0;
+				if (dataTable.Rows[0][IM_Ref] != DBNull.Value)
+				{
+					int.TryParse(dataTable.Rows[0][IM_Ref].ToString(), out val);
+				}
+				return val;
 			}
 			return 0;
 		}
@@ -161,24 +162,44 @@ namespace DataBase
 			{
 				return false;
 			}
-			Dictionary<string, string> dictionary = new Dictionary<string, string>();
+			List<string> sets = new List<string>();
+			List<DbParam> ps = new List<DbParam>();
 			if (delete != null)
 			{
-				dictionary.Add(Char_Delete_Code_Ref, delete);
+				sets.Add(Char_Delete_Code_Ref + " = @del");
+				ps.Add(new DbParam("@del", delete));
 			}
 			if (im != null)
 			{
-				dictionary.Add(IM_Ref, im.ToString());
+				sets.Add(IM_Ref + " = @im");
+				ps.Add(new DbParam("@im", im));
 			}
 			if (char1 != null)
 			{
-				dictionary.Add(CharacterID1_Ref, char1.ToString());
+				sets.Add(CharacterID1_Ref + " = @c1");
+				ps.Add(new DbParam("@c1", char1));
 			}
 			if (char2 != null)
 			{
-				dictionary.Add(CharacterID2_Ref, char2.ToString());
+				sets.Add(CharacterID2_Ref + " = @c2");
+				ps.Add(new DbParam("@c2", char2));
 			}
-			return true;
+			if (sets.Count == 0)
+			{
+				return true;
+			}
+			try
+			{
+				ps.Add(new DbParam("@uid", user));
+				string sql = string.Format("UPDATE {0} SET {1} WHERE {2} = @uid", TableName, string.Join(", ", sets.ToArray()), DataBaseID_Ref);
+				ExecuteNonQuery(sql, ps.ToArray());
+				return true;
+			}
+			catch (Exception ex)
+			{
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "UpdateUser", "UserDataBase.cs", 190));
+				return false;
+			}
 		}
 
 		public bool OnLogin(User usr)
