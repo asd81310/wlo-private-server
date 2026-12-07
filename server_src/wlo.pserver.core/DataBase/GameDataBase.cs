@@ -101,6 +101,8 @@ namespace DataBase
 					}
 				}
 			}
+			c.Inv.RebuildOccupancy();
+			c.Storage.RebuildOccupancy();
 			dataTable = GetDataTable("SELECT Settings FROM charactersextdata WHERE charID = @cid", new DbParam("@cid", c.CharID));
 			if (dataTable != null && dataTable.Rows.Count > 0 && dataTable.Rows[0]["Settings"] != DBNull.Value)
 			{

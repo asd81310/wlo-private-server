@@ -33,7 +33,7 @@ namespace Game.Code
 			{
 				lock (mylock)
 				{
-					return m_Items.Count((InvItem c) => c.ItemID > 0);
+					return m_Items.Count((InvItem c) => c.ItemID > 0 || c.Parent > 0);
 				}
 			}
 		}
@@ -87,20 +87,57 @@ namespace Game.Code
 			}
 		}
 
+		public void RebuildOccupancy()
+		{
+			lock (mylock)
+			{
+				for (int i = 0; i < m_Items.Length; i++)
+				{
+					m_Items[i].Parent = 0;
+				}
+				for (byte b = 1; b < 51; b++)
+				{
+					if (this[b].ItemID != 0)
+					{
+						int h = Math.Max(1, this[b].Height);
+						int w = Math.Max(1, this[b].Width);
+						byte[] rc = NumbertoMatrix(b);
+						for (int i = 0; i < h; i++)
+						{
+							for (int j = 0; j < w; j++)
+							{
+								if (i == 0 && j == 0) continue;
+								int r = rc[0] + i;
+								int c = rc[1] + j;
+								if (r >= 1 && r <= 10 && c >= 1 && c <= 5)
+								{
+									byte key = (byte)MatrixtoNumber(r, c);
+									if (this[key].ItemID == 0)
+									{
+										this[key].Parent = b;
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
 		public Item onWearEquip(byte loc)
 		{
-			if (loc > 0 && loc < 51)
+			lock (mylock)
 			{
-				if (this[loc].ItemID > 0)
+				if (loc < 1 || loc > 50 || this[loc].ItemID == 0)
 				{
-					InvItem invItem = new InvItem();
-					invItem.CopyFrom(this[loc]);
-					this[loc].Clear();
-					return invItem;
+					return null;
 				}
-				return null;
+				if ((byte)this[loc].Wear_At < 1 || (byte)this[loc].Wear_At > 6)
+				{
+					return null;
+				}
+				return RemoveItem(loc, 1, false);
 			}
-			return null;
 		}
 
 		public bool onUnEquip(Item src, byte loc, bool senddata)
@@ -179,41 +216,60 @@ namespace Game.Code
 		{
 			lock (mylock)
 			{
+				if (at < 1 || at > 50 || ammt == 0)
+				{
+					return null;
+				}
+				if (this[at].ItemID == 0 || this[at].Ammt == 0)
+				{
+					return null;
+				}
+				byte actual = Math.Min(ammt, this[at].Ammt);
 				InvItem invItem = new InvItem();
 				invItem.CopyFrom(this[at]);
+				invItem.Ammt = actual;
 				try
 				{
-					if (invItem.ItemID > 0)
+					int remaining = this[at].Ammt - actual;
+					if (remaining <= 0)
 					{
+						int h = Math.Max(1, invItem.Height);
+						int w = Math.Max(1, invItem.Width);
 						byte[] array = NumbertoMatrix(at);
-						for (byte b = 0; b < invItem.Height; b++)
+						this[at].Clear();
+						for (int i = 0; i < h; i++)
 						{
-							for (byte b2 = 0; b2 < invItem.Width; b2++)
+							for (int j = 0; j < w; j++)
 							{
-								byte key = (byte)MatrixtoNumber(array[0] + b, array[1] + b2);
-								if (b2 == 0 && b == 0)
+								int r = array[0] + i;
+								int c = array[1] + j;
+								if (r >= 1 && r <= 10 && c >= 1 && c <= 5)
 								{
-									if (this[key].Parent == 0 && (this[at].Ammt == 1 || this[at].Ammt - ammt == 0))
+									byte key = (byte)MatrixtoNumber(r, c);
+									if (this[key].Parent == at)
 									{
 										this[key].Clear();
 									}
-									else
-									{
-										this[key].Ammt -= ammt;
-									}
-								}
-								else
-								{
-									this[key].Clear();
 								}
 							}
 						}
-						if (senddata)
+						for (byte k = 1; k < 51; k++)
 						{
-							owner.Send(Tools.FromFormat("bbbb", 23, 9, at, ammt));
+							if (this[k].Parent == at)
+							{
+								this[k].Clear();
+							}
 						}
-						return invItem;
 					}
+					else
+					{
+						this[at].Ammt = (byte)remaining;
+					}
+					if (senddata && owner != null)
+					{
+						owner.Send(Tools.FromFormat("bbbb", 23, 9, at, actual));
+					}
+					return invItem;
 				}
 				catch (Exception ex)
 				{
@@ -223,94 +279,194 @@ namespace Game.Code
 			}
 		}
 
-		public void AddItem(ushort ID, byte amt)
+		public int AddItem(ushort ID, byte amt)
 		{
+			if (ID == 0 || amt == 0 || ItemDat == null)
+			{
+				return 0;
+			}
+			PhxItemInfo info = ItemDat.GetItemByID(ID);
+			if (info == null || info.ItemID == 0)
+			{
+				return 0;
+			}
 			InvItem invItem = new InvItem();
-			invItem.CopyFrom(ItemDat.GetItemByID(ID));
+			invItem.CopyFrom(info);
 			invItem.Ammt = amt;
-			AddItem(invItem, 0);
+			return AddItem(invItem, 0, true);
 		}
 
 		public int AddItem(Item item, byte at = 0, bool sendData = true)
 		{
 			lock (mylock)
 			{
-				if (item == null || item.ItemID == 0)
+				if (item == null || item.ItemID == 0 || item.Ammt == 0)
 				{
 					return 0;
 				}
-				int num = item.Ammt;
-				int num2 = 0;
+				if (at != 0 && (at < 1 || at > 50))
+				{
+					return 0;
+				}
+				int remaining = item.Ammt;
+				int totalPlaced = 0;
+				int h = Math.Max(1, item.Height);
+				int w = Math.Max(1, item.Width);
 				for (byte b = 1; b < 51; b++)
 				{
 					if (at != 0)
 					{
 						b = at;
 					}
-					SendPacket sendPacket = new SendPacket(17652);
-					sendPacket.Pack8(23);
-					sendPacket.Pack8(6);
-					sendPacket.Pack16(item.ItemID);
-					byte b2 = 0;
-					for (int i = 0; i < num; i++)
+					byte placedHere = 0;
+					for (int i = 0; i < remaining; i++)
 					{
 						if (!CanPlace(b, item))
 						{
 							break;
 						}
 						byte[] array = NumbertoMatrix(b);
-						for (byte b3 = 0; b3 < item.Height; b3++)
+						if (this[b].ItemID == 0 && this[b].Parent == 0)
 						{
-							for (byte b4 = 0; b4 < item.Width; b4++)
+							this[b].CopyFrom(item);
+							this[b].Ammt = 1;
+							this[b].Parent = 0;
+							for (int rr = 0; rr < h; rr++)
 							{
-								byte key = (byte)MatrixtoNumber(array[0] + b3, array[1] + b4);
-								if (b4 == 0 && b3 == 0)
+								for (int cc = 0; cc < w; cc++)
 								{
-									if (this[key].ItemID == 0 && this[key].Parent == 0)
-									{
-										this[key].CopyFrom(item);
-										this[key].Ammt = 1;
-									}
-									else
-									{
-										if (this[key].SpaceLeft == 0)
-										{
-											goto end_IL_01c8;
-										}
-										this[key].Ammt++;
-									}
-									b2++;
-									num2++;
-								}
-								else
-								{
+									if (rr == 0 && cc == 0) continue;
+									byte key = (byte)MatrixtoNumber(array[0] + rr, array[1] + cc);
 									this[key].Parent = b;
 								}
 							}
+							placedHere++;
+							totalPlaced++;
+							if (!item.Stackable)
+							{
+								break;
+							}
 						}
-						continue;
-						end_IL_01c8:
-						break;
+						else if (item.Stackable && this[b].ItemID == item.ItemID && this[b].SpaceLeft > 0)
+						{
+							this[b].Ammt++;
+							placedHere++;
+							totalPlaced++;
+						}
+						else
+						{
+							break;
+						}
 					}
-					if (b2 > 0 && sendData)
+					remaining -= placedHere;
+					if (placedHere > 0 && sendData && owner != null)
 					{
-						num -= b2;
-						sendPacket.Pack8(b2);
-						sendPacket.Pack32(0u);
-						sendPacket.Pack32(0u);
-						sendPacket.Pack32(0u);
-						sendPacket.Pack32(0u);
-						sendPacket.Pack32(0u);
-						sendPacket.Pack32(0u);
-						sendPacket.Pack16(0);
+						SendPacket sendPacket = new SendPacket(17652);
+						sendPacket.Pack8(23);
+						sendPacket.Pack8(6);
+						sendPacket.Pack16(item.ItemID);
+						sendPacket.Pack8(placedHere);
+						sendPacket.PackArray(new byte[26]);
 						owner.Send(sendPacket);
 					}
-					if (num2 == item.Ammt || at != 0)
+					if (remaining <= 0 || at != 0)
 					{
-						return b2;
+						break;
 					}
 				}
-				return 0;
+				return totalPlaced;
+			}
+		}
+
+		public bool CanAddBatch(IEnumerable<KeyValuePair<ushort, int>> entries)
+		{
+			if (entries == null || ItemDat == null)
+			{
+				return false;
+			}
+			lock (mylock)
+			{
+				ushort[] simId = new ushort[51];
+				byte[] simAmt = new byte[51];
+				byte[] simParent = new byte[51];
+				for (byte s = 1; s < 51; s++)
+				{
+					simId[s] = this[s].ItemID;
+					simAmt[s] = this[s].Ammt;
+					simParent[s] = this[s].Parent;
+				}
+				foreach (KeyValuePair<ushort, int> entry in entries)
+				{
+					if (entry.Value <= 0)
+					{
+						continue;
+					}
+					PhxItemInfo info = ItemDat.GetItemByID(entry.Key);
+					if (info == null || info.ItemID == 0)
+					{
+						return false;
+					}
+					Item tmp = new Item(info);
+					bool stackable = tmp.Stackable;
+					int w = Math.Max(1, tmp.Width);
+					int h = Math.Max(1, tmp.Height);
+					int remaining = entry.Value;
+					for (byte b = 1; b < 51 && remaining > 0; b++)
+					{
+						byte[] rc = NumbertoMatrix(b);
+						int sr = rc[0];
+						int sc = rc[1];
+						if (sr < 1 || sr + h - 1 > 10 || sc < 1 || sc + w - 1 > 5)
+						{
+							continue;
+						}
+						if (simId[b] == entry.Key && stackable && simAmt[b] < 50)
+						{
+							int add = Math.Min(remaining, 50 - simAmt[b]);
+							simAmt[b] += (byte)add;
+							remaining -= add;
+							continue;
+						}
+						if (simId[b] == 0 && simParent[b] == 0)
+						{
+							bool clear = true;
+							for (int rr = 0; rr < h && clear; rr++)
+							{
+								for (int cc = 0; cc < w; cc++)
+								{
+									byte k = (byte)MatrixtoNumber(sr + rr, sc + cc);
+									if (simId[k] != 0 || simParent[k] != 0)
+									{
+										clear = false;
+										break;
+									}
+								}
+							}
+							if (!clear)
+							{
+								continue;
+							}
+							simId[b] = entry.Key;
+							int add = stackable ? Math.Min(remaining, 50) : 1;
+							simAmt[b] = (byte)add;
+							remaining -= add;
+							for (int rr = 0; rr < h; rr++)
+							{
+								for (int cc = 0; cc < w; cc++)
+								{
+									if (rr == 0 && cc == 0) continue;
+									byte k = (byte)MatrixtoNumber(sr + rr, sc + cc);
+									simParent[k] = b;
+								}
+							}
+						}
+					}
+					if (remaining > 0)
+					{
+						return false;
+					}
+				}
+				return true;
 			}
 		}
 
@@ -318,24 +474,49 @@ namespace Game.Code
 		{
 			lock (mylock)
 			{
-				if (this[from].ItemID == 0 || from == to)
+				if (from < 1 || from > 50 || to < 1 || to > 50 || from == to || ammt == 0)
 				{
 					return;
 				}
-				SendPacket sendPacket = new SendPacket(17652);
-				sendPacket.Pack8(23);
-				sendPacket.Pack8(10);
-				sendPacket.Pack8(from);
-				InvItem invItem = RemoveItem(from, ammt, false);
-				if (invItem != null && (this[to].ItemID == 0 || this[to].ItemID == invItem.ItemID))
+				if (this[from].ItemID == 0 || this[from].Ammt == 0)
 				{
-					byte b = (byte)AddItem(invItem, to, false);
-					if (b > 0)
+					return;
+				}
+				byte actual = Math.Min(ammt, this[from].Ammt);
+				if (this[to].ItemID != 0 && !(this[from].Stackable && this[to].ItemID == this[from].ItemID && this[to].SpaceLeft > 0))
+				{
+					return;
+				}
+				if (this[to].ItemID == this[from].ItemID && this[from].Stackable)
+				{
+					actual = (byte)Math.Min((int)actual, this[to].SpaceLeft);
+					if (actual == 0)
 					{
-						sendPacket.Pack8(b);
-						sendPacket.Pack8(to);
-						owner.Send(sendPacket);
+						return;
 					}
+				}
+				InvItem removed = RemoveItem(from, actual, false);
+				if (removed == null)
+				{
+					return;
+				}
+				int placed = CanPlace(to, removed) ? AddItem(removed, to, false) : 0;
+				if (placed < actual)
+				{
+					InvItem rollback = new InvItem();
+					rollback.CopyFrom(removed);
+					rollback.Ammt = (byte)(actual - placed);
+					AddItem(rollback, from, false);
+				}
+				if (placed > 0 && owner != null)
+				{
+					SendPacket sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(23);
+					sendPacket.Pack8(10);
+					sendPacket.Pack8(from);
+					sendPacket.Pack8((byte)placed);
+					sendPacket.Pack8(to);
+					owner.Send(sendPacket);
 				}
 			}
 		}
@@ -365,7 +546,7 @@ namespace Game.Code
 			case 15:
 			{
 				byte b3 = p.Unpack8();
-				if (this[b3].ItemID > 0)
+				if (b3 >= 1 && b3 <= 50 && this[b3].ItemID > 0)
 				{
 					eItemType type = this[b3].Type;
 					if (type == eItemType.Tent)
@@ -380,40 +561,53 @@ namespace Game.Code
 				byte b3 = p.Unpack8();
 				byte b4 = p.Unpack8();
 				byte b5 = p.Unpack8();
-				if (this[b3].ItemID > 0)
+				if (b3 >= 1 && b3 <= 50 && b4 > 0 && this[b3].ItemID > 0)
 				{
-					owner.Send(Tools.FromFormat("bbwb", 23, 26, this[b3].ItemID, b4));
-					RemoveItem(b3, b4);
+					byte actual = Math.Min(b4, this[b3].Ammt);
+					ushort iid = this[b3].ItemID;
+					SendPacket dropAck = new SendPacket(17652);
+					dropAck.Pack8(23);
+					dropAck.Pack8(26);
+					dropAck.Pack16(iid);
+					dropAck.Pack8(actual);
+					owner.Send(dropAck);
+					RemoveItem(b3, actual);
 				}
 				break;
 			}
 			}
 		}
 
-		private bool CanPlace(byte cell, Item item)
+		public bool CanPlace(byte cell, Item item)
 		{
 			lock (mylock)
 			{
-				byte[] array = NumbertoMatrix(cell);
-				for (int i = 0; i < item.Height; i++)
+				if (cell < 1 || cell > 50 || item == null || item.ItemID == 0)
 				{
-					for (int j = 0; j < item.Width; j++)
+					return false;
+				}
+				int h = Math.Max(1, item.Height);
+				int w = Math.Max(1, item.Width);
+				byte[] rc = NumbertoMatrix(cell);
+				int startRow = rc[0];
+				int startCol = rc[1];
+				if (startRow < 1 || startRow + h - 1 > 10 || startCol < 1 || startCol + w - 1 > 5)
+				{
+					return false;
+				}
+				InvItem anchor = this[cell];
+				if (anchor.ItemID != 0)
+				{
+					return item.Stackable && anchor.ItemID == item.ItemID && anchor.SpaceLeft > 0;
+				}
+				for (int i = 0; i < h; i++)
+				{
+					for (int j = 0; j < w; j++)
 					{
-						byte key = (byte)MatrixtoNumber(array[0] + i, array[1] + j);
+						byte key = (byte)MatrixtoNumber(startRow + i, startCol + j);
 						if (this[key].ItemID != 0 || this[key].Parent != 0)
 						{
-							if (array[0] + (item.Height - 1) > 51 && array[1] + (item.Width - 1) > 6)
-							{
-								return false;
-							}
-							if (this[key].ItemID != 0 && this[key].Parent != 0)
-							{
-								return false;
-							}
-							if (this[key].ItemID != 0 && this[key].ItemID != item.ItemID)
-							{
-								return false;
-							}
+							return false;
 						}
 					}
 				}
@@ -453,9 +647,9 @@ namespace Game.Code
 
 		public void onItemCanceled(byte slot)
 		{
-			if (m_Items[slot].ItemID > 0)
+			if (slot >= 1 && slot <= 50 && m_Items[slot - 1].ItemID > 0)
 			{
-				eItemType type = m_Items[slot].Type;
+				eItemType type = m_Items[slot - 1].Type;
 			}
 		}
 

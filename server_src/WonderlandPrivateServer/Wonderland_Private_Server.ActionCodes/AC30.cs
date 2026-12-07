@@ -20,6 +20,10 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public override void ProcessPkt(Player p, RecievePacket r)
 		{
+			if (p == null || p.Inv == null || p.Storage == null)
+			{
+				return;
+			}
 			try
 			{
 				byte[] array = r.Buffer.ToArray();
@@ -107,51 +111,104 @@ namespace Wonderland_Private_Server.ActionCodes
 			SendStorageSnapshot(p);
 		}
 
+		private int CalcStorageCapacity(Player p, Item item)
+		{
+			if (item == null || item.ItemID == 0)
+			{
+				return 0;
+			}
+			int cap = 0;
+			if (item.Stackable)
+			{
+				for (byte b = 1; b < 51; b++)
+				{
+					if (p.Storage[b].ItemID == item.ItemID && p.Storage[b].Ammt < 50)
+					{
+						cap += 50 - p.Storage[b].Ammt;
+					}
+				}
+			}
+			for (byte b = 1; b < 51; b++)
+			{
+				if (p.Storage[b].ItemID == 0)
+				{
+					cap += item.Stackable ? 50 : 1;
+				}
+			}
+			return cap;
+		}
+
 		private void TransferBagToStorage(Player p, byte bagSlot)
 		{
-			byte b = (byte)((p.Inv[bagSlot].ItemID != 0) ? p.Inv[bagSlot].Ammt : 0);
-			Log("[ac30] transfer bag->stor slot=" + bagSlot + " invID=" + p.Inv[bagSlot].ItemID + " ammt=" + b);
-			if (b != 0)
+			if (bagSlot < 1 || bagSlot > 50) return;
+			InvItem bagItem = p.Inv[bagSlot];
+			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0)
 			{
-				InvItem invItem = p.Inv.RemoveItem(bagSlot, b);
-				if (invItem == null || invItem.ItemID == 0)
-				{
-					Log("[ac30] transfer FAILED null");
-				}
-				else
-				{
-					AddToStorage(p, invItem, b);
-				}
+				return;
+			}
+			int canFit = CalcStorageCapacity(p, bagItem);
+			if (canFit <= 0)
+			{
+				Log("[ac30] transfer bag->stor rejected: storage full");
+				return;
+			}
+			byte toMove = (byte)Math.Min((int)bagItem.Ammt, canFit);
+			Log("[ac30] transfer bag->stor slot=" + bagSlot + " invID=" + bagItem.ItemID + " ammt=" + toMove);
+			InvItem invItem = p.Inv.RemoveItem(bagSlot, toMove, true);
+			if (invItem == null || invItem.ItemID == 0)
+			{
+				Log("[ac30] transfer FAILED null");
+			}
+			else
+			{
+				AddToStorage(p, invItem, invItem.Ammt);
 			}
 		}
 
 		private void TransferStorageToBag(Player p, byte storSlot)
 		{
+			if (storSlot < 1 || storSlot > 50) return;
 			byte b = (byte)((p.Storage[storSlot].ItemID != 0) ? p.Storage[storSlot].Ammt : 0);
 			Log("[ac30] transfer stor->bag slot=" + storSlot + " storID=" + p.Storage[storSlot].ItemID + " ammt=" + b);
-			if (b != 0)
+			if (b == 0)
 			{
-				InvItem invItem = p.Storage.RemoveItem(storSlot, b, false);
-				if (invItem == null || invItem.ItemID == 0)
+				return;
+			}
+			InvItem invItem = p.Storage.RemoveItem(storSlot, b, false);
+			if (invItem == null || invItem.ItemID == 0)
+			{
+				Log("[ac30] withdraw FAILED null");
+				return;
+			}
+			int placed = p.Inv.AddItem(invItem, 0, true);
+			if (placed < b)
+			{
+				byte left = (byte)(b - placed);
+				invItem.Ammt = left;
+				if (p.Storage[storSlot].ItemID == 0)
 				{
-					Log("[ac30] withdraw FAILED null");
+					p.Storage[storSlot].CopyFrom(invItem);
 				}
 				else
 				{
-					p.Inv.AddItem(invItem, 0);
+					AddToStorage(p, invItem, left);
 				}
 			}
 		}
 
 		private void MoveInStorage(Player p, byte from, byte to)
 		{
-			if (p.Storage[from].ItemID == 0)
+			if (from < 1 || from > 50 || to < 1 || to > 50 || from == to)
 			{
 				return;
 			}
-			if (p.Storage[to].ItemID == p.Storage[from].ItemID)
+			if (p.Storage[from].ItemID == 0 || p.Storage[from].Ammt == 0)
 			{
-				int num = Math.Min(p.Storage[from].Ammt, 50 - p.Storage[to].Ammt);
+				return;
+			}
+			if (p.Storage[from].Stackable && p.Storage[to].ItemID == p.Storage[from].ItemID)
+			{
+				int num = Math.Min((int)p.Storage[from].Ammt, 50 - p.Storage[to].Ammt);
 				if (num > 0)
 				{
 					p.Storage[to].Ammt += (byte)num;
@@ -161,6 +218,11 @@ namespace Wonderland_Private_Server.ActionCodes
 						p.Storage[from].Clear();
 					}
 				}
+			}
+			else if (p.Storage[to].ItemID == 0)
+			{
+				p.Storage[to].CopyFrom(p.Storage[from]);
+				p.Storage[from].Clear();
 			}
 			else
 			{
@@ -173,33 +235,40 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void DepositToSlot(Player p, byte storSlot, byte bagSlot)
 		{
-			byte b = (byte)((p.Inv[bagSlot].ItemID != 0) ? p.Inv[bagSlot].Ammt : 0);
-			if (b == 0)
+			if (storSlot < 1 || storSlot > 50 || bagSlot < 1 || bagSlot > 50) return;
+			InvItem bagItem = p.Inv[bagSlot];
+			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0)
 			{
 				return;
 			}
-			InvItem invItem = p.Inv.RemoveItem(bagSlot, b);
-			if (invItem == null || invItem.ItemID == 0)
+			InvItem dst = p.Storage[storSlot];
+			if (dst.ItemID == 0)
 			{
-				return;
-			}
-			if (p.Storage[storSlot].ItemID == 0)
-			{
-				p.Storage[storSlot].CopyFrom(invItem);
-			}
-			else if (p.Storage[storSlot].ItemID == invItem.ItemID)
-			{
-				int num = Math.Min(b, 50 - p.Storage[storSlot].Ammt);
-				p.Storage[storSlot].Ammt += (byte)num;
-				if (num < b)
+				byte toMove = bagItem.Ammt;
+				InvItem removed = p.Inv.RemoveItem(bagSlot, toMove, true);
+				if (removed != null && removed.ItemID != 0)
 				{
-					p.Inv.AddItem(invItem, 0);
+					dst.CopyFrom(removed);
+				}
+			}
+			else if (bagItem.Stackable && dst.ItemID == bagItem.ItemID && dst.Ammt < 50)
+			{
+				int space = 50 - dst.Ammt;
+				byte toMove = (byte)Math.Min((int)bagItem.Ammt, space);
+				if (toMove > 0)
+				{
+					InvItem removed = p.Inv.RemoveItem(bagSlot, toMove, true);
+					if (removed != null && removed.ItemID != 0)
+					{
+						dst.Ammt += removed.Ammt;
+					}
 				}
 			}
 		}
 
 		private void WithdrawToSlot(Player p, byte bagSlot, byte storSlot)
 		{
+			if (bagSlot < 1 || bagSlot > 50 || storSlot < 1 || storSlot > 50) return;
 			byte b = (byte)((p.Storage[storSlot].ItemID != 0) ? p.Storage[storSlot].Ammt : 0);
 			if (b == 0)
 			{
@@ -210,32 +279,51 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return;
 			}
-			if (p.Inv[bagSlot].ItemID == 0 || p.Inv[bagSlot].ItemID == invItem.ItemID)
+			int placed = p.Inv.AddItem(invItem, bagSlot, true);
+			if (placed < b)
 			{
-				p.Inv.AddItem(invItem, bagSlot);
-				return;
-			}
-			int num = p.Inv.AddItem(invItem, 0);
-			if (num <= 0)
-			{
-				AddToStorage(p, invItem, b);
+				int rem = b - placed;
+				InvItem remItem = new InvItem();
+				remItem.CopyFrom(invItem);
+				remItem.Ammt = (byte)rem;
+				int placed2 = p.Inv.AddItem(remItem, 0, true);
+				int left = rem - placed2;
+				if (left > 0)
+				{
+					remItem.Ammt = (byte)left;
+					if (p.Storage[storSlot].ItemID == 0)
+					{
+						p.Storage[storSlot].CopyFrom(remItem);
+					}
+					else
+					{
+						AddToStorage(p, remItem, (byte)left);
+					}
+				}
 			}
 		}
 
 		private void AddToStorage(Player p, InvItem item, byte ammt)
 		{
-			int num = 0;
-			for (byte b = 1; b < 51; b++)
+			if (item == null || item.ItemID == 0 || ammt == 0)
 			{
-				if (p.Storage[b].ItemID == item.ItemID && p.Storage[b].Ammt < 50)
+				return;
+			}
+			int num = 0;
+			if (item.Stackable)
+			{
+				for (byte b = 1; b < 51; b++)
 				{
-					int num2 = Math.Min(ammt, 50 - p.Storage[b].Ammt);
-					p.Storage[b].Ammt += (byte)num2;
-					ammt -= (byte)num2;
-					num += num2;
-					if (ammt == 0)
+					if (p.Storage[b].ItemID == item.ItemID && p.Storage[b].Ammt < 50)
 					{
-						break;
+						int num2 = Math.Min((int)ammt, 50 - p.Storage[b].Ammt);
+						p.Storage[b].Ammt += (byte)num2;
+						ammt -= (byte)num2;
+						num += num2;
+						if (ammt == 0)
+						{
+							break;
+						}
 					}
 				}
 			}
@@ -246,9 +334,10 @@ namespace Wonderland_Private_Server.ActionCodes
 					if (p.Storage[b].ItemID == 0)
 					{
 						p.Storage[b].CopyFrom(item);
-						p.Storage[b].Ammt = Math.Min(ammt, (byte)50);
-						ammt -= p.Storage[b].Ammt;
-						num += p.Storage[b].Ammt;
+						byte put = item.Stackable ? Math.Min(ammt, (byte)50) : (byte)1;
+						p.Storage[b].Ammt = put;
+						ammt -= put;
+						num += put;
 						if (ammt == 0)
 						{
 							break;
@@ -259,7 +348,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			Log("[ac30] AddToStorage placed=" + num + " left=" + ammt);
 			if (ammt > 0)
 			{
-				p.Inv.AddItem(item, 0);
+				item.Ammt = ammt;
+				p.Inv.AddItem(item, 0, true);
 			}
 		}
 
@@ -282,7 +372,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendStorageItems(p);
 				p.Send(Tools.FromFormat("bb", 29, 6));
 				p.Send(Tools.FromFormat("bb", 20, 9));
-				p.Send(Tools.FromFormat("bbbbbb", 35, 12, 152, 152, 1, 0, 0));
+				p.Send(Tools.FromFormat("bbbbbb", 35, 12, 152, 152, 1, 0));
 				p.Send(Tools.FromFormat("bb", 20, 8));
 			}
 			catch

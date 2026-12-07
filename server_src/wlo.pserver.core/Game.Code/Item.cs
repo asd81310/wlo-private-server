@@ -6,6 +6,8 @@ namespace Game.Code
 {
 	public class Item : IUpdatableControl
 	{
+		private static readonly Encoding Big5 = Encoding.GetEncoding(950);
+
 		private PhxItemInfo data;
 
 		private byte ammt;
@@ -68,7 +70,15 @@ namespace Game.Code
 		{
 			get
 			{
-				return (eItemType)Data.ItemType;
+				return (data != null) ? (eItemType)data.ItemType : (eItemType)0;
+			}
+		}
+
+		protected PhxItemInfo RawData
+		{
+			get
+			{
+				return data;
 			}
 		}
 
@@ -84,7 +94,14 @@ namespace Game.Code
 		{
 			get
 			{
-				return Encoding.ASCII.GetString(Data.ItemName);
+				if (data == null || data.ItemName == null || data.ItemName.Length == 0)
+				{
+					return "";
+				}
+				int len = (data.ItemNameLength > 0 && data.ItemNameLength <= data.ItemName.Length)
+					? data.ItemNameLength
+					: data.ItemName.Length;
+				return Big5.GetString(data.ItemName, 0, len).TrimEnd('\0');
 			}
 		}
 
@@ -92,7 +109,7 @@ namespace Game.Code
 		{
 			get
 			{
-				return (ushort)((Data != null) ? Data.ItemID : 0);
+				return (ushort)((data != null) ? data.ItemID : 0);
 			}
 		}
 
@@ -100,7 +117,7 @@ namespace Game.Code
 		{
 			get
 			{
-				return (Data != null) ? Data.cellheight : 0;
+				return (data != null && data.ItemID != 0) ? ((data.cellheight > 0) ? (int)data.cellheight : 1) : 0;
 			}
 		}
 
@@ -108,7 +125,7 @@ namespace Game.Code
 		{
 			get
 			{
-				return (Data != null) ? Data.cellwidth : 0;
+				return (data != null && data.ItemID != 0) ? ((data.cellwidth > 0) ? (int)data.cellwidth : 1) : 0;
 			}
 		}
 
@@ -116,7 +133,7 @@ namespace Game.Code
 		{
 			get
 			{
-				return (eWearSlot)Data.Equippos;
+				return (data != null) ? (eWearSlot)data.Equippos : (eWearSlot)0;
 			}
 		}
 
@@ -124,7 +141,7 @@ namespace Game.Code
 		{
 			get
 			{
-				return (byte)Data.level;
+				return (data != null) ? (byte)data.level : (byte)0;
 			}
 		}
 
@@ -252,24 +269,30 @@ namespace Game.Code
 		{
 			if (i != null)
 			{
-				data = i.Data;
+				data = i.data;
 				ammt = i.Ammt;
 				damage = i.Damage;
 				parentSlot = i.Parent;
 				locked = i.isLocked;
 			}
+			else
+			{
+				Clear();
+			}
 		}
 
 		public void CopyFrom(PhxItemInfo i)
 		{
-			if (i != null)
+			if (i == null || i.ItemID == 0)
 			{
-				data = i;
-				ammt = 1;
-				damage = 0;
-				parentSlot = 0;
-				locked = false;
+				Clear();
+				return;
 			}
+			data = i;
+			ammt = 1;
+			damage = 0;
+			parentSlot = 0;
+			locked = false;
 		}
 	}
 }

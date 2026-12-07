@@ -24,6 +24,8 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static ConcurrentDictionary<uint, int> _lastClick = new ConcurrentDictionary<uint, int>();
 
+		internal static ConcurrentDictionary<uint, byte> _lastShopKind = new ConcurrentDictionary<uint, byte>();
+
 		internal static ConcurrentDictionary<uint, DateTime> _lastBuyWindow = new ConcurrentDictionary<uint, DateTime>();
 
 		internal static ConcurrentDictionary<uint, DateTime> _lastSellWindow = new ConcurrentDictionary<uint, DateTime>();
@@ -801,9 +803,11 @@ namespace Wonderland_Private_Server.ActionCodes
 			switch (ss.d1)
 			{
 			case 1:
+				_lastShopKind[p.CharID] = 2;
 				p.Send(ShopCatalog(129924u));
 				return;
 			case 2:
+				_lastShopKind[p.CharID] = 3;
 				p.Send(ShopCatalog(129925u));
 				return;
 			case 4:
@@ -906,6 +910,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					catch
 					{
 					}
+					_lastShopKind[p.CharID] = (byte)((value == 23) ? 3 : 2);
 					p.Send(ShopCatalog((value == 23) ? 129925u : 129924u));
 					AC32._lastDialog[p.CharID] = DateTime.Now;
 				}

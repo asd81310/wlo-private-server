@@ -149,6 +149,10 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void Buy(Player r, RecievePacket p)
 		{
+			if (r == null || r.UserAcc == null || r.Inv == null)
+			{
+				return;
+			}
 			byte b = 0;
 			try
 			{
@@ -157,7 +161,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch
 			{
 			}
-			if (b < 1 || b > 7)
+			if (b < 1 || b > 7 || p.GetPtr() + b * 6 > p.Count)
 			{
 				try
 				{
@@ -205,7 +209,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			int num4 = 0;
 			try
 			{
-				num4 = ((r.UserAcc != null) ? r.UserAcc.IM : 0);
+				num4 = r.UserAcc.IM;
 			}
 			catch
 			{
@@ -217,6 +221,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendBalance(r);
 				return;
 			}
+			List<KeyValuePair<ushort, int>> batch = new List<KeyValuePair<ushort, int>>(list.Count);
 			foreach (Tuple<MallItem, byte> item in list)
 			{
 				PhxItemInfo phxItemInfo = null;
@@ -228,7 +233,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					phxItemInfo = null;
 				}
-				if (phxItemInfo == null)
+				if (phxItemInfo == null || phxItemInfo.ItemID == 0)
 				{
 					try
 					{
@@ -240,44 +245,68 @@ namespace Wonderland_Private_Server.ActionCodes
 					Receipt(r, list, false);
 					return;
 				}
+				int grantCount = Math.Max(1, (int)item.Item1.Count) * (int)item.Item2;
+				batch.Add(new KeyValuePair<ushort, int>(item.Item1.ItemID, grantCount));
 			}
-			r.UserAcc.IM = num4 - (int)num;
+			if (!r.Inv.CanAddBatch(batch))
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy reject insufficient bag space\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				catch
+				{
+				}
+				Receipt(r, list, false);
+				SendBalance(r);
+				return;
+			}
+			int newIm = num4 - (int)num;
+			bool dbOk = false;
 			try
 			{
-				cGlobal.gUserDataBase.UpdateUser(r.UserAcc.DataBaseID, null, r.UserAcc.IM);
-				File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy deduct im={1} total={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), r.UserAcc.IM, num));
+				dbOk = cGlobal.gUserDataBase.UpdateUser(r.UserAcc.DataBaseID, null, newIm);
 			}
 			catch (Exception ex)
 			{
 				try
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy DB update FAIL {1}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy DB update EX {1}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
 				}
 				catch
 				{
 				}
+				dbOk = false;
 			}
-			foreach (Tuple<MallItem, byte> item2 in list)
+			if (!dbOk)
 			{
-				r.Inv.AddItem(item2.Item1.ItemID, item2.Item2);
-			}
-			for (byte b4 = 1; b4 < 51; b4++)
-			{
-				if (r.Inv[b4] != null && r.Inv[b4].ItemID != 0)
+				try
 				{
-					SendPacket sendPacket = new SendPacket(17652);
-					sendPacket.Pack8(23);
-					sendPacket.Pack8(6);
-					sendPacket.Pack16(r.Inv[b4].ItemID);
-					sendPacket.Pack8(r.Inv[b4].Ammt);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack16(0);
-					r.Send(sendPacket);
+					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy DB update FAIL -> abort without deducting\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				catch
+				{
+				}
+				Receipt(r, list, false);
+				SendBalance(r);
+				return;
+			}
+			r.UserAcc.IM = newIm;
+			try
+			{
+				File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy deduct im={1} total={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), r.UserAcc.IM, num));
+			}
+			catch
+			{
+			}
+			foreach (KeyValuePair<ushort, int> grant in batch)
+			{
+				int rem = grant.Value;
+				while (rem > 0)
+				{
+					byte chunk = (byte)Math.Min(rem, 255);
+					r.Inv.AddItem(grant.Key, chunk);
+					rem -= chunk;
 				}
 			}
 			Receipt(r, list, true);

@@ -54,6 +54,10 @@ namespace DataFiles
 
 		public static bool Load(string filename)
 		{
+			if (string.IsNullOrEmpty(filename) || !File.Exists(filename))
+			{
+				return false;
+			}
 			Dictionary<ushort, ItemPriceInfo> dictionary = new Dictionary<ushort, ItemPriceInfo>();
 			try
 			{
@@ -129,11 +133,11 @@ namespace DataFiles
 		{
 			try
 			{
-				return Encoding.Default.GetString(rec, 1, len);
+				return Encoding.GetEncoding(950).GetString(rec, 1, len).TrimEnd('\0');
 			}
 			catch
 			{
-				return Encoding.ASCII.GetString(rec, 1, len);
+				return Encoding.ASCII.GetString(rec, 1, len).TrimEnd('\0');
 			}
 		}
 

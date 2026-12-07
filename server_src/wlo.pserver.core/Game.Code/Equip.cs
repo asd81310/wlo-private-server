@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using DataFiles;
 using Network;
 
 namespace Game.Code
@@ -8,15 +10,16 @@ namespace Game.Code
 		private int GetStatBonus(byte statType)
 		{
 			int num = 0;
-			if (base.Data != null && base.Data.StatusType != null && base.Data.StatusUp != null)
+			PhxItemInfo d = base.RawData;
+			if (d != null && d.StatusType != null && d.StatusUp != null)
 			{
-				if (base.Data.StatusType.Length > 0 && base.Data.StatusType[0] == statType && base.Data.StatusUp[0] > 0)
+				int len = Math.Min(d.StatusType.Length, d.StatusUp.Length);
+				for (int i = 0; i < len; i++)
 				{
-					num += (base.Data.StatusUp[0] >= 100 ? base.Data.StatusUp[0] - 100 : base.Data.StatusUp[0]);
-				}
-				if (base.Data.StatusType.Length > 1 && base.Data.StatusType[1] == statType && base.Data.StatusUp[1] > 0)
-				{
-					num += (base.Data.StatusUp[1] >= 100 ? base.Data.StatusUp[1] - 100 : base.Data.StatusUp[1]);
+					if (d.StatusType[i] == statType && d.StatusUp[i] > 0)
+					{
+						num += d.StatusUp[i] - 100;
+					}
 				}
 			}
 			return num;
@@ -52,12 +55,10 @@ namespace Game.Code
 			{
 				return null;
 			}
-			SendPacket sendPacket = new SendPacket(17652);
-			sendPacket.Pack16(base.ItemID);
-			sendPacket.Pack8(base.Damage);
-			byte[] nVal = new byte[16];
-			sendPacket.PackArray(nVal);
-			return sendPacket.Buffer;
+			byte[] buf = new byte[19];
+			BitConverter.GetBytes(base.ItemID).CopyTo(buf, 0);
+			buf[2] = base.Damage;
+			return buf;
 		}
 	}
 }

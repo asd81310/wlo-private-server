@@ -103,7 +103,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					phxItemInfo = null;
 				}
-				if (phxItemInfo == null)
+				if (phxItemInfo == null || phxItemInfo.ItemID == 0)
 				{
 					ReplyBuy(p, result);
 					return;
@@ -137,25 +137,6 @@ namespace Wonderland_Private_Server.ActionCodes
 			foreach (CartEntry item3 in list)
 			{
 				p.Inv.AddItem(item3.itemID, item3.count);
-			}
-			for (byte b = 1; b < 51; b++)
-			{
-				if (p.Inv[b].ItemID != 0)
-				{
-					SendPacket sendPacket = new SendPacket(17652);
-					sendPacket.Pack8(23);
-					sendPacket.Pack8(6);
-					sendPacket.Pack16(p.Inv[b].ItemID);
-					sendPacket.Pack8(p.Inv[b].Ammt);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack32(0u);
-					sendPacket.Pack16(0);
-					p.Send(sendPacket);
-				}
 			}
 			ReplyBuy(p, 0);
 		}
@@ -198,14 +179,18 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				array[b] = true;
 				InvItem invItem = p.Inv[b];
-				if (invItem == null || invItem.ItemID == 0)
+				if (invItem == null || invItem.ItemID == 0 || invItem.Ammt == 0)
 				{
 					return 2;
 				}
 				ItemPriceInfo itemPriceInfo = ItemDatLoader.Get(invItem.ItemID);
-				uint num2 = ((itemPriceInfo == null) ? 1u : itemPriceInfo.SellPrice);
+				uint num2 = ((itemPriceInfo == null) ? 0u : itemPriceInfo.SellPrice);
 				if (num2 == 0)
 				{
+					if (!invItem.Dropable)
+					{
+						return 2;
+					}
 					num2 = 1u;
 				}
 				num += (ulong)((long)num2 * (long)invItem.Ammt);
@@ -296,36 +281,56 @@ namespace Wonderland_Private_Server.ActionCodes
 		private static Dictionary<ushort, ushort> CurrentShopItems(Player p)
 		{
 			Dictionary<ushort, ushort> dictionary = new Dictionary<ushort, ushort>();
-			List<EvShopGroup> shops = EveEventLoader.GetShops((ushort)p.CurMap.MapID);
-			if (shops == null)
+			if (p == null || p.CurMap == null)
 			{
 				return dictionary;
 			}
-			byte b = 0;
-			int value;
-			if (AC20._lastClick.TryGetValue(p.CharID, out value))
+			List<EvShopGroup> shops = EveEventLoader.GetShops((ushort)p.CurMap.MapID);
+			if (shops == null || shops.Count == 0)
 			{
-				switch (value)
+				return dictionary;
+			}
+			byte shopKind = 0;
+			AC20._lastShopKind.TryGetValue(p.CharID, out shopKind);
+			if (shopKind != 0)
+			{
+				foreach (EvShopGroup item in shops)
 				{
-				case 23:
-					b = 3;
-					break;
-				case 24:
-					b = 2;
-					break;
+					if (item.kind != shopKind) continue;
+					foreach (KeyValuePair<byte, ushort> item2 in item.items)
+					{
+						if (!dictionary.ContainsKey(item2.Key))
+						{
+							dictionary[item2.Key] = item2.Value;
+						}
+					}
 				}
 			}
-			foreach (EvShopGroup item in shops)
+			int lastClick = 0;
+			if (dictionary.Count == 0 && AC20._lastClick.TryGetValue(p.CharID, out lastClick) && lastClick > 0)
 			{
-				if (b != 0 && item.kind != b)
+				foreach (EvShopGroup item in shops)
 				{
-					continue;
-				}
-				foreach (KeyValuePair<byte, ushort> item2 in item.items)
-				{
-					if (!dictionary.ContainsKey(item2.Key))
+					if (item.clickId != lastClick) continue;
+					foreach (KeyValuePair<byte, ushort> item2 in item.items)
 					{
-						dictionary[item2.Key] = item2.Value;
+						if (!dictionary.ContainsKey(item2.Key))
+						{
+							dictionary[item2.Key] = item2.Value;
+						}
+					}
+				}
+			}
+			if (dictionary.Count == 0)
+			{
+				foreach (EvShopGroup item in shops)
+				{
+					foreach (KeyValuePair<byte, ushort> item2 in item.items)
+					{
+						if (!dictionary.ContainsKey(item2.Key))
+						{
+							dictionary[item2.Key] = item2.Value;
+						}
 					}
 				}
 			}
@@ -334,33 +339,16 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private static bool HasSpace(Player p, List<CartEntry> entries)
 		{
-			int num = 0;
-			for (byte b = 1; b <= 50; b++)
+			if (p == null || p.Inv == null || entries == null)
 			{
-				InvItem invItem = p.Inv[b];
-				if (invItem == null || (invItem.ItemID == 0 && invItem.Parent == 0))
-				{
-					num++;
-				}
+				return false;
 			}
-			int num2 = 0;
+			List<KeyValuePair<ushort, int>> batch = new List<KeyValuePair<ushort, int>>(entries.Count);
 			foreach (CartEntry entry in entries)
 			{
-				int num3 = 1;
-				try
-				{
-					PhxItemInfo itemByID = cGlobal.ItemDatManager.GetItemByID(entry.itemID);
-					if (itemByID != null && itemByID.cellwidth > 0 && itemByID.cellheight > 0)
-					{
-						num3 = itemByID.cellwidth * itemByID.cellheight;
-					}
-				}
-				catch
-				{
-				}
-				num2 += num3 * entry.count;
+				batch.Add(new KeyValuePair<ushort, int>(entry.itemID, entry.count));
 			}
-			return num >= num2;
+			return p.Inv.CanAddBatch(batch);
 		}
 	}
 }

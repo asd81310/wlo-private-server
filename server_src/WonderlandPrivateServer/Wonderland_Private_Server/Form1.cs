@@ -337,6 +337,7 @@ namespace Wonderland_Private_Server
 			DebugSystem.Write("[Init] - Initializing DataFile Objects");
 			log.Info("[Init] - Initializing DataFile Objects");
 			cGlobal.ItemDatManager = new PhxItemDat();
+			cGlobal.ItemDatManager.onDebug = delegate(object msg) { if (msg != null) DebugSystem.Write(msg.ToString()); };
 			cGlobal.ItemDatManager.Load(Environment.CurrentDirectory + "\\Data\\itemDat.wpdat");
 			DebugSystem.Write("[Init] - Initializing DataBase Objects");
 			cGlobal.gUserDataBase = new UserDataBase();
