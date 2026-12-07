@@ -45,8 +45,16 @@ namespace Network.ActionCodes
 			string text2 = e.UnpackString();
 			try
 			{
-				File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] Recv2 slot={1} uknw='{2}' pw='{3}' Cipher='{4}'\r\n", DateTime.Now.ToString("HH:mm:ss"), b, text, text2, p.UserAcc.Cipher));
-				if (p.UserAcc.Cipher == text2)
+				uint uidChk = 0u;
+				string[] udChk = null;
+				bool pwOk = (p.UserAcc != null && !string.IsNullOrEmpty(p.UserAcc.UserName)
+					&& cGlobal.gUserDataBase.GetUserData(p.UserAcc.UserName, text, out uidChk, out udChk)
+					&& uidChk == p.UserAcc.DataBaseID);
+				bool cipherOk = (p.UserAcc != null && !string.IsNullOrEmpty(p.UserAcc.Cipher) && p.UserAcc.Cipher == text2);
+				File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"),
+					string.Format("[{0}] Recv2 slot={1} uid={2} pwOk={3} cipherOk={4}\r\n",
+						DateTime.Now.ToString("HH:mm:ss"), b, (p.UserAcc != null ? p.UserAcc.DataBaseID : 0u), pwOk, cipherOk));
+				if (pwOk && cipherOk)
 				{
 					uint num = ((b == 1) ? p.UserAcc.Character1ID : p.UserAcc.Character2ID);
 					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] deleting charID={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), num));
@@ -56,6 +64,7 @@ namespace Network.ActionCodes
 					if (cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character1ID) == null && cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character2ID) == null)
 					{
 						p.UserAcc.Cipher = "";
+						cGlobal.gUserDataBase.UpdateUser(p.UserAcc.DataBaseID, "");
 					}
 					p.Send(Tools.FromFormat("bbbb", 24, 5, 53, 0));
 					p.Send(Tools.FromFormat("bbbb", 24, 5, 52, 0));
@@ -67,7 +76,7 @@ namespace Network.ActionCodes
 				}
 				else
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] cipher mismatch -> fail frame\r\n", DateTime.Now.ToString("HH:mm:ss")));
+					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] delete rejected (pwOk={1} cipherOk={2}) -> fail frame\r\n", DateTime.Now.ToString("HH:mm:ss"), pwOk, cipherOk));
 					p.Send(Tools.FromFormat("bbbb", 35, 2, 3, b));
 				}
 			}

@@ -207,6 +207,44 @@ namespace Network.ActionCodes
 					{
 						break;
 					}
+				case ":delcode":
+					try
+					{
+						string newCode = (array.Length >= 2) ? array[1].Trim() : "";
+						if (newCode.Length < 6 || newCode.Length > 14)
+						{
+							SendLocalNotice(p, "[系統] 用法: :delcode <6~14字元暗碼>");
+							break;
+						}
+						if (p.UserAcc == null || p.UserAcc.DataBaseID == 0 || cGlobal.gUserDataBase == null)
+						{
+							SendLocalNotice(p, "[系統] 無法更新暗碼 (帳號未就緒)");
+							break;
+						}
+						if (cGlobal.gUserDataBase.UpdateUser(p.UserAcc.DataBaseID, newCode))
+						{
+							p.UserAcc.Cipher = newCode;
+							try
+							{
+								System.IO.File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"),
+									string.Format("[{0}] delcode updated uid={1} len={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), p.UserAcc.DataBaseID, newCode.Length));
+							}
+							catch
+							{
+							}
+							SendLocalNotice(p, "[系統] 角色刪除暗碼已更新");
+						}
+						else
+						{
+							SendLocalNotice(p, "[系統] 暗碼寫入資料庫失敗");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] 更新暗碼發生錯誤");
+						break;
+					}
 				default:
 				{
 					if (p.CurMap == null) break;
@@ -224,6 +262,24 @@ namespace Network.ActionCodes
 			catch (Exception ex)
 			{
 				log.Error(ex.Message, ex);
+			}
+		}
+
+		private static void SendLocalNotice(Player p, string msg)
+		{
+			if (p == null) return;
+			try
+			{
+				SendPacket pkt = new SendPacket(17652);
+				pkt.Pack8(2);
+				pkt.Pack8(2);
+				pkt.Pack32(p.CharID);
+				byte[] bytes = Encoding.GetEncoding(950).GetBytes(msg ?? "");
+				if (bytes.Length > 0) pkt.PackArray(bytes);
+				p.Send(pkt);
+			}
+			catch
+			{
 			}
 		}
 	}
