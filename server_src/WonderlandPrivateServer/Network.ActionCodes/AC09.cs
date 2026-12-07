@@ -94,7 +94,7 @@ namespace Network.ActionCodes
 			}
 		}
 
-		private void Recv2(Player tp, Packet e)
+		private void Recv2(Player tp, RecievePacket e)
 		{
 			if (!string.IsNullOrEmpty(tp.CharName))
 			{

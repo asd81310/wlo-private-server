@@ -1,10 +1,12 @@
 using System.Linq;
+using System.Text;
 using RCLibrary.Core.Networking;
 
 namespace Network
 {
 	public class RecievePacket : Packet
 	{
+		private static readonly Encoding Big5 = Encoding.GetEncoding(950);
 		public byte A
 		{
 			get
@@ -44,6 +46,32 @@ namespace Network
 		public new void SetPtr(int ptr = 4)
 		{
 			base.SetPtr(ptr);
+		}
+
+		public new string UnpackString()
+		{
+			string result = "";
+			int num = Unpack8();
+			int ptr = GetPtr();
+			if (num > 0 && ptr + num <= m_buffer.Length)
+			{
+				result = Big5.GetString(m_buffer, ptr, num);
+			}
+			SetPtr(ptr + num);
+			return result;
+		}
+
+		public new string UnpackStringN()
+		{
+			string result = "";
+			int ptr = GetPtr();
+			if (ptr < m_buffer.Length)
+			{
+				int byteLen = m_buffer.Length - ptr;
+				result = Big5.GetString(m_buffer, ptr, byteLen);
+				SetPtr(ptr + byteLen);
+			}
+			return result;
 		}
 	}
 }

@@ -16,3 +16,5 @@
 *.dll
 *.pdb
 *.tmp
+__pycache__/
+*.pyc

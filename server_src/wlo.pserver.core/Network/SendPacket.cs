@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using RCLibrary.Core.Networking;
 
 namespace Network
 {
 	public class SendPacket : Packet
 	{
+		private static readonly Encoding Big5 = Encoding.GetEncoding(950);
 		public SendPacket(byte[] init, int initLength = -1)
 			: base(init, initLength)
 		{
@@ -68,7 +70,12 @@ namespace Network
 
 		public override void PackStringN(string strVal)
 		{
-			base.PackStringN(strVal);
+			if (string.IsNullOrEmpty(strVal))
+			{
+				return;
+			}
+			byte[] bytes = Big5.GetBytes(strVal);
+			CopyToBuffer(bytes, bytes.Length);
 			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
 		}
 
@@ -80,8 +87,14 @@ namespace Network
 
 		public override void PackString(string strVal)
 		{
-			base.PackString(strVal);
-			BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+			byte[] bytes = string.IsNullOrEmpty(strVal) ? new byte[0] : Big5.GetBytes(strVal);
+			int len = bytes.Length > 255 ? 255 : bytes.Length;
+			Pack8((byte)len);
+			if (len > 0)
+			{
+				CopyToBuffer(bytes, len);
+				BitConverter.GetBytes((ushort)(m_buffer.Length - 4)).CopyTo(m_buffer, 2);
+			}
 		}
 	}
 }
