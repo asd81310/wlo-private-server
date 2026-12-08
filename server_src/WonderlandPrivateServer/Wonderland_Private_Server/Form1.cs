@@ -416,6 +416,7 @@ namespace Wonderland_Private_Server
 			{
 				Server.VehicleHelper.OnVehicleBroken(pl, slot, vid);
 			};
+			Game.Player.ResolveVehicleMaxFuelTicks = Server.VehicleHelper.ResolveMaxFuelTicks;
 			Game.GameMap.OnLeaderWarped = Server.PartyManager.OnLeaderWarped;
 			Game.Player.OnSkillSaved = delegate(uint cid, ushort sid, byte lv)
 			{

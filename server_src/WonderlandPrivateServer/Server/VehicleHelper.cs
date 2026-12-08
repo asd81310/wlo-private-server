@@ -24,6 +24,15 @@ namespace Server
 			return p.MountVehicle(resolved, true, invSlot);
 		}
 
+		public static uint ResolveMaxFuelTicks(ushort itemId)
+		{
+			ItemPriceInfo info = ItemDatLoader.Get(itemId);
+			int rank = (info != null && info.Rank > 0) ? (int)info.Rank : 5;
+			int units = (int)Math.Round(rank * 1.3, MidpointRounding.ToEven);
+			if (units < 1) units = 1;
+			return (uint)(units * 1800);
+		}
+
 		public static bool IsDisposableRaft(ushort itemId)
 		{
 			return itemId == 48016 || itemId == 48010;

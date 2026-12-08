@@ -1298,7 +1298,8 @@ namespace Game
 			ActiveVehicleId = itemId;
 			ActiveVehicleSlot = slotToSend;
 			_vehicleMoveAccum = 0;
-			VehicleFuelTicks = (uint)(curDamage * 1800);
+			uint maxFuel = GetVehicleMaxFuelTicks(itemId);
+			VehicleFuelTicks = (uint)((ulong)curDamage * (ulong)maxFuel / 100UL);
 			if (broadcast)
 			{
 				// Client RECV AC=15 sub=10 (FUN_0083bf94 -> FUN_0083cb9c): invSlot(1), charId(4), itemId(2)
@@ -1319,6 +1320,18 @@ namespace Game
 				}
 			}
 			return true;
+		}
+
+		public static Func<ushort, uint> ResolveVehicleMaxFuelTicks;
+
+		private static uint GetVehicleMaxFuelTicks(ushort itemId)
+		{
+			if (ResolveVehicleMaxFuelTicks != null)
+			{
+				uint v = ResolveVehicleMaxFuelTicks(itemId);
+				if (v > 0) return v;
+			}
+			return 10800u;
 		}
 
 		public void SendVehicleDurabilityUpdate(byte invSlot, uint fuelTicks, ushort damage)
@@ -1361,7 +1374,8 @@ namespace Game
 			int nextDmg = (int)vehItem.Damage + wear;
 			if (nextDmg > 100) nextDmg = 100;
 			vehItem.Damage = (byte)nextDmg;
-			VehicleFuelTicks = (uint)(nextDmg * 1800);
+			uint maxFuel = GetVehicleMaxFuelTicks(ActiveVehicleId);
+			VehicleFuelTicks = (uint)((ulong)nextDmg * (ulong)maxFuel / 100UL);
 			SendVehicleDurabilityUpdate(ActiveVehicleSlot, VehicleFuelTicks, (ushort)nextDmg);
 			if (nextDmg >= 100)
 			{

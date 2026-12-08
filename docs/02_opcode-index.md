@@ -52,7 +52,7 @@
 | C→S | `14` | `0x006b9d01` | `15, 14, invSlot(1), itemId(2)` | 下載具 / 收回載具 |
 | S→C | `10` | `0x006d6e93` → `FUN_0083bf94` → `FUN_0083cb9c` | `"bbbDW", 15, 10, invSlot, charId, itemId` | **實際上載具**：建立 `player+0x2084`、設騎乘狀態 `+0x207d=2`、標記背包格 `+0x1c=2` |
 | S→C | `11` | `0x006d6ea7` → `FUN_0083be7c` | `"bbbD", 15, 11, invSlot, charId` | **實際下載具**：解除 `+0x2084` 與 `+0x207d=0`，清背包格 `+0x1c=0`（`invSlot` 須為 `1..50`） |
-| S→C | `14` | `0x006d6ee3` → `FUN_0083eb54` | `"bbbDDW", 15, 14, invSlot, charId, fuelTicks, damage` | **更新載具燃料/耐久**：寫入 `inv[slot]+0x20=fuelTicks`（上限 `max*1800`）、`+0x24=damage` |
+| S→C | `14` | `0x006d6ee3` → `FUN_0083eb54` | `"bbbDDW", 15, 14, invSlot, charId, fuelTicks, damage` | **更新載具燃料/耐久**：寫入 `inv[slot]+0x20=fuelTicks`（`0x0083ece8` 上限 `round(Item.dat[Rank]*1.3)*1800`，例如木筏 `48016` Rank=5 上限 `10800`）、`+0x24=damage` |
 | S→C | `15` | `0x006d6ef7` → `FUN_0083b504` | `"bbDW", 15, 15, charId, itemId` | 僅播放膠囊召喚特效，不會進入載具騎乘狀態 |
 
 ### `AC = 23` 丟棄物品（Client SEND `0x006bc093` / RECV `0x006d960e`）
