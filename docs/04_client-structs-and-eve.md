@@ -23,7 +23,7 @@
 | `FUN_0080a0a8` / `FUN_0080a0f8` | `RECV AC 22, 10/11`：隱藏/顯示 NPC（`ms == 0x03e7fc18` 即 `0xFFFF * 1000` 為永久） |
 | `FUN_006f9558` (`0x006f9558`) | Client 端事件動作執行器（由 `RECV AC 20` 觸發） |
 | `FUN_006f7674` (`0x006f7674`) | 切換地圖載入全部地圖 NPC 與傳送門 |
-| `entry` (`0x00898eb3`, file `0x004982b3`) | 啟動時 `TForm3.ShowModal()`（遊戲使用合約書）；已 patch `FF 92 D8 00 00 00` → `B8 01 00 00 00 90`（`MOV EAX, 1; NOP`）直接略過（備份 `aLogin.exe.bak_eula`） |
+| `entry` (`0x00898eb3`, file `0x004982b3`) | 啟動時 `TForm3.ShowModal()`（遊戲使用合約書，點同意時 `FUN_0051bc78` 會切 16-bit 色深）；已改 patch 為 `E8 C0 2D C8 FF`（直接 `CALL 0x0051bc78` 執行 16-bit 初始化）+ `8x NOP`，略過視窗且保留色深初始化（備份 `aLogin.exe.bak_eula`） |
 
 ---
 
