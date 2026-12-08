@@ -123,6 +123,23 @@ namespace Game
 			lock (mlock)
 			{
 				m_playerlist.Remove(src);
+				for (int i = m_playerlist.Count - 1; i >= 0; i--)
+				{
+					Player existing = m_playerlist[i];
+					if (existing == null || existing.CharID == src.CharID || existing.isDisconnected())
+					{
+						m_playerlist.RemoveAt(i);
+					}
+				}
+			}
+			if (src.CharID > 0)
+			{
+				// Client RECV AC=1 sub=1 (0x006d273d): remove disconnected/logged-out player from map
+				SendPacket leavePkt = new SendPacket(17652);
+				leavePkt.Pack8(1);
+				leavePkt.Pack8(1);
+				leavePkt.Pack32(src.CharID);
+				Broadcast(leavePkt, "Ex", src.CharID);
 			}
 		}
 
@@ -208,10 +225,7 @@ namespace Game
 			while (DisconnectedQueue.Count > 0)
 			{
 				Player item = DisconnectedQueue.Dequeue();
-				lock (mlock)
-				{
-					m_playerlist.Remove(item);
-				}
+				RemovePlayer(item);
 			}
 		}
 
@@ -283,6 +297,14 @@ namespace Game
 			Player[] snapshot;
 			lock (mlock)
 			{
+				for (int i = m_playerlist.Count - 1; i >= 0; i--)
+				{
+					Player existing = m_playerlist[i];
+					if (existing == null || existing.isDisconnected() || (existing != src && existing.CharID == src.CharID))
+					{
+						m_playerlist.RemoveAt(i);
+					}
+				}
 				if (!m_playerlist.Contains(src))
 				{
 					m_playerlist.Add(src);

@@ -10,6 +10,7 @@
 | AC | Hex | 方向 | 關鍵 Subcodes / 功能 | Client RECV (`S→C`) | Client SEND (`C→S`) | Server Handler |
 | :-: | :-: | :-: | :--- | :---: | :---: | :--- |
 | **0** | `0x00` | C↔S | 連線握手 / 心跳 | `0x006d1cb9` | `0x006b648d` | `Network.ActionCodes/AC0.cs` |
+| **1** | `0x01` | S→C | 玩家離線移出地圖（`sub 1`: `"bbd", 1, 1, charId` → `0x006d273d`）、版本/系統通知 | `0x006d26c3` | `0x006b64a3` | `GameMap.cs` (`RemovePlayer`)、`AC0.cs` |
 | **2** | `0x02` | C↔S | 聊天訊息、GM 指令（`:battle` `:skill` `:delcode` `:warp` `:reborn` 等） | `0x006d2ca9` | `0x006b669e` | `Network.ActionCodes/AC02.cs` |
 | **3** | `0x03` | S→C | 玩家外觀進入視野（`ToAC3Packet`） | `0x006d39bc` | `0x006b6b46` | `Player.cs` / `GameMap.cs` |
 | **5** | `0x05` | S→C | 角色基礎外觀/裝備(`0`)、技能列表(`3`: `Send_5_3`)、角色顯示(`8`)、快捷/欄位(`13`) | `0x006d4635` | `0x006b6bbb` | `Player.cs` / `GameMap.cs` / `GenericMap.cs` |
