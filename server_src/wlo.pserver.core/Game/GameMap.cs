@@ -368,6 +368,44 @@ namespace Game
 				}
 			}
 			SendMapInfo(src);
+			if (MapID != 10003 && src != null && src.Inv != null)
+			{
+				CleanupRobinsonRaft(src);
+			}
+		}
+
+		private static void CleanupRobinsonRaft(Player src)
+		{
+			if (src == null || src.Inv == null) return;
+			bool removedAny = false;
+			if (src.ActiveVehicleId == 48016)
+			{
+				src.DismountVehicle(true, src.ActiveVehicleSlot);
+			}
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem cell = src.Inv[s];
+				if (cell != null && cell.ItemID == 48016)
+				{
+					SendPacket toast = new SendPacket(17652);
+					toast.Pack8(23);
+					toast.Pack8(26);
+					toast.Pack16(48016);
+					toast.Pack8(1);
+					src.Send(toast);
+					src.Inv.RemoveItem(s, (byte)Math.Max(1, (int)cell.Ammt), true);
+					removedAny = true;
+				}
+			}
+			if (removedAny)
+			{
+				SendPacket notice = new SendPacket(17652);
+				notice.Pack8(2);
+				notice.Pack8(2);
+				notice.Pack32(0);
+				notice.PackString("[載具] 抵達岸邊，魯賓遜的木筏已自動解體消失。");
+				src.Send(notice);
+			}
 		}
 
 		public virtual void Warp_Out(byte portalID, Player src, WarpData To, bool toTent = false)
