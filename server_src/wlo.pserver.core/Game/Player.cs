@@ -81,6 +81,10 @@ namespace Game
 
 		public byte ActiveVehicleSlot { get; private set; }
 
+		private int _vehicleMoveAccum;
+
+		public uint VehicleFuelTicks { get; private set; }
+
 		public TimeSpan TimeIdle
 		{
 			get
@@ -1271,8 +1275,28 @@ namespace Game
 				}
 			}
 			if (slotToSend < 1 || slotToSend > 50) slotToSend = 1;
+			byte curDamage = 0;
+			if (Inv != null && Inv[slotToSend] != null && Inv[slotToSend].ItemID > 0)
+			{
+				if (Inv[slotToSend].Damage >= 100)
+				{
+					if (broadcast)
+					{
+						SendPacket warn = new SendPacket(17652);
+						warn.Pack8(2);
+						warn.Pack8(2);
+						warn.Pack32(0);
+						warn.PackString("[載具] 此載具耐久度或燃料已耗盡，無法搭乘！");
+						Send(warn);
+					}
+					return false;
+				}
+				curDamage = Inv[slotToSend].Damage;
+			}
 			ActiveVehicleId = itemId;
 			ActiveVehicleSlot = slotToSend;
+			_vehicleMoveAccum = 0;
+			VehicleFuelTicks = (uint)(curDamage * 1800);
 			if (broadcast)
 			{
 				// Client RECV AC=15 sub=10 (FUN_0083bf94 -> FUN_0083cb9c): invSlot(1), charId(4), itemId(2)
@@ -1287,8 +1311,67 @@ namespace Game
 				{
 					CurMap.Broadcast(pkt, "Ex", CharID);
 				}
+				if (curDamage > 0)
+				{
+					SendVehicleDurabilityUpdate(slotToSend, VehicleFuelTicks, curDamage);
+				}
 			}
 			return true;
+		}
+
+		public void SendVehicleDurabilityUpdate(byte invSlot, uint fuelTicks, ushort damage)
+		{
+			// Client RECV AC=15 sub=14 (FUN_0083eb54): invSlot(1), charId(4), fuelTicks(4), damage(2)
+			SendPacket upd = new SendPacket(17652);
+			upd.Pack8(15);
+			upd.Pack8(14);
+			upd.Pack8(invSlot);
+			upd.Pack32(CharID);
+			upd.Pack32(fuelTicks);
+			upd.Pack16(damage);
+			Send(upd);
+		}
+
+		public void OnVehicleMove(ushort oldX, ushort oldY, ushort newX, ushort newY)
+		{
+			if (ActiveVehicleId == 0 || ActiveVehicleSlot < 1 || ActiveVehicleSlot > 50 || Inv == null)
+			{
+				return;
+			}
+			InvItem vehItem = Inv[ActiveVehicleSlot];
+			if (vehItem == null || vehItem.ItemID == 0)
+			{
+				return;
+			}
+			int dist = Math.Abs((int)newX - (int)oldX) + Math.Abs((int)newY - (int)oldY);
+			if (dist <= 0 || dist > 2000)
+			{
+				return;
+			}
+			_vehicleMoveAccum += dist;
+			const int pixelsPerWear = 500;
+			if (_vehicleMoveAccum < pixelsPerWear)
+			{
+				return;
+			}
+			int wear = _vehicleMoveAccum / pixelsPerWear;
+			_vehicleMoveAccum = _vehicleMoveAccum % pixelsPerWear;
+			int nextDmg = (int)vehItem.Damage + wear;
+			if (nextDmg > 100) nextDmg = 100;
+			vehItem.Damage = (byte)nextDmg;
+			VehicleFuelTicks = (uint)(nextDmg * 1800);
+			SendVehicleDurabilityUpdate(ActiveVehicleSlot, VehicleFuelTicks, (ushort)nextDmg);
+			if (nextDmg >= 100)
+			{
+				byte slot = ActiveVehicleSlot;
+				DismountVehicle(true, slot);
+				SendPacket warn = new SendPacket(17652);
+				warn.Pack8(2);
+				warn.Pack8(2);
+				warn.Pack32(0);
+				warn.PackString("[載具] 載具耐久度或燃料已耗盡，已自動下船！");
+				Send(warn);
+			}
 		}
 
 		public void DismountVehicle(bool broadcast = true)

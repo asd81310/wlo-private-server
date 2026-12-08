@@ -6,6 +6,8 @@ namespace Server
 	{
 		public Dictionary<ushort, EvNpc> npcs = new Dictionary<ushort, EvNpc>();
 
+		public Dictionary<ushort, EvNpc> doors = new Dictionary<ushort, EvNpc>();
+
 		public Dictionary<ushort, EvEvent> events = new Dictionary<ushort, EvEvent>();
 
 		public List<EvGroundItem> groundItems = new List<EvGroundItem>();

@@ -63,10 +63,15 @@ namespace Server
 					{
 						int num4 = (int)(item.dataptr + item.datalen - 44);
 						int p = (int)(item.dataptr + U32(d, num4));
+						int doorOff = (int)U32(d, num4 + 4);
 						int num5 = (int)U32(d, num4 + 12);
 						int p2 = (int)(item.dataptr + U32(d, num4 + 16));
 						int num6 = (int)U32(d, num4 + 28);
 						LoadNpcs(d, p, evMap);
+						if (doorOff != 0)
+						{
+							LoadDoors(d, (int)item.dataptr + doorOff, evMap);
+						}
 						if (num5 != 0)
 						{
 							LoadGroundItems(d, (int)item.dataptr + num5, evMap);
@@ -139,6 +144,36 @@ namespace Server
 				p += num5 * 92;
 				p += 8;
 				m.npcs[evNpc.clickId] = evNpc;
+			}
+		}
+
+		private static void LoadDoors(byte[] d, int p, EvMap m)
+		{
+			int count = U16(d, p);
+			p += 2;
+			for (int i = 0; i < count; i++)
+			{
+				EvNpc door = new EvNpc();
+				door.clickId = U16(d, p);
+				p += 2;
+				p += 20; // name
+				p++;     // type
+				door.x = U32(d, p);
+				p += 4;
+				door.y = U32(d, p);
+				p += 4;
+				int evCount = d[p];
+				p++;
+				for (int j = 0; j < evCount; j++)
+				{
+					door.ev.Add(d[p + j]);
+				}
+				p += evCount;
+				int extraCount = d[p];
+				p++;
+				p += extraCount;
+				p += 18;
+				m.doors[door.clickId] = door;
 			}
 		}
 
@@ -281,6 +316,17 @@ namespace Server
 			}
 			EvNpc value;
 			return map.npcs.TryGetValue(clickId, out value) ? value : null;
+		}
+
+		public static EvNpc GetDoor(ushort mapID, ushort clickId)
+		{
+			EvMap map = GetMap(mapID);
+			if (map == null)
+			{
+				return null;
+			}
+			EvNpc value;
+			return map.doors.TryGetValue(clickId, out value) ? value : null;
 		}
 
 		public static EvEvent GetEvent(ushort mapID, ushort clickID)

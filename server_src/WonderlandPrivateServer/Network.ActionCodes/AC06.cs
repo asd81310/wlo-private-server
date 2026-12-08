@@ -31,8 +31,14 @@ namespace Network.ActionCodes
 			if (p.CurMap != null && g.Count >= 11)
 			{
 				byte b = g.Unpack8();
+				ushort oldX = p.CurX;
+				ushort oldY = p.CurY;
 				p.CurX = g.Unpack16();
 				p.CurY = g.Unpack16();
+				if (p.ActiveVehicleId != 0)
+				{
+					p.OnVehicleMove(oldX, oldY, p.CurX, p.CurY);
+				}
 				Network.SendPacket move = new Network.SendPacket(17652);
 				move.Pack8(6);
 				move.Pack8(1);
