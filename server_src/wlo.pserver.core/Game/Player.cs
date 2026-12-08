@@ -66,6 +66,11 @@ namespace Game
 		private readonly object _skillLock = new object();
 		private readonly Dictionary<ushort, byte> _skills = new Dictionary<ushort, byte>();
 
+		public static Action<uint, List<PetData>> OnPetsSaved;
+		private readonly object _petLock = new object();
+		private readonly PetData[] _pets = new PetData[4];
+		private byte _activePetSlot;
+
 		public TimeSpan TimeIdle
 		{
 			get
@@ -288,6 +293,14 @@ namespace Game
 			{
 				_skills.Clear();
 			}
+			lock (_petLock)
+			{
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					_pets[i] = null;
+				}
+				_activePetSlot = 0;
+			}
 			QueueData = new ConcurrentQueue<SendPacket>();
 			if (UserAcc != null) UserAcc.Clear();
 			base.Clear();
@@ -489,6 +502,407 @@ namespace Game
 				}
 			}
 			return entries;
+		}
+
+		public int PetCount
+		{
+			get
+			{
+				lock (_petLock)
+				{
+					int cnt = 0;
+					for (int i = 0; i < _pets.Length; i++)
+					{
+						if (_pets[i] != null) cnt++;
+					}
+					return cnt;
+				}
+			}
+		}
+
+		public int FreePetSlots
+		{
+			get { return 4 - PetCount; }
+		}
+
+		public byte ActivePetSlot
+		{
+			get
+			{
+				lock (_petLock)
+				{
+					return _activePetSlot;
+				}
+			}
+		}
+
+		public bool HasPet(ushort npcId)
+		{
+			if (npcId == 0) return false;
+			lock (_petLock)
+			{
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					if (_pets[i] != null && _pets[i].NpcID == npcId) return true;
+				}
+				return false;
+			}
+		}
+
+		public PetData GetPet(byte slot)
+		{
+			if (slot < 1 || slot > 4) return null;
+			lock (_petLock)
+			{
+				return _pets[slot - 1];
+			}
+		}
+
+		public PetData GetPetByNpcId(ushort npcId)
+		{
+			if (npcId == 0) return null;
+			lock (_petLock)
+			{
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					if (_pets[i] != null && _pets[i].NpcID == npcId) return _pets[i];
+				}
+				return null;
+			}
+		}
+
+		public PetData GetActivePet()
+		{
+			lock (_petLock)
+			{
+				if (_activePetSlot >= 1 && _activePetSlot <= 4)
+				{
+					return _pets[_activePetSlot - 1];
+				}
+				return null;
+			}
+		}
+
+		public List<PetData> GetPetsSnapshot()
+		{
+			lock (_petLock)
+			{
+				List<PetData> list = new List<PetData>(4);
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					if (_pets[i] != null)
+					{
+						list.Add(_pets[i]);
+					}
+				}
+				return list;
+			}
+		}
+
+		public void LoadPets(IEnumerable<PetData> pets)
+		{
+			lock (_petLock)
+			{
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					_pets[i] = null;
+				}
+				_activePetSlot = 0;
+				if (pets == null) return;
+				foreach (PetData pet in pets)
+				{
+					if (pet == null || pet.NpcID == 0) continue;
+					byte s = pet.Slot;
+					if (s < 1 || s > 4 || _pets[s - 1] != null)
+					{
+						s = 0;
+						for (int i = 0; i < _pets.Length; i++)
+						{
+							if (_pets[i] == null)
+							{
+								s = (byte)(i + 1);
+								break;
+							}
+						}
+					}
+					if (s == 0) break;
+					pet.Slot = s;
+					if (pet.Level == 0) pet.Level = 1;
+					if (pet.CurHP <= 0) pet.CurHP = Math.Max(1, pet.FullHP / 4);
+					if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
+					if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
+					_pets[s - 1] = pet;
+					if (pet.IsActive && _activePetSlot == 0)
+					{
+						_activePetSlot = s;
+					}
+					else
+					{
+						pet.IsActive = (s == _activePetSlot);
+					}
+				}
+			}
+		}
+
+		public bool AddPet(PetData pet, bool notifyClient = false)
+		{
+			if (pet == null || pet.NpcID == 0) return false;
+			lock (_petLock)
+			{
+				byte freeSlot = 0;
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					if (_pets[i] == null)
+					{
+						freeSlot = (byte)(i + 1);
+						break;
+					}
+				}
+				if (freeSlot == 0) return false;
+				pet.Slot = freeSlot;
+				if (pet.Level == 0) pet.Level = 1;
+				if (pet.CurHP <= 0) pet.CurHP = pet.FullHP;
+				if (pet.CurSP < 0) pet.CurSP = pet.FullSP;
+				_pets[freeSlot - 1] = pet;
+			}
+			SavePetsNow();
+			if (notifyClient)
+			{
+				SendPetAdd(pet);
+			}
+			return true;
+		}
+
+		public bool RemovePet(byte slot, bool notifyClient = false)
+		{
+			if (slot < 1 || slot > 4) return false;
+			bool wasActive = false;
+			lock (_petLock)
+			{
+				if (_pets[slot - 1] == null) return false;
+				_pets[slot - 1] = null;
+				if (_activePetSlot == slot)
+				{
+					_activePetSlot = 0;
+					wasActive = true;
+				}
+			}
+			SavePetsNow();
+			if (notifyClient)
+			{
+				if (wasActive)
+				{
+					SendRestPet();
+				}
+				SendPetRemove(slot);
+			}
+			return true;
+		}
+
+		public bool RemovePetByNpcId(ushort npcId, bool notifyClient = false)
+		{
+			if (npcId == 0) return false;
+			byte foundSlot = 0;
+			lock (_petLock)
+			{
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					if (_pets[i] != null && _pets[i].NpcID == npcId)
+					{
+						foundSlot = (byte)(i + 1);
+						break;
+					}
+				}
+			}
+			if (foundSlot == 0) return false;
+			return RemovePet(foundSlot, notifyClient);
+		}
+
+		public bool SetActivePet(byte slot, bool notifyClient = false)
+		{
+			uint activeNpcId = 0;
+			lock (_petLock)
+			{
+				if (slot == 0)
+				{
+					for (int i = 0; i < _pets.Length; i++)
+					{
+						if (_pets[i] != null) _pets[i].IsActive = false;
+					}
+					_activePetSlot = 0;
+				}
+				else
+				{
+					if (slot > 4 || _pets[slot - 1] == null) return false;
+					for (int i = 0; i < _pets.Length; i++)
+					{
+						if (_pets[i] != null) _pets[i].IsActive = (i == slot - 1);
+					}
+					_activePetSlot = slot;
+					activeNpcId = _pets[slot - 1].NpcID;
+				}
+			}
+			SavePetsNow();
+			if (notifyClient)
+			{
+				if (slot == 0)
+				{
+					SendRestPet();
+				}
+				else if (activeNpcId > 0)
+				{
+					SendActivePet(activeNpcId);
+				}
+			}
+			return true;
+		}
+
+		public bool AdjustPetAmity(ushort npcId, int delta)
+		{
+			if (npcId == 0) return false;
+			byte updatedAmity = 0;
+			bool found = false;
+			lock (_petLock)
+			{
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					if (_pets[i] != null && _pets[i].NpcID == npcId)
+					{
+						int val = _pets[i].Amity + delta;
+						if (val < 0) val = 0;
+						if (val > 100) val = 100;
+						_pets[i].Amity = (byte)val;
+						updatedAmity = _pets[i].Amity;
+						found = true;
+						break;
+					}
+				}
+			}
+			if (!found) return false;
+			SavePetsNow();
+			return true;
+		}
+
+		public void SavePetsNow()
+		{
+			Action<uint, List<PetData>> cb = OnPetsSaved;
+			if (cb != null && CharID > 0)
+			{
+				try
+				{
+					cb(CharID, GetPetsSnapshot());
+				}
+				catch
+				{
+				}
+			}
+		}
+
+		public SendPacket BuildPetAddPacket(PetData pet)
+		{
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(15);
+			pkt.Pack8(1);
+			pkt.Pack32(CharID);
+			pkt.Pack32(pet.NpcID);
+			pkt.Pack8(0);
+			pkt.Pack16(pet.Str);
+			pkt.Pack16(pet.Con);
+			pkt.Pack16(pet.Int);
+			pkt.Pack16(pet.Wis);
+			pkt.Pack16(pet.Agi);
+			pkt.Pack8(pet.Level);
+			pkt.Pack32((uint)Math.Min(uint.MaxValue, Math.Max(0L, pet.TotalExp)));
+			pkt.Pack8((pet.SkillLvs != null && pet.SkillLvs.Length > 0) ? pet.SkillLvs[0] : (byte)1);
+			pkt.Pack32(0);
+			pkt.Pack8((pet.SkillLvs != null && pet.SkillLvs.Length > 1) ? pet.SkillLvs[1] : (byte)1);
+			pkt.Pack32(0);
+			pkt.Pack8((pet.SkillLvs != null && pet.SkillLvs.Length > 2) ? pet.SkillLvs[2] : (byte)1);
+			pkt.Pack32(0);
+			pkt.Pack8(pet.Amity);
+			pkt.Pack16(0);
+			pkt.Pack8(0);
+			pkt.Pack8((byte)(pet.Reborn ? 1 : 0));
+			pkt.Pack8(pet.Job);
+			pkt.Pack8(0);
+			pkt.Pack8(0);
+			pkt.Pack8(0);
+			pkt.Pack16(0);
+			return pkt;
+		}
+
+		public void SendPetAdd(PetData pet)
+		{
+			if (pet == null) return;
+			Send(BuildPetAddPacket(pet));
+			if (pet.CurHP != pet.FullHP)
+			{
+				SendPetStat(pet.Slot, 25, pet.CurHP, 0);
+			}
+			if (pet.CurSP != pet.FullSP)
+			{
+				SendPetStat(pet.Slot, 26, pet.CurSP, 0);
+			}
+		}
+
+		public SendPacket BuildPetRemovePacket(byte slot)
+		{
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(15);
+			pkt.Pack8(2);
+			pkt.Pack32(CharID);
+			pkt.Pack8(slot);
+			return pkt;
+		}
+
+		public void SendPetRemove(byte slot)
+		{
+			Send(BuildPetRemovePacket(slot));
+		}
+
+		public void SendPetStat(byte slot, byte statId, int val, int param4 = 0)
+		{
+			Send(Tools.FromFormat("bbbwbbdd", 8, 2, 4, (ushort)slot, statId, 1, val, param4));
+		}
+
+		public void SendPetAllStats(PetData pet)
+		{
+			if (pet == null) return;
+			SendPetStat(pet.Slot, 35, pet.Level, 0);
+			SendPetStat(pet.Slot, 36, (int)Math.Min(int.MaxValue, Math.Max(0L, pet.TotalExp)), 0);
+			SendPetStat(pet.Slot, 28, pet.Str, 0);
+			SendPetStat(pet.Slot, 29, pet.Con, 0);
+			SendPetStat(pet.Slot, 27, pet.Int, 0);
+			SendPetStat(pet.Slot, 33, pet.Wis, 0);
+			SendPetStat(pet.Slot, 30, pet.Agi, 0);
+			SendPetStat(pet.Slot, 205, pet.FullHP, 0);
+			SendPetStat(pet.Slot, 25, Math.Max(0, pet.CurHP), 0);
+			SendPetStat(pet.Slot, 206, pet.FullSP, 0);
+			SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
+		}
+
+		public void SendActivePet(uint npcId)
+		{
+			Send(Tools.FromFormat("bbd", 19, 1, npcId));
+		}
+
+		public void SendRestPet()
+		{
+			Send(Tools.FromFormat("bb", 19, 2));
+		}
+
+		public void SendAllPetsOnLogin()
+		{
+			List<PetData> snap = GetPetsSnapshot();
+			for (int i = 0; i < snap.Count; i++)
+			{
+				SendPetAdd(snap[i]);
+			}
+			PetData active = GetActivePet();
+			if (active != null && active.NpcID > 0)
+			{
+				SendActivePet(active.NpcID);
+			}
 		}
 
 		public bool isDisconnected()

@@ -373,6 +373,13 @@ namespace Wonderland_Private_Server
 					cGlobal.gCharacterDataBase.SaveSkill(cid, sid, lv);
 				}
 			};
+			Game.Player.OnPetsSaved = delegate(uint cid, System.Collections.Generic.List<Game.PetData> pets)
+			{
+				if (cGlobal.gCharacterDataBase != null && cid > 0)
+				{
+					cGlobal.gCharacterDataBase.SavePets(cid, pets);
+				}
+			};
 			cGlobal.SrvSettings = new Settings();
 			DebugSystem.Write("Loading Settings File");
 			if (File.Exists(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) + "\\PServer\\Config.settings.wlo"))

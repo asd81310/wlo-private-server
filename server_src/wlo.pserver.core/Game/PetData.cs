@@ -1,0 +1,115 @@
+using System;
+
+namespace Game
+{
+	public sealed class PetData
+	{
+		public byte Slot;
+		public ushort NpcID;
+		public string Name;
+		public byte Level;
+		public long TotalExp;
+		public int CurHP;
+		public int CurSP;
+		public ushort Str;
+		public ushort Con;
+		public ushort Int;
+		public ushort Wis;
+		public ushort Agi;
+		public Affinity Element;
+		public byte Amity;
+		public bool Reborn;
+		public byte Job;
+		public ushort[] SkillIDs = new ushort[3];
+		public byte[] SkillLvs = new byte[3] { 1, 1, 1 };
+		public bool IsActive;
+
+		public PetData()
+		{
+			Level = 1;
+			Amity = 60;
+			Name = "";
+		}
+
+		public int FullHP
+		{
+			get { return Math.Max(20, Con * 12 + Level * 18 + 30); }
+		}
+
+		public int FullSP
+		{
+			get { return Math.Max(10, Wis * 6 + Level * 8 + 20); }
+		}
+
+		public int FullAtk
+		{
+			get { return Math.Max(5, Str * 2 + Level * 2 + 5); }
+		}
+
+		public int FullDef
+		{
+			get { return Math.Max(3, Con * 2 + Level + 3); }
+		}
+
+		public int FullMatk
+		{
+			get { return Math.Max(5, Int * 2 + Level * 2 + 5); }
+		}
+
+		public int FullMdef
+		{
+			get { return Math.Max(3, Wis * 2 + Level + 3); }
+		}
+
+		public int FullSpd
+		{
+			get { return Math.Max(2, Agi * 2 + Level + 2); }
+		}
+
+		public static long ExpForLevel(int lv)
+		{
+			if (lv <= 1) return 0;
+			long n = lv - 1;
+			return n * n * 40L + n * 60L;
+		}
+
+		public bool GainExp(long amount)
+		{
+			if (amount > 0)
+			{
+				TotalExp += amount;
+			}
+			bool leveled = false;
+			while (Level < 199 && TotalExp >= ExpForLevel(Level + 1))
+			{
+				Level++;
+				leveled = true;
+				Con++;
+				switch (Level % 4)
+				{
+					case 0:
+						Str += 2;
+						Agi++;
+						break;
+					case 1:
+						Int += 2;
+						Wis++;
+						break;
+					case 2:
+						Str++;
+						Agi += 2;
+						break;
+					default:
+						Int++;
+						Wis += 2;
+						break;
+				}
+				CurHP = FullHP;
+				CurSP = FullSP;
+			}
+			if (CurHP > FullHP) CurHP = FullHP;
+			if (CurSP > FullSP) CurSP = FullSP;
+			return leveled;
+		}
+	}
+}

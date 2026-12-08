@@ -751,7 +751,25 @@ namespace DataBase
 					}
 				}
 				EnsureSkillsTable();
+				EnsurePetsTable();
 				return;
+			}
+		}
+
+		public void EnsurePetsTable()
+		{
+			if (GetDataTable("SELECT * FROM charpets LIMIT 1") != null)
+			{
+				return;
+			}
+			DebugSystem.Write("Setuping up charpets table");
+			if (ServType == DataBaseTypes.MySQl)
+			{
+				ExecuteNonQuery("CREATE TABLE charpets (charID INT NOT NULL, slot TINYINT UNSIGNED NOT NULL, npcID INT UNSIGNED NOT NULL, name VARCHAR(32) NOT NULL DEFAULT '', level TINYINT UNSIGNED NOT NULL DEFAULT 1, totalExp BIGINT NOT NULL DEFAULT 0, curHP INT NOT NULL DEFAULT 100, curSP INT NOT NULL DEFAULT 50, str SMALLINT UNSIGNED NOT NULL DEFAULT 1, con SMALLINT UNSIGNED NOT NULL DEFAULT 1, intel SMALLINT UNSIGNED NOT NULL DEFAULT 1, wis SMALLINT UNSIGNED NOT NULL DEFAULT 1, agi SMALLINT UNSIGNED NOT NULL DEFAULT 1, element TINYINT UNSIGNED NOT NULL DEFAULT 0, amity TINYINT UNSIGNED NOT NULL DEFAULT 60, isActive TINYINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (charID, slot)) ENGINE=InnoDB DEFAULT CHARSET=utf8;");
+			}
+			else if (ServType == DataBaseTypes.Sqlite)
+			{
+				ExecuteNonQuery("CREATE TABLE charpets (charID INTEGER NOT NULL, slot INTEGER NOT NULL, npcID INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', level INTEGER NOT NULL DEFAULT 1, totalExp INTEGER NOT NULL DEFAULT 0, curHP INTEGER NOT NULL DEFAULT 100, curSP INTEGER NOT NULL DEFAULT 50, str INTEGER NOT NULL DEFAULT 1, con INTEGER NOT NULL DEFAULT 1, intel INTEGER NOT NULL DEFAULT 1, wis INTEGER NOT NULL DEFAULT 1, agi INTEGER NOT NULL DEFAULT 1, element INTEGER NOT NULL DEFAULT 0, amity INTEGER NOT NULL DEFAULT 60, isActive INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (charID, slot));");
 			}
 		}
 
@@ -821,7 +839,7 @@ namespace DataBase
 		{
 			if (ID == 0) return;
 			DbParam cidParam = new DbParam("@cid", ID);
-			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "charquest", "charunlocks", "charskills" };
+			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "charquest", "charunlocks", "charskills", "charpets" };
 			foreach (string tbl in tables)
 			{
 				try
@@ -1479,7 +1497,106 @@ namespace DataBase
 				{
 				}
 			}
+
+			try
+			{
+				SavePets(charID, player.GetPetsSnapshot());
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[PETS] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
+				}
+				catch
+				{
+				}
+			}
 			return true;
+		}
+
+		public bool SavePets(uint charID, List<PetData> pets)
+		{
+			if (charID == 0) return false;
+			try
+			{
+				ExecuteNonQuery("DELETE FROM charpets WHERE charID = @cid;", new DbParam("@cid", charID));
+				if (pets != null)
+				{
+					for (int i = 0; i < pets.Count; i++)
+					{
+						PetData pet = pets[i];
+						if (pet == null || pet.NpcID == 0) continue;
+						ExecuteNonQuery(
+							"INSERT INTO charpets (charID, slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive) VALUES(@cid,@slot,@nid,@nm,@lv,@exp,@hp,@sp,@str,@con,@int,@wis,@agi,@elem,@am,@act);",
+							new DbParam("@cid", charID),
+							new DbParam("@slot", pet.Slot),
+							new DbParam("@nid", pet.NpcID),
+							new DbParam("@nm", pet.Name ?? ""),
+							new DbParam("@lv", pet.Level),
+							new DbParam("@exp", pet.TotalExp),
+							new DbParam("@hp", pet.CurHP),
+							new DbParam("@sp", pet.CurSP),
+							new DbParam("@str", pet.Str),
+							new DbParam("@con", pet.Con),
+							new DbParam("@int", pet.Int),
+							new DbParam("@wis", pet.Wis),
+							new DbParam("@agi", pet.Agi),
+							new DbParam("@elem", (byte)pet.Element),
+							new DbParam("@am", pet.Amity),
+							new DbParam("@act", pet.IsActive ? 1 : 0));
+					}
+				}
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
+		public List<PetData> LoadPets(uint charID)
+		{
+			List<PetData> result = new List<PetData>();
+			if (charID == 0) return result;
+			try
+			{
+				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", charID));
+				if (pdt != null && pdt.Rows.Count > 0)
+				{
+					for (int i = 0; i < pdt.Rows.Count; i++)
+					{
+						PetData pet = new PetData();
+						byte.TryParse(pdt.Rows[i]["slot"].ToString(), out pet.Slot);
+						ushort.TryParse(pdt.Rows[i]["npcID"].ToString(), out pet.NpcID);
+						pet.Name = pdt.Rows[i]["name"] != DBNull.Value ? pdt.Rows[i]["name"].ToString() : "";
+						byte.TryParse(pdt.Rows[i]["level"].ToString(), out pet.Level);
+						long.TryParse(pdt.Rows[i]["totalExp"].ToString(), out pet.TotalExp);
+						int.TryParse(pdt.Rows[i]["curHP"].ToString(), out pet.CurHP);
+						int.TryParse(pdt.Rows[i]["curSP"].ToString(), out pet.CurSP);
+						ushort.TryParse(pdt.Rows[i]["str"].ToString(), out pet.Str);
+						ushort.TryParse(pdt.Rows[i]["con"].ToString(), out pet.Con);
+						ushort.TryParse(pdt.Rows[i]["intel"].ToString(), out pet.Int);
+						ushort.TryParse(pdt.Rows[i]["wis"].ToString(), out pet.Wis);
+						ushort.TryParse(pdt.Rows[i]["agi"].ToString(), out pet.Agi);
+						byte elemByte = 0;
+						byte.TryParse(pdt.Rows[i]["element"].ToString(), out elemByte);
+						pet.Element = (elemByte >= 1 && elemByte <= 4) ? (Affinity)elemByte : Affinity.Normal;
+						byte.TryParse(pdt.Rows[i]["amity"].ToString(), out pet.Amity);
+						byte actByte = 0;
+						byte.TryParse(pdt.Rows[i]["isActive"].ToString(), out actByte);
+						pet.IsActive = (actByte != 0);
+						if (pet.NpcID > 0)
+						{
+							result.Add(pet);
+						}
+					}
+				}
+			}
+			catch
+			{
+			}
+			return result;
 		}
 
 		public bool SaveSkill(uint charID, ushort skillID, byte level)

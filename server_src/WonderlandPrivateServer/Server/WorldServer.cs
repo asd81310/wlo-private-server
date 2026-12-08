@@ -211,6 +211,8 @@ namespace Server
 			src.Disconnected -= OnPlayerDisconnected;
 			src.Disconnected += OnPlayerDisconnected;
 			src.Send_5_3();
+			PetHelper.HydrateLoadedPets(src);
+			src.SendAllPetsOnLogin();
 			src.Send(new SendPacket(src.Inv.GetAC23_5()));
 			src.Send(new SendPacket(src._23_11Data));
 			src.Send(Tools.FromFormat("bbd", 26, 4, src.Gold));

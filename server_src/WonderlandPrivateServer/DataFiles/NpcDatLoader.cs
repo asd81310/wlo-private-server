@@ -64,7 +64,7 @@ namespace DataFiles
 					Array.Reverse(nb);
 					string name = big5.GetString(nb, 0, nlen);
 
-					ushort id = (ushort)(U16(data, off + 12) ^ 0x5209);
+					ushort id = DecodeNpcWord(data, off + 12);
 					if (id == 0)
 					{
 						continue;
@@ -77,11 +77,11 @@ namespace DataFiles
 					info.Level = DecodeByte(data[off + 37]);
 					info.HP = DecodeDword(U32(data, off + 38));
 					info.SP = DecodeDword(U32(data, off + 42));
-					info.STR = (ushort)(U16(data, off + 46) ^ 0x5209);
-					info.CON = (ushort)(U16(data, off + 48) ^ 0x5209);
-					info.INT = (ushort)(U16(data, off + 50) ^ 0x5209);
-					info.WIS = (ushort)(U16(data, off + 52) ^ 0x5209);
-					info.AGI = (ushort)(U16(data, off + 54) ^ 0x5209);
+					info.STR = DecodeNpcWord(data, off + 46);
+					info.CON = DecodeNpcWord(data, off + 48);
+					info.INT = DecodeNpcWord(data, off + 50);
+					info.WIS = DecodeNpcWord(data, off + 52);
+					info.AGI = DecodeNpcWord(data, off + 54);
 					info.Element = DecodeByte(data[off + 57]);
 
 					List<ushort> skList = new List<ushort>(3);
@@ -107,8 +107,8 @@ namespace DataFiles
 					if (!dict.ContainsKey(id))
 					{
 						dict[id] = info;
-						// Collect reasonable wild mobs (IDs 11001..16999 with sane stats)
-						if (id >= 11001 && id <= 16999 && info.Level >= 1 && info.Level <= 150 && info.HP >= 15 && info.HP <= 50000)
+						// Collect reasonable wild mobs (IDs 11000..16999 with sane stats)
+						if (id >= 11000 && id <= 16999 && info.Level >= 1 && info.Level <= 150 && info.HP >= 15 && info.HP <= 50000)
 						{
 							mobs.Add(info);
 						}
@@ -188,19 +188,19 @@ namespace DataFiles
 
 		private static ushort DecodeNpcWord(byte[] d, int p)
 		{
-			ushort raw = U16(d, p);
-			if (raw == 0x5208) return 0;
-			return (ushort)((raw ^ 0x5209) - 1);
+			int v = (U16(d, p) ^ 0x5209) - 1;
+			return (v <= 0 || v >= 0xFFFF) ? (ushort)0 : (ushort)v;
 		}
 
 		private static byte DecodeByte(byte raw)
 		{
-			return (byte)(((raw - 9) & 0xFF) ^ 0xC0);
+			return (byte)(((raw ^ 0xC8) - 1) & 0xFF);
 		}
 
 		private static uint DecodeDword(uint raw)
 		{
-			return (raw ^ 0x0BAEB716u) - 9u;
+			uint x = raw ^ 0x0BAEB716u;
+			return x > 0u ? (x - 1u) : 0u;
 		}
 
 		private static ushort U16(byte[] d, int p)

@@ -55,6 +55,9 @@ namespace Server
 			public ushort Background;
 			public byte PlayerGridX = 4;
 			public byte PlayerGridY = 2;
+			public PetData Pet;
+			public byte PetGridX = 3;
+			public byte PetGridY = 2;
 			public bool WaitingForAction;
 			public bool WaitingForAnim;
 			public bool PendingEnd;
@@ -64,9 +67,12 @@ namespace Server
 			public DateTime AnimDeadline;
 			public DateTime LastActionSentAt;
 			public bool PlayerDefending;
+			public bool PetDefending;
 			public int PlayerShieldTurns;
 			public int PlayerAtkBuffTurns;
 			public int PlayerSpdBuffTurns;
+			public PendingTurn PendingPlayerCmd;
+			public PendingTurn PendingPetCmd;
 			public Action<Player, bool> OnBattleFinished;
 			public Queue<PendingTurn> TurnQueue = new Queue<PendingTurn>();
 		}
@@ -263,6 +269,13 @@ namespace Server
 			session.Background = background;
 			session.OnBattleFinished = onFinished;
 
+			PetData activePet = p.GetActivePet();
+			if (activePet != null && activePet.CurHP > 0)
+			{
+				PetHelper.HydrateLoadedPets(p);
+				session.Pet = activePet;
+			}
+
 			// Place mobs in enemy front column (GridX = 1, GridY = 2, 3, 1, 4, 0)
 			byte[] mobYs = new byte[] { 2, 3, 1, 4, 0 };
 			for (int i = 0; i < mobInfos.Count && i < mobYs.Length; i++)
@@ -342,6 +355,27 @@ namespace Server
 			init.Pack8(0);
 			init.Pack8(0);
 
+			if (session.Pet != null)
+			{
+				init.Pack8((byte)eFighterType.Pet);
+				init.Pack32(session.Pet.NpcID);
+				init.Pack16(0);
+				init.Pack32(p.CharID);
+				init.Pack8(session.PetGridX);
+				init.Pack8(session.PetGridY);
+				init.Pack32((uint)Math.Max(1, session.Pet.FullHP));
+				init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, session.Pet.FullSP)));
+				init.Pack32((uint)Math.Max(1, session.Pet.CurHP));
+				init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, session.Pet.CurSP)));
+				init.Pack8(session.Pet.Level);
+				init.Pack8((byte)session.Pet.Element);
+				init.Pack8((byte)(session.Pet.Reborn ? 1 : 0));
+				init.Pack8(session.Pet.Job);
+				init.Pack8(0);
+				init.Pack8(0);
+				init.Pack8(0);
+			}
+
 			// Mob fighter entries (32 bytes each, type=7)
 			foreach (MobFighter m in session.Mobs)
 			{
@@ -378,6 +412,9 @@ namespace Server
 			lock (session.Sync)
 			{
 				session.PlayerDefending = false;
+				session.PetDefending = false;
+				session.PendingPlayerCmd = null;
+				session.PendingPetCmd = null;
 				if (session.PlayerShieldTurns > 0) session.PlayerShieldTurns--;
 				if (session.PlayerAtkBuffTurns > 0) session.PlayerAtkBuffTurns--;
 				if (session.PlayerSpdBuffTurns > 0) session.PlayerSpdBuffTurns--;
@@ -389,6 +426,11 @@ namespace Server
 				Player p = session.Player;
 				SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 25, Math.Max(0, p.CurHP));
 				SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 26, Math.Max(0, p.CurSP));
+				if (session.Pet != null && session.Pet.CurHP > 0)
+				{
+					SendBattleStat(p, session.PetGridX, session.PetGridY, 25, Math.Max(0, session.Pet.CurHP));
+					SendBattleStat(p, session.PetGridX, session.PetGridY, 26, Math.Max(0, session.Pet.CurSP));
+				}
 				foreach (MobFighter m in session.Mobs)
 				{
 					if (m.CurHP > 0)
@@ -538,14 +580,34 @@ namespace Server
 				{
 					return;
 				}
-				session.WaitingForAction = false;
 
-				Log(string.Format("Action char={0} src=({1},{2}) dst=({3},{4}) skill={5}", p.CharID, srcX, srcY, dstX, dstY, skillId));
+				bool isPetCmd = (session.Pet != null && session.Pet.CurHP > 0 && srcX == session.PetGridX && srcY == session.PetGridY);
+				Log(string.Format("Action char={0} pet={1} src=({2},{3}) dst=({4},{5}) skill={6}",
+					p.CharID, isPetCmd, srcX, srcY, dstX, dstY, skillId));
 
-				// Acknowledge command (AC 53,5)
-				p.Send(Tools.FromFormat("bbbb", 53, 5, session.PlayerGridX, session.PlayerGridY));
+				PendingTurn cmd = new PendingTurn();
+				cmd.ActorIndex = isPetCmd ? -1 : 0;
+				cmd.DstX = dstX;
+				cmd.DstY = dstY;
+				cmd.SkillId = skillId;
 
-				ResolveRound(session, dstX, dstY, skillId, false, 0, 0);
+				if (isPetCmd)
+				{
+					session.PendingPetCmd = cmd;
+					p.Send(Tools.FromFormat("bbbb", 53, 5, session.PetGridX, session.PetGridY));
+				}
+				else
+				{
+					session.PendingPlayerCmd = cmd;
+					p.Send(Tools.FromFormat("bbbb", 53, 5, session.PlayerGridX, session.PlayerGridY));
+				}
+
+				bool needPet = (session.Pet != null && session.Pet.CurHP > 0);
+				if (session.PendingPlayerCmd != null && (!needPet || session.PendingPetCmd != null))
+				{
+					session.WaitingForAction = false;
+					ResolveRoundFromPending(session);
+				}
 			}
 		}
 
@@ -563,14 +625,37 @@ namespace Server
 				{
 					return;
 				}
-				session.WaitingForAction = false;
 
-				Log(string.Format("UseItem char={0} src=({1},{2}) dst=({3},{4}) item={5} slot={6}", p.CharID, srcX, srcY, dstX, dstY, itemId, invSlot));
+				bool isPetCmd = (session.Pet != null && session.Pet.CurHP > 0 && srcX == session.PetGridX && srcY == session.PetGridY);
+				Log(string.Format("UseItem char={0} pet={1} src=({2},{3}) dst=({4},{5}) item={6} slot={7}",
+					p.CharID, isPetCmd, srcX, srcY, dstX, dstY, itemId, invSlot));
 
-				// Acknowledge command (AC 53,5)
-				p.Send(Tools.FromFormat("bbbb", 53, 5, session.PlayerGridX, session.PlayerGridY));
+				PendingTurn cmd = new PendingTurn();
+				cmd.ActorIndex = isPetCmd ? -1 : 0;
+				cmd.DstX = dstX;
+				cmd.DstY = dstY;
+				cmd.SkillId = 10024;
+				cmd.IsItemUse = true;
+				cmd.ItemId = itemId;
+				cmd.InvSlot = invSlot;
 
-				ResolveRound(session, dstX, dstY, 10024, true, itemId, invSlot);
+				if (isPetCmd)
+				{
+					session.PendingPetCmd = cmd;
+					p.Send(Tools.FromFormat("bbbb", 53, 5, session.PetGridX, session.PetGridY));
+				}
+				else
+				{
+					session.PendingPlayerCmd = cmd;
+					p.Send(Tools.FromFormat("bbbb", 53, 5, session.PlayerGridX, session.PlayerGridY));
+				}
+
+				bool needPet = (session.Pet != null && session.Pet.CurHP > 0);
+				if (session.PendingPlayerCmd != null && (!needPet || session.PendingPetCmd != null))
+				{
+					session.WaitingForAction = false;
+					ResolveRoundFromPending(session);
+				}
 			}
 		}
 
@@ -597,19 +682,50 @@ namespace Server
 			}
 		}
 
-		private static void ResolveRound(BattleSession session, byte dstX, byte dstY, ushort skillId, bool isItemUse = false, ushort itemId = 0, byte invSlot = 0)
+		private static void ResolveRoundFromPending(BattleSession session)
 		{
 			Player p = session.Player;
-			bool isDefend = (!isItemUse) && (skillId == 60021 || skillId == 60029 || skillId == 17001 || skillId == 17003);
-			session.PlayerDefending = isDefend;
+			PendingTurn pCmd = session.PendingPlayerCmd;
+			if (pCmd == null)
+			{
+				MobFighter first = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+				pCmd = new PendingTurn();
+				pCmd.ActorIndex = 0;
+				pCmd.DstX = first != null ? first.GridX : (byte)1;
+				pCmd.DstY = first != null ? first.GridY : (byte)2;
+				pCmd.SkillId = 10001;
+			}
+			pCmd.ActorIndex = 0;
+			session.PlayerDefending = (!pCmd.IsItemUse) && (pCmd.SkillId == 60021 || pCmd.SkillId == 60029 || pCmd.SkillId == 17001 || pCmd.SkillId == 17003);
+
+			PendingTurn petCmd = null;
+			if (session.Pet != null && session.Pet.CurHP > 0)
+			{
+				petCmd = session.PendingPetCmd;
+				if (petCmd == null)
+				{
+					MobFighter first = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+					petCmd = new PendingTurn();
+					petCmd.DstX = first != null ? first.GridX : (byte)1;
+					petCmd.DstY = first != null ? first.GridY : (byte)2;
+					petCmd.SkillId = 10001;
+				}
+				petCmd.ActorIndex = -1;
+				session.PetDefending = (!petCmd.IsItemUse) && (petCmd.SkillId == 60021 || petCmd.SkillId == 60029 || petCmd.SkillId == 17001 || petCmd.SkillId == 17003);
+			}
+
 			session.TurnQueue.Clear();
 			session.PendingEnd = false;
 			session.PendingWin = false;
 			session.PendingFlee = false;
 
-			// Build speed-ordered turn queue: 0 = player, 1..N = alive mobs
+			// Build speed-ordered turn queue: 0 = player, -1 = pet, 1..N = alive mobs
 			List<int> order = new List<int>();
 			order.Add(0);
+			if (petCmd != null)
+			{
+				order.Add(-1);
+			}
 			for (int i = 0; i < session.Mobs.Count; i++)
 			{
 				if (session.Mobs[i].CurHP > 0)
@@ -619,28 +735,44 @@ namespace Server
 			}
 			order.Sort((a, b) =>
 			{
-				int spdA = (a == 0) ? (session.PlayerSpdBuffTurns > 0 ? (int)(p.FullSpd * 1.3) : p.FullSpd) : session.Mobs[a - 1].FullSpd;
-				int spdB = (b == 0) ? (session.PlayerSpdBuffTurns > 0 ? (int)(p.FullSpd * 1.3) : p.FullSpd) : session.Mobs[b - 1].FullSpd;
+				int spdA = GetActorSpeed(session, p, a);
+				int spdB = GetActorSpeed(session, p, b);
 				return spdB.CompareTo(spdA);
 			});
 
 			foreach (int actor in order)
 			{
-				PendingTurn pt = new PendingTurn();
-				pt.ActorIndex = actor;
-				pt.DstX = dstX;
-				pt.DstY = dstY;
-				pt.SkillId = skillId;
-				if (actor == 0 && isItemUse)
+				if (actor == 0)
 				{
-					pt.IsItemUse = true;
-					pt.ItemId = itemId;
-					pt.InvSlot = invSlot;
+					session.TurnQueue.Enqueue(pCmd);
 				}
-				session.TurnQueue.Enqueue(pt);
+				else if (actor == -1)
+				{
+					session.TurnQueue.Enqueue(petCmd);
+				}
+				else
+				{
+					PendingTurn pt = new PendingTurn();
+					pt.ActorIndex = actor;
+					pt.SkillId = 10001;
+					session.TurnQueue.Enqueue(pt);
+				}
 			}
 
 			DispatchNextTurn(session);
+		}
+
+		private static int GetActorSpeed(BattleSession session, Player p, int actor)
+		{
+			if (actor == 0)
+			{
+				return session.PlayerSpdBuffTurns > 0 ? (int)(p.FullSpd * 1.3) : p.FullSpd;
+			}
+			if (actor == -1)
+			{
+				return session.Pet != null ? session.Pet.FullSpd : 0;
+			}
+			return session.Mobs[actor - 1].FullSpd;
 		}
 
 		private static void DispatchNextTurn(BattleSession session)
@@ -694,6 +826,19 @@ namespace Server
 						ScheduleAnimWait(session, 800);
 						return;
 					}
+					else if (turn.SkillId == 10008)
+					{
+						ExecutePlayerCaptureTurn(session, p, turn);
+						if (session.Mobs.All(m => m.CurHP <= 0))
+						{
+							session.TurnQueue.Clear();
+							session.PendingEnd = true;
+							session.PendingWin = true;
+							session.PendingFlee = false;
+						}
+						ScheduleAnimWait(session, 1300);
+						return;
+					}
 					else
 					{
 						ExecutePlayerSkillTurn(session, p, turn);
@@ -707,6 +852,23 @@ namespace Server
 						ScheduleAnimWait(session, 1300);
 						return;
 					}
+				}
+				else if (turn.ActorIndex == -1)
+				{
+					if (session.Pet == null || session.Pet.CurHP <= 0)
+					{
+						continue;
+					}
+					ExecutePetTurn(session, p, session.Pet, turn);
+					if (session.Mobs.All(m => m.CurHP <= 0))
+					{
+						session.TurnQueue.Clear();
+						session.PendingEnd = true;
+						session.PendingWin = true;
+						session.PendingFlee = false;
+					}
+					ScheduleAnimWait(session, 1300);
+					return;
 				}
 				else
 				{
@@ -850,6 +1012,14 @@ namespace Server
 				}
 
 				p.Send8_1(leveledUp);
+				if (session.Pet != null)
+				{
+					bool petLeveled = session.Pet.GainExp(expGain);
+					p.SendPetAllStats(session.Pet);
+					p.SavePetsNow();
+					Log(string.Format("PetVictory char={0} pet={1} exp=+{2} lv={3} leveled={4}",
+						p.CharID, session.Pet.NpcID, expGain, session.Pet.Level, petLeveled));
+				}
 				Log(string.Format("Victory char={0} exp=+{1} gold=+{2} drops={3} lv={4}->{5}", p.CharID, expGain, goldGain, dropCount, oldLv, newLv));
 			}
 			else if (!fled)
@@ -857,17 +1027,41 @@ namespace Server
 				// Defeated: recover 25% HP so player can continue locally
 				p.CurHP = Math.Max(1, p.FullHP / 4);
 				p.Send8_1(false);
+				if (session.Pet != null)
+				{
+					if (session.Pet.CurHP <= 0)
+					{
+						session.Pet.CurHP = Math.Max(1, session.Pet.FullHP / 4);
+					}
+					p.SendPetStat(session.Pet.Slot, 25, session.Pet.CurHP, 0);
+					p.SendPetStat(session.Pet.Slot, 26, session.Pet.CurSP, 0);
+					p.SavePetsNow();
+				}
 				Log(string.Format("Defeat char={0} restoredHP={1}", p.CharID, p.CurHP));
 			}
 			else
 			{
 				if (p.CurHP > p.FullHP) p.CurHP = p.FullHP;
 				p.Send8_1(false);
+				if (session.Pet != null)
+				{
+					p.SendPetStat(session.Pet.Slot, 25, Math.Max(0, session.Pet.CurHP), 0);
+					p.SendPetStat(session.Pet.Slot, 26, Math.Max(0, session.Pet.CurSP), 0);
+					p.SavePetsNow();
+				}
 				Log(string.Format("Fled char={0}", p.CharID));
 			}
 
-			// Exact fighter exit battle packet verified at aLogin.exe 0x00786FC8 (AC 11,1):
-			// Triggers exit action 0x27 -> 0x0078F9A0 -> 0x0078FC30 -> fadeout -> ExitBattle (0x00784310)
+			// Exit battle packet (AC 11,1) for pet (if present) and player
+			if (session.Pet != null)
+			{
+				SendPacket petLeave = new SendPacket();
+				petLeave.Pack8(11);
+				petLeave.Pack8(1);
+				petLeave.Pack8(session.PetGridX);
+				petLeave.Pack8(session.PetGridY);
+				p.Send(petLeave);
+			}
 			SendPacket pLeave = new SendPacket();
 			pLeave.Pack8(11);
 			pLeave.Pack8(1);
@@ -944,16 +1138,38 @@ namespace Server
 				}
 			}
 
+			bool targetIsPet = (session.Pet != null && session.Pet.CurHP > 0 && turn.DstX == session.PetGridX && turn.DstY == session.PetGridY);
+			byte srcX = (turn.ActorIndex == -1) ? session.PetGridX : session.PlayerGridX;
+			byte srcY = (turn.ActorIndex == -1) ? session.PetGridY : session.PlayerGridY;
+			byte tgtX = targetIsPet ? session.PetGridX : session.PlayerGridX;
+			byte tgtY = targetIsPet ? session.PetGridY : session.PlayerGridY;
+
 			List<BattleEffect> effects = new List<BattleEffect>();
-			if (hpPer > 0)
+			if (targetIsPet)
 			{
-				p.CurHP = Math.Min(p.FullHP, p.CurHP + hpPer);
-				effects.Add(new BattleEffect(25, (uint)hpPer, 0));
+				if (hpPer > 0)
+				{
+					session.Pet.CurHP = Math.Min(session.Pet.FullHP, session.Pet.CurHP + hpPer);
+					effects.Add(new BattleEffect(25, (uint)hpPer, 0));
+				}
+				if (spPer > 0)
+				{
+					session.Pet.CurSP = Math.Min(session.Pet.FullSP, session.Pet.CurSP + spPer);
+					effects.Add(new BattleEffect(26, (uint)spPer, 0));
+				}
 			}
-			if (spPer > 0)
+			else
 			{
-				p.CurSP = Math.Min(p.FullSP, p.CurSP + spPer);
-				effects.Add(new BattleEffect(26, (uint)spPer, 0));
+				if (hpPer > 0)
+				{
+					p.CurHP = Math.Min(p.FullHP, p.CurHP + hpPer);
+					effects.Add(new BattleEffect(25, (uint)hpPer, 0));
+				}
+				if (spPer > 0)
+				{
+					p.CurSP = Math.Min(p.FullSP, p.CurSP + spPer);
+					effects.Add(new BattleEffect(26, (uint)spPer, 0));
+				}
 			}
 			if (effects.Count == 0)
 			{
@@ -961,19 +1177,30 @@ namespace Server
 			}
 
 			BattleTargetResult res = new BattleTargetResult();
-			res.DstX = session.PlayerGridX;
-			res.DstY = session.PlayerGridY;
+			res.DstX = tgtX;
+			res.DstY = tgtY;
 			res.Hit = 1;
 			res.AtkType = 4; // Non-melee direct heal/restore effect (verified aLogin.exe dispatch_0078d4c0.c)
 			res.Effects = effects;
 
 			List<BattleTargetResult> targets = new List<BattleTargetResult>(1);
 			targets.Add(res);
-			SendMultiAction(p, session.PlayerGridX, session.PlayerGridY, 10024, targets);
-			SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 25, Math.Max(0, p.CurHP));
-			SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 26, Math.Max(0, p.CurSP));
-			p.Send8_1(false);
-			Log(string.Format("Player item char={0} item={1} slot={2} hp+={3} sp+={4}", p.CharID, turn.ItemId, foundSlot, hpPer, spPer));
+			SendMultiAction(p, srcX, srcY, 10024, targets);
+			if (targetIsPet)
+			{
+				SendBattleStat(p, session.PetGridX, session.PetGridY, 25, Math.Max(0, session.Pet.CurHP));
+				SendBattleStat(p, session.PetGridX, session.PetGridY, 26, Math.Max(0, session.Pet.CurSP));
+				p.SendPetStat(session.Pet.Slot, 25, Math.Max(0, session.Pet.CurHP), 0);
+				p.SendPetStat(session.Pet.Slot, 26, Math.Max(0, session.Pet.CurSP), 0);
+				p.SavePetsNow();
+			}
+			else
+			{
+				SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 25, Math.Max(0, p.CurHP));
+				SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 26, Math.Max(0, p.CurSP));
+				p.Send8_1(false);
+			}
+			Log(string.Format("Battle item char={0} targetPet={1} item={2} slot={3} hp+={4} sp+={5}", p.CharID, targetIsPet, turn.ItemId, foundSlot, hpPer, spPer));
 		}
 
 		private static void ExecutePlayerSkillTurn(BattleSession session, Player p, PendingTurn turn)
@@ -1135,12 +1362,168 @@ namespace Server
 				}
 			}
 
-			int atkStat = isMagic ? mob.FullMatk : mob.FullAtk;
-			int defStat = isMagic ? p.FullMdef : p.FullDef;
-			int dmg = CalcSkillDamage(atkStat, defStat, atkElem, p.Element, session.PlayerDefending, mult, session.PlayerShieldTurns > 0);
-			p.CurHP = Math.Max(0, p.CurHP - dmg);
-			SendSingleAction(p, mob.GridX, mob.GridY, session.PlayerGridX, session.PlayerGridY, animSkill, 1, 0, 25, (uint)dmg, 1);
-			Log(string.Format("Mob {0} skill={1} hit player dmg={2} playerHP={3}/{4}", mob.ID, animSkill, dmg, p.CurHP, p.FullHP));
+			bool hitPet = (session.Pet != null && session.Pet.CurHP > 0 && NextRand(0, 100) < 45);
+			if (hitPet)
+			{
+				int atkStat = isMagic ? mob.FullMatk : mob.FullAtk;
+				int defStat = isMagic ? session.Pet.FullMdef : session.Pet.FullDef;
+				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, session.Pet.Element, session.PetDefending, mult, false);
+				session.Pet.CurHP = Math.Max(0, session.Pet.CurHP - dmg);
+				SendSingleAction(p, mob.GridX, mob.GridY, session.PetGridX, session.PetGridY, animSkill, 1, 0, 25, (uint)dmg, 1);
+				Log(string.Format("Mob {0} skill={1} hit pet dmg={2} petHP={3}/{4}", mob.ID, animSkill, dmg, session.Pet.CurHP, session.Pet.FullHP));
+			}
+			else
+			{
+				int atkStat = isMagic ? mob.FullMatk : mob.FullAtk;
+				int defStat = isMagic ? p.FullMdef : p.FullDef;
+				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, p.Element, session.PlayerDefending, mult, session.PlayerShieldTurns > 0);
+				p.CurHP = Math.Max(0, p.CurHP - dmg);
+				SendSingleAction(p, mob.GridX, mob.GridY, session.PlayerGridX, session.PlayerGridY, animSkill, 1, 0, 25, (uint)dmg, 1);
+				Log(string.Format("Mob {0} skill={1} hit player dmg={2} playerHP={3}/{4}", mob.ID, animSkill, dmg, p.CurHP, p.FullHP));
+			}
+		}
+
+		public static bool ExecutePlayerCaptureTurn(object sessionObj, Player p, object turnObj)
+		{
+			BattleSession session = sessionObj as BattleSession;
+			PendingTurn turn = turnObj as PendingTurn;
+			if (session == null || p == null || turn == null) return false;
+			return ExecutePlayerCaptureTurn(session, p, turn);
+		}
+
+		private static bool ExecutePlayerCaptureTurn(BattleSession session, Player p, PendingTurn turn)
+		{
+			MobFighter target = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == turn.DstX && m.GridY == turn.DstY);
+			if (target == null)
+			{
+				target = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+			}
+			if (target == null)
+			{
+				SendSingleAction(p, session.PlayerGridX, session.PlayerGridY, session.PlayerGridX, session.PlayerGridY, 10009, 0, 0, 25, 0, 0);
+				return false;
+			}
+
+			bool canCatch = (p.FreePetSlots > 0) && (target.Level <= p.Level + 5);
+			double hpRatio = (double)target.CurHP / Math.Max(1, target.MaxHP);
+			int catchChance = canCatch ? Math.Min(90, 35 + (int)(50.0 * (1.0 - hpRatio))) : 0;
+			bool success = canCatch && (NextRand(0, 100) < catchChance);
+
+			if (success)
+			{
+				PetData caught = PetHelper.CreateByNpcId((ushort)target.ID, target.Level);
+				if (caught == null)
+				{
+					caught = new PetData();
+					caught.NpcID = (ushort)target.ID;
+					caught.Name = target.Name ?? "Pet";
+					caught.Level = target.Level;
+					caught.Element = target.Element;
+					caught.Str = (ushort)(target.Level * 2 + 3);
+					caught.Con = (ushort)(target.Level * 2 + 3);
+					caught.Int = (ushort)(target.Level + 2);
+					caught.Wis = (ushort)(target.Level + 2);
+					caught.Agi = (ushort)(target.Level * 2 + 2);
+					caught.TotalExp = PetData.ExpForLevel(caught.Level);
+					caught.CurHP = caught.FullHP;
+					caught.CurSP = caught.FullSP;
+				}
+				if (p.AddPet(caught, true))
+				{
+					target.CurHP = 0;
+					SendSingleAction(p, session.PlayerGridX, session.PlayerGridY, target.GridX, target.GridY, 10008, 1, 0, 25, 0, 0);
+					Log(string.Format("Capture OK char={0} mob={1} slot={2}", p.CharID, target.ID, caught.Slot));
+					return true;
+				}
+			}
+
+			SendSingleAction(p, session.PlayerGridX, session.PlayerGridY, target.GridX, target.GridY, 10009, 0, 0, 25, 0, 0);
+			Log(string.Format("Capture FAIL char={0} mob={1} free={2} chance={3}", p.CharID, target.ID, p.FreePetSlots, catchChance));
+			return false;
+		}
+
+		private static void ExecutePetTurn(BattleSession session, Player p, PetData pet, PendingTurn turn)
+		{
+			if (turn.IsItemUse)
+			{
+				ExecutePlayerItemTurn(session, p, turn);
+				return;
+			}
+
+			bool isDefend = (turn.SkillId == 60021 || turn.SkillId == 60029 || turn.SkillId == 17001 || turn.SkillId == 17003);
+			if (isDefend)
+			{
+				SendSingleAction(p, session.PetGridX, session.PetGridY, session.PetGridX, session.PetGridY, turn.SkillId, 1, 1, 25, 0, 0);
+				return;
+			}
+
+			ushort skillId = turn.SkillId;
+			SkillInfo sk = SkillDatLoader.Get(skillId);
+			if (sk != null && sk.SpCost > 0)
+			{
+				if (pet.CurSP < sk.SpCost)
+				{
+					skillId = 10001;
+					sk = null;
+				}
+				else
+				{
+					pet.CurSP -= sk.SpCost;
+					SendBattleStat(p, session.PetGridX, session.PetGridY, 26, Math.Max(0, pet.CurSP));
+					p.SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
+				}
+			}
+
+			ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+			MobFighter primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == turn.DstX && m.GridY == turn.DstY);
+			if (primary == null)
+			{
+				primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+			}
+			if (primary == null)
+			{
+				return;
+			}
+
+			int maxTargets = (sk != null) ? (sk.TargetCount >= 8 ? session.Mobs.Count : Math.Max(1, (int)sk.TargetCount)) : 1;
+			List<MobFighter> targets = new List<MobFighter>(maxTargets);
+			targets.Add(primary);
+			if (maxTargets > 1)
+			{
+				for (int i = 0; i < session.Mobs.Count && targets.Count < maxTargets; i++)
+				{
+					MobFighter m = session.Mobs[i];
+					if (m != primary && m.CurHP > 0)
+					{
+						targets.Add(m);
+					}
+				}
+			}
+
+			bool isMagic = (sk != null && (sk.EffectType == 2 || sk.EffectType == 3 || sk.EffectType == 23));
+			int atkStat = isMagic ? pet.FullMatk : pet.FullAtk;
+			Affinity atkElem = (sk != null && sk.GetAffinity() != Affinity.Normal) ? sk.GetAffinity() : pet.Element;
+			double mult = (sk != null && sk.SpCost > 0) ? (1.0 + Math.Min(1.5, Math.Max(0.15, sk.Power * 0.08))) : 1.0;
+
+			List<BattleTargetResult> results = new List<BattleTargetResult>(targets.Count);
+			for (int i = 0; i < targets.Count; i++)
+			{
+				MobFighter target = targets[i];
+				int defStat = isMagic ? target.FullMdef : target.FullDef;
+				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, target.Element, false, mult, false);
+				target.CurHP = Math.Max(0, target.CurHP - dmg);
+				BattleTargetResult tr = new BattleTargetResult();
+				tr.DstX = target.GridX;
+				tr.DstY = target.GridY;
+				tr.Hit = 1;
+				tr.AtkType = 0;
+				tr.Effects.Add(new BattleEffect(25, (uint)dmg, 1));
+				results.Add(tr);
+				Log(string.Format("Pet {0} skill={1} hit mob {2} dmg={3} mobHP={4}/{5}",
+					pet.NpcID, animSkill, target.ID, dmg, target.CurHP, target.MaxHP));
+			}
+
+			SendMultiAction(p, session.PetGridX, session.PetGridY, animSkill, results);
 		}
 
 		public static ushort GrantMobDrop(Player p, MobFighter mob)
@@ -1296,7 +1679,25 @@ namespace Server
 						MobFighter first = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
 						byte tx = first != null ? first.GridX : (byte)1;
 						byte ty = first != null ? first.GridY : (byte)2;
-						ResolveRound(session, tx, ty, 10001);
+						if (session.PendingPlayerCmd == null)
+						{
+							PendingTurn autoP = new PendingTurn();
+							autoP.ActorIndex = 0;
+							autoP.DstX = tx;
+							autoP.DstY = ty;
+							autoP.SkillId = 10001;
+							session.PendingPlayerCmd = autoP;
+						}
+						if (session.Pet != null && session.Pet.CurHP > 0 && session.PendingPetCmd == null)
+						{
+							PendingTurn autoPet = new PendingTurn();
+							autoPet.ActorIndex = -1;
+							autoPet.DstX = tx;
+							autoPet.DstY = ty;
+							autoPet.SkillId = 10001;
+							session.PendingPetCmd = autoPet;
+						}
+						ResolveRoundFromPending(session);
 					}
 				}
 			}

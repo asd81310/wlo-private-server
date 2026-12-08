@@ -668,7 +668,49 @@ namespace Game.Code
 					 src.Type == eItemType.Battle_Item ||
 					 src.Type == eItemType.Item ||
 					 src.Type == eItemType.Pet_Fruit);
-				if (!isConsumable || tgrt != 0)
+				if (!isConsumable)
+				{
+					return;
+				}
+				if (tgrt >= 1 && tgrt <= 4)
+				{
+					PetData pet = owner.GetPet(tgrt);
+					if (pet == null)
+					{
+						return;
+					}
+					if (pet.CurHP >= pet.FullHP && hpPer > 0 && spPer == 0)
+					{
+						return;
+					}
+					if (pet.CurSP >= pet.FullSP && spPer > 0 && hpPer == 0)
+					{
+						return;
+					}
+					if (pet.CurHP >= pet.FullHP && pet.CurSP >= pet.FullSP)
+					{
+						return;
+					}
+					InvItem usedPet = RemoveItem(slot, ammt, true);
+					if (usedPet == null || usedPet.Ammt == 0)
+					{
+						return;
+					}
+					if (hpPer > 0)
+					{
+						pet.CurHP = Math.Min(pet.FullHP, pet.CurHP + hpPer * usedPet.Ammt);
+					}
+					if (spPer > 0)
+					{
+						pet.CurSP = Math.Min(pet.FullSP, pet.CurSP + spPer * usedPet.Ammt);
+					}
+					owner.SendPetStat(pet.Slot, 25, pet.CurHP, 0);
+					owner.SendPetStat(pet.Slot, 26, pet.CurSP, 0);
+					owner.SavePetsNow();
+					owner.Send(Tools.FromFormat("bb", 23, 15));
+					return;
+				}
+				if (tgrt != 0)
 				{
 					return;
 				}

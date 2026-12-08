@@ -205,16 +205,16 @@ namespace Server
 				if (w1 == 5)
 				{
 					if (op == 0) return true;
-					const int freeTeamSlots = 4;
+					int freeTeamSlots = p.FreePetSlots;
 					return CompareOp(freeTeamSlots, op, target);
 				}
 				if (w1 == 1 && w2 >= 10000)
 				{
-					return false;
+					return p.HasPet(w2);
 				}
 				if (w1 == 2 && w2 >= 10000)
 				{
-					return true;
+					return !p.HasPet(w2);
 				}
 				return true;
 			}
@@ -661,9 +661,45 @@ namespace Server
 					return;
 				}
 
-				if (ss.dialogPtr == 3 || ss.dialogPtr == 9)
+				if (ss.dialogPtr == 3)
 				{
-					Log(string.Format("Skip companion/emote dp={0} d1={1} d2={2}", ss.dialogPtr, ss.d1, ss.d2));
+					if (ss.d1 == 1 && ss.d2 > 0)
+					{
+						if (!p.HasPet(ss.d2) && p.FreePetSlots > 0)
+						{
+							PetData pet = PetHelper.CreateByNpcId(ss.d2);
+							if (pet != null && p.AddPet(pet, true))
+							{
+								if (p.ActivePetSlot == 0)
+								{
+									p.SetActivePet(pet.Slot, true);
+								}
+								Log(string.Format("CompanionJoin map={0} npc={1} slot={2}", session.MapId, ss.d2, pet.Slot));
+							}
+						}
+					}
+					else if (ss.d1 == 2 && ss.d2 > 0)
+					{
+						bool removed = p.RemovePetByNpcId(ss.d2, true);
+						Log(string.Format("CompanionLeave map={0} npc={1} ok={2}", session.MapId, ss.d2, removed));
+					}
+					else if (ss.d1 == 5 && ss.d2 > 0)
+					{
+						int delta = (ss.d4 >> 8);
+						if (delta == 0) delta = 1;
+						p.AdjustPetAmity(ss.d2, delta);
+						Log(string.Format("CompanionAmity map={0} npc={1} delta={2}", session.MapId, ss.d2, delta));
+					}
+					else
+					{
+						Log(string.Format("CompanionOther dp=3 d1={0} d2={1} d3={2} d4={3}", ss.d1, ss.d2, ss.d3, ss.d4));
+					}
+					continue;
+				}
+
+				if (ss.dialogPtr == 9)
+				{
+					Log(string.Format("Skip emote dp={0} d1={1} d2={2}", ss.dialogPtr, ss.d1, ss.d2));
 					continue;
 				}
 

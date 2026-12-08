@@ -162,6 +162,39 @@ namespace DataBase
 					}
 					c.LoadSkills(skMap);
 				}
+				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", c.CharID));
+				if (pdt != null && pdt.Rows.Count > 0)
+				{
+					List<PetData> petList = new List<PetData>(pdt.Rows.Count);
+					for (int i = 0; i < pdt.Rows.Count; i++)
+					{
+						PetData pet = new PetData();
+						byte.TryParse(pdt.Rows[i]["slot"].ToString(), out pet.Slot);
+						ushort.TryParse(pdt.Rows[i]["npcID"].ToString(), out pet.NpcID);
+						pet.Name = pdt.Rows[i]["name"] != DBNull.Value ? pdt.Rows[i]["name"].ToString() : "";
+						byte.TryParse(pdt.Rows[i]["level"].ToString(), out pet.Level);
+						long.TryParse(pdt.Rows[i]["totalExp"].ToString(), out pet.TotalExp);
+						int.TryParse(pdt.Rows[i]["curHP"].ToString(), out pet.CurHP);
+						int.TryParse(pdt.Rows[i]["curSP"].ToString(), out pet.CurSP);
+						ushort.TryParse(pdt.Rows[i]["str"].ToString(), out pet.Str);
+						ushort.TryParse(pdt.Rows[i]["con"].ToString(), out pet.Con);
+						ushort.TryParse(pdt.Rows[i]["intel"].ToString(), out pet.Int);
+						ushort.TryParse(pdt.Rows[i]["wis"].ToString(), out pet.Wis);
+						ushort.TryParse(pdt.Rows[i]["agi"].ToString(), out pet.Agi);
+						byte elemByte = 0;
+						byte.TryParse(pdt.Rows[i]["element"].ToString(), out elemByte);
+						pet.Element = (elemByte >= 1 && elemByte <= 4) ? (Affinity)elemByte : Affinity.Normal;
+						byte.TryParse(pdt.Rows[i]["amity"].ToString(), out pet.Amity);
+						byte actByte = 0;
+						byte.TryParse(pdt.Rows[i]["isActive"].ToString(), out actByte);
+						pet.IsActive = (actByte != 0);
+						if (pet.NpcID > 0)
+						{
+							petList.Add(pet);
+						}
+					}
+					c.LoadPets(petList);
+				}
 			}
 			catch
 			{

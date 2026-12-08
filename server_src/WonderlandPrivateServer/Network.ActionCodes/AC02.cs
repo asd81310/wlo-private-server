@@ -305,6 +305,90 @@ namespace Network.ActionCodes
 						SendLocalNotice(p, "[系統] :skill 指令格式錯誤");
 						break;
 					}
+				case ":pet":
+					try
+					{
+						string subCmd = (array.Length >= 2) ? array[1].Trim().ToLowerInvariant() : "list";
+						if (subCmd == "list")
+						{
+							List<PetData> snap = p.GetPetsSnapshot();
+							if (snap.Count == 0)
+							{
+								SendLocalNotice(p, "[系統] 目前沒有任何夥伴/寵物");
+							}
+							else
+							{
+								StringBuilder sb = new StringBuilder("[寵物] ");
+								for (int pi = 0; pi < snap.Count; pi++)
+								{
+									PetData pt = snap[pi];
+									sb.AppendFormat("[{0}]{1}({2}) Lv.{3} HP {4}/{5}{6} ",
+										pt.Slot, pt.Name, pt.NpcID, pt.Level, pt.CurHP, pt.FullHP, pt.IsActive ? "[出戰]" : "");
+								}
+								SendLocalNotice(p, sb.ToString().TrimEnd());
+							}
+						}
+						else if (subCmd == "add" && array.Length >= 3)
+						{
+							ushort npcId = ushort.Parse(array[2]);
+							PetData pt = Server.PetHelper.CreateByNpcId(npcId);
+							if (pt == null)
+							{
+								SendLocalNotice(p, "[系統] 找不到 NpcID=" + npcId);
+							}
+							else if (!p.AddPet(pt, true))
+							{
+								SendLocalNotice(p, "[系統] 夥伴欄位已滿 (最多4位)");
+							}
+							else
+							{
+								if (p.ActivePetSlot == 0)
+								{
+									p.SetActivePet(pt.Slot, true);
+								}
+								SendLocalNotice(p, string.Format("[系統] 已加入夥伴 {0}({1}) 欄位={2}", pt.Name, pt.NpcID, pt.Slot));
+							}
+						}
+						else if (subCmd == "active" && array.Length >= 3)
+						{
+							byte slot = byte.Parse(array[2]);
+							if (p.SetActivePet(slot, true))
+							{
+								SendLocalNotice(p, "[系統] 已設定出戰夥伴欄位=" + slot);
+							}
+							else
+							{
+								SendLocalNotice(p, "[系統] 該欄位沒有夥伴");
+							}
+						}
+						else if (subCmd == "rest")
+						{
+							p.SetActivePet(0, true);
+							SendLocalNotice(p, "[系統] 已收回出戰夥伴");
+						}
+						else if (subCmd == "del" && array.Length >= 3)
+						{
+							byte slot = byte.Parse(array[2]);
+							if (p.RemovePet(slot, true))
+							{
+								SendLocalNotice(p, "[系統] 已放生夥伴欄位=" + slot);
+							}
+							else
+							{
+								SendLocalNotice(p, "[系統] 該欄位沒有夥伴");
+							}
+						}
+						else
+						{
+							SendLocalNotice(p, "[系統] 用法: :pet list | add <npcId> | active <slot> | rest | del <slot>");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :pet 指令格式錯誤");
+						break;
+					}
 				default:
 				{
 					if (p.CurMap == null) break;
