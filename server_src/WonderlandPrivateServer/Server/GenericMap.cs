@@ -43,6 +43,7 @@ namespace Server
 			{
 				t.Send(Tools.FromFormat("bbbw", 5, 13, b, 1));
 			}
+			QuestEventEngine.SendInitialPropStates(t, (ushort)_mapID);
 		}
 
 		protected override void SendMapObjects(PacketBuilder tmp)

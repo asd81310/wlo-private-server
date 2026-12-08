@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using DataFiles;
 using Game;
 using Game.Code;
 using Game.Maps;
@@ -56,6 +57,7 @@ namespace Server
 		}
 
 		private static readonly ConcurrentDictionary<uint, EventSession> _sessions = new ConcurrentDictionary<uint, EventSession>();
+		private static readonly ConcurrentDictionary<string, byte> _propStates = new ConcurrentDictionary<string, byte>();
 
 		private static void Log(string msg)
 		{
@@ -154,6 +156,12 @@ namespace Server
 
 		public static bool EvaluateCondition(Player p, EvSub cond)
 		{
+			ushort mapId = (p != null && p.CurMap != null) ? (ushort)p.CurMap.MapID : (ushort)0;
+			return EvaluateCondition(p, cond, mapId, true);
+		}
+
+		public static bool EvaluateCondition(Player p, EvSub cond, ushort mapId, bool evalPropState)
+		{
 			if (p == null || cond == null || cond.words == null || cond.words.Length < 4)
 			{
 				return true;
@@ -168,6 +176,13 @@ namespace Server
 			if (w0 == 0 || (w0 < 1000 && w1 >= 30 && w1 <= 45))
 			{
 				return true;
+			}
+
+			if (w0 < 1000 && w1 == 3)
+			{
+				if (!evalPropState) return true;
+				int propVal = (int)GetPropState(p, mapId, w0);
+				return CompareOp(propVal, op, target);
 			}
 
 			if (w0 >= 1000)
@@ -252,10 +267,16 @@ namespace Server
 
 		public static bool EvaluateBranchConditions(Player p, EvBranch branch)
 		{
+			ushort mapId = (p != null && p.CurMap != null) ? (ushort)p.CurMap.MapID : (ushort)0;
+			return EvaluateBranchConditions(p, branch, mapId, true);
+		}
+
+		public static bool EvaluateBranchConditions(Player p, EvBranch branch, ushort mapId, bool evalPropState)
+		{
 			if (branch == null || branch.Conditions == null) return false;
 			for (int i = 0; i < branch.Conditions.Count; i++)
 			{
-				if (!EvaluateCondition(p, branch.Conditions[i]))
+				if (!EvaluateCondition(p, branch.Conditions[i], mapId, evalPropState))
 				{
 					return false;
 				}
@@ -374,6 +395,152 @@ namespace Server
 		{
 			EventSession removed;
 			_sessions.TryRemove(charId, out removed);
+		}
+
+		public static void ClearPlayerState(uint charId)
+		{
+			ClearSession(charId);
+			string prefix = charId + ":";
+			foreach (string key in _propStates.Keys)
+			{
+				if (key.StartsWith(prefix, StringComparison.Ordinal))
+				{
+					byte dummy;
+					_propStates.TryRemove(key, out dummy);
+				}
+			}
+		}
+
+		// Matches aLogin.exe FUN_00872bcc (0x00872bcc): Npc.Type 6, 9, 10 use server-controlled +0x11f frame state
+		public static bool IsStatefulPropType(byte npcType)
+		{
+			return npcType == 6 || npcType == 9 || npcType == 10;
+		}
+
+		private static string PropStateKey(uint charId, ushort mapId, ushort clickId)
+		{
+			return charId + ":" + mapId + ":" + clickId;
+		}
+
+		public static void SetPropState(Player p, ushort mapId, ushort clickId, byte state)
+		{
+			if (p == null || p.CharID == 0 || clickId == 0) return;
+			_propStates[PropStateKey(p.CharID, mapId, clickId)] = state;
+		}
+
+		public static void SendPropState(Player p, ushort clickId, byte state)
+		{
+			if (p == null || clickId == 0) return;
+			// RECV AC=22, sub=1 (0x007fbc60): sets npc[clickId]+0x11f = state and plays smash SFX if 0->1
+			p.Send(Tools.FromFormat("bbWb", 22, 1, clickId, state));
+		}
+
+		public static void SendPropVisibility(Player p, ushort clickId, bool show, ushort seconds)
+		{
+			if (p == null || clickId == 0) return;
+			// RECV AC=22, sub=10 (hide: 0x006d94f9) / sub=11 (show: 0x006d957d)
+			p.Send(Tools.FromFormat("bbWW", 22, show ? (byte)11 : (byte)10, clickId, seconds));
+		}
+
+		public static byte GetPropState(Player p, ushort mapId, ushort clickId)
+		{
+			if (p == null || mapId == 0 || clickId == 0) return 0;
+			byte cached;
+			if (p.CharID != 0 && _propStates.TryGetValue(PropStateKey(p.CharID, mapId, clickId), out cached))
+			{
+				return cached;
+			}
+			EvNpc npc = EveEventLoader.GetNpc(mapId, clickId);
+			if (npc == null || npc.ev == null) return 0;
+
+			for (int i = 0; i < npc.ev.Count; i++)
+			{
+				EvEvent ev = EveEventLoader.GetEvent(mapId, npc.ev[i]);
+				if (ev == null || ev.subs == null) continue;
+				List<EvBranch> branches = ParseBranches(ev);
+				bool hasExplicitBreakAction = false;
+				bool anyExplicitBreakReady = false;
+				bool hasPropIntactCond = false;
+
+				for (int bIdx = 0; bIdx < branches.Count; bIdx++)
+				{
+					EvBranch b = branches[bIdx];
+					if (b == null || b.IsChoiceBranch) continue;
+
+					if (BranchHasPropIntactCondition(b, clickId))
+					{
+						hasPropIntactCond = true;
+					}
+
+					bool setsBroken = false;
+					if (b.Actions != null)
+					{
+						for (int aIdx = 0; aIdx < b.Actions.Count; aIdx++)
+						{
+							EvSubSub act = b.Actions[aIdx];
+							if (act != null && act.dialogPtr == 2 && act.d2 == 5
+								&& (act.d1 == clickId || act.d1 == 0) && (((short)act.d4) >> 8) == 1)
+							{
+								setsBroken = true;
+								break;
+							}
+						}
+					}
+					if (setsBroken)
+					{
+						hasExplicitBreakAction = true;
+						if (EvaluateBranchConditions(p, b, mapId, false))
+						{
+							anyExplicitBreakReady = true;
+						}
+					}
+				}
+
+				if (hasExplicitBreakAction)
+				{
+					if (!anyExplicitBreakReady && p.HasUnlock(mapId, ev.clickID))
+					{
+						return 1;
+					}
+				}
+				else if (hasPropIntactCond && p.HasUnlock(mapId, ev.clickID))
+				{
+					return 1;
+				}
+			}
+			return 0;
+		}
+
+		private static bool BranchHasPropIntactCondition(EvBranch b, ushort clickId)
+		{
+			if (b == null || b.Conditions == null || clickId == 0) return false;
+			for (int c = 0; c < b.Conditions.Count; c++)
+			{
+				EvSub cond = b.Conditions[c];
+				if (cond == null || cond.words == null || cond.words.Length < 4) continue;
+				if (cond.words[0] == clickId && cond.words[1] == 3)
+				{
+					int op = cond.words[3] & 0xFF;
+					int target = cond.words[3] >> 8;
+					if (op == 5 && target == 0) return true;
+				}
+			}
+			return false;
+		}
+
+		public static void SendInitialPropStates(Player p, ushort mapId)
+		{
+			if (p == null || mapId == 0) return;
+			EvMap evMap = EveEventLoader.GetMap(mapId);
+			if (evMap == null || evMap.npcs == null) return;
+			foreach (EvNpc npc in evMap.npcs.Values)
+			{
+				if (npc == null || npc.clickId == 0) continue;
+				NpcInfo info = NpcDatLoader.Get(npc.npcId);
+				if (info == null || !IsStatefulPropType(info.Type)) continue;
+				byte state = GetPropState(p, mapId, npc.clickId);
+				SendPropState(p, npc.clickId, state);
+			}
 		}
 
 		public static bool StartNpcInteraction(Player p, ushort mapId, ushort clickId, EvNpc npc)
@@ -784,6 +951,25 @@ namespace Server
 					continue;
 				}
 
+				if (ss.dialogPtr == 2 && ss.d2 == 5)
+				{
+					byte propState = (byte)((ss.d4 >> 8) & 0xFF);
+					ushort targetClick = (ss.d1 > 0) ? ss.d1 : session.ClickId;
+					SetPropState(p, session.MapId, targetClick, propState);
+					SendPropState(p, targetClick, propState);
+					Log(string.Format("PropState map={0} click={1} state={2}", session.MapId, targetClick, propState));
+					continue;
+				}
+
+				if (ss.dialogPtr == 2 && (ss.d2 == 3 || ss.d2 == 4) && (ss.d3 < 100 || ss.d4 != 0) && ss.d1 > 0)
+				{
+					bool show = (ss.d2 == 4);
+					ushort sec = (((short)ss.d4 >> 8) < 0 || ss.d3 == 0) ? (ushort)0xFFFF : ss.d3;
+					SendPropVisibility(p, ss.d1, show, sec);
+					Log(string.Format("PropVis map={0} click={1} show={2} sec={3}", session.MapId, ss.d1, show, sec));
+					continue;
+				}
+
 				if ((ss.dialogPtr == 2 || ss.dialogPtr == 8) && (ss.d3 < 100 || ss.d4 != 0))
 				{
 					continue;
@@ -804,6 +990,30 @@ namespace Server
 						session.WaitingMenu = false;
 						AC32._lastDialog[p.CharID] = DateTime.Now;
 						return;
+					}
+				}
+			}
+
+			if (session.Npc != null && BranchHasPropIntactCondition(session.ActiveBranch, session.ClickId))
+			{
+				NpcInfo npcInfo = NpcDatLoader.Get(session.Npc.npcId);
+				if (npcInfo != null && IsStatefulPropType(npcInfo.Type))
+				{
+					bool explicitSet = false;
+					for (int i = 0; i < actions.Count; i++)
+					{
+						EvSubSub act = actions[i];
+						if (act != null && act.dialogPtr == 2 && act.d2 == 5 && (act.d1 == session.ClickId || act.d1 == 0))
+						{
+							explicitSet = true;
+							break;
+						}
+					}
+					if (!explicitSet)
+					{
+						SetPropState(p, session.MapId, session.ClickId, 1);
+						SendPropState(p, session.ClickId, 1);
+						Log(string.Format("AutoPropBreak map={0} click={1} state=1", session.MapId, session.ClickId));
 					}
 				}
 			}

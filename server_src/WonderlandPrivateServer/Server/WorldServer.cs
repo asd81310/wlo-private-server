@@ -291,7 +291,7 @@ namespace Server
 		private void OnPlayerDisconnected(Player p)
 		{
 			if (p == null) return;
-			try { QuestEventEngine.ClearSession(p.CharID); } catch { }
+			try { QuestEventEngine.ClearPlayerState(p.CharID); } catch { }
 			try { BattleManager.ForceClear(p.CharID); } catch { }
 			try { PartyManager.OnPlayerDisconnect(p.CharID); } catch { }
 			try { TradeManager.OnPlayerDisconnect(p.CharID); } catch { }
