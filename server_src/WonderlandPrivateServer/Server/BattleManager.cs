@@ -482,16 +482,18 @@ namespace Server
 			}
 
 			// 2. Send AC 11,250 (Enter battle + fighter list, exact 32-byte fighter stride)
+			// Client FUN_00782908 reads [battleType(1), fighterType(1), id(4), clickId(2), ownerId(4), gx(1), gy(1),
+			//   maxHP(4), maxSP(2), curHP(4), curSP(2), lv(1), elem(1), reborn(1), job(1), pad(2)] = 32 bytes PER fighter!
 			SendPacket init = new SendPacket();
 			init.Pack8(11);
 			init.Pack8(250);
 			init.Pack16(session.Background);
-			init.Pack8((byte)eBattleType.normal); // 3 = normal wild battle
 
 			for (int i = 0; i < session.Participants.Count; i++)
 			{
 				BattleParticipant part = session.Participants[i];
 				Player ally = part.Player;
+				init.Pack8((byte)eBattleType.normal); // 3 = normal wild battle (sets client +0x1f16 for THIS player!)
 				init.Pack8((byte)eFighterType.player);
 				init.Pack32(ally.CharID);
 				init.Pack16(0);
@@ -508,10 +510,10 @@ namespace Server
 				init.Pack8((byte)ally.Job);
 				init.Pack8(0);
 				init.Pack8(0);
-				init.Pack8(0);
 
 				if (part.Pet != null)
 				{
+					init.Pack8((byte)eBattleType.normal);
 					init.Pack8((byte)eFighterType.Pet);
 					init.Pack32(part.Pet.NpcID);
 					init.Pack16(0);
@@ -528,13 +530,13 @@ namespace Server
 					init.Pack8(part.Pet.Job);
 					init.Pack8(0);
 					init.Pack8(0);
-					init.Pack8(0);
 				}
 			}
 
-			// Mob fighter entries (32 bytes each, type=7)
+			// Mob fighter entries (32 bytes each, battleType=3, fighterType=7)
 			foreach (MobFighter m in session.Mobs)
 			{
+				init.Pack8((byte)eBattleType.normal);
 				init.Pack8((byte)eFighterType.Npc_Mob);
 				init.Pack32(m.ID);
 				init.Pack16(m.ClickID);
@@ -547,7 +549,6 @@ namespace Server
 				init.Pack16((ushort)Math.Max(0, m.CurSP));
 				init.Pack8(m.Level);
 				init.Pack8((byte)m.Element);
-				init.Pack8(0);
 				init.Pack8(0);
 				init.Pack8(0);
 				init.Pack8(0);

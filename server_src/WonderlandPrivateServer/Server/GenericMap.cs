@@ -59,7 +59,7 @@ namespace Server
 			foreach (EvGroundItem item in groundItems)
 			{
 				ushort num = (ushort)((item.clickId < 256) ? item.clickId : 0);
-				if (num != 0)
+				if (num != 0 && !Wonderland_Private_Server.ActionCodes.AC23.IsGroundItemHidden((ushort)_mapID, item.clickId))
 				{
 					sendPacket.Pack8(3);
 					sendPacket.Pack16(num);
@@ -140,6 +140,7 @@ namespace Server
 
 		public void TickMobWandering()
 		{
+			Wonderland_Private_Server.ActionCodes.AC23.TickGroundRespawns(this);
 			if (DateTime.Now < _nextWander) return;
 			_nextWander = DateTime.Now.AddMilliseconds(_wanderRng.Next(1800, 2600));
 

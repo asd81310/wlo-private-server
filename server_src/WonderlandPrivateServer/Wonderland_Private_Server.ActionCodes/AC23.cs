@@ -21,6 +21,52 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private static ConcurrentDictionary<string, DateTime> _groundRespawn = new ConcurrentDictionary<string, DateTime>();
 
+		private static ConcurrentDictionary<string, EvGroundItem> _groundRespawnItems = new ConcurrentDictionary<string, EvGroundItem>();
+
+		public static bool IsGroundItemHidden(ushort mapId, ushort clickId)
+		{
+			string gKey = mapId + ":" + clickId;
+			DateTime readyAt;
+			if (_groundRespawn.TryGetValue(gKey, out readyAt))
+			{
+				if (DateTime.Now < readyAt)
+				{
+					return true;
+				}
+				DateTime dummyDt;
+				EvGroundItem dummyGi;
+				_groundRespawn.TryRemove(gKey, out dummyDt);
+				_groundRespawnItems.TryRemove(gKey, out dummyGi);
+			}
+			return false;
+		}
+
+		public static void TickGroundRespawns(GameMap map)
+		{
+			if (map == null || _groundRespawn.Count == 0) return;
+			string prefix = map.MapID + ":";
+			DateTime now = DateTime.Now;
+			foreach (KeyValuePair<string, DateTime> kv in _groundRespawn)
+			{
+				if (!kv.Key.StartsWith(prefix, StringComparison.Ordinal)) continue;
+				if (now < kv.Value) continue;
+				DateTime removedDt;
+				EvGroundItem gi;
+				if (_groundRespawn.TryRemove(kv.Key, out removedDt) && _groundRespawnItems.TryRemove(kv.Key, out gi) && gi != null)
+				{
+					// Client RECV AC=23 sub=3 (FUN_007ca6b0): clickId(2), x(2), y(2), itemId(4) -> respawns ground item on map!
+					SendPacket sp = new SendPacket(17652);
+					sp.Pack8(23);
+					sp.Pack8(3);
+					sp.Pack16(gi.clickId);
+					sp.Pack16((ushort)gi.x);
+					sp.Pack16((ushort)gi.y);
+					sp.Pack32(gi.itemID);
+					map.Broadcast(sp);
+				}
+			}
+		}
+
 		private static void Log(string s)
 		{
 			try
@@ -113,7 +159,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					Log(string.Format("[{0}] Recv2 clickID={1} map={2} flag={3} -> no grounditem, ignore", DateTime.Now.ToString("HH:mm:ss"), b, num, b2));
 					return;
 				}
-				string gKey = p.CharID + ":" + num + ":" + evGroundItem.clickId;
+				string gKey = num + ":" + evGroundItem.clickId;
 				DateTime readyAt;
 				if (_groundRespawn.TryGetValue(gKey, out readyAt) && DateTime.Now < readyAt)
 				{
@@ -127,8 +173,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				int respawnSec = Math.Max(30, (int)evGroundItem.respawn);
 				_groundRespawn[gKey] = DateTime.Now.AddSeconds(respawnSec);
-				p.Send(Tools.FromFormat("bbWb", 23, 2, (ushort)evGroundItem.itemID, 1));
-				Log(string.Format("[{0}] Recv2 clickID={1} map={2} flag={3} -> grant itemID={4}", DateTime.Now.ToString("HH:mm:ss"), evGroundItem.clickId, num, b2, evGroundItem.itemID));
+				_groundRespawnItems[gKey] = evGroundItem;
+				// Client RECV AC=23 sub=2 (FUN_007ca9d4): clickId(2), animFlag(1) -> removes ground item from map!
+				p.CurMap.Broadcast(Tools.FromFormat("bbWb", 23, 2, evGroundItem.clickId, 1));
+				Log(string.Format("[{0}] Recv2 clickID={1} map={2} flag={3} -> grant itemID={4}, hide & respawn in {5}s", DateTime.Now.ToString("HH:mm:ss"), evGroundItem.clickId, num, b2, evGroundItem.itemID, respawnSec));
 			}
 			catch (Exception ex)
 			{

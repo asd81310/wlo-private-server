@@ -31,21 +31,25 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 2:
 				{
-					// Client SEND AC=25 sub=2 (0x006c3a9a): [4]=25, [5]=2, [6..9]=gold(4), [10..]=N*(invSlot(1), qty(1))
+					// Client SEND AC=25 sub=2 (0x006c3a9a / 0x00759189):
+					// [4]=25, [5]=2, [6..9]=gold(4), [10..]=1 byte per offered invSlot (whole slot stack!)
 					uint gold = p.Unpack32();
 					System.Collections.Generic.List<TradeOfferItem> items = new System.Collections.Generic.List<TradeOfferItem>();
-					if (p.Buffer != null)
+					if (p.Buffer != null && r.Inv != null)
 					{
-						for (int off = 10; off + 1 < p.Buffer.Length; off += 2)
+						for (int off = 10; off < p.Buffer.Length; off++)
 						{
 							byte slot = p.Buffer[off];
-							byte qty = p.Buffer[off + 1];
-							if (slot >= 1 && slot <= 50 && qty > 0)
+							if (slot >= 1 && slot <= 50)
 							{
-								TradeOfferItem oi = new TradeOfferItem();
-								oi.InvSlot = slot;
-								oi.Qty = qty;
-								items.Add(oi);
+								Game.Code.InvItem inv = r.Inv[slot];
+								if (inv != null && inv.ItemID > 0 && inv.Ammt > 0)
+								{
+									TradeOfferItem oi = new TradeOfferItem();
+									oi.InvSlot = slot;
+									oi.Qty = inv.Ammt;
+									items.Add(oi);
+								}
 							}
 						}
 					}
