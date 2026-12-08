@@ -125,6 +125,16 @@ namespace Server
 			sender.Flags.Add(PlayerFlag.Warping);
 			Warp_Out(portalID, sender, warpData);
 			map.Warp_In(TeleportType.Regular, sender, warpData, portalID);
+			if (teletype != TeleportType.Login && sender != null && sender.CurMap != null && OnLeaderWarped != null)
+			{
+				try
+				{
+					OnLeaderWarped(sender, (ushort)sender.CurMap.MapID, sender.CurX, sender.CurY);
+				}
+				catch
+				{
+				}
+			}
 			return true;
 		}
 

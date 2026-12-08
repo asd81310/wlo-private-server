@@ -31,16 +31,34 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 2:
 				{
-					uint requesterId = p.Unpack32();
-					TradeManager.AcceptTrade(r, requesterId, out msg);
+					// Client SEND AC=25 sub=2 (0x006c3a9a): [4]=25, [5]=2, [6..9]=gold(4), [10..]=N*(invSlot(1), qty(1))
+					uint gold = p.Unpack32();
+					System.Collections.Generic.List<TradeOfferItem> items = new System.Collections.Generic.List<TradeOfferItem>();
+					if (p.Buffer != null)
+					{
+						for (int off = 10; off + 1 < p.Buffer.Length; off += 2)
+						{
+							byte slot = p.Buffer[off];
+							byte qty = p.Buffer[off + 1];
+							if (slot >= 1 && slot <= 50 && qty > 0)
+							{
+								TradeOfferItem oi = new TradeOfferItem();
+								oi.InvSlot = slot;
+								oi.Qty = qty;
+								items.Add(oi);
+							}
+						}
+					}
+					TradeManager.SubmitOffer(r, gold, items, out msg);
 					break;
 				}
 				case 3:
 				{
-					if (p.Count >= 6)
+					// Client SEND AC=25 sub=3 (0x006c3b59): [6]=flag(1): 1=Confirm trade, 2=Cancel trade
+					byte flag = (p.Buffer != null && p.Buffer.Length >= 7) ? p.Unpack8() : (byte)2;
+					if (flag == 1)
 					{
-						uint gold = p.Unpack32();
-						TradeManager.SetOfferGold(r, gold, out msg);
+						TradeManager.ConfirmTrade(r, out msg);
 					}
 					else
 					{

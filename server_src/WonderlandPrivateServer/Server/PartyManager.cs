@@ -351,6 +351,7 @@ namespace Server
 			if (!IsLeader(leader.CharID)) return;
 
 			ushort prevMap = (leader.PrevMap != null) ? leader.PrevMap.DstMap : (ushort)0;
+			List<Player> warpedMembers = new List<Player>();
 			for (int i = 0; i < members.Count; i++)
 			{
 				uint mId = members[i];
@@ -365,7 +366,18 @@ namespace Server
 					wd.DstX_Axis = dstX;
 					wd.DstY_Axis = dstY;
 					m.CurMap.Teleport(TeleportType.CmD, m, 0, wd);
+					warpedMembers.Add(m);
 				}
+			}
+			for (int i = 0; i < warpedMembers.Count; i++)
+			{
+				SendPacket joinPkt = new SendPacket(17652);
+				joinPkt.Pack8(13);
+				joinPkt.Pack8(5);
+				joinPkt.Pack32(leader.CharID);
+				joinPkt.Pack32(warpedMembers[i].CharID);
+				leader.Send(joinPkt);
+				warpedMembers[i].Send(joinPkt);
 			}
 		}
 	}

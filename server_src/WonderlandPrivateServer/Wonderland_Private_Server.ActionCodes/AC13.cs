@@ -47,7 +47,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				case 4:
 				{
 					uint targetId = (p.Count >= 6) ? p.Unpack32() : r.CharID;
-					if (targetId == r.CharID || targetId == 0)
+					if (!PartyManager.IsLeader(r.CharID) || targetId == r.CharID || targetId == 0)
 					{
 						PartyManager.Leave(r);
 					}

@@ -55,6 +55,16 @@
 | S→C | `14` | `0x006d6ee3` → `FUN_0083eb54` | `"bbbDDW", 15, 14, invSlot, charId, fuelTicks, damage` | **更新載具燃料/耐久**：寫入 `inv[slot]+0x20=fuelTicks`（`0x0083ece8` 上限 `round(Item.dat[Rank]*1.3)*1800`，例如木筏 `48016` Rank=5 上限 `10800`）、`+0x24=damage` |
 | S→C | `15` | `0x006d6ef7` → `FUN_0083b504` | `"bbDW", 15, 15, charId, itemId` | 僅播放膠囊召喚特效，不會進入載具騎乘狀態 |
 
+### `AC = 25` 交易系統（Client SEND `0x006c3987` / RECV `0x006dce03`）
+| 方向 | Sub | Client 位址 / 函式 | Wire Format | 行為 |
+| :-: | :-: | :--- | :--- | :--- |
+| C→S | `1` | `0x006c3a01` | `25, 1, targetCharId(4)` | 發起交易（伺服端立即對雙方建立 session 並回送雙向 `S→C 25, 1`） |
+| C→S | `2` | `0x006c3a9a` | `25, 2, gold(4), [invSlot(1), qty(1)]...` | 鎖定交易金額與物品（「確定」按鈕） |
+| C→S | `3` | `0x006c3b59` | `25, 3, flag(1)` | `1`=確認交易（「交易」按鈕）、`2`=取消交易（「取消」按鈕） |
+| S→C | `1` | `0x006dcea1` → `FUN_007ba790` | `"bbD", 25, 1, partnerCharId` | 開啟交易視窗（顯示對方名稱，雙方皆須收到） |
+| S→C | `2` | `0x006dceb5` → `FUN_007ba848` | `"bbb", 25, 2, statusCode` | 關閉交易視窗並顯示結果（`3`=取消交易、`4`=雙方交易完成、`6`=金錢不足、`7`=物品過多、`8`=戰鬥中） |
+| S→C | `3` | `0x006dcec9` → `FUN_007bacc4` | `25, 3, gold(4), [29B item block]...` | 同步對方鎖定內容（每筆道具 29B：`itemId(2), qty(1), damage(1), 25B zeros`） |
+
 ### `AC = 23` 丟棄物品（Client SEND `0x006bc093` / RECV `0x006d960e`）
 - **C→S `sub = 3`**（`0x006bc497`）：`23, 3, slot(1), qty(1), flag(1)` — 拖出背包丟棄物品（多格道具需先透過 `Inv[slot].Parent` 還原主格）。
 - **S→C `sub = 9`**（`0x006d9a2e` → `FUN_007c82f0`）：`"bbbb", 23, 9, slot, qty` — 自客戶端背包扣除指定格數量。

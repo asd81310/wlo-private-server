@@ -92,16 +92,29 @@ namespace Server
 					msg = "雙方其中一人正在交易中";
 					return false;
 				}
-				_pendingRequests[b.CharID] = a.CharID;
+				TradeSession sess = new TradeSession();
+				sess.SideA.Player = a;
+				sess.SideB.Player = b;
+				_active[a.CharID] = sess;
+				_active[b.CharID] = sess;
+				_pendingRequests.Remove(a.CharID);
+				_pendingRequests.Remove(b.CharID);
 			}
 
-			SendPacket req = new SendPacket(17652);
-			req.Pack8(25);
-			req.Pack8(1);
-			req.Pack32(a.CharID);
-			b.Send(req);
-			SendNotice(b, string.Format("[交易] {0} 請求與你交易（輸入 :trade accept 接受）", a.CharName));
-			msg = "已向 " + b.CharName + " 發送交易請求";
+			// Client RECV AC=25 sub=1 (FUN_007ba790): partnerCharId(4) -> opens Trade UI on BOTH clients
+			SendPacket openA = new SendPacket(17652);
+			openA.Pack8(25);
+			openA.Pack8(1);
+			openA.Pack32(b.CharID);
+			a.Send(openA);
+
+			SendPacket openB = new SendPacket(17652);
+			openB.Pack8(25);
+			openB.Pack8(1);
+			openB.Pack32(a.CharID);
+			b.Send(openB);
+
+			msg = "已開啟與 " + b.CharName + " 的交易";
 			return true;
 		}
 
@@ -113,47 +126,19 @@ namespace Server
 				msg = "玩家無效";
 				return false;
 			}
-			Player a = null;
 			lock (_sync)
 			{
-				uint reqId = 0;
-				if (!_pendingRequests.TryGetValue(b.CharID, out reqId))
+				TradeSession existingSess;
+				TradeSide mine, other;
+				if (TryGetSides(b.CharID, out existingSess, out mine, out other) &&
+					other != null && other.Player != null && (aId == 0 || other.Player.CharID == aId))
 				{
-					msg = "目前沒有待處理的交易請求";
-					return false;
+					msg = "已開啟與 " + other.Player.CharName + " 的交易";
+					return true;
 				}
-				if (aId == 0) aId = reqId;
-				if (aId != reqId)
-				{
-					msg = "交易請求已過期";
-					return false;
-				}
-				_pendingRequests.Remove(b.CharID);
-				if (_active.ContainsKey(b.CharID) || _active.ContainsKey(aId))
-				{
-					msg = "交易狀態衝突";
-					return false;
-				}
-				a = GetOnline(aId);
-				if (a == null || a.isDisconnected())
-				{
-					msg = "對方已離線";
-					return false;
-				}
-				TradeSession sess = new TradeSession();
-				sess.SideA.Player = a;
-				sess.SideB.Player = b;
-				_active[a.CharID] = sess;
-				_active[b.CharID] = sess;
 			}
-
-			SendPacket open = new SendPacket(17652);
-			open.Pack8(25);
-			open.Pack8(2);
-			a.Send(open);
-			b.Send(open);
-			msg = "已開啟與 " + a.CharName + " 的交易";
-			return true;
+			msg = "目前沒有待處理的交易請求";
+			return false;
 		}
 
 		public static bool CancelTrade(Player p)
@@ -171,8 +156,10 @@ namespace Server
 				if (sess.SideB.Player != null) _active.Remove(sess.SideB.Player.CharID);
 			}
 
+			// Client RECV AC=25 sub=2 (FUN_007ba848): status=3 ("取消交易"/"對方取消交易") + closes Trade UI
 			SendPacket cancelPkt = new SendPacket(17652);
 			cancelPkt.Pack8(25);
+			cancelPkt.Pack8(2);
 			cancelPkt.Pack8(3);
 			if (sess.SideA.Player != null)
 			{
@@ -184,6 +171,79 @@ namespace Server
 				sess.SideB.Player.Send(cancelPkt);
 				SendNotice(sess.SideB.Player, "[交易] 交易已取消");
 			}
+			return true;
+		}
+
+		public static bool SubmitOffer(Player p, uint gold, List<TradeOfferItem> items, out string msg)
+		{
+			msg = "";
+			if (p == null || p.Inv == null)
+			{
+				msg = "玩家無效";
+				return false;
+			}
+			if (p.Gold < gold)
+			{
+				msg = "金幣不足";
+				return false;
+			}
+			List<TradeOfferItem> validated = new List<TradeOfferItem>();
+			List<byte> damages = new List<byte>();
+			if (items != null)
+			{
+				for (int i = 0; i < items.Count && validated.Count < 8; i++)
+				{
+					byte slot = items[i].InvSlot;
+					byte qty = items[i].Qty;
+					if (slot < 1 || slot > 50 || qty == 0) continue;
+					InvItem inv = p.Inv[slot];
+					if (inv == null || inv.ItemID == 0 || inv.Ammt < qty)
+					{
+						msg = "背包物品數量不足";
+						return false;
+					}
+					TradeOfferItem oi = new TradeOfferItem();
+					oi.InvSlot = slot;
+					oi.ItemID = inv.ItemID;
+					oi.Qty = qty;
+					validated.Add(oi);
+					damages.Add(inv.Damage);
+				}
+			}
+			Player otherPlayer = null;
+			lock (_sync)
+			{
+				TradeSession sess;
+				TradeSide mine, other;
+				if (!TryGetSides(p.CharID, out sess, out mine, out other))
+				{
+					msg = "目前不在交易中";
+					return false;
+				}
+				mine.Gold = gold;
+				mine.Items.Clear();
+				mine.Items.AddRange(validated);
+				mine.Locked = true;
+				mine.Confirmed = false;
+				otherPlayer = other.Player;
+			}
+			if (otherPlayer != null)
+			{
+				// Client RECV AC=25 sub=3 (FUN_007bacc4): gold(4) + N * 29B item blocks
+				SendPacket offerPkt = new SendPacket(17652);
+				offerPkt.Pack8(25);
+				offerPkt.Pack8(3);
+				offerPkt.Pack32(gold);
+				for (int i = 0; i < validated.Count; i++)
+				{
+					offerPkt.Pack16(validated[i].ItemID);
+					offerPkt.Pack8(validated[i].Qty);
+					offerPkt.Pack8(damages[i]);
+					for (int z = 0; z < 25; z++) offerPkt.Pack8(0);
+				}
+				otherPlayer.Send(offerPkt);
+			}
+			msg = "已鎖定交易內容";
 			return true;
 		}
 
@@ -477,9 +537,11 @@ namespace Server
 					if (b.Player.CharID > 0) { try { cGlobal.gCharacterDataBase.WritePlayer(b.Player.CharID, b.Player); } catch { } }
 				}
 
+				// Client RECV AC=25 sub=2 (FUN_007ba848): status=4 ("雙方交易完成") + closes Trade UI
 				SendPacket done = new SendPacket(17652);
 				done.Pack8(25);
-				done.Pack8(11);
+				done.Pack8(2);
+				done.Pack8(4);
 				a.Player.Send(done);
 				b.Player.Send(done);
 				SendNotice(a.Player, "[交易] 交易完成");
