@@ -412,6 +412,10 @@ namespace Wonderland_Private_Server
 			{
 				Server.VehicleHelper.UseVehicleItem(pl, slot, iid);
 			};
+			Game.Player.OnVehicleBroken = delegate(Game.Player pl, byte slot, ushort vid)
+			{
+				Server.VehicleHelper.OnVehicleBroken(pl, slot, vid);
+			};
 			Game.GameMap.OnLeaderWarped = Server.PartyManager.OnLeaderWarped;
 			Game.Player.OnSkillSaved = delegate(uint cid, ushort sid, byte lv)
 			{

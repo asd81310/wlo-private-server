@@ -69,6 +69,8 @@ namespace Game
 		public static Action<uint, List<PetData>> OnPetsSaved;
 		public static Action<uint, Player> OnPlayerDirty;
 		public static Action<Player, byte, ushort> OnVehicleItemUsed;
+
+		public static Action<Player, byte, ushort> OnVehicleBroken;
 		public static Action<uint, Player> OnFriendsDirty;
 		private readonly object _petLock = new object();
 		private readonly PetData[] _pets = new PetData[4];
@@ -1364,13 +1366,21 @@ namespace Game
 			if (nextDmg >= 100)
 			{
 				byte slot = ActiveVehicleSlot;
+				ushort brokenVehId = ActiveVehicleId;
 				DismountVehicle(true, slot);
-				SendPacket warn = new SendPacket(17652);
-				warn.Pack8(2);
-				warn.Pack8(2);
-				warn.Pack32(0);
-				warn.PackString("[載具] 載具耐久度或燃料已耗盡，已自動下船！");
-				Send(warn);
+				if (OnVehicleBroken != null)
+				{
+					OnVehicleBroken(this, slot, brokenVehId);
+				}
+				else
+				{
+					SendPacket warn = new SendPacket(17652);
+					warn.Pack8(2);
+					warn.Pack8(2);
+					warn.Pack32(0);
+					warn.PackString("[載具] 載具耐久度或燃料已耗盡，已自動下船！");
+					Send(warn);
+				}
 			}
 		}
 

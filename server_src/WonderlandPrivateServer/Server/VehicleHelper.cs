@@ -1,6 +1,8 @@
 using System;
 using DataFiles;
 using Game;
+using Game.Maps;
+using Network;
 
 namespace Server
 {
@@ -20,6 +22,106 @@ namespace Server
 				return true;
 			}
 			return p.MountVehicle(resolved, true, invSlot);
+		}
+
+		public static bool IsDisposableRaft(ushort itemId)
+		{
+			return itemId == 48016 || itemId == 48010;
+		}
+
+		public static bool IsSeaMap(ushort mapId)
+		{
+			return mapId == 10003 || mapId == 11000 || mapId == 10000 ||
+				mapId == 20000 || mapId == 30000 || mapId == 40000 ||
+				mapId == 50000 || mapId == 60000;
+		}
+
+		public static WarpData ResolveSeaBreakWarp(Player p, ushort curMapId)
+		{
+			if (curMapId == 0 || !IsSeaMap(curMapId))
+			{
+				return null;
+			}
+			if (curMapId == 10003)
+			{
+				WarpData w = EveWarpLoader.GetWarp(10003, 1);
+				if (w != null) return w;
+				WarpData fb = new WarpData();
+				fb.DstMap = 11016;
+				fb.DstX_Axis = 134;
+				fb.DstY_Axis = 1126;
+				return fb;
+			}
+			if (p != null && p.PrevMap != null && p.PrevMap.DstMap != 0 && !IsSeaMap(p.PrevMap.DstMap))
+			{
+				return p.PrevMap;
+			}
+			WarpData mapW = EveWarpLoader.GetWarp(curMapId, 1);
+			if (mapW != null) return mapW;
+			WarpData defW = new WarpData();
+			defW.DstMap = 11016;
+			defW.DstX_Axis = 134;
+			defW.DstY_Axis = 1126;
+			return defW;
+		}
+
+		public static void OnVehicleBroken(Player p, byte invSlot, ushort vehId)
+		{
+			if (p == null) return;
+			bool disposable = IsDisposableRaft(vehId);
+			if (disposable && p.Inv != null && invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null && p.Inv[invSlot].ItemID > 0)
+			{
+				ushort removedId = p.Inv[invSlot].ItemID;
+				SendPacket toast = new SendPacket(17652);
+				toast.Pack8(23);
+				toast.Pack8(26);
+				toast.Pack16(removedId);
+				toast.Pack8(1);
+				p.Send(toast);
+				p.Inv.RemoveItem(invSlot, 1, true);
+			}
+
+			ushort curMapId = (p.CurMap != null) ? (ushort)p.CurMap.MapID : (ushort)0;
+			WarpData dst = ResolveSeaBreakWarp(p, curMapId);
+			if (dst != null)
+			{
+				SendChatNotice(p, disposable
+					? "[載具] 木筏在海上損毀了，已將你送回附近的海岸！"
+					: "[載具] 載具在海上耗盡耐久或燃料，已將你送回附近的岸邊！");
+				if (p.CurMap != null)
+				{
+					try
+					{
+						p.CurMap.Teleport(TeleportType.CmD, p, 0, dst);
+					}
+					catch
+					{
+					}
+				}
+			}
+			else
+			{
+				SendChatNotice(p, disposable
+					? "[載具] 木筏已損毀！"
+					: "[載具] 載具耐久度或燃料已耗盡，已自動下船！");
+			}
+		}
+
+		private static void SendChatNotice(Player p, string msg)
+		{
+			if (p == null || string.IsNullOrEmpty(msg)) return;
+			try
+			{
+				SendPacket sp = new SendPacket(17652);
+				sp.Pack8(2);
+				sp.Pack8(2);
+				sp.Pack32(0);
+				sp.PackString(msg);
+				p.Send(sp);
+			}
+			catch
+			{
+			}
 		}
 	}
 }
