@@ -659,12 +659,20 @@ namespace Server
 				if (ss.dialogPtr == 1 && ss.d1 == 3)
 				{
 					GameMap gm = p.CurMap as GameMap;
-					if (gm != null && gm.HasPortal((byte)ss.d2))
+					WarpData eveWarp = EveWarpLoader.GetWarp(session.MapId, ss.d2);
+					if (gm != null && (gm.HasPortal((byte)ss.d2) || eveWarp != null))
 					{
-						if (gm.Teleport(TeleportType.Regular, p, (byte)ss.d2, null))
+						p.Send(Tools.FromFormat("bb", 20, 8));
+						AC32._lastDialog[p.CharID] = DateTime.Now;
+						bool warped = gm.HasPortal((byte)ss.d2)
+							? gm.Teleport(TeleportType.Regular, p, (byte)ss.d2, eveWarp)
+							: gm.Teleport(TeleportType.CmD, p, (byte)ss.d2, eveWarp);
+						if (warped)
 						{
 							AC23._lastTeleport[p.CharID] = DateTime.Now;
 						}
+						Log(string.Format("QuestWarp map={0} portal={1} dst={2} ok={3}",
+							session.MapId, ss.d2, eveWarp != null ? eveWarp.DstMap : (ushort)0, warped));
 						ClearSession(p.CharID);
 						return;
 					}

@@ -29,7 +29,7 @@ namespace Game
 
 		protected Dictionary<byte, WarpPortal> Portals;
 
-		public bool HasPortal(byte portalID)
+		public virtual bool HasPortal(byte portalID)
 		{
 			return Portals != null && Portals.ContainsKey(portalID);
 		}

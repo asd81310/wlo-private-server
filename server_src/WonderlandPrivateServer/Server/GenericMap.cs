@@ -71,6 +71,11 @@ namespace Server
 			tmp.Add(sendPacket);
 		}
 
+		public override bool HasPortal(byte portalID)
+		{
+			return base.HasPortal(portalID) || EveWarpLoader.GetWarp((ushort)_mapID, portalID) != null;
+		}
+
 		public override bool Teleport(TeleportType teletype, Player sender, byte portalID = 0, WarpData warp = null)
 		{
 			switch (teletype)

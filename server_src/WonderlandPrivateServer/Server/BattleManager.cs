@@ -36,6 +36,19 @@ namespace Server
 			public List<BattleEffect> Effects = new List<BattleEffect>();
 		}
 
+		public sealed class ComboActionBlock
+		{
+			public byte SrcX;
+			public byte SrcY;
+			public ushort SkillId;
+			public List<BattleTargetResult> Targets = new List<BattleTargetResult>();
+		}
+
+		private sealed class TurnGroup
+		{
+			public List<PendingTurn> Turns = new List<PendingTurn>();
+		}
+
 		private class PendingTurn
 		{
 			public int ActorIndex; // 0 = player, -1 = pet, 1..N = mob index+1
@@ -95,7 +108,7 @@ namespace Server
 			public PendingTurn PendingPlayerCmd;
 			public PendingTurn PendingPetCmd;
 			public Action<Player, bool> OnBattleFinished;
-			public Queue<PendingTurn> TurnQueue = new Queue<PendingTurn>();
+			public Queue<TurnGroup> TurnQueue = new Queue<TurnGroup>();
 		}
 
 		private static readonly ConcurrentDictionary<uint, BattleSession> _sessions = new ConcurrentDictionary<uint, BattleSession>();
@@ -868,6 +881,46 @@ namespace Server
 			}
 		}
 
+		private static bool IsComboEligible(PendingTurn turn)
+		{
+			if (turn == null || turn.ActorIndex > 0 || turn.IsItemUse)
+			{
+				return false;
+			}
+			if (turn.SkillId == 18001 || turn.SkillId == 60041 ||
+				turn.SkillId == 60021 || turn.SkillId == 60029 ||
+				turn.SkillId == 17001 || turn.SkillId == 17003 ||
+				turn.SkillId == 10008)
+			{
+				return false;
+			}
+			if (turn.SkillId == 0 || turn.SkillId == 10001 || turn.SkillId == 10002)
+			{
+				return true;
+			}
+			SkillInfo sk = SkillDatLoader.Get(turn.SkillId);
+			if (sk == null)
+			{
+				return true;
+			}
+			if (sk.EffectType == 6 || sk.EffectType == 7 || sk.EffectType == 12 ||
+				sk.EffectType == 13 || sk.EffectType == 19 || sk.TargetCount >= 8)
+			{
+				return false;
+			}
+			return true;
+		}
+
+		private static bool IsActorAliveForTurn(BattleSession session, PendingTurn turn)
+		{
+			if (turn == null || turn.ActorIndex > 0) return false;
+			if (turn.ParticipantIndex < 0 || turn.ParticipantIndex >= session.Participants.Count) return false;
+			BattleParticipant part = session.Participants[turn.ParticipantIndex];
+			if (part == null || part.Fled || part.Player == null || part.Player.isDisconnected()) return false;
+			if (turn.ActorIndex == 0) return part.Player.CurHP > 0;
+			return part.Pet != null && part.Pet.CurHP > 0;
+		}
+
 		private static void ResolveRoundFromPending(BattleSession session)
 		{
 			session.TurnQueue.Clear();
@@ -940,9 +993,32 @@ namespace Server
 				return spdB.CompareTo(spdA);
 			});
 
+			bool[] used = new bool[allTurns.Count];
 			for (int i = 0; i < allTurns.Count; i++)
 			{
-				session.TurnQueue.Enqueue(allTurns[i]);
+				if (used[i]) continue;
+				used[i] = true;
+				PendingTurn lead = allTurns[i];
+				TurnGroup group = new TurnGroup();
+				group.Turns.Add(lead);
+
+				if (IsComboEligible(lead))
+				{
+					int leadSpd = GetTurnSpeed(session, lead);
+					int spdWindow = Math.Max(100, (int)(leadSpd * 0.25));
+					for (int j = i + 1; j < allTurns.Count; j++)
+					{
+						if (used[j]) continue;
+						PendingTurn cand = allTurns[j];
+						if (!IsComboEligible(cand)) continue;
+						if (cand.DstX != lead.DstX || cand.DstY != lead.DstY) continue;
+						int candSpd = GetTurnSpeed(session, cand);
+						if (leadSpd - candSpd > spdWindow) break;
+						used[j] = true;
+						group.Turns.Add(cand);
+					}
+				}
+				session.TurnQueue.Enqueue(group);
 			}
 
 			DispatchNextTurn(session);
@@ -998,7 +1074,30 @@ namespace Server
 					break;
 				}
 
-				PendingTurn turn = session.TurnQueue.Dequeue();
+				TurnGroup group = session.TurnQueue.Dequeue();
+				if (group == null || group.Turns == null || group.Turns.Count == 0)
+				{
+					continue;
+				}
+				if (group.Turns.Count > 1)
+				{
+					int dispatched = ExecuteComboGroup(session, group.Turns);
+					if (dispatched <= 0)
+					{
+						continue;
+					}
+					if (session.Mobs.All(m => m.CurHP <= 0))
+					{
+						session.TurnQueue.Clear();
+						session.PendingEnd = true;
+						session.PendingWin = true;
+						session.PendingFlee = false;
+					}
+					ScheduleAnimWait(session, 1300 + (dispatched > 1 ? dispatched * 250 : 0));
+					return;
+				}
+
+				PendingTurn turn = group.Turns[0];
 
 				if (turn.ActorIndex == 0)
 				{
@@ -1143,6 +1242,213 @@ namespace Server
 			{
 				StartRound(session);
 			}
+		}
+
+		private static ComboActionBlock BuildOffensiveAttackBlock(
+			BattleSession session,
+			byte srcX,
+			byte srcY,
+			byte dstX,
+			byte dstY,
+			ushort animSkill,
+			int atkStat,
+			int matkStat,
+			Affinity actorElem,
+			SkillInfo sk,
+			int skillLv,
+			double extraMult,
+			MobFighter lockedPrimary,
+			string logPrefix)
+		{
+			MobFighter primary = lockedPrimary;
+			if (primary == null)
+			{
+				primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == dstX && m.GridY == dstY);
+				if (primary == null)
+				{
+					primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+				}
+			}
+			if (primary == null)
+			{
+				return null;
+			}
+
+			int maxTargets = (lockedPrimary != null)
+				? 1
+				: ((sk != null) ? (sk.TargetCount >= 8 ? session.Mobs.Count : Math.Max(1, (int)sk.TargetCount)) : 1);
+			List<MobFighter> targets = new List<MobFighter>(maxTargets);
+			targets.Add(primary);
+			if (maxTargets > 1)
+			{
+				for (int i = 0; i < session.Mobs.Count && targets.Count < maxTargets; i++)
+				{
+					MobFighter m = session.Mobs[i];
+					if (m != primary && m.CurHP > 0)
+					{
+						targets.Add(m);
+					}
+				}
+			}
+
+			bool isMagic = (sk != null && (sk.EffectType == 2 || sk.EffectType == 3 || sk.EffectType == 23));
+			int stat = isMagic ? matkStat : atkStat;
+			Affinity atkElem = (sk != null && sk.GetAffinity() != Affinity.Normal) ? sk.GetAffinity() : actorElem;
+			double mult = extraMult;
+			if (sk != null && sk.SpCost > 0)
+			{
+				mult *= (1.0 + Math.Min(1.5, Math.Max(0.15, sk.Power * 0.08)) + (skillLv - 1) * 0.05);
+			}
+
+			ComboActionBlock block = new ComboActionBlock();
+			block.SrcX = srcX;
+			block.SrcY = srcY;
+			block.SkillId = animSkill;
+			for (int i = 0; i < targets.Count; i++)
+			{
+				MobFighter target = targets[i];
+				int defStat = isMagic ? target.FullMdef : target.FullDef;
+				int dmg = CalcSkillDamage(stat, defStat, atkElem, target.Element, false, mult, false);
+				target.CurHP = Math.Max(0, target.CurHP - dmg);
+				BattleTargetResult tr = new BattleTargetResult();
+				tr.DstX = target.GridX;
+				tr.DstY = target.GridY;
+				tr.Hit = 1;
+				tr.AtkType = 0;
+				tr.Effects.Add(new BattleEffect(25, (uint)dmg, 1));
+				block.Targets.Add(tr);
+				Log(string.Format("{0} skill={1} magic={2} hit mob {3}({4},{5}) dmg={6} mobHP={7}/{8}",
+					logPrefix, animSkill, isMagic, target.ID, target.GridX, target.GridY, dmg, target.CurHP, target.MaxHP));
+			}
+			return block;
+		}
+
+		private static ComboActionBlock PrepareSingleAttackBlock(
+			BattleSession session,
+			PendingTurn turn,
+			double comboMult,
+			MobFighter lockedPrimary)
+		{
+			if (turn == null || turn.ParticipantIndex < 0 || turn.ParticipantIndex >= session.Participants.Count)
+			{
+				return null;
+			}
+			BattleParticipant part = session.Participants[turn.ParticipantIndex];
+			if (part == null || part.Fled || part.Player == null || part.Player.isDisconnected())
+			{
+				return null;
+			}
+			Player p = part.Player;
+
+			if (turn.ActorIndex == 0)
+			{
+				if (p.CurHP <= 0) return null;
+				ushort skillId = turn.SkillId;
+				SkillInfo sk = SkillDatLoader.Get(skillId);
+				if (sk != null && sk.SpCost > 0)
+				{
+					if (p.CurSP < sk.SpCost)
+					{
+						skillId = 10001;
+						sk = null;
+					}
+					else
+					{
+						p.CurSP -= sk.SpCost;
+						BroadcastBattleStat(session, part.GridX, part.GridY, 26, Math.Max(0, p.CurSP));
+					}
+				}
+				ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+				int skillLv = Math.Max(1, (int)p.GetSkillLevel(skillId));
+				double extraMult = (part.AtkBuffTurns > 0 ? 1.30 : 1.0) * comboMult;
+				return BuildOffensiveAttackBlock(
+					session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill,
+					p.FullAtk, p.FullMatk, p.Element, sk, skillLv, extraMult, lockedPrimary, "Player");
+			}
+
+			if (turn.ActorIndex == -1 && part.Pet != null && part.Pet.CurHP > 0)
+			{
+				PetData pet = part.Pet;
+				ushort skillId = turn.SkillId;
+				SkillInfo sk = SkillDatLoader.Get(skillId);
+				if (sk != null && sk.SpCost > 0)
+				{
+					if (pet.CurSP < sk.SpCost)
+					{
+						skillId = 10001;
+						sk = null;
+					}
+					else
+					{
+						pet.CurSP -= sk.SpCost;
+						BroadcastBattleStat(session, part.PetGridX, part.PetGridY, 26, Math.Max(0, pet.CurSP));
+						p.SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
+					}
+				}
+				ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+				return BuildOffensiveAttackBlock(
+					session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
+					pet.FullAtk, pet.FullMatk, pet.Element, sk, 1, comboMult, lockedPrimary, "Pet " + pet.NpcID);
+			}
+			return null;
+		}
+
+		private static int ExecuteComboGroup(BattleSession session, List<PendingTurn> groupTurns)
+		{
+			List<PendingTurn> aliveTurns = new List<PendingTurn>(groupTurns.Count);
+			for (int i = 0; i < groupTurns.Count; i++)
+			{
+				if (IsActorAliveForTurn(session, groupTurns[i]))
+				{
+					aliveTurns.Add(groupTurns[i]);
+				}
+			}
+			if (aliveTurns.Count == 0)
+			{
+				return 0;
+			}
+
+			PendingTurn lead = aliveTurns[0];
+			MobFighter lockedPrimary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == lead.DstX && m.GridY == lead.DstY);
+			if (lockedPrimary == null)
+			{
+				lockedPrimary = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+			}
+			if (lockedPrimary == null)
+			{
+				return 0;
+			}
+
+			double comboMult = (aliveTurns.Count >= 2) ? (1.0 + 0.20 * (aliveTurns.Count - 1)) : 1.0;
+			List<ComboActionBlock> blocks = new List<ComboActionBlock>(aliveTurns.Count);
+			for (int i = 0; i < aliveTurns.Count; i++)
+			{
+				ComboActionBlock block = PrepareSingleAttackBlock(
+					session, aliveTurns[i], comboMult, (aliveTurns.Count >= 2) ? lockedPrimary : null);
+				if (block != null)
+				{
+					blocks.Add(block);
+				}
+			}
+			if (blocks.Count == 0)
+			{
+				return 0;
+			}
+			if (blocks.Count == 1)
+			{
+				BroadcastMultiAction(session, blocks[0].SrcX, blocks[0].SrcY, blocks[0].SkillId, blocks[0].Targets);
+			}
+			else
+			{
+				SendPacket comboPkt = BuildComboActionPacket(blocks);
+				if (comboPkt != null)
+				{
+					BroadcastSession(session, comboPkt);
+				}
+				Log(string.Format("[COMBO x{0}] mult={1:F2} target=({2},{3}) mob={4} remHP={5}",
+					blocks.Count, comboMult, lockedPrimary.GridX, lockedPrimary.GridY, lockedPrimary.ID, lockedPrimary.CurHP));
+			}
+			return blocks.Count;
 		}
 
 		private static void BroadcastSingleAction(BattleSession session, byte srcX, byte srcY, byte dstX, byte dstY, ushort skillId, byte hit, byte atkType, byte dmgType, uint dmg, byte sign)
@@ -1572,63 +1878,14 @@ namespace Server
 			}
 
 			// Offensive skill / attack (single or multi-target AoE)
-			MobFighter primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == turn.DstX && m.GridY == turn.DstY);
-			if (primary == null)
+			ComboActionBlock block = BuildOffensiveAttackBlock(
+				session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill,
+				p.FullAtk, p.FullMatk, p.Element, sk, skillLv,
+				(part.AtkBuffTurns > 0 ? 1.30 : 1.0), null, "Player");
+			if (block != null)
 			{
-				primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+				BroadcastMultiAction(session, block.SrcX, block.SrcY, block.SkillId, block.Targets);
 			}
-			if (primary == null)
-			{
-				return;
-			}
-
-			int maxTargets = (sk != null) ? (sk.TargetCount >= 8 ? session.Mobs.Count : Math.Max(1, (int)sk.TargetCount)) : 1;
-			List<MobFighter> targets = new List<MobFighter>(maxTargets);
-			targets.Add(primary);
-			if (maxTargets > 1)
-			{
-				for (int i = 0; i < session.Mobs.Count && targets.Count < maxTargets; i++)
-				{
-					MobFighter m = session.Mobs[i];
-					if (m != primary && m.CurHP > 0)
-					{
-						targets.Add(m);
-					}
-				}
-			}
-
-			bool isMagic = (sk != null && (sk.EffectType == 2 || sk.EffectType == 3 || sk.EffectType == 23));
-			int atkStat = isMagic ? p.FullMatk : p.FullAtk;
-			Affinity atkElem = (sk != null && sk.GetAffinity() != Affinity.Normal) ? sk.GetAffinity() : p.Element;
-			double mult = 1.0;
-			if (sk != null && sk.SpCost > 0)
-			{
-				mult = 1.0 + Math.Min(1.5, Math.Max(0.15, sk.Power * 0.08)) + (skillLv - 1) * 0.05;
-			}
-			if (part.AtkBuffTurns > 0)
-			{
-				mult *= 1.30;
-			}
-
-			List<BattleTargetResult> results = new List<BattleTargetResult>(targets.Count);
-			for (int i = 0; i < targets.Count; i++)
-			{
-				MobFighter target = targets[i];
-				int defStat = isMagic ? target.FullMdef : target.FullDef;
-				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, target.Element, false, mult, false);
-				target.CurHP = Math.Max(0, target.CurHP - dmg);
-				BattleTargetResult tr = new BattleTargetResult();
-				tr.DstX = target.GridX;
-				tr.DstY = target.GridY;
-				tr.Hit = 1;
-				tr.AtkType = 0;
-				tr.Effects.Add(new BattleEffect(25, (uint)dmg, 1));
-				results.Add(tr);
-				Log(string.Format("Player skill={0} magic={1} hit mob {2}({3},{4}) dmg={5} mobHP={6}/{7}",
-					animSkill, isMagic, target.ID, target.GridX, target.GridY, dmg, target.CurHP, target.MaxHP));
-			}
-
-			BroadcastMultiAction(session, part.GridX, part.GridY, animSkill, results);
 		}
 
 		private static void ExecuteMobTurn(BattleSession session, MobFighter mob)
@@ -1795,55 +2052,13 @@ namespace Server
 			}
 
 			ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
-			MobFighter primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == turn.DstX && m.GridY == turn.DstY);
-			if (primary == null)
+			ComboActionBlock block = BuildOffensiveAttackBlock(
+				session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
+				pet.FullAtk, pet.FullMatk, pet.Element, sk, 1, 1.0, null, "Pet " + pet.NpcID);
+			if (block != null)
 			{
-				primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+				BroadcastMultiAction(session, block.SrcX, block.SrcY, block.SkillId, block.Targets);
 			}
-			if (primary == null)
-			{
-				return;
-			}
-
-			int maxTargets = (sk != null) ? (sk.TargetCount >= 8 ? session.Mobs.Count : Math.Max(1, (int)sk.TargetCount)) : 1;
-			List<MobFighter> targets = new List<MobFighter>(maxTargets);
-			targets.Add(primary);
-			if (maxTargets > 1)
-			{
-				for (int i = 0; i < session.Mobs.Count && targets.Count < maxTargets; i++)
-				{
-					MobFighter m = session.Mobs[i];
-					if (m != primary && m.CurHP > 0)
-					{
-						targets.Add(m);
-					}
-				}
-			}
-
-			bool isMagic = (sk != null && (sk.EffectType == 2 || sk.EffectType == 3 || sk.EffectType == 23));
-			int atkStat = isMagic ? pet.FullMatk : pet.FullAtk;
-			Affinity atkElem = (sk != null && sk.GetAffinity() != Affinity.Normal) ? sk.GetAffinity() : pet.Element;
-			double mult = (sk != null && sk.SpCost > 0) ? (1.0 + Math.Min(1.5, Math.Max(0.15, sk.Power * 0.08))) : 1.0;
-
-			List<BattleTargetResult> results = new List<BattleTargetResult>(targets.Count);
-			for (int i = 0; i < targets.Count; i++)
-			{
-				MobFighter target = targets[i];
-				int defStat = isMagic ? target.FullMdef : target.FullDef;
-				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, target.Element, false, mult, false);
-				target.CurHP = Math.Max(0, target.CurHP - dmg);
-				BattleTargetResult tr = new BattleTargetResult();
-				tr.DstX = target.GridX;
-				tr.DstY = target.GridY;
-				tr.Hit = 1;
-				tr.AtkType = 0;
-				tr.Effects.Add(new BattleEffect(25, (uint)dmg, 1));
-				results.Add(tr);
-				Log(string.Format("Pet {0} skill={1} hit mob {2} dmg={3} mobHP={4}/{5}",
-					pet.NpcID, animSkill, target.ID, dmg, target.CurHP, target.MaxHP));
-			}
-
-			BroadcastMultiAction(session, part.PetGridX, part.PetGridY, animSkill, results);
 		}
 
 		public static ushort GrantMobDrop(Player p, MobFighter mob)
@@ -1866,12 +2081,8 @@ namespace Server
 			return 0;
 		}
 
-		public static SendPacket BuildMultiActionPacket(byte srcX, byte srcY, ushort skillId, List<BattleTargetResult> targets)
+		private static void AppendMultiActionBlock(SendPacket pkt, byte srcX, byte srcY, ushort skillId, List<BattleTargetResult> targets)
 		{
-			SendPacket pkt = new SendPacket();
-			pkt.Pack8(50);
-			pkt.Pack8(1);
-
 			ushort bodyLen = 6;
 			if (targets != null)
 			{
@@ -1907,6 +2118,34 @@ namespace Server
 						pkt.Pack32(ef.Amount);
 						pkt.Pack8(ef.Sign);
 					}
+				}
+			}
+		}
+
+		public static SendPacket BuildMultiActionPacket(byte srcX, byte srcY, ushort skillId, List<BattleTargetResult> targets)
+		{
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(50);
+			pkt.Pack8(1);
+			AppendMultiActionBlock(pkt, srcX, srcY, skillId, targets);
+			return pkt;
+		}
+
+		public static SendPacket BuildComboActionPacket(List<ComboActionBlock> blocks)
+		{
+			if (blocks == null || blocks.Count == 0)
+			{
+				return null;
+			}
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(50);
+			pkt.Pack8(1);
+			for (int i = 0; i < blocks.Count; i++)
+			{
+				ComboActionBlock b = blocks[i];
+				if (b != null)
+				{
+					AppendMultiActionBlock(pkt, b.SrcX, b.SrcY, b.SkillId, b.Targets);
 				}
 			}
 			return pkt;

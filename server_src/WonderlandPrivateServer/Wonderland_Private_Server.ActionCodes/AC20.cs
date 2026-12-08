@@ -155,45 +155,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			_lastNpcClick[key] = DateTime.Now;
-			if (num2 == 10003 && npc != null && npc.npcId == 12032)
-			{
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Robinson click -> beach warp\r\n", DateTime.Now.ToString("HH:mm:ss")));
-				}
-				catch
-				{
-				}
-				WarpData warpData = new WarpData();
-				warpData.DstMap = 11016;
-				warpData.DstX_Axis = 582;
-				warpData.DstY_Axis = 975;
-				p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
-				AC23._lastTeleport[p.CharID] = DateTime.Now;
-				return;
-			}
-			if (num2 == 10001 && npc != null && npc.npcId == 14003)
-			{
-				WarpData warpData = new WarpData();
-				warpData.DstMap = 10003;
-				warpData.DstX_Axis = 1038;
-				warpData.DstY_Axis = 2235;
-				bool flag = p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
-				if (flag)
-				{
-					AC23._lastTeleport[p.CharID] = DateTime.Now;
-				}
-				p.Send(Tools.FromFormat("bb", 20, 8));
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Captain pre-questwarp -> 10003 ok={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), flag));
-					return;
-				}
-				catch
-				{
-					return;
-				}
-			}
 			if (npc == null || npc.ev.Count == 0)
 			{
 				EvGroundItem evGroundItem = null;
