@@ -361,11 +361,25 @@ namespace Wonderland_Private_Server
 			DebugSystem.Write("[Init] - Eve event tables loaded: " + EveEventLoader.MapCount + " maps");
 			ItemDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Item.dat");
 			DebugSystem.Write("[Init] - Item.dat prices loaded: " + ItemDatLoader.Count + " items");
+			string compoundPath = Environment.CurrentDirectory + "\\Data\\Compound.dat";
+			if (!File.Exists(compoundPath))
+			{
+				compoundPath = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..\\client\\data\\Compound.dat"));
+			}
+			CompoundDatLoader.Load(compoundPath);
+			DebugSystem.Write("[Init] - Compound.dat loaded: " + CompoundDatLoader.Count + " rules");
 			NpcDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Npc.dat");
 			DebugSystem.Write("[Init] - Npc.dat loaded: " + NpcDatLoader.Count + " npcs");
 			SkillDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Skill.dat");
 			DebugSystem.Write("[Init] - Skill.dat loaded: " + SkillDatLoader.Count + " skills");
 			Game.Player.SkillSlotResolver = SkillDatLoader.GetLearnedSlotIdx;
+			Game.Player.OnPlayerDirty = delegate(uint cid, Game.Player pl)
+			{
+				if (cGlobal.gCharacterDataBase != null && cid > 0 && pl != null)
+				{
+					cGlobal.gCharacterDataBase.WritePlayer(cid, pl);
+				}
+			};
 			Game.Player.OnSkillSaved = delegate(uint cid, ushort sid, byte lv)
 			{
 				if (cGlobal.gCharacterDataBase != null && cid > 0)

@@ -82,6 +82,9 @@ namespace DataFiles
 						itemPriceInfo.Type = array2[15];
 						itemPriceInfo.BuyPrice = U32(array2, 114);
 						itemPriceInfo.SellPrice = U32(array2, 118);
+						itemPriceInfo.Rank = array2[45];
+						itemPriceInfo.WearAt = array2[46];
+						itemPriceInfo.Level = U16(array2, 123);
 						itemPriceInfo.Name = DecodeName(array2, num);
 						if (!dictionary.ContainsKey(num2))
 						{
@@ -145,6 +148,33 @@ namespace DataFiles
 		{
 			ItemPriceInfo value;
 			return _items.TryGetValue(id, out value) ? value : null;
+		}
+
+		public static ICollection<ItemPriceInfo> GetAll()
+		{
+			return _items.Values;
+		}
+
+		public static List<ItemPriceInfo> GetByTypeAndRankRange(byte itemType, int minRank, int maxRank)
+		{
+			List<ItemPriceInfo> result = new List<ItemPriceInfo>();
+			foreach (ItemPriceInfo info in _items.Values)
+			{
+				if (info == null || info.Type != itemType || string.IsNullOrEmpty(info.Name))
+				{
+					continue;
+				}
+				if (info.Name.IndexOf("未開", StringComparison.Ordinal) >= 0 ||
+					info.Name.IndexOf("預備", StringComparison.Ordinal) >= 0)
+				{
+					continue;
+				}
+				if (info.Rank >= minRank && info.Rank <= maxRank)
+				{
+					result.Add(info);
+				}
+			}
+			return result;
 		}
 
 		private static ushort U16(byte[] d, int p)

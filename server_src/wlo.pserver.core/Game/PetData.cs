@@ -23,6 +23,15 @@ namespace Game
 		public ushort[] SkillIDs = new ushort[3];
 		public byte[] SkillLvs = new byte[3] { 1, 1, 1 };
 		public bool IsActive;
+		public ushort[] EquipIds = new ushort[6];
+		public byte[] EquipDamages = new byte[6];
+		public int EquipMaxHP;
+		public int EquipMaxSP;
+		public int EquipAtk;
+		public int EquipDef;
+		public int EquipMatk;
+		public int EquipMdef;
+		public int EquipSpd;
 
 		public PetData()
 		{
@@ -33,37 +42,73 @@ namespace Game
 
 		public int FullHP
 		{
-			get { return Math.Max(20, Con * 12 + Level * 18 + 30); }
+			get { return Math.Max(20, Con * 12 + Level * 18 + 30 + EquipMaxHP); }
 		}
 
 		public int FullSP
 		{
-			get { return Math.Max(10, Wis * 6 + Level * 8 + 20); }
+			get { return Math.Max(10, Wis * 6 + Level * 8 + 20 + EquipMaxSP); }
 		}
 
 		public int FullAtk
 		{
-			get { return Math.Max(5, Str * 2 + Level * 2 + 5); }
+			get { return Math.Max(5, Str * 2 + Level * 2 + 5 + EquipAtk); }
 		}
 
 		public int FullDef
 		{
-			get { return Math.Max(3, Con * 2 + Level + 3); }
+			get { return Math.Max(3, Con * 2 + Level + 3 + EquipDef); }
 		}
 
 		public int FullMatk
 		{
-			get { return Math.Max(5, Int * 2 + Level * 2 + 5); }
+			get { return Math.Max(5, Int * 2 + Level * 2 + 5 + EquipMatk); }
 		}
 
 		public int FullMdef
 		{
-			get { return Math.Max(3, Wis * 2 + Level + 3); }
+			get { return Math.Max(3, Wis * 2 + Level + 3 + EquipMdef); }
 		}
 
 		public int FullSpd
 		{
-			get { return Math.Max(2, Agi * 2 + Level + 2); }
+			get { return Math.Max(2, Agi * 2 + Level + 2 + EquipSpd); }
+		}
+
+		public string SerializeEquips()
+		{
+			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			for (int i = 0; i < 6; i++)
+			{
+				if (EquipIds != null && EquipIds[i] > 0)
+				{
+					if (sb.Length > 0) sb.Append(',');
+					byte dmg = (EquipDamages != null && i < EquipDamages.Length) ? EquipDamages[i] : (byte)0;
+					sb.AppendFormat("{0}:{1}:{2}", i + 1, EquipIds[i], dmg);
+				}
+			}
+			return sb.ToString();
+		}
+
+		public void DeserializeEquips(string raw)
+		{
+			EquipIds = new ushort[6];
+			EquipDamages = new byte[6];
+			if (string.IsNullOrEmpty(raw)) return;
+			string[] parts = raw.Split(',');
+			for (int i = 0; i < parts.Length; i++)
+			{
+				string[] cols = parts[i].Split(':');
+				if (cols.Length < 2) continue;
+				byte slot;
+				ushort iid;
+				byte dmg = 0;
+				if (!byte.TryParse(cols[0], out slot) || slot < 1 || slot > 6) continue;
+				if (!ushort.TryParse(cols[1], out iid) || iid == 0) continue;
+				if (cols.Length >= 3) byte.TryParse(cols[2], out dmg);
+				EquipIds[slot - 1] = iid;
+				EquipDamages[slot - 1] = dmg;
+			}
 		}
 
 		public static long ExpForLevel(int lv)

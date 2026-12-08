@@ -109,6 +109,16 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 			}
 			SendStorageSnapshot(p);
+			if (global::System.cGlobal.gCharacterDataBase != null && p.CharID > 0)
+			{
+				try
+				{
+					global::System.cGlobal.gCharacterDataBase.WritePlayer(p.CharID, p);
+				}
+				catch
+				{
+				}
+			}
 		}
 
 		private int CalcStorageCapacity(Player p, Item item)

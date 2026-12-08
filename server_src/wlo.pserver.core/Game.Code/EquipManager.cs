@@ -1296,6 +1296,10 @@ namespace Game.Code
 					eqPkt.Pack16(item2.ItemID);
 					src.CurMap.Broadcast(eqPkt, "Ex", src.CharID);
 				}
+				if (src != null && Player.OnPlayerDirty != null)
+				{
+					try { Player.OnPlayerDirty(src.CharID, src); } catch { }
+				}
 				break;
 			}
 			case 12:
@@ -1329,6 +1333,10 @@ namespace Game.Code
 						eqPkt.Pack32(src.CharID);
 						eqPkt.Pack16(item.ItemID);
 						src.CurMap.Broadcast(eqPkt, "Ex", src.CharID);
+					}
+					if (src != null && Player.OnPlayerDirty != null)
+					{
+						try { Player.OnPlayerDirty(src.CharID, src); } catch { }
 					}
 				}
 				break;

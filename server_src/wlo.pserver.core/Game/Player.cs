@@ -67,6 +67,7 @@ namespace Game
 		private readonly Dictionary<ushort, byte> _skills = new Dictionary<ushort, byte>();
 
 		public static Action<uint, List<PetData>> OnPetsSaved;
+		public static Action<uint, Player> OnPlayerDirty;
 		private readonly object _petLock = new object();
 		private readonly PetData[] _pets = new PetData[4];
 		private byte _activePetSlot;
@@ -899,10 +900,57 @@ namespace Game
 			SendPetStat(pet.Slot, 27, pet.Int, 0);
 			SendPetStat(pet.Slot, 33, pet.Wis, 0);
 			SendPetStat(pet.Slot, 30, pet.Agi, 0);
+			SendPetStat(pet.Slot, 207, pet.EquipMaxHP, 0);
 			SendPetStat(pet.Slot, 205, pet.FullHP, 0);
 			SendPetStat(pet.Slot, 25, Math.Max(0, pet.CurHP), 0);
+			SendPetStat(pet.Slot, 208, pet.EquipMaxSP, 0);
 			SendPetStat(pet.Slot, 206, pet.FullSP, 0);
 			SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
+			SendPetStat(pet.Slot, 210, pet.EquipAtk, 0);
+			SendPetStat(pet.Slot, 41, pet.FullAtk, 0);
+			SendPetStat(pet.Slot, 211, pet.EquipDef, 0);
+			SendPetStat(pet.Slot, 42, pet.FullDef, 0);
+			SendPetStat(pet.Slot, 215, pet.EquipMatk, 0);
+			SendPetStat(pet.Slot, 43, pet.FullMatk, 0);
+			SendPetStat(pet.Slot, 216, pet.EquipMdef, 0);
+			SendPetStat(pet.Slot, 44, pet.FullMdef, 0);
+			SendPetStat(pet.Slot, 214, pet.EquipSpd, 0);
+			SendPetStat(pet.Slot, 45, pet.FullSpd, 0);
+		}
+
+		public SendPacket BuildPetEquipLoginPacket(byte petSlot, ushort itemId, byte damage)
+		{
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(23);
+			pkt.Pack8(24);
+			pkt.Pack8(petSlot);
+			pkt.Pack16(itemId);
+			pkt.Pack8(damage);
+			pkt.Pack8(0);
+			pkt.Pack8(0);
+			pkt.Pack16(0);
+			pkt.PackArray(new byte[8]);
+			pkt.Pack8(0);
+			pkt.Pack8(0);
+			pkt.Pack16(0);
+			pkt.Pack8(0);
+			pkt.Pack8(0);
+			return pkt;
+		}
+
+		public void SendPetEquipLogin(byte petSlot, ushort itemId, byte damage)
+		{
+			Send(BuildPetEquipLoginPacket(petSlot, itemId, damage));
+		}
+
+		public void SendPetEquipAck(byte petSlot, byte bagSlot)
+		{
+			Send(Tools.FromFormat("bbbb", 23, 23, petSlot, bagSlot));
+		}
+
+		public void SendPetUnequipAck(byte petSlot, byte eqSlot, byte bagSlot)
+		{
+			Send(Tools.FromFormat("bbbbb", 23, 22, petSlot, eqSlot, bagSlot));
 		}
 
 		public void SendActivePet(uint npcId)
@@ -960,6 +1008,17 @@ namespace Game
 			for (int i = 0; i < snap.Count; i++)
 			{
 				SendPetAdd(snap[i]);
+				if (snap[i].EquipIds != null)
+				{
+					for (int eq = 0; eq < snap[i].EquipIds.Length; eq++)
+					{
+						if (snap[i].EquipIds[eq] > 0)
+						{
+							byte dmg = (snap[i].EquipDamages != null && eq < snap[i].EquipDamages.Length) ? snap[i].EquipDamages[eq] : (byte)0;
+							SendPetEquipLogin(snap[i].Slot, snap[i].EquipIds[eq], dmg);
+						}
+					}
+				}
 			}
 			PetData active = GetActivePet();
 			if (active != null && active.NpcID > 0)

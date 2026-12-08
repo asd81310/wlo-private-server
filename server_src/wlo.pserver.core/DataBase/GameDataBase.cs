@@ -162,7 +162,7 @@ namespace DataBase
 					}
 					c.LoadSkills(skMap);
 				}
-				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", c.CharID));
+				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", c.CharID));
 				if (pdt != null && pdt.Rows.Count > 0)
 				{
 					List<PetData> petList = new List<PetData>(pdt.Rows.Count);
@@ -188,6 +188,10 @@ namespace DataBase
 						byte actByte = 0;
 						byte.TryParse(pdt.Rows[i]["isActive"].ToString(), out actByte);
 						pet.IsActive = (actByte != 0);
+						if (pdt.Columns.Contains("equips") && pdt.Rows[i]["equips"] != DBNull.Value)
+						{
+							pet.DeserializeEquips(pdt.Rows[i]["equips"].ToString());
+						}
 						if (pet.NpcID > 0)
 						{
 							petList.Add(pet);

@@ -758,18 +758,29 @@ namespace DataBase
 
 		public void EnsurePetsTable()
 		{
-			if (GetDataTable("SELECT * FROM charpets LIMIT 1") != null)
+			DataTable existing = GetDataTable("SELECT * FROM charpets LIMIT 1");
+			if (existing != null)
 			{
+				if (!existing.Columns.Contains("equips"))
+				{
+					try
+					{
+						ExecuteNonQuery("ALTER TABLE charpets ADD COLUMN equips VARCHAR(128) NOT NULL DEFAULT '';");
+					}
+					catch
+					{
+					}
+				}
 				return;
 			}
 			DebugSystem.Write("Setuping up charpets table");
 			if (ServType == DataBaseTypes.MySQl)
 			{
-				ExecuteNonQuery("CREATE TABLE charpets (charID INT NOT NULL, slot TINYINT UNSIGNED NOT NULL, npcID INT UNSIGNED NOT NULL, name VARCHAR(32) NOT NULL DEFAULT '', level TINYINT UNSIGNED NOT NULL DEFAULT 1, totalExp BIGINT NOT NULL DEFAULT 0, curHP INT NOT NULL DEFAULT 100, curSP INT NOT NULL DEFAULT 50, str SMALLINT UNSIGNED NOT NULL DEFAULT 1, con SMALLINT UNSIGNED NOT NULL DEFAULT 1, intel SMALLINT UNSIGNED NOT NULL DEFAULT 1, wis SMALLINT UNSIGNED NOT NULL DEFAULT 1, agi SMALLINT UNSIGNED NOT NULL DEFAULT 1, element TINYINT UNSIGNED NOT NULL DEFAULT 0, amity TINYINT UNSIGNED NOT NULL DEFAULT 60, isActive TINYINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (charID, slot)) ENGINE=InnoDB DEFAULT CHARSET=utf8;");
+				ExecuteNonQuery("CREATE TABLE charpets (charID INT NOT NULL, slot TINYINT UNSIGNED NOT NULL, npcID INT UNSIGNED NOT NULL, name VARCHAR(32) NOT NULL DEFAULT '', level TINYINT UNSIGNED NOT NULL DEFAULT 1, totalExp BIGINT NOT NULL DEFAULT 0, curHP INT NOT NULL DEFAULT 100, curSP INT NOT NULL DEFAULT 50, str SMALLINT UNSIGNED NOT NULL DEFAULT 1, con SMALLINT UNSIGNED NOT NULL DEFAULT 1, intel SMALLINT UNSIGNED NOT NULL DEFAULT 1, wis SMALLINT UNSIGNED NOT NULL DEFAULT 1, agi SMALLINT UNSIGNED NOT NULL DEFAULT 1, element TINYINT UNSIGNED NOT NULL DEFAULT 0, amity TINYINT UNSIGNED NOT NULL DEFAULT 60, isActive TINYINT UNSIGNED NOT NULL DEFAULT 0, equips VARCHAR(128) NOT NULL DEFAULT '', PRIMARY KEY (charID, slot)) ENGINE=InnoDB DEFAULT CHARSET=utf8;");
 			}
 			else if (ServType == DataBaseTypes.Sqlite)
 			{
-				ExecuteNonQuery("CREATE TABLE charpets (charID INTEGER NOT NULL, slot INTEGER NOT NULL, npcID INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', level INTEGER NOT NULL DEFAULT 1, totalExp INTEGER NOT NULL DEFAULT 0, curHP INTEGER NOT NULL DEFAULT 100, curSP INTEGER NOT NULL DEFAULT 50, str INTEGER NOT NULL DEFAULT 1, con INTEGER NOT NULL DEFAULT 1, intel INTEGER NOT NULL DEFAULT 1, wis INTEGER NOT NULL DEFAULT 1, agi INTEGER NOT NULL DEFAULT 1, element INTEGER NOT NULL DEFAULT 0, amity INTEGER NOT NULL DEFAULT 60, isActive INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (charID, slot));");
+				ExecuteNonQuery("CREATE TABLE charpets (charID INTEGER NOT NULL, slot INTEGER NOT NULL, npcID INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', level INTEGER NOT NULL DEFAULT 1, totalExp INTEGER NOT NULL DEFAULT 0, curHP INTEGER NOT NULL DEFAULT 100, curSP INTEGER NOT NULL DEFAULT 50, str INTEGER NOT NULL DEFAULT 1, con INTEGER NOT NULL DEFAULT 1, intel INTEGER NOT NULL DEFAULT 1, wis INTEGER NOT NULL DEFAULT 1, agi INTEGER NOT NULL DEFAULT 1, element INTEGER NOT NULL DEFAULT 0, amity INTEGER NOT NULL DEFAULT 60, isActive INTEGER NOT NULL DEFAULT 0, equips TEXT NOT NULL DEFAULT '', PRIMARY KEY (charID, slot));");
 			}
 		}
 
@@ -1528,7 +1539,7 @@ namespace DataBase
 						PetData pet = pets[i];
 						if (pet == null || pet.NpcID == 0) continue;
 						ExecuteNonQuery(
-							"INSERT INTO charpets (charID, slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive) VALUES(@cid,@slot,@nid,@nm,@lv,@exp,@hp,@sp,@str,@con,@int,@wis,@agi,@elem,@am,@act);",
+							"INSERT INTO charpets (charID, slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips) VALUES(@cid,@slot,@nid,@nm,@lv,@exp,@hp,@sp,@str,@con,@int,@wis,@agi,@elem,@am,@act,@eq);",
 							new DbParam("@cid", charID),
 							new DbParam("@slot", pet.Slot),
 							new DbParam("@nid", pet.NpcID),
@@ -1544,7 +1555,8 @@ namespace DataBase
 							new DbParam("@agi", pet.Agi),
 							new DbParam("@elem", (byte)pet.Element),
 							new DbParam("@am", pet.Amity),
-							new DbParam("@act", pet.IsActive ? 1 : 0));
+							new DbParam("@act", pet.IsActive ? 1 : 0),
+							new DbParam("@eq", pet.SerializeEquips()));
 					}
 				}
 				return true;
@@ -1561,7 +1573,7 @@ namespace DataBase
 			if (charID == 0) return result;
 			try
 			{
-				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", charID));
+				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", charID));
 				if (pdt != null && pdt.Rows.Count > 0)
 				{
 					for (int i = 0; i < pdt.Rows.Count; i++)
@@ -1586,6 +1598,10 @@ namespace DataBase
 						byte actByte = 0;
 						byte.TryParse(pdt.Rows[i]["isActive"].ToString(), out actByte);
 						pet.IsActive = (actByte != 0);
+						if (pdt.Columns.Contains("equips") && pdt.Rows[i]["equips"] != DBNull.Value)
+						{
+							pet.DeserializeEquips(pdt.Rows[i]["equips"].ToString());
+						}
 						if (pet.NpcID > 0)
 						{
 							result.Add(pet);

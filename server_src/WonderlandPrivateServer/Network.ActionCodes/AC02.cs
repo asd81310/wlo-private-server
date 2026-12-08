@@ -409,6 +409,48 @@ namespace Network.ActionCodes
 						SendLocalNotice(p, "[系統] :pet 指令格式錯誤");
 						break;
 					}
+				case ":storage":
+					Wonderland_Private_Server.ActionCodes.AC30.SendStorageOpen(p);
+					SendLocalNotice(p, "[系統] 已開啟個人倉庫");
+					break;
+				case ":compound":
+				case ":alchemy":
+					try
+					{
+						if (array.Length < 3)
+						{
+							SendLocalNotice(p, "[系統] 用法: :compound <itemId1> <itemId2>");
+							break;
+						}
+						ushort id1 = ushort.Parse(array[1]);
+						ushort id2 = ushort.Parse(array[2]);
+						DataFiles.ItemPriceInfo i1 = DataFiles.ItemDatLoader.Get(id1);
+						DataFiles.ItemPriceInfo i2 = DataFiles.ItemDatLoader.Get(id2);
+						if (i1 == null || i2 == null)
+						{
+							SendLocalNotice(p, "[系統] 找不到指定物品 ID");
+							break;
+						}
+						List<DataFiles.ItemPriceInfo> list = new List<DataFiles.ItemPriceInfo>();
+						list.Add(i1);
+						list.Add(i2);
+						ushort resId;
+						if (DataFiles.CompoundDatLoader.TryCompound(list, new Random(), out resId))
+						{
+							DataFiles.ItemPriceInfo res = DataFiles.ItemDatLoader.Get(resId);
+							SendLocalNotice(p, string.Format("[煉金預覽] {0}+{1} -> {2}({3})", i1.Name, i2.Name, (res != null ? res.Name : ""), resId));
+						}
+						else
+						{
+							SendLocalNotice(p, "[煉金預覽] 這組材料無法合成");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :compound 指令格式錯誤");
+						break;
+					}
 				default:
 				{
 					if (p.CurMap == null) break;

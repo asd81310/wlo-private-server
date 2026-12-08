@@ -10,6 +10,12 @@ namespace DataFiles
 
 		public uint SellPrice;
 
+		public byte Rank;
+
+		public byte WearAt;
+
+		public ushort Level;
+
 		public string Name;
 	}
 }
