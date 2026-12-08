@@ -311,23 +311,27 @@ namespace Game
 				}
 				snapshot = m_playerlist.ToArray();
 			}
+			Broadcast(src.ToAC3Packet(), "Ex", src.CharID);
 			if (teletype != TeleportType.Login && from != null)
 			{
 				SendAc12(src, portalID, from);
 			}
+			SendPacket loginShow = new SendPacket(17652);
+			loginShow.Pack8(5);
+			loginShow.Pack8(8);
+			loginShow.Pack32(src.CharID);
+			loginShow.Pack8(0);
 			if (teletype == TeleportType.Login)
 			{
-				Broadcast(src.ToAC3Packet(), "Ex", src.CharID);
-				SendPacket loginShow = new SendPacket(17652);
-				loginShow.Pack8(5);
-				loginShow.Pack8(8);
-				loginShow.Pack32(src.CharID);
-				loginShow.Pack8(0);
 				Broadcast(loginShow);
+			}
+			else
+			{
+				Broadcast(loginShow, "Ex", src.CharID);
 			}
 			foreach (Player item in snapshot)
 			{
-				if (item != null && item != src)
+				if (item != null && item != src && !item.isDisconnected())
 				{
 					SendPacket sendPacket = new SendPacket(17652);
 					sendPacket.Pack8(5);
@@ -341,6 +345,13 @@ namespace Game
 					sendPacket.Pack32(src.CharID);
 					sendPacket.Pack8(byte.MaxValue);
 					item.Send(sendPacket);
+					src.Send(item.ToAC3Packet());
+					sendPacket = new SendPacket(17652);
+					sendPacket.Pack8(5);
+					sendPacket.Pack8(8);
+					sendPacket.Pack32(item.CharID);
+					sendPacket.Pack8(0);
+					src.Send(sendPacket);
 					sendPacket = new SendPacket(17652);
 					sendPacket.Pack8(7);
 					sendPacket.Pack32(item.CharID);
