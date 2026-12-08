@@ -57,6 +57,7 @@ namespace Server
 			public byte DstY;
 			public ushort SkillId;
 			public bool IsItemUse;
+			public bool IsSkipTurn;
 			public ushort ItemId;
 			public byte InvSlot;
 		}
@@ -858,6 +859,143 @@ namespace Server
 			}
 		}
 
+		public static bool OnPlayerPetSwitch(Player p, PetData newPet)
+		{
+			BattleSession session;
+			if (p == null || !_sessions.TryGetValue(p.CharID, out session))
+			{
+				return false;
+			}
+
+			lock (session.Sync)
+			{
+				BattleParticipant part = FindParticipant(session, p.CharID);
+				if (part == null || part.Fled)
+				{
+					return false;
+				}
+
+				if (newPet == null)
+				{
+					// Rest / recall pet in battle
+					if (part.Pet != null)
+					{
+						BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.PetGridX, part.PetGridY));
+						Log(string.Format("BattlePetRest char={0} oldPet={1} grid=({2},{3})",
+							p.CharID, part.Pet.NpcID, part.PetGridX, part.PetGridY));
+						part.Pet = null;
+						part.PendingPetCmd = null;
+						part.PetDefending = false;
+						if (part.Index == 0)
+						{
+							session.Pet = null;
+							session.PendingPetCmd = null;
+							session.PetDefending = false;
+						}
+					}
+
+					if (session.WaitingForAction)
+					{
+						if (part.PendingPlayerCmd == null)
+						{
+							PendingTurn skipPlayer = new PendingTurn();
+							skipPlayer.ActorIndex = 0;
+							skipPlayer.ParticipantIndex = part.Index;
+							skipPlayer.IsSkipTurn = true;
+							part.PendingPlayerCmd = skipPlayer;
+							if (part.Index == 0) session.PendingPlayerCmd = skipPlayer;
+							BroadcastSession(session, Tools.FromFormat("bbbb", 53, 5, part.GridX, part.GridY));
+						}
+						if (AllParticipantsReady(session))
+						{
+							session.WaitingForAction = false;
+							ResolveRoundFromPending(session);
+						}
+					}
+					return true;
+				}
+				else
+				{
+					// Deploy / switch pet in battle
+					if (newPet.CurHP <= 0)
+					{
+						return false;
+					}
+					PetHelper.HydrateLoadedPets(p);
+
+					if (part.Pet != null)
+					{
+						BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.PetGridX, part.PetGridY));
+					}
+
+					part.Pet = newPet;
+					part.PetGridX = 3;
+					part.PetGridY = part.GridY;
+					part.PetDefending = false;
+					if (part.Index == 0)
+					{
+						session.Pet = newPet;
+						session.PetGridX = part.PetGridX;
+						session.PetGridY = part.PetGridY;
+						session.PetDefending = false;
+					}
+
+					// Spawn pet into active battle via RECV AC=11 sub=5 (FUN_00783a14: battleType + 31-byte fighter block)
+					SendPacket spawn = new SendPacket();
+					spawn.Pack8(11);
+					spawn.Pack8(5);
+					spawn.Pack8((byte)eBattleType.normal);
+					spawn.Pack8((byte)eFighterType.Pet);
+					spawn.Pack32(newPet.NpcID);
+					spawn.Pack16(0);
+					spawn.Pack32(p.CharID);
+					spawn.Pack8(part.PetGridX);
+					spawn.Pack8(part.PetGridY);
+					spawn.Pack32((uint)Math.Max(1, newPet.FullHP));
+					spawn.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, newPet.FullSP)));
+					spawn.Pack32((uint)Math.Max(1, newPet.CurHP));
+					spawn.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, newPet.CurSP)));
+					spawn.Pack8(newPet.Level);
+					spawn.Pack8((byte)newPet.Element);
+					spawn.Pack8((byte)(newPet.Reborn ? 1 : 0));
+					spawn.Pack8(newPet.Job);
+					spawn.Pack16(0);
+					BroadcastSession(session, spawn);
+
+					Log(string.Format("BattlePetDeploy char={0} pet={1} grid=({2},{3}) hp={4}/{5}",
+						p.CharID, newPet.NpcID, part.PetGridX, part.PetGridY, newPet.CurHP, newPet.FullHP));
+
+					if (session.WaitingForAction)
+					{
+						if (part.PendingPlayerCmd == null)
+						{
+							PendingTurn skipPlayer = new PendingTurn();
+							skipPlayer.ActorIndex = 0;
+							skipPlayer.ParticipantIndex = part.Index;
+							skipPlayer.IsSkipTurn = true;
+							part.PendingPlayerCmd = skipPlayer;
+							if (part.Index == 0) session.PendingPlayerCmd = skipPlayer;
+							BroadcastSession(session, Tools.FromFormat("bbbb", 53, 5, part.GridX, part.GridY));
+						}
+						PendingTurn skipPet = new PendingTurn();
+						skipPet.ActorIndex = -1;
+						skipPet.ParticipantIndex = part.Index;
+						skipPet.IsSkipTurn = true;
+						part.PendingPetCmd = skipPet;
+						if (part.Index == 0) session.PendingPetCmd = skipPet;
+						BroadcastSession(session, Tools.FromFormat("bbbb", 53, 5, part.PetGridX, part.PetGridY));
+
+						if (AllParticipantsReady(session))
+						{
+							session.WaitingForAction = false;
+							ResolveRoundFromPending(session);
+						}
+					}
+					return true;
+				}
+			}
+		}
+
 		public static void OnClientAnimDone(Player p)
 		{
 			BattleSession session;
@@ -952,8 +1090,11 @@ namespace Server
 				}
 				pCmd.ActorIndex = 0;
 				pCmd.ParticipantIndex = part.Index;
-				part.Defending = (!pCmd.IsItemUse) && (pCmd.SkillId == 60021 || pCmd.SkillId == 60029 || pCmd.SkillId == 17001 || pCmd.SkillId == 17003);
-				allTurns.Add(pCmd);
+				part.Defending = (!pCmd.IsItemUse && !pCmd.IsSkipTurn) && (pCmd.SkillId == 60021 || pCmd.SkillId == 60029 || pCmd.SkillId == 17001 || pCmd.SkillId == 17003);
+				if (!pCmd.IsSkipTurn)
+				{
+					allTurns.Add(pCmd);
+				}
 
 				if (part.Pet != null && part.Pet.CurHP > 0)
 				{
@@ -969,8 +1110,11 @@ namespace Server
 					}
 					petCmd.ActorIndex = -1;
 					petCmd.ParticipantIndex = part.Index;
-					part.PetDefending = (!petCmd.IsItemUse) && (petCmd.SkillId == 60021 || petCmd.SkillId == 60029 || petCmd.SkillId == 17001 || petCmd.SkillId == 17003);
-					allTurns.Add(petCmd);
+					part.PetDefending = (!petCmd.IsItemUse && !petCmd.IsSkipTurn) && (petCmd.SkillId == 60021 || petCmd.SkillId == 60029 || petCmd.SkillId == 17001 || petCmd.SkillId == 17003);
+					if (!petCmd.IsSkipTurn)
+					{
+						allTurns.Add(petCmd);
+					}
 				}
 			}
 

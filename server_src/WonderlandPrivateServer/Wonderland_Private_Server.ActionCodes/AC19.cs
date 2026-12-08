@@ -36,19 +36,46 @@ namespace Wonderland_Private_Server.ActionCodes
 					PetData pet = p.GetPetByNpcId((ushort)npcId);
 					if (pet != null)
 					{
-						p.SetActivePet(pet.Slot, true);
+						if (BattleManager.IsInBattle(p.CharID))
+						{
+							if (pet.CurHP > 0)
+							{
+								p.SetActivePet(pet.Slot, true);
+								BattleManager.OnPlayerPetSwitch(p, pet);
+							}
+						}
+						else
+						{
+							p.SetActivePet(pet.Slot, true);
+						}
 					}
 				}
 				else if (sub == 2)
 				{
 					p.SetActivePet(0, true);
+					if (BattleManager.IsInBattle(p.CharID))
+					{
+						BattleManager.OnPlayerPetSwitch(p, null);
+					}
 				}
 				else if (sub == 4)
 				{
 					byte slot = r.Unpack8();
 					if (slot >= 1 && slot <= 4)
 					{
-						p.SetActivePet(slot, true);
+						PetData pet = p.GetPet(slot);
+						if (BattleManager.IsInBattle(p.CharID))
+						{
+							if (pet != null && pet.CurHP > 0)
+							{
+								p.SetActivePet(slot, true);
+								BattleManager.OnPlayerPetSwitch(p, pet);
+							}
+						}
+						else
+						{
+							p.SetActivePet(slot, true);
+						}
 					}
 				}
 			}

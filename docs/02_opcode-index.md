@@ -18,7 +18,7 @@
 | **8** | `0x08` | C↔S | 屬性配點/同步（`sub 1`: 玩家屬性/經驗/技能；`sub 2`: 寵物屬性 `SendPetStat`） | `0x006d50c6` | `0x006b7441` | `ActionCodes/AC08.cs`、`Player.cs` |
 | **9** | `0x09` | C↔S | 角色建立(`1`)、角色刪除與暗碼驗證(`2`) | `0x006d547c` | `0x006b755b` | `Network.ActionCodes/AC09.cs` |
 | **10** | `0x0a` | S→C | 玩家狀態/頭銜/顯示控制（`sub 3`） | `0x006d554f` | `0x006b79b9` | `GameMap.cs` |
-| **11** | `0x0b` | C↔S | 進入戰鬥(`250`: `Send_11_250` 32B/fighter)、離戰(`0`/`1`)、戰鬥請求 | `0x006d5a66` | `0x006b7dfc` | `ActionCodes/AC11.cs`、`BattleManager.cs` |
+| **11** | `0x0b` | C↔S | 進入戰鬥(`250`: `Send_11_250` 32B/fighter)、離戰(`0`)、移出戰格(`1`: `11,1,gx,gy`)、戰中增援/召寵(`5`: `battleType`+31B/fighter) | `0x006d5a66` | `0x006b7dfc` | `ActionCodes/AC11.cs`、`BattleManager.cs` |
 | **12** | `0x0c` | C↔S | 地圖傳送門（`sub 1`: 踩傳點 `Warp_In`/`Warp_Out`） | `0x006d5cd8` | `0x006b854e` | `ActionCodes/AC12.cs`、`GameMap.cs` |
 | **13** | `0x0d` | C↔S | 組隊系統（`1`邀請、`3`同意、`4`踢人/離隊、`5`隊長轉移、`10`拒邀） | `0x006d60d8` | `0x006b85c3` | `ActionCodes/AC13.cs`、`PartyManager.cs` |
 | **14** | `0x0e` | C↔S | 好友系統（`1`列表、`2`新增、`3`刪除、`4`狀態通知、`5`私訊） | `0x006d6561` | `0x006b8da0` | `ActionCodes/AC14.cs` |
