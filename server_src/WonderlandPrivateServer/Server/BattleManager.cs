@@ -6,18 +6,45 @@ using System.Linq;
 using DataFiles;
 using Game;
 using Game.Battle;
+using Game.Code;
 using Network;
 
 namespace Server
 {
 	public static class BattleManager
 	{
+		public sealed class BattleEffect
+		{
+			public byte DmgType;
+			public uint Amount;
+			public byte Sign;
+
+			public BattleEffect(byte dmgType, uint amount, byte sign)
+			{
+				DmgType = dmgType;
+				Amount = amount;
+				Sign = sign;
+			}
+		}
+
+		public sealed class BattleTargetResult
+		{
+			public byte DstX;
+			public byte DstY;
+			public byte Hit;
+			public byte AtkType;
+			public List<BattleEffect> Effects = new List<BattleEffect>();
+		}
+
 		private class PendingTurn
 		{
 			public int ActorIndex; // 0 = player, 1..N = mob index+1
 			public byte DstX;
 			public byte DstY;
 			public ushort SkillId;
+			public bool IsItemUse;
+			public ushort ItemId;
+			public byte InvSlot;
 		}
 
 		private class BattleSession
@@ -37,6 +64,10 @@ namespace Server
 			public DateTime AnimDeadline;
 			public DateTime LastActionSentAt;
 			public bool PlayerDefending;
+			public int PlayerShieldTurns;
+			public int PlayerAtkBuffTurns;
+			public int PlayerSpdBuffTurns;
+			public Action<Player, bool> OnBattleFinished;
 			public Queue<PendingTurn> TurnQueue = new Queue<PendingTurn>();
 		}
 
@@ -213,6 +244,11 @@ namespace Server
 
 		public static bool StartWildBattle(Player p, List<NpcInfo> mobInfos, ushort background = 140)
 		{
+			return StartWildBattle(p, mobInfos, background, null);
+		}
+
+		public static bool StartWildBattle(Player p, List<NpcInfo> mobInfos, ushort background, Action<Player, bool> onFinished)
+		{
 			if (p == null || p.isDisconnected() || mobInfos == null || mobInfos.Count == 0)
 			{
 				return false;
@@ -225,6 +261,7 @@ namespace Server
 			BattleSession session = new BattleSession();
 			session.Player = p;
 			session.Background = background;
+			session.OnBattleFinished = onFinished;
 
 			// Place mobs in enemy front column (GridX = 1, GridY = 2, 3, 1, 4, 0)
 			byte[] mobYs = new byte[] { 2, 3, 1, 4, 0 };
@@ -244,6 +281,8 @@ namespace Server
 					info.AGI,
 					info.Element
 				);
+				mob.SkillIDs = (info.SkillIDs != null) ? info.SkillIDs : new ushort[0];
+				mob.DropItems = (info.DropItems != null) ? info.DropItems : new ushort[0];
 				mob.GridX = 1;
 				mob.GridY = mobYs[i];
 				session.Mobs.Add(mob);
@@ -339,6 +378,9 @@ namespace Server
 			lock (session.Sync)
 			{
 				session.PlayerDefending = false;
+				if (session.PlayerShieldTurns > 0) session.PlayerShieldTurns--;
+				if (session.PlayerAtkBuffTurns > 0) session.PlayerAtkBuffTurns--;
+				if (session.PlayerSpdBuffTurns > 0) session.PlayerSpdBuffTurns--;
 				session.WaitingForAction = true;
 				session.WaitingForAnim = false;
 				session.TurnQueue.Clear();
@@ -503,7 +545,32 @@ namespace Server
 				// Acknowledge command (AC 53,5)
 				p.Send(Tools.FromFormat("bbbb", 53, 5, session.PlayerGridX, session.PlayerGridY));
 
-				ResolveRound(session, dstX, dstY, skillId);
+				ResolveRound(session, dstX, dstY, skillId, false, 0, 0);
+			}
+		}
+
+		public static void OnPlayerUseItem(Player p, byte srcX, byte srcY, byte dstX, byte dstY, ushort itemId, byte invSlot)
+		{
+			BattleSession session;
+			if (p == null || !_sessions.TryGetValue(p.CharID, out session))
+			{
+				return;
+			}
+
+			lock (session.Sync)
+			{
+				if (!session.WaitingForAction)
+				{
+					return;
+				}
+				session.WaitingForAction = false;
+
+				Log(string.Format("UseItem char={0} src=({1},{2}) dst=({3},{4}) item={5} slot={6}", p.CharID, srcX, srcY, dstX, dstY, itemId, invSlot));
+
+				// Acknowledge command (AC 53,5)
+				p.Send(Tools.FromFormat("bbbb", 53, 5, session.PlayerGridX, session.PlayerGridY));
+
+				ResolveRound(session, dstX, dstY, 10024, true, itemId, invSlot);
 			}
 		}
 
@@ -530,10 +597,10 @@ namespace Server
 			}
 		}
 
-		private static void ResolveRound(BattleSession session, byte dstX, byte dstY, ushort skillId)
+		private static void ResolveRound(BattleSession session, byte dstX, byte dstY, ushort skillId, bool isItemUse = false, ushort itemId = 0, byte invSlot = 0)
 		{
 			Player p = session.Player;
-			bool isDefend = (skillId == 60021 || skillId == 17001 || skillId == 17003);
+			bool isDefend = (!isItemUse) && (skillId == 60021 || skillId == 60029 || skillId == 17001 || skillId == 17003);
 			session.PlayerDefending = isDefend;
 			session.TurnQueue.Clear();
 			session.PendingEnd = false;
@@ -552,8 +619,8 @@ namespace Server
 			}
 			order.Sort((a, b) =>
 			{
-				int spdA = (a == 0) ? p.FullSpd : session.Mobs[a - 1].FullSpd;
-				int spdB = (b == 0) ? p.FullSpd : session.Mobs[b - 1].FullSpd;
+				int spdA = (a == 0) ? (session.PlayerSpdBuffTurns > 0 ? (int)(p.FullSpd * 1.3) : p.FullSpd) : session.Mobs[a - 1].FullSpd;
+				int spdB = (b == 0) ? (session.PlayerSpdBuffTurns > 0 ? (int)(p.FullSpd * 1.3) : p.FullSpd) : session.Mobs[b - 1].FullSpd;
 				return spdB.CompareTo(spdA);
 			});
 
@@ -564,6 +631,12 @@ namespace Server
 				pt.DstX = dstX;
 				pt.DstY = dstY;
 				pt.SkillId = skillId;
+				if (actor == 0 && isItemUse)
+				{
+					pt.IsItemUse = true;
+					pt.ItemId = itemId;
+					pt.InvSlot = invSlot;
+				}
 				session.TurnQueue.Enqueue(pt);
 			}
 
@@ -588,8 +661,15 @@ namespace Server
 				if (turn.ActorIndex == 0)
 				{
 					// Player's turn
+					if (turn.IsItemUse)
+					{
+						ExecutePlayerItemTurn(session, p, turn);
+						ScheduleAnimWait(session, 1000);
+						return;
+					}
+
 					bool isFlee = (turn.SkillId == 18001 || turn.SkillId == 60041);
-					bool isDefend = (turn.SkillId == 60021 || turn.SkillId == 17001 || turn.SkillId == 17003);
+					bool isDefend = (turn.SkillId == 60021 || turn.SkillId == 60029 || turn.SkillId == 17001 || turn.SkillId == 17003);
 
 					if (isFlee)
 					{
@@ -616,23 +696,7 @@ namespace Server
 					}
 					else
 					{
-						MobFighter target = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == turn.DstX && m.GridY == turn.DstY);
-						if (target == null)
-						{
-							target = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
-						}
-						if (target == null)
-						{
-							continue;
-						}
-						int dmg = CalcDamage(p.FullAtk, target.FullDef, p.Element, target.Element, false);
-						target.CurHP = Math.Max(0, target.CurHP - dmg);
-						ushort animSkill = (turn.SkillId == 0) ? (ushort)10001 : turn.SkillId;
-						// atkType = 0 -> sets [target+0x2230]=1 (0x0078D524) so HitFrame 0x0076DF88->0x00776F1C deducts HP on exact weapon impact!
-						// sign = 1 -> client negates dmg (subtracts HP) at aLogin.exe 0x0078E53B & 0x0078F979
-						SendSingleAction(p, session.PlayerGridX, session.PlayerGridY, target.GridX, target.GridY, animSkill, 1, 0, 25, (uint)dmg, 1);
-						Log(string.Format("Player hit mob {0}({1},{2}) dmg={3} mobHP={4}/{5}", target.ID, target.GridX, target.GridY, dmg, target.CurHP, target.MaxHP));
-
+						ExecutePlayerSkillTurn(session, p, turn);
 						if (session.Mobs.All(m => m.CurHP <= 0))
 						{
 							session.TurnQueue.Clear();
@@ -653,12 +717,7 @@ namespace Server
 						continue;
 					}
 
-					int dmg = CalcDamage(mob.FullAtk, p.FullDef, mob.Element, p.Element, session.PlayerDefending);
-					p.CurHP = Math.Max(0, p.CurHP - dmg);
-					// atkType = 0 (exact impact-frame HP drop + number), sign = 1 (subtract HP)
-					SendSingleAction(p, mob.GridX, mob.GridY, session.PlayerGridX, session.PlayerGridY, 10001, 1, 0, 25, (uint)dmg, 1);
-					Log(string.Format("Mob {0} hit player dmg={1} playerHP={2}/{3}", mob.ID, dmg, p.CurHP, p.FullHP));
-
+					ExecuteMobTurn(session, p, mob);
 					if (p.CurHP <= 0)
 					{
 						session.TurnQueue.Clear();
@@ -755,8 +814,43 @@ namespace Server
 				if (p.CurHP > p.FullHP) p.CurHP = p.FullHP;
 				p.AddGold(goldGain);
 				p.SendGold();
+
+				int dropCount = 0;
+				foreach (MobFighter m in session.Mobs)
+				{
+					if (m.DropItems != null && m.DropItems.Length > 0 && NextRand(0, 100) < 45)
+					{
+						if (GrantMobDrop(p, m) > 0)
+						{
+							dropCount++;
+						}
+					}
+				}
+
+				if (leveledUp)
+				{
+					if (SkillDatLoader.Loaded)
+					{
+						List<ushort> newSkills = SkillDatLoader.GetAutoUnlockSkillsForLevel(p.Element, newLv, p.HasSkill);
+						for (int si = 0; si < newSkills.Count; si++)
+						{
+							p.SetSkill(newSkills[si], 1, true);
+						}
+					}
+					if (global::System.cGlobal.gCharacterDataBase != null && p.CharID > 0)
+					{
+						try
+						{
+							global::System.cGlobal.gCharacterDataBase.WritePlayer(p.CharID, p);
+						}
+						catch
+						{
+						}
+					}
+				}
+
 				p.Send8_1(leveledUp);
-				Log(string.Format("Victory char={0} exp=+{1} gold=+{2} lv={3}->{4}", p.CharID, expGain, goldGain, oldLv, newLv));
+				Log(string.Format("Victory char={0} exp=+{1} gold=+{2} drops={3} lv={4}->{5}", p.CharID, expGain, goldGain, dropCount, oldLv, newLv));
 			}
 			else if (!fled)
 			{
@@ -792,6 +886,333 @@ namespace Server
 			{
 				p.CurMap.Broadcast(pEnd, "Ex", p.CharID);
 			}
+
+			if (session.OnBattleFinished != null)
+			{
+				try
+				{
+					session.OnBattleFinished(p, won && !fled);
+				}
+				catch (Exception cbEx)
+				{
+					Log("OnBattleFinished EX: " + cbEx.Message);
+				}
+			}
+		}
+
+		private static void ExecutePlayerItemTurn(BattleSession session, Player p, PendingTurn turn)
+		{
+			byte foundSlot = 0;
+			int hpPer = 0;
+			int spPer = 0;
+			if (p.Inv != null && turn.ItemId > 0)
+			{
+				if (turn.InvSlot >= 1 && turn.InvSlot <= 50)
+				{
+					InvItem candidate = p.Inv[turn.InvSlot];
+					if (candidate != null && candidate.ItemID == turn.ItemId && candidate.Ammt > 0)
+					{
+						foundSlot = turn.InvSlot;
+					}
+				}
+				if (foundSlot == 0)
+				{
+					for (byte s = 1; s <= 50; s++)
+					{
+						InvItem candidate = p.Inv[s];
+						if (candidate != null && candidate.ItemID == turn.ItemId && candidate.Ammt > 0)
+						{
+							foundSlot = s;
+							break;
+						}
+					}
+				}
+				if (foundSlot > 0)
+				{
+					InvItem src = p.Inv[foundSlot];
+					hpPer = src.RestoreHP;
+					spPer = src.RestoreSP;
+					if (hpPer > 0 || spPer > 0)
+					{
+						InvItem removed = p.Inv.RemoveItem(foundSlot, 1, true);
+						if (removed == null || removed.Ammt == 0)
+						{
+							hpPer = 0;
+							spPer = 0;
+						}
+					}
+				}
+			}
+
+			List<BattleEffect> effects = new List<BattleEffect>();
+			if (hpPer > 0)
+			{
+				p.CurHP = Math.Min(p.FullHP, p.CurHP + hpPer);
+				effects.Add(new BattleEffect(25, (uint)hpPer, 0));
+			}
+			if (spPer > 0)
+			{
+				p.CurSP = Math.Min(p.FullSP, p.CurSP + spPer);
+				effects.Add(new BattleEffect(26, (uint)spPer, 0));
+			}
+			if (effects.Count == 0)
+			{
+				effects.Add(new BattleEffect(25, 0, 0));
+			}
+
+			BattleTargetResult res = new BattleTargetResult();
+			res.DstX = session.PlayerGridX;
+			res.DstY = session.PlayerGridY;
+			res.Hit = 1;
+			res.AtkType = 4; // Non-melee direct heal/restore effect (verified aLogin.exe dispatch_0078d4c0.c)
+			res.Effects = effects;
+
+			List<BattleTargetResult> targets = new List<BattleTargetResult>(1);
+			targets.Add(res);
+			SendMultiAction(p, session.PlayerGridX, session.PlayerGridY, 10024, targets);
+			SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 25, Math.Max(0, p.CurHP));
+			SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 26, Math.Max(0, p.CurSP));
+			p.Send8_1(false);
+			Log(string.Format("Player item char={0} item={1} slot={2} hp+={3} sp+={4}", p.CharID, turn.ItemId, foundSlot, hpPer, spPer));
+		}
+
+		private static void ExecutePlayerSkillTurn(BattleSession session, Player p, PendingTurn turn)
+		{
+			ushort skillId = turn.SkillId;
+			SkillInfo sk = SkillDatLoader.Get(skillId);
+			if (sk != null && sk.SpCost > 0)
+			{
+				if (p.CurSP < sk.SpCost)
+				{
+					skillId = 10001;
+					sk = null;
+				}
+				else
+				{
+					p.CurSP -= sk.SpCost;
+					SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, 26, Math.Max(0, p.CurSP));
+				}
+			}
+
+			ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+			int skillLv = Math.Max(1, (int)p.GetSkillLevel(skillId));
+
+			// Healing skills (15 = HP heal, 14 = SP restore)
+			if (sk != null && (sk.EffectType == 15 || sk.EffectType == 14))
+			{
+				int amount = Math.Max(20, (int)Math.Round(p.FullMatk * 0.8 + sk.Power * 25.0 + skillLv * 15.0));
+				byte statType = (sk.EffectType == 14) ? (byte)26 : (byte)25;
+				if (statType == 26)
+				{
+					p.CurSP = Math.Min(p.FullSP, p.CurSP + amount);
+				}
+				else
+				{
+					p.CurHP = Math.Min(p.FullHP, p.CurHP + amount);
+				}
+				BattleTargetResult healRes = new BattleTargetResult();
+				healRes.DstX = session.PlayerGridX;
+				healRes.DstY = session.PlayerGridY;
+				healRes.Hit = 1;
+				healRes.AtkType = 4;
+				healRes.Effects.Add(new BattleEffect(statType, (uint)amount, 0));
+				List<BattleTargetResult> healList = new List<BattleTargetResult>(1);
+				healList.Add(healRes);
+				SendMultiAction(p, session.PlayerGridX, session.PlayerGridY, animSkill, healList);
+				SendBattleStat(p, session.PlayerGridX, session.PlayerGridY, statType, statType == 26 ? Math.Max(0, p.CurSP) : Math.Max(0, p.CurHP));
+				Log(string.Format("Player heal char={0} skill={1} stat={2} +={3}", p.CharID, animSkill, statType, amount));
+				return;
+			}
+
+			// Buff / Shield / Wall / Cure skills
+			if (sk != null && (sk.EffectType == 12 || sk.EffectType == 19 || sk.EffectType == 13))
+			{
+				if (sk.SkillID == 11072 || sk.SkillID == 15171 || sk.SkillID == 15197)
+				{
+					session.PlayerAtkBuffTurns = 3;
+				}
+				else if (sk.SkillID == 11060)
+				{
+					session.PlayerSpdBuffTurns = 3;
+				}
+				else
+				{
+					session.PlayerShieldTurns = 3;
+				}
+				BattleTargetResult buffRes = new BattleTargetResult();
+				buffRes.DstX = session.PlayerGridX;
+				buffRes.DstY = session.PlayerGridY;
+				buffRes.Hit = 1;
+				buffRes.AtkType = 4;
+				buffRes.Effects.Add(new BattleEffect(25, 0, 0));
+				List<BattleTargetResult> buffList = new List<BattleTargetResult>(1);
+				buffList.Add(buffRes);
+				SendMultiAction(p, session.PlayerGridX, session.PlayerGridY, animSkill, buffList);
+				Log(string.Format("Player buff char={0} skill={1}", p.CharID, animSkill));
+				return;
+			}
+
+			// Offensive skill / attack (single or multi-target AoE)
+			MobFighter primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == turn.DstX && m.GridY == turn.DstY);
+			if (primary == null)
+			{
+				primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+			}
+			if (primary == null)
+			{
+				return;
+			}
+
+			int maxTargets = (sk != null) ? (sk.TargetCount >= 8 ? session.Mobs.Count : Math.Max(1, (int)sk.TargetCount)) : 1;
+			List<MobFighter> targets = new List<MobFighter>(maxTargets);
+			targets.Add(primary);
+			if (maxTargets > 1)
+			{
+				for (int i = 0; i < session.Mobs.Count && targets.Count < maxTargets; i++)
+				{
+					MobFighter m = session.Mobs[i];
+					if (m != primary && m.CurHP > 0)
+					{
+						targets.Add(m);
+					}
+				}
+			}
+
+			bool isMagic = (sk != null && (sk.EffectType == 2 || sk.EffectType == 3 || sk.EffectType == 23));
+			int atkStat = isMagic ? p.FullMatk : p.FullAtk;
+			Affinity atkElem = (sk != null && sk.GetAffinity() != Affinity.Normal) ? sk.GetAffinity() : p.Element;
+			double mult = 1.0;
+			if (sk != null && sk.SpCost > 0)
+			{
+				mult = 1.0 + Math.Min(1.5, Math.Max(0.15, sk.Power * 0.08)) + (skillLv - 1) * 0.05;
+			}
+			if (session.PlayerAtkBuffTurns > 0)
+			{
+				mult *= 1.30;
+			}
+
+			List<BattleTargetResult> results = new List<BattleTargetResult>(targets.Count);
+			for (int i = 0; i < targets.Count; i++)
+			{
+				MobFighter target = targets[i];
+				int defStat = isMagic ? target.FullMdef : target.FullDef;
+				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, target.Element, false, mult, false);
+				target.CurHP = Math.Max(0, target.CurHP - dmg);
+				BattleTargetResult tr = new BattleTargetResult();
+				tr.DstX = target.GridX;
+				tr.DstY = target.GridY;
+				tr.Hit = 1;
+				tr.AtkType = 0;
+				tr.Effects.Add(new BattleEffect(25, (uint)dmg, 1));
+				results.Add(tr);
+				Log(string.Format("Player skill={0} magic={1} hit mob {2}({3},{4}) dmg={5} mobHP={6}/{7}",
+					animSkill, isMagic, target.ID, target.GridX, target.GridY, dmg, target.CurHP, target.MaxHP));
+			}
+
+			SendMultiAction(p, session.PlayerGridX, session.PlayerGridY, animSkill, results);
+		}
+
+		private static void ExecuteMobTurn(BattleSession session, Player p, MobFighter mob)
+		{
+			ushort animSkill = 10001;
+			bool isMagic = false;
+			Affinity atkElem = mob.Element;
+			double mult = 1.0;
+
+			if (mob.SkillIDs != null && mob.SkillIDs.Length > 0 && NextRand(0, 100) < 35)
+			{
+				ushort cand = mob.SkillIDs[NextRand(0, mob.SkillIDs.Length)];
+				SkillInfo msk = SkillDatLoader.Get(cand);
+				if (msk != null && (msk.EffectType == 1 || msk.EffectType == 2 || msk.EffectType == 3))
+				{
+					animSkill = cand;
+					isMagic = (msk.EffectType == 2 || msk.EffectType == 3);
+					if (msk.GetAffinity() != Affinity.Normal)
+					{
+						atkElem = msk.GetAffinity();
+					}
+					mult = 1.15;
+				}
+			}
+
+			int atkStat = isMagic ? mob.FullMatk : mob.FullAtk;
+			int defStat = isMagic ? p.FullMdef : p.FullDef;
+			int dmg = CalcSkillDamage(atkStat, defStat, atkElem, p.Element, session.PlayerDefending, mult, session.PlayerShieldTurns > 0);
+			p.CurHP = Math.Max(0, p.CurHP - dmg);
+			SendSingleAction(p, mob.GridX, mob.GridY, session.PlayerGridX, session.PlayerGridY, animSkill, 1, 0, 25, (uint)dmg, 1);
+			Log(string.Format("Mob {0} skill={1} hit player dmg={2} playerHP={3}/{4}", mob.ID, animSkill, dmg, p.CurHP, p.FullHP));
+		}
+
+		public static ushort GrantMobDrop(Player p, MobFighter mob)
+		{
+			if (p == null || p.Inv == null || mob == null || mob.DropItems == null || mob.DropItems.Length == 0)
+			{
+				return 0;
+			}
+			ushort dropId = mob.DropItems[NextRand(0, mob.DropItems.Length)];
+			if (dropId == 0)
+			{
+				return 0;
+			}
+			int added = p.Inv.AddItem(dropId, 1);
+			if (added > 0)
+			{
+				Log(string.Format("Drop char={0} mob={1} item={2} qty={3}", p.CharID, mob.ID, dropId, added));
+				return dropId;
+			}
+			return 0;
+		}
+
+		public static SendPacket BuildMultiActionPacket(byte srcX, byte srcY, ushort skillId, List<BattleTargetResult> targets)
+		{
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(50);
+			pkt.Pack8(1);
+
+			ushort bodyLen = 6;
+			if (targets != null)
+			{
+				for (int i = 0; i < targets.Count; i++)
+				{
+					int effCount = (targets[i].Effects != null) ? targets[i].Effects.Count : 0;
+					bodyLen += (ushort)(5 + effCount * 6);
+				}
+			}
+
+			pkt.Pack16(bodyLen);
+			pkt.Pack8(srcX);
+			pkt.Pack8(srcY);
+			pkt.Pack16(skillId);
+			pkt.Pack8(0);
+			pkt.Pack8((byte)(targets != null ? targets.Count : 0));
+
+			if (targets != null)
+			{
+				for (int i = 0; i < targets.Count; i++)
+				{
+					BattleTargetResult tr = targets[i];
+					int effCount = (tr.Effects != null) ? tr.Effects.Count : 0;
+					pkt.Pack8(tr.DstX);
+					pkt.Pack8(tr.DstY);
+					pkt.Pack8(tr.Hit);
+					pkt.Pack8(tr.AtkType);
+					pkt.Pack8((byte)effCount);
+					for (int j = 0; j < effCount; j++)
+					{
+						BattleEffect ef = tr.Effects[j];
+						pkt.Pack8(ef.DmgType);
+						pkt.Pack32(ef.Amount);
+						pkt.Pack8(ef.Sign);
+					}
+				}
+			}
+			return pkt;
+		}
+
+		private static void SendMultiAction(Player p, byte srcX, byte srcY, ushort skillId, List<BattleTargetResult> targets)
+		{
+			if (p == null) return;
+			p.Send(BuildMultiActionPacket(srcX, srcY, skillId, targets));
 		}
 
 		private static void AppendBattleAction(SendPacket pkt, byte srcX, byte srcY, byte dstX, byte dstY, ushort skillId, byte hit, byte atkType, byte dmgType, uint dmg, byte sign)
@@ -813,17 +1234,26 @@ namespace Server
 			pkt.Pack8(sign); // 1 = subtract HP (damage), 0 = add HP (heal) -- verified at 0x0078E53B & 0x0078F979
 		}
 
-		private static int CalcDamage(int atk, int def, Affinity hitter, Affinity target, bool targetDefending)
+		public static int CalcSkillDamage(int atk, int def, Affinity hitter, Affinity target, bool targetDefending, double skillMult, bool shieldActive)
 		{
 			double elem = GetElementMultiplier(hitter, target);
-			double raw = (atk * (0.85 + NextDouble() * 0.35) - def * 0.65) * elem;
+			double raw = (atk * (0.85 + NextDouble() * 0.35) * skillMult - def * 0.65) * elem;
 			if (targetDefending)
 			{
 				raw *= 0.5;
 			}
+			if (shieldActive)
+			{
+				raw *= 0.65;
+			}
 			int dmg = (int)Math.Round(raw);
 			if (dmg < 1) dmg = NextRand(1, 5);
 			return dmg;
+		}
+
+		private static int CalcDamage(int atk, int def, Affinity hitter, Affinity target, bool targetDefending)
+		{
+			return CalcSkillDamage(atk, def, hitter, target, targetDefending, 1.0, false);
 		}
 
 		private static double GetElementMultiplier(Affinity h, Affinity t)

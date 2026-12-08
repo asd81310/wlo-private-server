@@ -233,7 +233,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			QuestEventEngine.StartNpcInteraction(p, num2, num, npc);
 		}
 
-		internal static void StartEventBattle(Player p, ushort mapId, EvNpc npc)
+		internal static void StartEventBattle(Player p, ushort mapId, EvNpc npc, Action<Player, bool> onFinished = null)
 		{
 			DataFiles.NpcInfo mob = (npc != null) ? DataFiles.NpcDatLoader.Get(npc.npcId) : null;
 			if (mob == null && npc != null)
@@ -252,7 +252,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				mobs = DataFiles.NpcDatLoader.PickWildMobs(mapId, p.Level, new Random());
 			}
 			Server.BattleManager.ForceClear(p.CharID);
-			Server.BattleManager.StartWildBattle(p, mobs, 140);
+			Server.BattleManager.StartWildBattle(p, mobs, 140, onFinished);
 		}
 
 		internal static SendPacket BuildDialog(EvEvent ev, EvSubSub ss)

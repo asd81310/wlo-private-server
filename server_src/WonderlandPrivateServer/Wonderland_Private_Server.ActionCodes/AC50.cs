@@ -40,6 +40,27 @@ namespace Wonderland_Private_Server.ActionCodes
 					ushort skillId = r.Unpack16();
 					BattleManager.OnPlayerAction(p, srcX, srcY, dstX, dstY, skillId);
 				}
+				else if (sub == 2)
+				{
+					// In-battle item use (verified aLogin.exe 0x006C7E52..0x006C80F8)
+					byte srcX = r.Unpack8();
+					byte srcY = r.Unpack8();
+					byte dstX = r.Unpack8();
+					byte dstY = r.Unpack8();
+					ushort itemId = r.Unpack16();
+					byte invSlot = 0;
+					try
+					{
+						r.Unpack8();
+						r.Unpack8();
+						invSlot = r.Unpack8();
+					}
+					catch
+					{
+						invSlot = 0;
+					}
+					BattleManager.OnPlayerUseItem(p, srcX, srcY, dstX, dstY, itemId, invSlot);
+				}
 				else if (sub == 6)
 				{
 					BattleManager.OnClientAnimDone(p);

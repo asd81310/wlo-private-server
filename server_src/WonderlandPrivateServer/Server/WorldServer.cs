@@ -197,6 +197,14 @@ namespace Server
 			});
 			src.Send(src2);
 			cGlobal.gGameDataBase.LoadFinalData(src);
+			if (src.SkillCount == 0 && DataFiles.SkillDatLoader.Loaded)
+			{
+				ushort[] starters = DataFiles.SkillDatLoader.GetStarterSkills(src.Element);
+				for (int si = 0; si < starters.Length; si++)
+				{
+					src.SetSkill(starters[si], 1, false);
+				}
+			}
 			src.SendCharacterData();
 			cGlobal.gCharacterDataBase.SendOnlineCharacters(src);
 			cGlobal.gCharacterDataBase.OnCharacterJoin(src);

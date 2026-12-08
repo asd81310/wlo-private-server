@@ -61,6 +61,11 @@ namespace Game
 		private readonly Dictionary<ushort, int> _questFlags = new Dictionary<ushort, int>();
 		private readonly HashSet<uint> _unlocks = new HashSet<uint>();
 
+		public static Func<ushort, ushort> SkillSlotResolver;
+		public static Action<uint, ushort, byte> OnSkillSaved;
+		private readonly object _skillLock = new object();
+		private readonly Dictionary<ushort, byte> _skills = new Dictionary<ushort, byte>();
+
 		public TimeSpan TimeIdle
 		{
 			get
@@ -279,6 +284,10 @@ namespace Game
 				_questFlags.Clear();
 				_unlocks.Clear();
 			}
+			lock (_skillLock)
+			{
+				_skills.Clear();
+			}
 			QueueData = new ConcurrentQueue<SendPacket>();
 			if (UserAcc != null) UserAcc.Clear();
 			base.Clear();
@@ -383,6 +392,103 @@ namespace Game
 					_unlocks.Add(((uint)kv.Key << 16) | kv.Value);
 				}
 			}
+		}
+
+		public int SkillCount
+		{
+			get
+			{
+				lock (_skillLock)
+				{
+					return _skills.Count;
+				}
+			}
+		}
+
+		public bool HasSkill(ushort skillId)
+		{
+			lock (_skillLock)
+			{
+				byte lv;
+				return _skills.TryGetValue(skillId, out lv) && lv > 0;
+			}
+		}
+
+		public byte GetSkillLevel(ushort skillId)
+		{
+			lock (_skillLock)
+			{
+				byte lv;
+				return _skills.TryGetValue(skillId, out lv) ? lv : (byte)0;
+			}
+		}
+
+		public bool SetSkill(ushort skillId, byte level, bool notifyClient = false)
+		{
+			if (skillId == 0) return false;
+			if (level == 0) level = 1;
+			lock (_skillLock)
+			{
+				_skills[skillId] = level;
+			}
+			Action<uint, ushort, byte> saved = OnSkillSaved;
+			if (saved != null && CharID > 0)
+			{
+				try
+				{
+					saved(CharID, skillId, level);
+				}
+				catch
+				{
+				}
+			}
+			if (notifyClient)
+			{
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 110, 1, (int)level, (int)skillId));
+			}
+			return true;
+		}
+
+		public Dictionary<ushort, byte> GetSkillsSnapshot()
+		{
+			lock (_skillLock)
+			{
+				return new Dictionary<ushort, byte>(_skills);
+			}
+		}
+
+		public void LoadSkills(Dictionary<ushort, byte> loaded)
+		{
+			lock (_skillLock)
+			{
+				_skills.Clear();
+				if (loaded == null) return;
+				foreach (KeyValuePair<ushort, byte> kv in loaded)
+				{
+					if (kv.Key != 0 && kv.Value > 0)
+					{
+						_skills[kv.Key] = kv.Value;
+					}
+				}
+			}
+		}
+
+		protected override List<KeyValuePair<ushort, byte>> GetSend53Skills()
+		{
+			List<KeyValuePair<ushort, byte>> entries = new List<KeyValuePair<ushort, byte>>();
+			Func<ushort, ushort> resolver = SkillSlotResolver;
+			if (resolver == null) return entries;
+			Dictionary<ushort, byte> snap = GetSkillsSnapshot();
+			foreach (KeyValuePair<ushort, byte> kv in snap)
+			{
+				if (kv.Value == 0) continue;
+				ushort slotIdx = resolver(kv.Key);
+				if (slotIdx > 0)
+				{
+					entries.Add(new KeyValuePair<ushort, byte>(slotIdx, kv.Value));
+				}
+			}
+			return entries;
 		}
 
 		public bool isDisconnected()

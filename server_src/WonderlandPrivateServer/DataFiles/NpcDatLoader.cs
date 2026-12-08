@@ -19,6 +19,8 @@ namespace DataFiles
 		public ushort WIS;
 		public ushort AGI;
 		public byte Element;
+		public ushort[] SkillIDs = new ushort[0];
+		public ushort[] DropItems = new ushort[0];
 	}
 
 	public static class NpcDatLoader
@@ -81,6 +83,22 @@ namespace DataFiles
 					info.WIS = (ushort)(U16(data, off + 52) ^ 0x5209);
 					info.AGI = (ushort)(U16(data, off + 54) ^ 0x5209);
 					info.Element = DecodeByte(data[off + 57]);
+
+					List<ushort> skList = new List<ushort>(3);
+					for (int si = 0; si < 3; si++)
+					{
+						ushort skId = DecodeNpcWord(data, off + 58 + si * 2);
+						if (skId != 0) skList.Add(skId);
+					}
+					info.SkillIDs = skList.ToArray();
+
+					List<ushort> dropList = new List<ushort>(5);
+					for (int di = 0; di < 5; di++)
+					{
+						ushort dropId = DecodeNpcWord(data, off + 64 + di * 2);
+						if (dropId != 0) dropList.Add(dropId);
+					}
+					info.DropItems = dropList.ToArray();
 
 					if (info.Level == 0) info.Level = 1;
 					if (info.HP == 0 || info.HP > 500000) info.HP = (uint)(info.Level * 20 + 25);
@@ -166,6 +184,13 @@ namespace DataFiles
 				}
 			}
 			return result;
+		}
+
+		private static ushort DecodeNpcWord(byte[] d, int p)
+		{
+			ushort raw = U16(d, p);
+			if (raw == 0x5208) return 0;
+			return (ushort)((raw ^ 0x5209) - 1);
 		}
 
 		private static byte DecodeByte(byte raw)

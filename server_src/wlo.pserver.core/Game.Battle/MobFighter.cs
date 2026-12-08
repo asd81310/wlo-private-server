@@ -28,6 +28,8 @@ namespace Game.Battle
 		public int FullDef { get; private set; }
 		public int FullMdef { get; private set; }
 		public int FullSpd { get; private set; }
+		public ushort[] SkillIDs { get; set; }
+		public ushort[] DropItems { get; set; }
 
 		public MobFighter(uint npcId, string name, byte level, int maxHp, int maxSp, ushort str, ushort con, ushort intel, ushort wis, ushort agi, byte elem)
 		{
@@ -45,6 +47,8 @@ namespace Game.Battle
 			FullSpd = Math.Max(2, agi * 2 + Level);
 			Element = (elem >= 1 && elem <= 4) ? (Affinity)elem : Affinity.Normal;
 			BattlePosition = BattleRole.Defending;
+			SkillIDs = new ushort[0];
+			DropItems = new ushort[0];
 		}
 
 		public void OnNewBattle(BattleScene battle)

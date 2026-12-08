@@ -145,6 +145,23 @@ namespace DataBase
 					}
 					c.LoadUnlocks(uList);
 				}
+				DataTable sdt = GetDataTable("SELECT skillID, level FROM charskills WHERE charID = @cid", new DbParam("@cid", c.CharID));
+				if (sdt != null && sdt.Rows.Count > 0)
+				{
+					Dictionary<ushort, byte> skMap = new Dictionary<ushort, byte>(sdt.Rows.Count);
+					for (int i = 0; i < sdt.Rows.Count; i++)
+					{
+						ushort sid = 0;
+						byte lv = 1;
+						ushort.TryParse(sdt.Rows[i]["skillID"].ToString(), out sid);
+						byte.TryParse(sdt.Rows[i]["level"].ToString(), out lv);
+						if (sid > 0 && lv > 0)
+						{
+							skMap[sid] = lv;
+						}
+					}
+					c.LoadSkills(skMap);
+				}
 			}
 			catch
 			{

@@ -364,6 +364,11 @@ namespace Game
 			Send(new SendPacket(packetBuilder.End()));
 		}
 
+		protected virtual List<KeyValuePair<ushort, byte>> GetSend53Skills()
+		{
+			return new List<KeyValuePair<ushort, byte>>();
+		}
+
 		public void Send_5_3()
 		{
 			if (Send == null) return;
@@ -390,7 +395,14 @@ namespace Game
 			packetBuilder.Add(0);
 			packetBuilder.Add(0);
 			packetBuilder.Add(0);
-			packetBuilder.Add((ushort)0);
+			List<KeyValuePair<ushort, byte>> skillEntries = GetSend53Skills();
+			packetBuilder.Add((ushort)skillEntries.Count);
+			for (int si = 0; si < skillEntries.Count; si++)
+			{
+				packetBuilder.Add(skillEntries[si].Key);
+				packetBuilder.Add(skillEntries[si].Value);
+				packetBuilder.Add((uint)0);
+			}
 			packetBuilder.Add(0);
 			packetBuilder.Add(base.Reborn);
 			packetBuilder.Add((byte)base.Job);

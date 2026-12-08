@@ -750,7 +750,25 @@ namespace DataBase
 						DebugSystem.Write("WARNING: missing column '" + key7 + "' in stats table");
 					}
 				}
+				EnsureSkillsTable();
 				return;
+			}
+		}
+
+		public void EnsureSkillsTable()
+		{
+			if (GetDataTable("SELECT * FROM charskills LIMIT 1") != null)
+			{
+				return;
+			}
+			DebugSystem.Write("Setuping up charskills table");
+			if (ServType == DataBaseTypes.MySQl)
+			{
+				ExecuteNonQuery("CREATE TABLE charskills (charID INT NOT NULL, skillID SMALLINT UNSIGNED NOT NULL, level TINYINT UNSIGNED NOT NULL DEFAULT 1, exp INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (charID, skillID)) ENGINE=InnoDB DEFAULT CHARSET=utf8;");
+			}
+			else if (ServType == DataBaseTypes.Sqlite)
+			{
+				ExecuteNonQuery("CREATE TABLE charskills (charID INTEGER NOT NULL, skillID INTEGER NOT NULL, level INTEGER NOT NULL DEFAULT 1, exp INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (charID, skillID));");
 			}
 		}
 
@@ -803,7 +821,7 @@ namespace DataBase
 		{
 			if (ID == 0) return;
 			DbParam cidParam = new DbParam("@cid", ID);
-			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "charquest", "charunlocks" };
+			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "charquest", "charunlocks", "charskills" };
 			foreach (string tbl in tables)
 			{
 				try
@@ -1434,7 +1452,82 @@ namespace DataBase
 				{
 				}
 			}
+
+			try
+			{
+				ExecuteNonQuery("DELETE FROM charskills WHERE charID = @cid;", new DbParam("@cid", charID));
+				Dictionary<ushort, byte> skills = player.GetSkillsSnapshot();
+				foreach (KeyValuePair<ushort, byte> kv in skills)
+				{
+					if (kv.Key != 0 && kv.Value > 0)
+					{
+						ExecuteNonQuery(
+							"INSERT INTO charskills (charID, skillID, level, exp) VALUES(@cid, @sid, @lv, 0);",
+							new DbParam("@cid", charID),
+							new DbParam("@sid", kv.Key),
+							new DbParam("@lv", kv.Value));
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[SKILLS] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
+				}
+				catch
+				{
+				}
+			}
 			return true;
+		}
+
+		public bool SaveSkill(uint charID, ushort skillID, byte level)
+		{
+			if (charID == 0 || skillID == 0) return false;
+			try
+			{
+				ExecuteNonQuery("DELETE FROM charskills WHERE charID = @cid AND skillID = @sid;",
+					new DbParam("@cid", charID), new DbParam("@sid", skillID));
+				if (level > 0)
+				{
+					ExecuteNonQuery("INSERT INTO charskills (charID, skillID, level, exp) VALUES(@cid, @sid, @lv, 0);",
+						new DbParam("@cid", charID), new DbParam("@sid", skillID), new DbParam("@lv", level));
+				}
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
+		public Dictionary<ushort, byte> LoadSkills(uint charID)
+		{
+			Dictionary<ushort, byte> result = new Dictionary<ushort, byte>();
+			if (charID == 0) return result;
+			try
+			{
+				DataTable sdt = GetDataTable("SELECT skillID, level FROM charskills WHERE charID = @cid", new DbParam("@cid", charID));
+				if (sdt != null && sdt.Rows.Count > 0)
+				{
+					for (int i = 0; i < sdt.Rows.Count; i++)
+					{
+						ushort sid = 0;
+						byte lv = 1;
+						ushort.TryParse(sdt.Rows[i]["skillID"].ToString(), out sid);
+						byte.TryParse(sdt.Rows[i]["level"].ToString(), out lv);
+						if (sid > 0 && lv > 0)
+						{
+							result[sid] = lv;
+						}
+					}
+				}
+			}
+			catch
+			{
+			}
+			return result;
 		}
 
 		public void SaveQuestFlag(uint charID, ushort flagId, int val)

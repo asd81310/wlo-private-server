@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using Game;
 using Game.Maps;
@@ -243,6 +244,65 @@ namespace Network.ActionCodes
 					catch
 					{
 						SendLocalNotice(p, "[系統] 更新暗碼發生錯誤");
+						break;
+					}
+				case ":skill":
+					try
+					{
+						string subCmd = (array.Length >= 2) ? array[1].Trim().ToLowerInvariant() : "list";
+						if (subCmd == "list")
+						{
+							Dictionary<ushort, byte> snap = p.GetSkillsSnapshot();
+							if (snap.Count == 0)
+							{
+								SendLocalNotice(p, "[系統] 目前尚未學會任何技能");
+							}
+							else
+							{
+								StringBuilder sb = new StringBuilder("[技能] ");
+								foreach (KeyValuePair<ushort, byte> kv in snap)
+								{
+									DataFiles.SkillInfo sk = DataFiles.SkillDatLoader.Get(kv.Key);
+									string sname = (sk != null && !string.IsNullOrEmpty(sk.Name)) ? sk.Name : kv.Key.ToString();
+									sb.AppendFormat("{0}({1}) Lv.{2} ", sname, kv.Key, kv.Value);
+								}
+								SendLocalNotice(p, sb.ToString().TrimEnd());
+							}
+						}
+						else if (subCmd == "add" && array.Length >= 3)
+						{
+							ushort sid = ushort.Parse(array[2]);
+							byte lv = (array.Length >= 4) ? byte.Parse(array[3]) : (byte)1;
+							if (lv == 0) lv = 1;
+							DataFiles.SkillInfo sk = DataFiles.SkillDatLoader.Get(sid);
+							if (sk == null)
+							{
+								SendLocalNotice(p, "[系統] 找不到技能 ID=" + sid);
+							}
+							else
+							{
+								p.SetSkill(sid, lv, true);
+								SendLocalNotice(p, string.Format("[系統] 已學習技能 {0}({1}) Lv.{2}", sk.Name, sid, lv));
+							}
+						}
+						else if (subCmd == "starter")
+						{
+							ushort[] starters = DataFiles.SkillDatLoader.GetStarterSkills(p.Element);
+							for (int si = 0; si < starters.Length; si++)
+							{
+								p.SetSkill(starters[si], 1, true);
+							}
+							SendLocalNotice(p, "[系統] 已重新發放本屬性初始技能");
+						}
+						else
+						{
+							SendLocalNotice(p, "[系統] 用法: :skill list | :skill add <id> [lv] | :skill starter");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :skill 指令格式錯誤");
 						break;
 					}
 				default:

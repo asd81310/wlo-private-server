@@ -51,6 +51,7 @@ namespace Server
 			public ushort PendingMenuGroupId;
 			public bool WaitingDialog;
 			public bool WaitingMenu;
+			public bool WaitingBattle;
 			public DateTime UpdatedAt;
 		}
 
@@ -234,14 +235,85 @@ namespace Server
 			return true;
 		}
 
+		public static bool HasBattleSubStep(List<EvBranch> branches)
+		{
+			if (branches == null) return false;
+			for (int i = 0; i < branches.Count; i++)
+			{
+				EvBranch b = branches[i];
+				if (b == null || b.Actions == null) continue;
+				for (int j = 0; j < b.Actions.Count; j++)
+				{
+					if (b.Actions[j].dialogPtr == 4)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		public static bool IsBattleResultBranch(EvBranch b, out bool isWin)
+		{
+			isWin = false;
+			if (b == null || b.Head == null || b.Head.words == null || b.Head.words.Length < 4)
+			{
+				return false;
+			}
+			ushort w0 = b.Head.words[0];
+			ushort w1 = b.Head.words[1];
+			ushort w2 = b.Head.words[2];
+			ushort w3 = b.Head.words[3];
+			if (w0 >= 1 && w0 < 1000 && (w1 == 1 || w1 == 2) && w2 == 0 && w3 == 0)
+			{
+				isWin = (w1 == 1);
+				return true;
+			}
+			return false;
+		}
+
 		public static EvBranch FindMatchingClickBranch(Player p, List<EvBranch> branches)
+		{
+			if (p == null || branches == null) return null;
+			bool hasBattle = HasBattleSubStep(branches);
+			for (int i = 0; i < branches.Count; i++)
+			{
+				EvBranch b = branches[i];
+				if (b.IsChoiceBranch) continue;
+				if (hasBattle)
+				{
+					bool dummyWin;
+					if (IsBattleResultBranch(b, out dummyWin)) continue;
+				}
+				if (EvaluateBranchConditions(p, b))
+				{
+					return b;
+				}
+			}
+			return null;
+		}
+
+		public static EvBranch FindMatchingBattleResultBranch(Player p, List<EvBranch> branches, bool won)
 		{
 			if (p == null || branches == null) return null;
 			for (int i = 0; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
-				if (b.IsChoiceBranch) continue;
-				if (EvaluateBranchConditions(p, b))
+				bool isWin;
+				if (!IsBattleResultBranch(b, out isWin) || isWin != won) continue;
+				bool condOk = true;
+				if (b.Conditions != null)
+				{
+					for (int c = 1; c < b.Conditions.Count; c++)
+					{
+						if (!EvaluateCondition(p, b.Conditions[c]))
+						{
+							condOk = false;
+							break;
+						}
+					}
+				}
+				if (condOk)
 				{
 					return b;
 				}
@@ -374,6 +446,10 @@ namespace Server
 			if (p == null) return false;
 			EventSession session;
 			if (!_sessions.TryGetValue(p.CharID, out session) || session == null)
+			{
+				return false;
+			}
+			if (session.WaitingBattle)
 			{
 				return false;
 			}
@@ -546,8 +622,12 @@ namespace Server
 
 				if (ss.dialogPtr == 4)
 				{
-					ClearSession(p.CharID);
-					AC20.StartEventBattle(p, session.MapId, session.Npc);
+					session.WaitingDialog = false;
+					session.WaitingMenu = false;
+					session.WaitingBattle = true;
+					session.UpdatedAt = DateTime.Now;
+					Log(string.Format("StartBattle map={0} click={1} npc={2}", session.MapId, session.ClickId, session.Npc != null ? session.Npc.npcId : (ushort)0));
+					AC20.StartEventBattle(p, session.MapId, session.Npc, OnBattleResult);
 					return;
 				}
 
@@ -614,6 +694,41 @@ namespace Server
 			ClearSession(p.CharID);
 			p.Send(Tools.FromFormat("bb", 20, 8));
 			AC32._lastDialog[p.CharID] = DateTime.Now;
+		}
+
+		public static void OnBattleResult(Player p, bool won)
+		{
+			if (p == null) return;
+			EventSession session;
+			if (!_sessions.TryGetValue(p.CharID, out session) || session == null)
+			{
+				return;
+			}
+			if (!session.WaitingBattle)
+			{
+				return;
+			}
+			session.WaitingBattle = false;
+			session.WaitingDialog = false;
+			session.WaitingMenu = false;
+			session.UpdatedAt = DateTime.Now;
+
+			EvBranch resultBranch = FindMatchingBattleResultBranch(p, session.Branches, won);
+			if (resultBranch == null)
+			{
+				Log(string.Format("BattleResult map={0} click={1} won={2} -> no matching branch", session.MapId, session.ClickId, won));
+				ClearSession(p.CharID);
+				return;
+			}
+
+			session.ActiveBranch = resultBranch;
+			session.ActionIndex = 0;
+			Log(string.Format("BattleResult map={0} click={1} won={2} -> branchSub=#{3} actions={4}",
+				session.MapId, session.ClickId, won,
+				resultBranch.Head != null ? resultBranch.Head.subIndex : 0,
+				resultBranch.Actions != null ? resultBranch.Actions.Count : 0));
+
+			AdvanceSession(p, session);
 		}
 	}
 }

@@ -363,6 +363,16 @@ namespace Wonderland_Private_Server
 			DebugSystem.Write("[Init] - Item.dat prices loaded: " + ItemDatLoader.Count + " items");
 			NpcDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Npc.dat");
 			DebugSystem.Write("[Init] - Npc.dat loaded: " + NpcDatLoader.Count + " npcs");
+			SkillDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Skill.dat");
+			DebugSystem.Write("[Init] - Skill.dat loaded: " + SkillDatLoader.Count + " skills");
+			Game.Player.SkillSlotResolver = SkillDatLoader.GetLearnedSlotIdx;
+			Game.Player.OnSkillSaved = delegate(uint cid, ushort sid, byte lv)
+			{
+				if (cGlobal.gCharacterDataBase != null && cid > 0)
+				{
+					cGlobal.gCharacterDataBase.SaveSkill(cid, sid, lv);
+				}
+			};
 			cGlobal.SrvSettings = new Settings();
 			DebugSystem.Write("Loading Settings File");
 			if (File.Exists(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) + "\\PServer\\Config.settings.wlo"))
