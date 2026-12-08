@@ -1224,11 +1224,11 @@ namespace Server
 			ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
 			int skillLv = Math.Max(1, (int)p.GetSkillLevel(skillId));
 
-			// Healing skills (15 = HP heal, 14 = SP restore)
-			if (sk != null && (sk.EffectType == 15 || sk.EffectType == 14))
+			// Healing skills (7 = HP heal, 6 = SP restore)
+			if (sk != null && (sk.EffectType == 7 || sk.EffectType == 6))
 			{
 				int amount = Math.Max(20, (int)Math.Round(p.FullMatk * 0.8 + sk.Power * 25.0 + skillLv * 15.0));
-				byte statType = (sk.EffectType == 14) ? (byte)26 : (byte)25;
+				byte statType = (sk.EffectType == 6) ? (byte)26 : (byte)25;
 				if (statType == 26)
 				{
 					p.CurSP = Math.Min(p.FullSP, p.CurSP + amount);
@@ -1252,13 +1252,13 @@ namespace Server
 			}
 
 			// Buff / Shield / Wall / Cure skills
-			if (sk != null && (sk.EffectType == 12 || sk.EffectType == 19 || sk.EffectType == 13))
+			if (sk != null && (sk.EffectType == 19 || sk.EffectType == 12 || sk.EffectType == 13))
 			{
-				if (sk.SkillID == 11072 || sk.SkillID == 15171 || sk.SkillID == 15197)
+				if (sk.SkillID == 11072 || sk.SkillID == 15171 || sk.SkillID == 15189)
 				{
 					session.PlayerAtkBuffTurns = 3;
 				}
-				else if (sk.SkillID == 11060)
+				else if (sk.SkillID == 11052)
 				{
 					session.PlayerSpdBuffTurns = 3;
 				}

@@ -294,9 +294,32 @@ namespace Network.ActionCodes
 							}
 							SendLocalNotice(p, "[系統] 已重新發放本屬性初始技能");
 						}
+						else if (subCmd == "reset")
+						{
+							if (cGlobal.gCharacterDataBase != null)
+							{
+								cGlobal.gCharacterDataBase.DeleteCharacterSkills(p.CharID);
+							}
+							p.LoadSkills(new Dictionary<ushort, byte>());
+							ushort[] starters = DataFiles.SkillDatLoader.GetStarterSkills(p.Element);
+							for (int si = 0; si < starters.Length; si++)
+							{
+								p.SetSkill(starters[si], 1, false);
+							}
+							for (int pass = 0; pass < 2; pass++)
+							{
+								List<ushort> unlocked = DataFiles.SkillDatLoader.GetAutoUnlockSkillsForLevel(p.Element, p.Level, p.HasSkill);
+								if (unlocked.Count == 0) break;
+								for (int ui = 0; ui < unlocked.Count; ui++)
+								{
+									p.SetSkill(unlocked[ui], 1, false);
+								}
+							}
+							SendLocalNotice(p, "[系統] 已重置技能表並依等級重發本屬性技能，請重新登入以刷新技能介面");
+						}
 						else
 						{
-							SendLocalNotice(p, "[系統] 用法: :skill list | :skill add <id> [lv] | :skill starter");
+							SendLocalNotice(p, "[系統] 用法: :skill list | :skill add <id> [lv] | :skill starter | :skill reset");
 						}
 						break;
 					}

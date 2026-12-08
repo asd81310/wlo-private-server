@@ -39,6 +39,23 @@ namespace Wonderland_Private_Server.ActionCodes
 						p.RemovePet(slot, true);
 					}
 				}
+				else if (sub == 11)
+				{
+					// Client mount pet (send15[11]: AC=15, sub=11, slot, npcId)
+					byte slot = r.Unpack8();
+					if (!BattleManager.IsInBattle(p.CharID) && slot >= 1 && slot <= 4)
+					{
+						p.MountPet(slot, true);
+					}
+				}
+				else if (sub == 12)
+				{
+					// Client dismount pet (send15[12]: AC=15, sub=12)
+					if (!BattleManager.IsInBattle(p.CharID))
+					{
+						p.DismountPet(true);
+					}
+				}
 			}
 			catch
 			{

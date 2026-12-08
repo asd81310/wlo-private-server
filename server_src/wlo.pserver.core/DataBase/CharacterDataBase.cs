@@ -1599,6 +1599,20 @@ namespace DataBase
 			return result;
 		}
 
+		public bool DeleteCharacterSkills(uint charID)
+		{
+			if (charID == 0) return false;
+			try
+			{
+				ExecuteNonQuery("DELETE FROM charskills WHERE charID = @cid;", new DbParam("@cid", charID));
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
 		public bool SaveSkill(uint charID, ushort skillID, byte level)
 		{
 			if (charID == 0 || skillID == 0) return false;

@@ -70,6 +70,7 @@ namespace Game
 		private readonly object _petLock = new object();
 		private readonly PetData[] _pets = new PetData[4];
 		private byte _activePetSlot;
+		private byte _mountedPetSlot;
 
 		public TimeSpan TimeIdle
 		{
@@ -300,6 +301,7 @@ namespace Game
 					_pets[i] = null;
 				}
 				_activePetSlot = 0;
+				_mountedPetSlot = 0;
 			}
 			QueueData = new ConcurrentQueue<SendPacket>();
 			if (UserAcc != null) UserAcc.Clear();
@@ -536,6 +538,17 @@ namespace Game
 			}
 		}
 
+		public byte MountedPetSlot
+		{
+			get
+			{
+				lock (_petLock)
+				{
+					return _mountedPetSlot;
+				}
+			}
+		}
+
 		public bool HasPet(ushort npcId)
 		{
 			if (npcId == 0) return false;
@@ -608,6 +621,7 @@ namespace Game
 					_pets[i] = null;
 				}
 				_activePetSlot = 0;
+				_mountedPetSlot = 0;
 				if (pets == null) return;
 				foreach (PetData pet in pets)
 				{
@@ -677,6 +691,7 @@ namespace Game
 		{
 			if (slot < 1 || slot > 4) return false;
 			bool wasActive = false;
+			bool wasMounted = false;
 			lock (_petLock)
 			{
 				if (_pets[slot - 1] == null) return false;
@@ -686,10 +701,19 @@ namespace Game
 					_activePetSlot = 0;
 					wasActive = true;
 				}
+				if (_mountedPetSlot == slot)
+				{
+					_mountedPetSlot = 0;
+					wasMounted = true;
+				}
 			}
 			SavePetsNow();
 			if (notifyClient)
 			{
+				if (wasMounted)
+				{
+					SendDismountPet();
+				}
 				if (wasActive)
 				{
 					SendRestPet();
@@ -805,7 +829,7 @@ namespace Game
 			pkt.Pack8(1);
 			pkt.Pack32(CharID);
 			pkt.Pack32(pet.NpcID);
-			pkt.Pack8(0);
+			pkt.Pack8(1); // 1 = normal companion mode (0 = quest NPC red-name mode)
 			pkt.Pack16(pet.Str);
 			pkt.Pack16(pet.Con);
 			pkt.Pack16(pet.Int);
@@ -889,6 +913,45 @@ namespace Game
 		public void SendRestPet()
 		{
 			Send(Tools.FromFormat("bb", 19, 2));
+		}
+
+		public void SendMountPet(byte slot, uint npcId)
+		{
+			Send(Tools.FromFormat("bbbdd", 15, 16, slot, CharID, npcId));
+		}
+
+		public void SendDismountPet()
+		{
+			Send(Tools.FromFormat("bbd", 15, 17, CharID));
+		}
+
+		public bool MountPet(byte slot, bool notifyClient = true)
+		{
+			if (slot < 1 || slot > 4) return false;
+			uint npcId = 0;
+			lock (_petLock)
+			{
+				if (_pets[slot - 1] == null) return false;
+				_mountedPetSlot = slot;
+				npcId = _pets[slot - 1].NpcID;
+			}
+			if (notifyClient && npcId > 0)
+			{
+				SendMountPet(slot, npcId);
+			}
+			return true;
+		}
+
+		public void DismountPet(bool notifyClient = true)
+		{
+			lock (_petLock)
+			{
+				_mountedPetSlot = 0;
+			}
+			if (notifyClient)
+			{
+				SendDismountPet();
+			}
 		}
 
 		public void SendAllPetsOnLogin()

@@ -31,7 +31,7 @@ namespace DataFiles
 				case 1: return Affinity.Earth;
 				case 2: return Affinity.Water;
 				case 3: return Affinity.Fire;
-				case 12: return Affinity.Wind;
+				case 4: return Affinity.Wind;
 				default: return Affinity.Normal;
 			}
 		}
@@ -67,7 +67,7 @@ namespace DataFiles
 				Encoding big5 = Encoding.GetEncoding(950);
 				for (int off = RecordBytes; off < data.Length; off += RecordBytes)
 				{
-					ushort skillId = (ushort)(U16(data, off + 22) ^ 0x6EA4);
+					ushort skillId = DecodeWord(data, off + 22);
 					if (skillId == 0)
 					{
 						continue;
@@ -86,23 +86,23 @@ namespace DataFiles
 					SkillInfo info = new SkillInfo();
 					info.SkillID = skillId;
 					info.Name = name;
-					info.Category = (byte)(data[off + 21] ^ 0xF9);
-					info.SpCost = (ushort)(U16(data, off + 24) ^ 0x6EA4);
-					info.ElementRaw = (byte)(data[off + 26] ^ 0xF9);
-					info.RangeType = (ushort)(U16(data, off + 27) ^ 0x6EA4);
-					info.EffectType = (byte)(data[off + 29] ^ 0xF9);
-					info.TierSlot = (byte)(data[off + 30] ^ 0xF9);
+					info.Category = DecodeByte(data[off + 21]);
+					info.SpCost = DecodeWord(data, off + 24);
+					info.ElementRaw = DecodeByte(data[off + 26]);
+					info.RangeType = DecodeWord(data, off + 27);
+					info.EffectType = DecodeByte(data[off + 29]);
+					info.TierSlot = DecodeByte(data[off + 30]);
 
 					double pw = BitConverter.ToDouble(data, off + 32);
 					double sc = BitConverter.ToDouble(data, off + 40);
 					info.Power = (double.IsNaN(pw) || double.IsInfinity(pw)) ? 0.0 : pw;
 					info.Scale = (double.IsNaN(sc) || double.IsInfinity(sc)) ? 0.0 : sc;
 
-					info.LearnCost = (ushort)(U16(data, off + 49) ^ 0x6EA4);
-					info.PrereqSkillId = (ushort)(U16(data, off + 54) ^ 0x6EA4);
-					info.LearnedSlotIdx = (ushort)(U16(data, off + 97) ^ 0x6EA4);
-					info.IsAllyTarget = ((byte)(data[off + 99] ^ 0xF9)) != 0;
-					byte tc = (byte)(data[off + 109] ^ 0xF9);
+					info.LearnCost = DecodeWord(data, off + 49);
+					info.PrereqSkillId = DecodeWord(data, off + 54);
+					info.LearnedSlotIdx = DecodeWord(data, off + 97);
+					info.IsAllyTarget = DecodeByte(data[off + 99]) != 0;
+					byte tc = DecodeByte(data[off + 109]);
 					info.TargetCount = (tc == 0) ? (byte)1 : tc;
 
 					if (!dict.ContainsKey(skillId))
@@ -143,15 +143,15 @@ namespace DataFiles
 			switch (elem)
 			{
 				case Affinity.Earth:
-					return new ushort[] { 15093, 12014, 11057 };
+					return new ushort[] { 15085, 12006, 11057 };
 				case Affinity.Water:
 					return new ushort[] { 15091, 15097, 11042 };
 				case Affinity.Fire:
-					return new ushort[] { 11016, 11174, 11072 };
+					return new ushort[] { 11016, 11166, 11072 };
 				case Affinity.Wind:
-					return new ushort[] { 11015, 30002, 11060 };
+					return new ushort[] { 11007, 30002, 11052 };
 				default:
-					return new ushort[] { 15093, 12014 };
+					return new ushort[] { 15085, 12006 };
 			}
 		}
 
@@ -163,29 +163,34 @@ namespace DataFiles
 				return result;
 			}
 
-			byte catTarget = 0;
+			byte elemTarget = 0;
 			switch (elem)
 			{
-				case Affinity.Earth: catTarget = 1; break;
-				case Affinity.Water: catTarget = 2; break;
-				case Affinity.Fire: catTarget = 3; break;
-				case Affinity.Wind: catTarget = 12; break;
+				case Affinity.Earth: elemTarget = 1; break;
+				case Affinity.Water: elemTarget = 2; break;
+				case Affinity.Fire: elemTarget = 3; break;
+				case Affinity.Wind: elemTarget = 4; break;
 				default: return result;
 			}
 
-			int maxCost = level * 4;
+			int maxTier = Math.Min(6, 1 + (level / 5));
+			int maxCost = level * 2;
 			foreach (SkillInfo sk in _skills.Values)
 			{
-				if (sk.Category != catTarget || sk.LearnedSlotIdx == 0)
+				if (sk.ElementRaw != elemTarget || sk.Category != elemTarget || sk.LearnedSlotIdx == 0)
 				{
 					continue;
 				}
-				if (sk.EffectType != 1 && sk.EffectType != 2 && sk.EffectType != 12 &&
-					sk.EffectType != 14 && sk.EffectType != 15 && sk.EffectType != 19)
+				if (sk.EffectType != 1 && sk.EffectType != 2 && sk.EffectType != 6 &&
+					sk.EffectType != 7 && sk.EffectType != 19)
 				{
 					continue;
 				}
-				if (sk.LearnCost == 0 || sk.LearnCost > maxCost)
+				if (sk.TierSlot < 1 || sk.TierSlot > maxTier)
+				{
+					continue;
+				}
+				if (sk.LearnCost == 0 || sk.LearnCost > maxCost || sk.SpCost > 60)
 				{
 					continue;
 				}
@@ -200,6 +205,17 @@ namespace DataFiles
 				result.Add(sk.SkillID);
 			}
 			return result;
+		}
+
+		private static byte DecodeByte(byte raw)
+		{
+			return (byte)(((raw ^ 0xFD) - 4) & 0xFF);
+		}
+
+		private static ushort DecodeWord(byte[] data, int off)
+		{
+			int v = (U16(data, off) ^ 0x6EA0) - 4;
+			return (v <= 0 || v >= 0xFFFF) ? (ushort)0 : (ushort)v;
 		}
 
 		private static ushort U16(byte[] data, int off)
