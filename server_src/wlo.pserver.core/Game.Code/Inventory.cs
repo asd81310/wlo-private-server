@@ -279,13 +279,27 @@ namespace Game.Code
 			}
 		}
 
+		private PhxItemInfo ResolveItemInfo(ushort ID)
+		{
+			if (ID == 0) return null;
+			PhxItemInfo info = (ItemDat != null) ? ItemDat.GetItemByID(ID) : null;
+			if (info == null || info.ItemID == 0)
+			{
+				// Fallback for newer Item.dat items absent from itemDat.wpdat (e.g. 34038 Notebook)
+				info = new PhxItemInfo();
+				info.ItemID = ID;
+				info.ItemType = (byte)eItemType.Item;
+			}
+			return info;
+		}
+
 		public int AddItem(ushort ID, byte amt)
 		{
-			if (ID == 0 || amt == 0 || ItemDat == null)
+			if (ID == 0 || amt == 0)
 			{
 				return 0;
 			}
-			PhxItemInfo info = ItemDat.GetItemByID(ID);
+			PhxItemInfo info = ResolveItemInfo(ID);
 			if (info == null || info.ItemID == 0)
 			{
 				return 0;
@@ -401,7 +415,7 @@ namespace Game.Code
 					{
 						continue;
 					}
-					PhxItemInfo info = ItemDat.GetItemByID(entry.Key);
+					PhxItemInfo info = ResolveItemInfo(entry.Key);
 					if (info == null || info.ItemID == 0)
 					{
 						return false;
