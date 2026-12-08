@@ -993,7 +993,8 @@ namespace Server
 				{
 					if (SkillDatLoader.Loaded)
 					{
-						List<ushort> newSkills = SkillDatLoader.GetAutoUnlockSkillsForLevel(p.Element, newLv, p.HasSkill);
+						List<ushort> newSkills = SkillDatLoader.GetUnlockableSkillsByStats(
+							p.Element, p.Str, p.Con, p.Int, p.Wis, p.Agi, p.HasSkill);
 						for (int si = 0; si < newSkills.Count; si++)
 						{
 							p.SetSkill(newSkills[si], 1, true);

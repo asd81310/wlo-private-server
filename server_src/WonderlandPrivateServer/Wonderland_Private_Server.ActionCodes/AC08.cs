@@ -61,6 +61,15 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (p.AllocateStatPoints(deltas))
 				{
 					p.Send8_1(false);
+					if (DataFiles.SkillDatLoader.Loaded)
+					{
+						List<ushort> newSkills = DataFiles.SkillDatLoader.GetUnlockableSkillsByStats(
+							p.Element, p.Str, p.Con, p.Int, p.Wis, p.Agi, p.HasSkill);
+						for (int si = 0; si < newSkills.Count; si++)
+						{
+							p.SetSkill(newSkills[si], 1, true);
+						}
+					}
 					Log(string.Format("[{0}] Recv1 char={1} alloc ok, remPts={2}",
 						DateTime.Now.ToString("HH:mm:ss"), p.CharID, p.SkillPoints));
 				}

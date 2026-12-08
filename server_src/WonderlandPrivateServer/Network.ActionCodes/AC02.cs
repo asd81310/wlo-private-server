@@ -306,16 +306,13 @@ namespace Network.ActionCodes
 							{
 								p.SetSkill(starters[si], 1, false);
 							}
-							for (int pass = 0; pass < 2; pass++)
+							List<ushort> unlocked = DataFiles.SkillDatLoader.GetUnlockableSkillsByStats(
+								p.Element, p.Str, p.Con, p.Int, p.Wis, p.Agi, p.HasSkill);
+							for (int ui = 0; ui < unlocked.Count; ui++)
 							{
-								List<ushort> unlocked = DataFiles.SkillDatLoader.GetAutoUnlockSkillsForLevel(p.Element, p.Level, p.HasSkill);
-								if (unlocked.Count == 0) break;
-								for (int ui = 0; ui < unlocked.Count; ui++)
-								{
-									p.SetSkill(unlocked[ui], 1, false);
-								}
+								p.SetSkill(unlocked[ui], 1, false);
 							}
-							SendLocalNotice(p, "[系統] 已重置技能表並依等級重發本屬性技能，請重新登入以刷新技能介面");
+							SendLocalNotice(p, "[系統] 已重置技能表並依屬性點數重發本屬性技能，請重新登入以刷新技能介面");
 						}
 						else
 						{

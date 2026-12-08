@@ -37,6 +37,28 @@ namespace DataFiles
 		}
 	}
 
+	public sealed class SkillTreeEntry
+	{
+		public readonly ushort SkillID;
+		public readonly ushort PrereqSkillId;
+		public readonly ushort ReqStr;
+		public readonly ushort ReqCon;
+		public readonly ushort ReqInt;
+		public readonly ushort ReqWis;
+		public readonly ushort ReqAgi;
+
+		public SkillTreeEntry(ushort skillId, ushort prereqSkillId, ushort reqStr, ushort reqCon, ushort reqInt, ushort reqWis, ushort reqAgi)
+		{
+			SkillID = skillId;
+			PrereqSkillId = prereqSkillId;
+			ReqStr = reqStr;
+			ReqCon = reqCon;
+			ReqInt = reqInt;
+			ReqWis = reqWis;
+			ReqAgi = reqAgi;
+		}
+	}
+
 	public static class SkillDatLoader
 	{
 		private const int RecordBytes = 148;
@@ -138,6 +160,110 @@ namespace DataFiles
 			return _skills.TryGetValue(skillId, out info) ? info.LearnedSlotIdx : (ushort)0;
 		}
 
+		private static readonly Dictionary<Affinity, SkillTreeEntry[]> _skillTrees = BuildSkillTrees();
+
+		private static Dictionary<Affinity, SkillTreeEntry[]> BuildSkillTrees()
+		{
+			Dictionary<Affinity, SkillTreeEntry[]> map = new Dictionary<Affinity, SkillTreeEntry[]>();
+			map[Affinity.Earth] = new SkillTreeEntry[]
+			{
+				// Physical branch
+				new SkillTreeEntry(15085, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(11017, 15085, 16, 0, 0, 0, 0),
+				new SkillTreeEntry(11087, 11017, 28, 0, 0, 0, 0),
+				new SkillTreeEntry(15083, 11087, 44, 0, 0, 2, 0),
+				new SkillTreeEntry(15049, 15083, 60, 5, 0, 0, 0),
+				new SkillTreeEntry(15146, 15049, 80, 0, 0, 0, 4),
+				// Magic branch
+				new SkillTreeEntry(12006, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(15056, 12006, 0, 0, 16, 0, 0),
+				new SkillTreeEntry(11019, 15056, 0, 0, 28, 0, 0),
+				new SkillTreeEntry(11031, 11019, 0, 0, 46, 0, 0),
+				new SkillTreeEntry(15086, 11031, 0, 0, 67, 0, 0),
+				new SkillTreeEntry(11107, 15086, 0, 0, 90, 3, 0),
+				// Assist branch
+				new SkillTreeEntry(11057, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(12043, 11057, 0, 0, 0, 11, 0),
+				new SkillTreeEntry(12048, 12043, 0, 0, 0, 18, 0),
+				new SkillTreeEntry(11055, 12048, 0, 0, 0, 29, 0),
+				new SkillTreeEntry(15070, 11055, 0, 4, 0, 38, 0),
+				new SkillTreeEntry(15035, 15070, 0, 0, 4, 48, 0)
+			};
+			map[Affinity.Water] = new SkillTreeEntry[]
+			{
+				// Physical branch
+				new SkillTreeEntry(15091, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(11001, 15091, 13, 0, 0, 0, 0),
+				new SkillTreeEntry(11044, 11001, 19, 0, 1, 0, 0),
+				new SkillTreeEntry(15019, 11044, 27, 0, 2, 0, 0),
+				new SkillTreeEntry(12007, 15019, 35, 0, 3, 0, 0),
+				new SkillTreeEntry(15156, 12007, 58, 0, 4, 0, 0),
+				// Magic branch
+				new SkillTreeEntry(15097, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(11040, 15097, 0, 0, 16, 0, 0),
+				new SkillTreeEntry(11110, 11040, 0, 0, 28, 0, 0),
+				new SkillTreeEntry(11113, 11110, 0, 0, 46, 0, 0),
+				new SkillTreeEntry(11024, 11113, 0, 0, 65, 2, 0),
+				new SkillTreeEntry(15158, 11024, 0, 0, 85, 6, 0),
+				// Assist branch
+				new SkillTreeEntry(15100, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(11042, 15100, 0, 0, 0, 13, 0),
+				new SkillTreeEntry(15075, 11042, 0, 0, 0, 19, 0),
+				new SkillTreeEntry(11080, 15075, 0, 0, 0, 25, 0),
+				new SkillTreeEntry(11051, 11080, 0, 0, 1, 30, 0),
+				new SkillTreeEntry(11043, 11051, 0, 0, 0, 36, 0)
+			};
+			map[Affinity.Fire] = new SkillTreeEntry[]
+			{
+				// Physical branch
+				new SkillTreeEntry(11016, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(15101, 11016, 16, 0, 0, 0, 0),
+				new SkillTreeEntry(11114, 15101, 28, 0, 0, 0, 0),
+				new SkillTreeEntry(12039, 11114, 46, 0, 0, 0, 0),
+				new SkillTreeEntry(15102, 12039, 65, 0, 0, 2, 0),
+				new SkillTreeEntry(15044, 15102, 85, 0, 0, 0, 4),
+				// Magic branch
+				new SkillTreeEntry(11166, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(11005, 11166, 0, 0, 15, 2, 0),
+				new SkillTreeEntry(11034, 11005, 0, 0, 27, 0, 0),
+				new SkillTreeEntry(15109, 11034, 0, 0, 45, 0, 0),
+				new SkillTreeEntry(15111, 15109, 0, 0, 66, 0, 0),
+				new SkillTreeEntry(11035, 15111, 0, 0, 86, 6, 0),
+				// Assist branch
+				new SkillTreeEntry(11056, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(11002, 11056, 0, 0, 0, 11, 0),
+				new SkillTreeEntry(11072, 11002, 0, 0, 0, 18, 0),
+				new SkillTreeEntry(12045, 11072, 0, 0, 0, 29, 0),
+				new SkillTreeEntry(11003, 12045, 0, 0, 0, 42, 0),
+				new SkillTreeEntry(15171, 11003, 0, 0, 1, 55, 0)
+			};
+			map[Affinity.Wind] = new SkillTreeEntry[]
+			{
+				// Physical branch
+				new SkillTreeEntry(11007, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(15079, 11007, 5, 0, 0, 0, 10),
+				new SkillTreeEntry(15117, 15079, 10, 0, 0, 0, 17),
+				new SkillTreeEntry(15002, 15117, 0, 0, 0, 0, 35),
+				new SkillTreeEntry(11046, 15002, 20, 0, 0, 0, 46),
+				new SkillTreeEntry(15114, 11046, 35, 0, 0, 0, 55),
+				// Magic branch
+				new SkillTreeEntry(30002, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(11015, 30002, 0, 0, 15, 0, 0),
+				new SkillTreeEntry(15123, 11015, 0, 0, 23, 5, 0),
+				new SkillTreeEntry(15125, 15123, 0, 0, 41, 0, 0),
+				new SkillTreeEntry(15048, 15125, 0, 0, 62, 0, 0),
+				new SkillTreeEntry(15161, 15048, 0, 0, 86, 0, 0),
+				// Assist branch
+				new SkillTreeEntry(11052, 0,     0, 0, 0, 0, 0),
+				new SkillTreeEntry(11073, 11052, 0, 0, 0, 11, 0),
+				new SkillTreeEntry(12046, 11073, 0, 0, 0, 18, 0),
+				new SkillTreeEntry(15032, 12046, 0, 0, 4, 25, 0),
+				new SkillTreeEntry(15036, 15032, 0, 0, 0, 38, 0),
+				new SkillTreeEntry(11026, 15036, 0, 0, 7, 49, 0)
+			};
+			return map;
+		}
+
 		public static ushort[] GetStarterSkills(Affinity elem)
 		{
 			switch (elem)
@@ -145,9 +271,9 @@ namespace DataFiles
 				case Affinity.Earth:
 					return new ushort[] { 15085, 12006, 11057 };
 				case Affinity.Water:
-					return new ushort[] { 15091, 15097, 11042 };
+					return new ushort[] { 15091, 15097, 15100 };
 				case Affinity.Fire:
-					return new ushort[] { 11016, 11166, 11072 };
+					return new ushort[] { 11016, 11166, 11056 };
 				case Affinity.Wind:
 					return new ushort[] { 11007, 30002, 11052 };
 				default:
@@ -155,56 +281,49 @@ namespace DataFiles
 			}
 		}
 
-		public static List<ushort> GetAutoUnlockSkillsForLevel(Affinity elem, int level, Func<ushort, bool> hasSkill)
+		public static List<ushort> GetUnlockableSkillsByStats(Affinity elem, int str, int con, int intel, int wis, int agi, Func<ushort, bool> hasSkill)
 		{
 			List<ushort> result = new List<ushort>();
-			if (hasSkill == null || level <= 1)
+			if (hasSkill == null)
 			{
 				return result;
 			}
-
-			byte elemTarget = 0;
-			switch (elem)
+			SkillTreeEntry[] tree;
+			if (!_skillTrees.TryGetValue(elem, out tree) || tree == null)
 			{
-				case Affinity.Earth: elemTarget = 1; break;
-				case Affinity.Water: elemTarget = 2; break;
-				case Affinity.Fire: elemTarget = 3; break;
-				case Affinity.Wind: elemTarget = 4; break;
-				default: return result;
+				return result;
 			}
-
-			int maxTier = Math.Min(6, 1 + (level / 5));
-			int maxCost = level * 2;
-			foreach (SkillInfo sk in _skills.Values)
+			HashSet<ushort> added = new HashSet<ushort>();
+			bool progress = true;
+			while (progress)
 			{
-				if (sk.ElementRaw != elemTarget || sk.Category != elemTarget || sk.LearnedSlotIdx == 0)
+				progress = false;
+				for (int i = 0; i < tree.Length; i++)
 				{
-					continue;
+					SkillTreeEntry node = tree[i];
+					if (hasSkill(node.SkillID) || added.Contains(node.SkillID))
+					{
+						continue;
+					}
+					if (node.PrereqSkillId != 0 && !hasSkill(node.PrereqSkillId) && !added.Contains(node.PrereqSkillId))
+					{
+						continue;
+					}
+					if (str >= node.ReqStr && con >= node.ReqCon && intel >= node.ReqInt &&
+						wis >= node.ReqWis && agi >= node.ReqAgi)
+					{
+						added.Add(node.SkillID);
+						result.Add(node.SkillID);
+						progress = true;
+					}
 				}
-				if (sk.EffectType != 1 && sk.EffectType != 2 && sk.EffectType != 6 &&
-					sk.EffectType != 7 && sk.EffectType != 19)
-				{
-					continue;
-				}
-				if (sk.TierSlot < 1 || sk.TierSlot > maxTier)
-				{
-					continue;
-				}
-				if (sk.LearnCost == 0 || sk.LearnCost > maxCost || sk.SpCost > 60)
-				{
-					continue;
-				}
-				if (hasSkill(sk.SkillID))
-				{
-					continue;
-				}
-				if (sk.PrereqSkillId != 0 && !hasSkill(sk.PrereqSkillId))
-				{
-					continue;
-				}
-				result.Add(sk.SkillID);
 			}
 			return result;
+		}
+
+		public static List<ushort> GetAutoUnlockSkillsForLevel(Affinity elem, int level, Func<ushort, bool> hasSkill)
+		{
+			return new List<ushort>();
 		}
 
 		private static byte DecodeByte(byte raw)
