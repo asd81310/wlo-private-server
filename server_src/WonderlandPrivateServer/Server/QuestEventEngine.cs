@@ -176,7 +176,7 @@ namespace Server
 				{
 					return !p.HasQuestFlag(w0);
 				}
-				if (w1 == 1)
+				if (w1 == 1 || w1 == 5)
 				{
 					int curVal = p.GetQuestFlag(w0);
 					return CompareOp(curVal, op, target);
@@ -197,6 +197,22 @@ namespace Server
 					int count = CountInventoryItem(p, w2);
 					return CompareOp(count, op, target);
 				}
+				if (w1 == 2)
+				{
+					if (cond.words.Length >= 5 && cond.words[4] == 117)
+					{
+						return true;
+					}
+					if (op == 0) return true;
+					return CompareOp((int)p.Level, op, target);
+				}
+				if (w1 == 4 && w2 >= 10000)
+				{
+					bool hasVeh = (p.ActiveVehicleId == w2) || (CountInventoryItem(p, w2) > 0);
+					if (op == 4) return !hasVeh;
+					if (op == 5 || op == 0) return hasVeh;
+					return CompareOp(hasVeh ? 1 : 0, op, target);
+				}
 				return true;
 			}
 
@@ -215,6 +231,18 @@ namespace Server
 				if (w1 == 2 && w2 >= 10000)
 				{
 					return !p.HasPet(w2);
+				}
+				if (w1 == 6)
+				{
+					PetData act = p.GetActivePet();
+					int amity = (act != null) ? (int)act.Amity : 0;
+					if (op == 0) return true;
+					return CompareOp(amity, op, target);
+				}
+				if (w1 == 9 && w2 >= 10000)
+				{
+					PetData act = p.GetActivePet();
+					return (act != null && act.NpcID == w2) || p.HasPet(w2);
 				}
 				return true;
 			}
@@ -604,6 +632,30 @@ namespace Server
 					continue;
 				}
 
+				if (ss.dialogPtr == 1 && ss.d1 == 4)
+				{
+					p.FillHP();
+					p.FillSP();
+					p.Send8_1(false);
+					PetData act = p.GetActivePet();
+					if (act != null)
+					{
+						act.CurHP = act.FullHP;
+						act.CurSP = act.FullSP;
+						p.SendPetAllStats(act);
+					}
+					Log(string.Format("FullHeal char={0}", p.CharID));
+					continue;
+				}
+
+				if (ss.dialogPtr == 1 && ss.d1 == 11 && ss.d2 > 0 && p.Inv != null)
+				{
+					int added = p.Inv.AddItem(ss.d2, 1);
+					RecordUnlockIfNeeded(p, session);
+					Log(string.Format("GiveEquip char={0} item={1} added={2}", p.CharID, ss.d2, added));
+					continue;
+				}
+
 				if (ss.dialogPtr == 1 && ss.d1 == 3)
 				{
 					GameMap gm = p.CurMap as GameMap;
@@ -694,6 +746,27 @@ namespace Server
 					{
 						Log(string.Format("CompanionOther dp=3 d1={0} d2={1} d3={2} d4={3}", ss.d1, ss.d2, ss.d3, ss.d4));
 					}
+					continue;
+				}
+
+				if (ss.dialogPtr == 10)
+				{
+					if (ss.d1 == 1)
+					{
+						ClearSession(p.CharID);
+						AC30.SendStorageOpen(p);
+						AC32._lastDialog[p.CharID] = DateTime.Now;
+						return;
+					}
+					Log(string.Format("QuestAction dp=10 d1={0} d2={1}", ss.d1, ss.d2));
+					continue;
+				}
+
+				if (ss.dialogPtr == 14 && ss.d1 > 0)
+				{
+					p.SetSkill(ss.d1, 1, true);
+					RecordUnlockIfNeeded(p, session);
+					Log(string.Format("GiveSkill char={0} skill={1}", p.CharID, ss.d1));
 					continue;
 				}
 

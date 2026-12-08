@@ -104,10 +104,17 @@ namespace DataBase
 			}
 			c.Inv.RebuildOccupancy();
 			c.Storage.RebuildOccupancy();
-			dataTable = GetDataTable("SELECT Settings FROM charactersextdata WHERE charID = @cid", new DbParam("@cid", c.CharID));
-			if (dataTable != null && dataTable.Rows.Count > 0 && dataTable.Rows[0]["Settings"] != DBNull.Value)
+			dataTable = GetDataTable("SELECT Settings, Friends FROM charactersextdata WHERE charID = @cid", new DbParam("@cid", c.CharID));
+			if (dataTable != null && dataTable.Rows.Count > 0)
 			{
-				c.Settings.Load(dataTable.Rows[0]["Settings"].ToString());
+				if (dataTable.Rows[0]["Settings"] != DBNull.Value)
+				{
+					c.Settings.Load(dataTable.Rows[0]["Settings"].ToString());
+				}
+				if (dataTable.Columns.Contains("Friends") && dataTable.Rows[0]["Friends"] != DBNull.Value)
+				{
+					c.LoadFriends(dataTable.Rows[0]["Friends"].ToString());
+				}
 			}
 			try
 			{
@@ -198,6 +205,51 @@ namespace DataBase
 						}
 					}
 					c.LoadPets(petList);
+				}
+				if (c.Tent != null)
+				{
+					DataTable tdt = GetDataTable("SELECT * FROM chartent WHERE charID = @cid", new DbParam("@cid", c.CharID));
+					if (tdt != null && tdt.Rows.Count > 0)
+					{
+						DataRow tr = tdt.Rows[0];
+						int lk = 0; int.TryParse(tr["locked"].ToString(), out lk); c.Tent.Locked = (lk != 0);
+						int en = 0; int.TryParse(tr["enlarged"].ToString(), out en); c.Tent.Enlarged = (en != 0);
+						ushort tt = 36002; ushort.TryParse(tr["tenttype"].ToString(), out tt); c.Tent.TentType = tt;
+						ushort fc1 = 39062; ushort.TryParse(tr["floor1Color"].ToString(), out fc1); if (fc1 > 0) c.Tent.FloorColor = fc1;
+						ushort wc1 = 39064; ushort.TryParse(tr["floor1wallpaper"].ToString(), out wc1); if (wc1 > 0) c.Tent.WallColor = wc1;
+						ushort fc2 = 39062; ushort.TryParse(tr["floor2Color"].ToString(), out fc2); if (fc2 > 0) c.Tent.Floor2Color = fc2;
+						string w2c = tdt.Columns.Contains("floor2wallpaperr") ? "floor2wallpaperr" : (tdt.Columns.Contains("floor2wallpaper") ? "floor2wallpaper" : null);
+						if (w2c != null && tr[w2c] != DBNull.Value)
+						{
+							ushort wc2 = 39064; ushort.TryParse(tr[w2c].ToString(), out wc2); if (wc2 > 0) c.Tent.Wall2Color = wc2;
+						}
+					}
+					DataTable tidt = GetDataTable("SELECT slotIdx, itemID, x, y, z, rotate, floor FROM chartentitems WHERE charID = @cid ORDER BY slotIdx ASC", new DbParam("@cid", c.CharID));
+					if (tidt != null && tidt.Rows.Count > 0)
+					{
+						List<TentItem> tiList = new List<TentItem>(tidt.Rows.Count);
+						for (int i = 0; i < tidt.Rows.Count; i++)
+						{
+							TentItem ti = new TentItem();
+							byte.TryParse(tidt.Rows[i]["slotIdx"].ToString(), out ti.index);
+							ushort iid = 0;
+							ushort.TryParse(tidt.Rows[i]["itemID"].ToString(), out iid);
+							PhxItemInfo tInfo = (ItemDat != null) ? ItemDat.GetItemByID(iid) : null;
+							if (tInfo == null || tInfo.ItemID == 0)
+							{
+								tInfo = new PhxItemInfo();
+								tInfo.ItemID = iid;
+							}
+							ti.CopyFrom(tInfo);
+							ushort.TryParse(tidt.Rows[i]["x"].ToString(), out ti.tentX);
+							ushort.TryParse(tidt.Rows[i]["y"].ToString(), out ti.tentY);
+							ushort.TryParse(tidt.Rows[i]["z"].ToString(), out ti.tentZ);
+							byte.TryParse(tidt.Rows[i]["rotate"].ToString(), out ti.rotate);
+							byte.TryParse(tidt.Rows[i]["floor"].ToString(), out ti.floor);
+							if (ti.ItemID > 0) tiList.Add(ti);
+						}
+						c.Tent.LoadItems(tiList);
+					}
 				}
 			}
 			catch

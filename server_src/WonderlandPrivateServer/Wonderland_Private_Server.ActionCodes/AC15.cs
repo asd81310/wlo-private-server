@@ -56,6 +56,38 @@ namespace Wonderland_Private_Server.ActionCodes
 						p.DismountPet(true);
 					}
 				}
+				else if (sub == 14)
+				{
+					// Dismount vehicle
+					if (!BattleManager.IsInBattle(p.CharID))
+					{
+						p.DismountVehicle(true);
+					}
+				}
+				else if (sub == 15)
+				{
+					// Mount vehicle by item ID or inventory slot
+					if (!BattleManager.IsInBattle(p.CharID))
+					{
+						ushort vehId = (r.Count >= 4) ? r.Unpack16() : (ushort)0;
+						if (vehId == 0 && r.Count >= 3)
+						{
+							byte invSlot = r.Unpack8();
+							if (p.Inv != null && invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null)
+							{
+								vehId = DataFiles.TrafficDatLoader.ResolveVehicleId(p.Inv[invSlot].ItemID);
+							}
+						}
+						if (vehId > 0)
+						{
+							p.MountVehicle(vehId, true);
+						}
+						else if (p.ActiveVehicleId != 0)
+						{
+							p.DismountVehicle(true);
+						}
+					}
+				}
 			}
 			catch
 			{

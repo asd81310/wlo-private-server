@@ -21,7 +21,11 @@ namespace Network.ActionCodes
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
 			byte b = p.Unpack8();
-			if (b == 2)
+			if (b == 1)
+			{
+				Recv1(r, p);
+			}
+			else if (b == 2)
 			{
 				Recv2(r, p);
 			}
@@ -29,6 +33,40 @@ namespace Network.ActionCodes
 
 		private void Recv1(Player p, RecievePacket r)
 		{
+			try
+			{
+				if (p == null || r == null || r.Count < 7) return;
+				uint targetId = r.Unpack32();
+				string msg = r.UnpackStringN();
+				if (string.IsNullOrEmpty(msg)) return;
+				Player target = (cGlobal.gCharacterDataBase != null) ? cGlobal.gCharacterDataBase.GetOnlinePlayer(targetId) : null;
+				if (target == null || target.isDisconnected())
+				{
+					SendLocalNotice(p, "[密語] 對方目前不在線上");
+					return;
+				}
+				byte[] msgBytes = Encoding.GetEncoding(950).GetBytes(msg);
+				SendPacket pkt = new SendPacket(17652);
+				pkt.Pack8(2);
+				pkt.Pack8(1);
+				pkt.Pack32(p.CharID);
+				if (msgBytes.Length > 0) pkt.PackArray(msgBytes);
+				target.Send(pkt);
+			}
+			catch
+			{
+			}
+		}
+
+		private static Player ResolvePlayerArg(string arg)
+		{
+			if (string.IsNullOrEmpty(arg) || cGlobal.gCharacterDataBase == null) return null;
+			uint id = 0;
+			if (uint.TryParse(arg, out id) && id > 0)
+			{
+				return cGlobal.gCharacterDataBase.GetOnlinePlayer(id);
+			}
+			return cGlobal.gCharacterDataBase.GetOnlinePlayerByName(arg);
 		}
 
 		private void Recv2(Player p, RecievePacket r)
@@ -187,7 +225,17 @@ namespace Network.ActionCodes
 				case ":quest":
 					try
 					{
-						if (array.Length >= 4 && array[1] == "set")
+						string sub = (array.Length > 1) ? array[1].ToLowerInvariant() : "flags";
+						if (sub == "flags")
+						{
+							List<KeyValuePair<ushort, int>> qfs = p.GetQuestFlagsSnapshot();
+							StringBuilder sb = new StringBuilder("[任務旗標] ");
+							int max = Math.Min(15, qfs.Count);
+							for (int qi = 0; qi < max; qi++) sb.AppendFormat("{0}={1} ", qfs[qi].Key, qfs[qi].Value);
+							sb.AppendFormat("(共 {0} 個)", qfs.Count);
+							SendLocalNotice(p, sb.ToString());
+						}
+						else if (array.Length >= 4 && sub == "set")
 						{
 							ushort qFlag = 0;
 							int qVal = 0;
@@ -200,12 +248,18 @@ namespace Network.ActionCodes
 								{
 									cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, qFlag, qVal);
 								}
+								SendLocalNotice(p, string.Format("[任務旗標] 已設定 {0} = {1}", qFlag, qVal));
 							}
+						}
+						else
+						{
+							SendLocalNotice(p, "[任務] 用法: :quest [flags | set <flagId> <val>]");
 						}
 						break;
 					}
 					catch
 					{
+						SendLocalNotice(p, "[系統] :quest 指令格式錯誤");
 						break;
 					}
 				case ":delcode":
@@ -449,6 +503,318 @@ namespace Network.ActionCodes
 					catch
 					{
 						SendLocalNotice(p, "[系統] :compound 指令格式錯誤");
+						break;
+					}
+				case ":tent":
+					try
+					{
+						string sub = (array.Length > 1) ? array[1].ToLowerInvariant() : "open";
+						if (p.Tent == null) break;
+						if (sub == "open")
+						{
+							p.Tent.Open();
+							SendLocalNotice(p, "[帳篷] 已開啟帳篷");
+						}
+						else if (sub == "enter")
+						{
+							if (p.Tent.IsClosed) p.Tent.Open();
+							GameMap gm = p.CurMap as GameMap;
+							if (gm != null) gm.onEnterTent(p.CharID, p);
+						}
+						else if (sub == "close")
+						{
+							p.Tent.Close();
+							SendLocalNotice(p, "[帳篷] 已收起帳篷");
+						}
+						else if (sub == "exit")
+						{
+							p.Tent.Exit(p);
+						}
+						else if (sub == "lock")
+						{
+							p.Tent.SetLocked(!p.Tent.Locked);
+							SendLocalNotice(p, "[帳篷] 上鎖狀態: " + (p.Tent.Locked ? "已上鎖" : "已解鎖"));
+						}
+						else if (sub == "floor" && array.Length >= 3)
+						{
+							p.Tent.SetFloorColor(ushort.Parse(array[2]));
+							SendLocalNotice(p, "[帳篷] 已更換地板顏色");
+						}
+						else if (sub == "wall" && array.Length >= 3)
+						{
+							p.Tent.SetWallColor(ushort.Parse(array[2]));
+							SendLocalNotice(p, "[帳篷] 已更換牆壁樣式");
+						}
+						else
+						{
+							SendLocalNotice(p, "[帳篷] 用法: :tent [open|enter|exit|close|lock|floor <id>|wall <id>]");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :tent 指令格式錯誤");
+						break;
+					}
+				case ":craft":
+					try
+					{
+						if (array.Length < 2)
+						{
+							SendLocalNotice(p, "[工作台] 用法: :craft list <toolId> | :craft <outputItemId> [qty]");
+							break;
+						}
+						if (array[1].ToLowerInvariant() == "list")
+						{
+							ushort toolId = (array.Length >= 3) ? ushort.Parse(array[2]) : (ushort)0;
+							List<DataFiles.Compound2Recipe> recs = (toolId > 0) ? DataFiles.Compound2DatLoader.GetByTool(toolId) : DataFiles.Compound2DatLoader.GetAll();
+							StringBuilder sb = new StringBuilder("[工作台配方] ");
+							int max = Math.Min(8, recs.Count);
+							for (int ri = 0; ri < max; ri++)
+							{
+								DataFiles.ItemPriceInfo oi = DataFiles.ItemDatLoader.Get(recs[ri].OutputItemID);
+								sb.AppendFormat("{0}({1}) ", oi != null ? oi.Name : "", recs[ri].OutputItemID);
+							}
+							sb.AppendFormat("(共 {0} 筆)", recs.Count);
+							SendLocalNotice(p, sb.ToString());
+						}
+						else
+						{
+							ushort outId = ushort.Parse(array[1]);
+							int qty = (array.Length >= 3) ? int.Parse(array[2]) : 1;
+							string msg;
+							DataFiles.Compound2DatLoader.TryCraft(p, outId, qty, false, out msg);
+							SendLocalNotice(p, "[工作台] " + msg);
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :craft 指令格式錯誤");
+						break;
+					}
+				case ":vehicle":
+					try
+					{
+						string sub = (array.Length > 1) ? array[1].ToLowerInvariant() : "list";
+						if (sub == "list")
+						{
+							SendLocalNotice(p, "[交通工具] 目前騎乘: " + p.ActiveVehicleId + " (總載具數 " + DataFiles.TrafficDatLoader.Count + ")");
+						}
+						else if (sub == "add" && array.Length >= 3)
+						{
+							ushort vid = ushort.Parse(array[2]);
+							int added = p.Inv.AddItem(vid, 1);
+							SendLocalNotice(p, added > 0 ? "[交通工具] 已發放載具 " + vid : "[交通工具] 背包空間不足");
+						}
+						else if (sub == "ride" && array.Length >= 3)
+						{
+							ushort vid = ushort.Parse(array[2]);
+							ushort resolved = DataFiles.TrafficDatLoader.ResolveVehicleId(vid);
+							if (resolved > 0 && p.MountVehicle(resolved, true))
+							{
+								SendLocalNotice(p, "[交通工具] 已搭乘載具 " + resolved);
+							}
+							else
+							{
+								SendLocalNotice(p, "[交通工具] 無法搭乘 " + vid);
+							}
+						}
+						else if (sub == "off")
+						{
+							p.DismountVehicle(true);
+							SendLocalNotice(p, "[交通工具] 已解除載具");
+						}
+						else
+						{
+							SendLocalNotice(p, "[交通工具] 用法: :vehicle [list|add <id>|ride <id>|off]");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :vehicle 指令格式錯誤");
+						break;
+					}
+				case ":party":
+					try
+					{
+						string sub = (array.Length > 1) ? array[1].ToLowerInvariant() : "list";
+						if (sub == "list")
+						{
+							List<uint> ms = Server.PartyManager.GetPartyMembers(p.CharID);
+							if (ms.Count == 0)
+							{
+								SendLocalNotice(p, "[組隊] 目前未在隊伍中");
+							}
+							else
+							{
+								StringBuilder sb = new StringBuilder("[組隊成員] ");
+								for (int mi = 0; mi < ms.Count; mi++)
+								{
+									sb.Append(ms[mi]);
+									if (Server.PartyManager.IsLeader(ms[mi])) sb.Append("(隊長)");
+									sb.Append(" ");
+								}
+								SendLocalNotice(p, sb.ToString().TrimEnd());
+							}
+						}
+						else if (sub == "invite" && array.Length >= 3)
+						{
+							Player tgt = ResolvePlayerArg(array[2]);
+							string msg;
+							Server.PartyManager.Invite(p, tgt, out msg);
+							SendLocalNotice(p, "[組隊] " + msg);
+						}
+						else if (sub == "accept")
+						{
+							string msg;
+							Server.PartyManager.AcceptInvite(p, 0, out msg);
+							SendLocalNotice(p, "[組隊] " + msg);
+						}
+						else if (sub == "leave")
+						{
+							Server.PartyManager.Leave(p);
+							SendLocalNotice(p, "[組隊] 已離開隊伍");
+						}
+						else if (sub == "kick" && array.Length >= 3)
+						{
+							uint tid = uint.Parse(array[2]);
+							bool ok = Server.PartyManager.Kick(p, tid);
+							SendLocalNotice(p, ok ? "[組隊] 已踢除成員 " + tid : "[組隊] 無法踢除");
+						}
+						else
+						{
+							SendLocalNotice(p, "[組隊] 用法: :party [list|invite <name/id>|accept|leave|kick <id>]");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :party 指令格式錯誤");
+						break;
+					}
+				case ":trade":
+					try
+					{
+						string sub = (array.Length > 1) ? array[1].ToLowerInvariant() : "";
+						string msg;
+						if (sub == "req" && array.Length >= 3)
+						{
+							Player tgt = ResolvePlayerArg(array[2]);
+							Server.TradeManager.RequestTrade(p, tgt, out msg);
+							SendLocalNotice(p, "[交易] " + msg);
+						}
+						else if (sub == "accept")
+						{
+							Server.TradeManager.AcceptTrade(p, 0, out msg);
+							SendLocalNotice(p, "[交易] " + msg);
+						}
+						else if (sub == "cancel")
+						{
+							Server.TradeManager.CancelTrade(p);
+						}
+						else if (sub == "gold" && array.Length >= 3)
+						{
+							Server.TradeManager.SetOfferGold(p, uint.Parse(array[2]), out msg);
+							SendLocalNotice(p, "[交易] " + msg);
+						}
+						else if (sub == "item" && array.Length >= 4)
+						{
+							Server.TradeManager.SetOfferItem(p, byte.Parse(array[2]), byte.Parse(array[3]), out msg);
+							SendLocalNotice(p, "[交易] " + msg);
+						}
+						else if (sub == "confirm")
+						{
+							Server.TradeManager.ConfirmTrade(p, out msg);
+							SendLocalNotice(p, "[交易] " + msg);
+						}
+						else
+						{
+							SendLocalNotice(p, "[交易] 用法: :trade [req <name/id>|accept|gold <amt>|item <slot> <qty>|confirm|cancel]");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :trade 指令格式錯誤");
+						break;
+					}
+				case ":friend":
+					try
+					{
+						string sub = (array.Length > 1) ? array[1].ToLowerInvariant() : "list";
+						if (sub == "list")
+						{
+							List<uint> fs = p.GetFriendsSnapshot();
+							if (fs.Count == 0)
+							{
+								SendLocalNotice(p, "[好友] 目前沒有好友");
+							}
+							else
+							{
+								StringBuilder sb = new StringBuilder("[好友名單] ");
+								for (int fi = 0; fi < fs.Count; fi++) sb.Append(fs[fi] + " ");
+								SendLocalNotice(p, sb.ToString().TrimEnd());
+							}
+						}
+						else if (sub == "add" && array.Length >= 3)
+						{
+							Player tgt = ResolvePlayerArg(array[2]);
+							uint fid = (tgt != null) ? tgt.CharID : uint.Parse(array[2]);
+							if (p.AddFriend(fid))
+							{
+								Wonderland_Private_Server.ActionCodes.AC14.SendFriendEntry(p, fid);
+								SendLocalNotice(p, "[好友] 已新增好友 " + fid);
+							}
+							else
+							{
+								SendLocalNotice(p, "[好友] 新增失敗");
+							}
+						}
+						else if (sub == "del" && array.Length >= 3)
+						{
+							uint fid = uint.Parse(array[2]);
+							SendLocalNotice(p, p.RemoveFriend(fid) ? "[好友] 已刪除好友 " + fid : "[好友] 找不到該好友");
+						}
+						else
+						{
+							SendLocalNotice(p, "[好友] 用法: :friend [list|add <name/id>|del <id>]");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :friend 指令格式錯誤");
+						break;
+					}
+				case ":reborn":
+					try
+					{
+						if (array.Length < 2)
+						{
+							SendLocalNotice(p, "[轉生] 用法: :reborn <jobId 1..6> (1=殺手 2=武士 3=騎士 4=智者 5=先知 6=牧師)");
+							break;
+						}
+						byte jid = byte.Parse(array[1]);
+						if (jid < 1 || jid > 6)
+						{
+							SendLocalNotice(p, "[轉生] 職業代碼必須為 1..6");
+							break;
+						}
+						if (p.PerformReborn((RebornJob)jid))
+						{
+							SendLocalNotice(p, "[轉生] 轉生成功！職業=" + ((RebornJob)jid).ToString() + "，獲得額外 50 點屬性點");
+						}
+						else
+						{
+							SendLocalNotice(p, "[轉生] 無法轉生（可能已經轉生過）");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :reborn 指令格式錯誤");
 						break;
 					}
 				default:

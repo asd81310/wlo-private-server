@@ -368,6 +368,20 @@ namespace Wonderland_Private_Server
 			}
 			CompoundDatLoader.Load(compoundPath);
 			DebugSystem.Write("[Init] - Compound.dat loaded: " + CompoundDatLoader.Count + " rules");
+			string compound2Path = Path.Combine(Environment.CurrentDirectory, "Data\\Compound2.dat");
+			if (!File.Exists(compound2Path))
+			{
+				compound2Path = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..\\client\\data\\Compound2.dat"));
+			}
+			Compound2DatLoader.Load(compound2Path);
+			DebugSystem.Write("[Init] - Compound2.dat loaded: " + Compound2DatLoader.Count + " recipes");
+			string trafficPath = Path.Combine(Environment.CurrentDirectory, "Data\\TrafficSetting.txt");
+			if (!File.Exists(trafficPath))
+			{
+				trafficPath = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..\\client\\data\\TrafficSetting.txt"));
+			}
+			TrafficDatLoader.Load(trafficPath);
+			DebugSystem.Write("[Init] - TrafficSetting loaded: " + TrafficDatLoader.Count + " vehicles");
 			NpcDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Npc.dat");
 			DebugSystem.Write("[Init] - Npc.dat loaded: " + NpcDatLoader.Count + " npcs");
 			SkillDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Skill.dat");
@@ -380,6 +394,25 @@ namespace Wonderland_Private_Server
 					cGlobal.gCharacterDataBase.WritePlayer(cid, pl);
 				}
 			};
+			Game.Player.OnFriendsDirty = delegate(uint cid, Game.Player pl)
+			{
+				if (cGlobal.gCharacterDataBase != null && cid > 0 && pl != null)
+				{
+					cGlobal.gCharacterDataBase.WritePlayer(cid, pl);
+				}
+			};
+			Game.Code.Tent.OnTentDirty = delegate(uint cid, Game.Code.Tent t)
+			{
+				if (cGlobal.gCharacterDataBase != null && cid > 0 && t != null)
+				{
+					cGlobal.gCharacterDataBase.SaveTent(cid, t);
+				}
+			};
+			Game.Player.OnVehicleItemUsed = delegate(Game.Player pl, byte slot, ushort iid)
+			{
+				Server.VehicleHelper.UseVehicleItem(pl, slot, iid);
+			};
+			Game.GameMap.OnLeaderWarped = Server.PartyManager.OnLeaderWarped;
 			Game.Player.OnSkillSaved = delegate(uint cid, ushort sid, byte lv)
 			{
 				if (cGlobal.gCharacterDataBase != null && cid > 0)

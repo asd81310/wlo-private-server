@@ -74,7 +74,7 @@ namespace DataFiles
 			}
 			if (!flag)
 			{
-				onDebug(new ItemNotFoundException("Item => " + ItemID + " could not be found."));
+				if (onDebug != null) onDebug(new ItemNotFoundException("Item => " + ItemID + " could not be found."));
 			}
 			return result;
 		}
@@ -97,7 +97,7 @@ namespace DataFiles
 			}
 			if (!flag)
 			{
-				onDebug(new ItemNotFoundException("Item => \"" + Name + "\" could not be found."));
+				if (onDebug != null) onDebug(new ItemNotFoundException("Item => \"" + Name + "\" could not be found."));
 			}
 			return result;
 		}

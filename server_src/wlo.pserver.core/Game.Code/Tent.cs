@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Game.Maps;
 using Network;
 using RCLibrary.Core.Networking;
@@ -7,6 +8,10 @@ namespace Game.Code
 {
 	public class Tent : GameMap
 	{
+		public static Action<uint, Tent> OnTentDirty;
+
+		private readonly object _tentLock = new object();
+
 		private Player _owner;
 
 		private GameMap _ownerMap;
@@ -17,6 +22,10 @@ namespace Game.Code
 
 		private bool _locked;
 
+		private bool _enlarged;
+
+		private ushort _tentType = 36002;
+
 		private bool firstime;
 
 		private bool _closed;
@@ -24,6 +33,69 @@ namespace Game.Code
 		private ushort _floorcolor = 39062;
 
 		private ushort _wallcolor = 39064;
+
+		private ushort _floor2color = 39062;
+
+		private ushort _wall2color = 39064;
+
+		private readonly List<TentItem> _items = new List<TentItem>();
+
+		public Player Owner
+		{
+			get { return _owner; }
+		}
+
+		public GameMap OwnerMap
+		{
+			get { return _ownerMap; }
+		}
+
+		public bool IsClosed
+		{
+			get { return _closed; }
+		}
+
+		public bool Locked
+		{
+			get { return _locked; }
+			set { _locked = value; }
+		}
+
+		public bool Enlarged
+		{
+			get { return _enlarged; }
+			set { _enlarged = value; }
+		}
+
+		public ushort TentType
+		{
+			get { return _tentType; }
+			set { _tentType = value == 0 ? (ushort)36002 : value; }
+		}
+
+		public ushort FloorColor
+		{
+			get { return _floorcolor; }
+			set { _floorcolor = value; }
+		}
+
+		public ushort WallColor
+		{
+			get { return _wallcolor; }
+			set { _wallcolor = value; }
+		}
+
+		public ushort Floor2Color
+		{
+			get { return _floor2color; }
+			set { _floor2color = value; }
+		}
+
+		public ushort Wall2Color
+		{
+			get { return _wall2color; }
+			set { _wall2color = value; }
+		}
 
 		public uint X
 		{
@@ -45,7 +117,7 @@ namespace Game.Code
 		{
 			get
 			{
-				return _owner.CharID;
+				return _owner != null ? _owner.CharID : 0u;
 			}
 			set
 			{
@@ -56,7 +128,7 @@ namespace Game.Code
 		{
 			get
 			{
-				return _owner.CharName + "'s Home";
+				return (_owner != null ? _owner.CharName : "Unknown") + "'s Home";
 			}
 		}
 
@@ -73,6 +145,240 @@ namespace Game.Code
 			_owner = src;
 			firstime = true;
 			_closed = true;
+		}
+
+		private void MarkDirty()
+		{
+			if (_owner != null && _owner.CharID > 0 && OnTentDirty != null)
+			{
+				try
+				{
+					OnTentDirty(_owner.CharID, this);
+				}
+				catch
+				{
+				}
+			}
+		}
+
+		public List<TentItem> GetItemsSnapshot()
+		{
+			lock (_tentLock)
+			{
+				List<TentItem> copy = new List<TentItem>(_items.Count);
+				for (int i = 0; i < _items.Count; i++)
+				{
+					copy.Add(_items[i]);
+				}
+				return copy;
+			}
+		}
+
+		public void LoadItems(List<TentItem> items)
+		{
+			lock (_tentLock)
+			{
+				_items.Clear();
+				if (items != null)
+				{
+					for (int i = 0; i < items.Count; i++)
+					{
+						if (items[i] != null && items[i].ItemID > 0)
+						{
+							_items.Add(items[i]);
+						}
+					}
+				}
+			}
+		}
+
+		public bool HasItem(ushort itemId)
+		{
+			if (itemId == 0) return false;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].ItemID == itemId)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		private byte NextFreeSlotIndex()
+		{
+			for (byte idx = 1; idx <= 64; idx++)
+			{
+				bool used = false;
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].index == idx)
+					{
+						used = true;
+						break;
+					}
+				}
+				if (!used) return idx;
+			}
+			return 0;
+		}
+
+		public bool PlaceFurniture(Player p, byte invSlot, ushort x, ushort y, ushort z, byte rotate, byte floor, out TentItem placed)
+		{
+			placed = null;
+			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID)
+			{
+				return false;
+			}
+			InvItem inv = p.Inv[invSlot];
+			if (inv == null || inv.ItemID == 0 || inv.Ammt == 0)
+			{
+				return false;
+			}
+			lock (_tentLock)
+			{
+				byte idx = NextFreeSlotIndex();
+				if (idx == 0)
+				{
+					return false;
+				}
+				InvItem removed = p.Inv.RemoveItem(invSlot, 1, true);
+				if (removed == null || removed.ItemID == 0)
+				{
+					return false;
+				}
+				TentItem ti = new TentItem();
+				ti.CopyFrom(removed);
+				ti.index = idx;
+				ti.tentX = x;
+				ti.tentY = y;
+				ti.tentZ = z;
+				ti.rotate = rotate;
+				ti.floor = floor;
+				_items.Add(ti);
+				placed = ti;
+			}
+			MarkDirty();
+			return true;
+		}
+
+		public bool AddFurnitureDirect(ushort itemId, ushort x, ushort y, ushort z, byte rotate, byte floor, out TentItem placed)
+		{
+			placed = null;
+			if (itemId == 0) return false;
+			lock (_tentLock)
+			{
+				byte idx = NextFreeSlotIndex();
+				if (idx == 0) return false;
+				TentItem ti = new TentItem();
+				DataFiles.PhxItemInfo info = new DataFiles.PhxItemInfo();
+				info.ItemID = itemId;
+				ti.CopyFrom(info);
+				ti.index = idx;
+				ti.tentX = x;
+				ti.tentY = y;
+				ti.tentZ = z;
+				ti.rotate = rotate;
+				ti.floor = floor;
+				_items.Add(ti);
+				placed = ti;
+			}
+			MarkDirty();
+			return true;
+		}
+
+		public bool MoveFurniture(byte idx, ushort x, ushort y, ushort z, byte rotate, byte floor)
+		{
+			bool found = false;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					TentItem ti = _items[i];
+					if (ti != null && ti.index == idx)
+					{
+						ti.tentX = x;
+						ti.tentY = y;
+						ti.tentZ = z;
+						ti.rotate = rotate;
+						ti.floor = floor;
+						found = true;
+						break;
+					}
+				}
+			}
+			if (found) MarkDirty();
+			return found;
+		}
+
+		public bool PickupFurniture(Player p, byte idx)
+		{
+			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID)
+			{
+				return false;
+			}
+			TentItem removed = null;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].index == idx)
+					{
+						if (p.Inv.AddItem(_items[i].ItemID, 1) <= 0)
+						{
+							return false;
+						}
+						removed = _items[i];
+						_items.RemoveAt(i);
+						break;
+					}
+				}
+			}
+			if (removed != null)
+			{
+				MarkDirty();
+				return true;
+			}
+			return false;
+		}
+
+		public void SetFloorColor(ushort color)
+		{
+			_floorcolor = color;
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(62);
+			pkt.Pack8(14);
+			pkt.Pack16(color);
+			Broadcast(pkt);
+			MarkDirty();
+		}
+
+		public void SetWallColor(ushort color)
+		{
+			_wallcolor = color;
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(62);
+			pkt.Pack8(15);
+			pkt.Pack16(color);
+			Broadcast(pkt);
+			MarkDirty();
+		}
+
+		public void SetLocked(bool locked)
+		{
+			_locked = locked;
+			if (_owner != null)
+			{
+				SendPacket pkt = new SendPacket(17652);
+				pkt.Pack8(65);
+				pkt.Pack8(14);
+				pkt.Pack8((byte)(locked ? 1 : 0));
+				_owner.Send(pkt);
+			}
+			MarkDirty();
 		}
 
 		public void Open()
@@ -92,6 +398,25 @@ namespace Game.Code
 			}
 		}
 
+		public void Exit(Player pl)
+		{
+			if (pl == null) return;
+			pl.Flags.Remove(PlayerFlag.InTent);
+			if (_ownerMap != null)
+			{
+				WarpData warpData = new WarpData();
+				warpData.DstMap = (ushort)_ownerMap.MapID;
+				warpData.DstX_Axis = (ushort)_mapx;
+				warpData.DstY_Axis = (ushort)_mapy;
+				Warp_Out(0, pl, warpData, false);
+				_ownerMap.Warp_In(TeleportType.Regular, pl, warpData, 0);
+			}
+			else
+			{
+				pl.Send(Tools.FromFormat("bb", 20, 8));
+			}
+		}
+
 		public void Close()
 		{
 			if (!_closed)
@@ -108,6 +433,7 @@ namespace Game.Code
 					{
 						if (pl != null)
 						{
+							pl.Flags.Remove(PlayerFlag.InTent);
 							Warp_Out(0, pl, warpData, false);
 							_ownerMap.Warp_In(TeleportType.Regular, pl, warpData, 0);
 						}
@@ -134,11 +460,33 @@ namespace Game.Code
 
 		protected override void SendMapInfo(Player t, bool login = false)
 		{
-			t.Send(Tools.FromFormat("bbw", 62, 14, _floorcolor));
-			t.Send(Tools.FromFormat("bbw", 62, 15, _wallcolor));
+			SendPacket fc = new SendPacket(17652);
+			fc.Pack8(62);
+			fc.Pack8(14);
+			fc.Pack16(_floorcolor);
+			t.Send(fc);
+
+			SendPacket wc = new SendPacket(17652);
+			wc.Pack8(62);
+			wc.Pack8(15);
+			wc.Pack16(_wallcolor);
+			t.Send(wc);
+
+			List<TentItem> items = GetItemsSnapshot();
 			SendPacket sendPacket = new SendPacket(17652);
 			sendPacket.PackArray(new byte[2] { 65, 7 });
-			sendPacket.Pack16(0);
+			sendPacket.Pack16((ushort)items.Count);
+			for (int i = 0; i < items.Count; i++)
+			{
+				TentItem ti = items[i];
+				sendPacket.Pack16(ti.ItemID);
+				sendPacket.Pack8(ti.index);
+				sendPacket.Pack16(ti.tentX);
+				sendPacket.Pack16(ti.tentY);
+				sendPacket.Pack16(ti.tentZ);
+				sendPacket.Pack8(ti.rotate);
+				sendPacket.Pack8(ti.floor);
+			}
 			t.Send(sendPacket);
 			t.Send(Tools.FromFormat("bb", 23, 138));
 			Player[] snapshot = GetPlayersSnapshot();

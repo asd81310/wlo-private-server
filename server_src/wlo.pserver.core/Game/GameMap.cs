@@ -510,7 +510,7 @@ namespace Game
 				sender.Send(sendPacket);
 				return false;
 			}
-			case TeleportType.Login:
+				case TeleportType.Login:
 				Warp_In(teletype, sender, new WarpData
 				{
 					DstMap = warp.DstMap,
@@ -518,6 +518,16 @@ namespace Game
 					DstY_Axis = warp.DstY_Axis
 				}, 0);
 				break;
+			}
+			if (teletype != TeleportType.Login && sender != null && sender.CurMap != null && OnLeaderWarped != null)
+			{
+				try
+				{
+					OnLeaderWarped(sender, (ushort)sender.CurMap.MapID, sender.CurX, sender.CurY);
+				}
+				catch
+				{
+				}
 			}
 			return true;
 		}
@@ -554,6 +564,8 @@ namespace Game
 			}
 		}
 
+		public static Action<Player, ushort, ushort, ushort> OnLeaderWarped;
+
 		protected virtual void SendMapInfo(Player t, bool login = false)
 		{
 			t.Send(Tools.FromFormat("bb", 23, 138));
@@ -577,6 +589,7 @@ namespace Game
 				}
 				t.Send(Tools.FromFormat("bbd", 23, 76, item.CharID));
 			}
+			SendOpenTents(t);
 			t.Send(Tools.FromFormat("bb", 23, 102));
 			t.Send(Tools.FromFormat("bb", 20, 8));
 			t.Flags.Add(PlayerFlag.InMap);
@@ -606,6 +619,11 @@ namespace Game
 		{
 			Tent targetTent;
 			if (!Tents.TryGetValue(ID, out targetTent))
+			{
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			if (targetTent.Locked && targetTent.Owner != p)
 			{
 				p.Send(Tools.FromFormat("bb", 20, 8));
 				return;

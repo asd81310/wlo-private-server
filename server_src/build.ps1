@@ -15,7 +15,24 @@ $srcRoot = $PSScriptRoot
 $outDir  = Join-Path $srcRoot 'build'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-Write-Host '[1/2] Building wlo.pserver.core.dll ...'
+Write-Host '[1/3] Building PhoenixData.dll ...'
+$phxCs = Get-ChildItem (Join-Path $srcRoot 'PhoenixData') -Recurse -Filter '*.cs' | Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' } | ForEach-Object { $_.FullName }
+$phxArgs = @(
+    '/nologo',
+    '/target:library',
+    '/unsafe+',
+    '/langversion:5',
+    '/debug:pdbonly',
+    "/out:$outDir\PhoenixData.dll",
+    '/r:System.dll',
+    '/r:System.Core.dll',
+    '/r:System.Data.dll',
+    '/r:System.Xml.dll'
+) + $phxCs
+& $csc @phxArgs
+if ($LASTEXITCODE -ne 0) { throw "PhoenixData.dll build failed ($LASTEXITCODE)" }
+
+Write-Host '[2/3] Building wlo.pserver.core.dll ...'
 $coreCs = Get-ChildItem (Join-Path $srcRoot 'wlo.pserver.core') -Recurse -Filter '*.cs' | ForEach-Object { $_.FullName }
 $coreArgs = @(
     '/nologo',
@@ -25,7 +42,7 @@ $coreArgs = @(
     '/debug:pdbonly',
     "/out:$outDir\wlo.pserver.core.dll",
     "/r:$srvDir\RCLibrary.dll",
-    "/r:$srvDir\PhoenixData.dll",
+    "/r:$outDir\PhoenixData.dll",
     "/r:$srvDir\log4net.dll",
     "/r:$srvDir\MySql.Data.dll",
     "/r:$srvDir\System.Data.SQLite.dll",
@@ -37,7 +54,7 @@ $coreArgs = @(
 & $csc @coreArgs
 if ($LASTEXITCODE -ne 0) { throw "wlo.pserver.core.dll build failed ($LASTEXITCODE)" }
 
-Write-Host '[2/2] Building Wonderland Private Server.exe ...'
+Write-Host '[3/3] Building Wonderland Private Server.exe ...'
 $appDir = Join-Path $srcRoot 'WonderlandPrivateServer'
 Add-Type -AssemblyName System.Windows.Forms
 $resxPath = Join-Path $appDir 'Wonderland_Private_Server.Properties.Resources.resx'
@@ -69,7 +86,7 @@ $appArgs = @(
     "/out:$outDir\Wonderland Private Server.exe",
     "/r:$outDir\wlo.pserver.core.dll",
     "/r:$srvDir\RCLibrary.dll",
-    "/r:$srvDir\PhoenixData.dll",
+    "/r:$outDir\PhoenixData.dll",
     "/r:$srvDir\log4net.dll",
     "/r:$srvDir\Octokit.dll",
     "/r:$srvDir\GupdtSrv.dll",
@@ -88,8 +105,11 @@ Write-Host "Build succeeded! Output in: $outDir"
 
 if ($Deploy) {
     $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
+    Copy-Item (Join-Path $srvDir 'PhoenixData.dll') (Join-Path $srvDir "PhoenixData.dll.bak_$ts") -Force
     Copy-Item (Join-Path $srvDir 'wlo.pserver.core.dll') (Join-Path $srvDir "wlo.pserver.core.dll.bak_$ts") -Force
     Copy-Item (Join-Path $srvDir 'Wonderland Private Server.exe') (Join-Path $srvDir "Wonderland Private Server.exe.bak_$ts") -Force
+    Copy-Item (Join-Path $outDir 'PhoenixData.dll') (Join-Path $srvDir 'PhoenixData.dll') -Force
+    Copy-Item (Join-Path $outDir 'PhoenixData.pdb') (Join-Path $srvDir 'PhoenixData.pdb') -Force
     Copy-Item (Join-Path $outDir 'wlo.pserver.core.dll') (Join-Path $srvDir 'wlo.pserver.core.dll') -Force
     Copy-Item (Join-Path $outDir 'wlo.pserver.core.pdb') (Join-Path $srvDir 'wlo.pserver.core.pdb') -Force
     Copy-Item (Join-Path $outDir 'Wonderland Private Server.exe') (Join-Path $srvDir 'Wonderland Private Server.exe') -Force

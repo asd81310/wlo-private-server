@@ -135,11 +135,13 @@ namespace Server
 
 		public bool isOnline(uint Databaseid)
 		{
-			return false;
+			return cGlobal.gCharacterDataBase != null && cGlobal.gCharacterDataBase.GetOnlinePlayer(Databaseid) != null;
 		}
 
 		public void DisconnectPlayer(uint Databaseid)
 		{
+			Player pl = cGlobal.gCharacterDataBase != null ? cGlobal.gCharacterDataBase.GetOnlinePlayer(Databaseid) : null;
+			if (pl != null) pl.Disconnect();
 		}
 
 		public new GameMap GetMap(ushort ID)
@@ -276,6 +278,14 @@ namespace Server
 			src.Send(Tools.FromFormat("bbbbbb", 90, 1, 0, 2, 2, 3));
 			src.Send(Tools.FromFormat("bb", 5, 4));
 			src.Flags.Add(PlayerFlag.InMap);
+			try
+			{
+				AC14.SendFriendListOnLogin(src);
+				AC14.NotifyOnlineStatus(src, true);
+			}
+			catch
+			{
+			}
 		}
 
 		private void OnPlayerDisconnected(Player p)
@@ -283,6 +293,10 @@ namespace Server
 			if (p == null) return;
 			try { QuestEventEngine.ClearSession(p.CharID); } catch { }
 			try { BattleManager.ForceClear(p.CharID); } catch { }
+			try { PartyManager.OnPlayerDisconnect(p.CharID); } catch { }
+			try { TradeManager.OnPlayerDisconnect(p.CharID); } catch { }
+			try { if (p.Tent != null) p.Tent.Close(); } catch { }
+			try { AC14.NotifyOnlineStatus(p, false); } catch { }
 			try
 			{
 				GameMap gm = p.CurMap as GameMap;

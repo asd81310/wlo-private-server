@@ -8,6 +8,7 @@ using System.Reflection;
 using DataFiles;
 using Game;
 using Game.Bots;
+using Game.Code;
 using MySql.Data.MySqlClient;
 using Network;
 using RCLibrary.Core;
@@ -752,7 +753,19 @@ namespace DataBase
 				}
 				EnsureSkillsTable();
 				EnsurePetsTable();
+				EnsureTentItemsTable();
 				return;
+			}
+		}
+
+		public void EnsureTentItemsTable()
+		{
+			try
+			{
+				ExecuteNonQuery("CREATE TABLE IF NOT EXISTS chartentitems (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, charID INT NOT NULL, slotIdx TINYINT NOT NULL, itemID SMALLINT UNSIGNED NOT NULL, x SMALLINT UNSIGNED NOT NULL, y SMALLINT UNSIGNED NOT NULL, z SMALLINT UNSIGNED NOT NULL, rotate TINYINT NOT NULL, floor TINYINT NOT NULL, INDEX idx_chartentitems_char (charID)) ENGINE=InnoDB DEFAULT CHARSET=utf8;");
+			}
+			catch
+			{
 			}
 		}
 
@@ -1408,16 +1421,19 @@ namespace DataBase
 			}
 			try
 			{
+				string friendsCsv = player.SerializeFriends();
 				int extRows = ExecuteNonQuery(
-					"UPDATE charactersextdata SET Settings = @set, Friends = '', Guild = '0', Mail = '' WHERE charID = @cid;",
+					"UPDATE charactersextdata SET Settings = @set, Friends = @fr, Guild = '0', Mail = '' WHERE charID = @cid;",
 					new DbParam("@set", player.Settings != null ? player.Settings.ToString() : ""),
+					new DbParam("@fr", friendsCsv ?? ""),
 					new DbParam("@cid", charID));
 				if (extRows == 0)
 				{
 					ExecuteNonQuery(
-						"INSERT INTO charactersextdata (charID, Settings, Friends, Guild, Mail) VALUES(@cid, @set, '', '0', '');",
+						"INSERT INTO charactersextdata (charID, Settings, Friends, Guild, Mail) VALUES(@cid, @set, @fr, '0', '');",
 						new DbParam("@cid", charID),
-						new DbParam("@set", player.Settings != null ? player.Settings.ToString() : ""));
+						new DbParam("@set", player.Settings != null ? player.Settings.ToString() : ""),
+						new DbParam("@fr", friendsCsv ?? ""));
 				}
 			}
 			catch (Exception ex)
@@ -1523,7 +1539,85 @@ namespace DataBase
 				{
 				}
 			}
+
+			try
+			{
+				if (player.Tent != null)
+				{
+					SaveTent(charID, player.Tent);
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[TENT] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
+				}
+				catch
+				{
+				}
+			}
 			return true;
+		}
+
+		public bool SaveTent(uint charID, Tent tent)
+		{
+			if (charID == 0 || tent == null) return false;
+			try
+			{
+				string wall2Col = "floor2wallpaperr";
+				DataTable schema = GetDataTable("SELECT * FROM chartent WHERE 1=0");
+				if (schema != null && schema.Columns.Contains("floor2wallpaper") && !schema.Columns.Contains("floor2wallpaperr"))
+				{
+					wall2Col = "floor2wallpaper";
+				}
+				int rows = ExecuteNonQuery(
+					"UPDATE chartent SET locked = @lk, enlarged = @en, tenttype = @tt, floor1Color = @fc1, floor1wallpaper = @wc1, floor2Color = @fc2, " + wall2Col + " = @wc2 WHERE charID = @cid;",
+					new DbParam("@lk", tent.Locked ? 1 : 0),
+					new DbParam("@en", tent.Enlarged ? 1 : 0),
+					new DbParam("@tt", (int)tent.TentType),
+					new DbParam("@fc1", (int)tent.FloorColor),
+					new DbParam("@wc1", (int)tent.WallColor),
+					new DbParam("@fc2", (int)tent.Floor2Color),
+					new DbParam("@wc2", (int)tent.Wall2Color),
+					new DbParam("@cid", charID));
+				if (rows == 0)
+				{
+					ExecuteNonQuery(
+						"INSERT INTO chartent (charID, locked, enlarged, tenttype, floor1Color, floor1wallpaper, floor2Color, " + wall2Col + ") VALUES(@cid, @lk, @en, @tt, @fc1, @wc1, @fc2, @wc2);",
+						new DbParam("@cid", charID),
+						new DbParam("@lk", tent.Locked ? 1 : 0),
+						new DbParam("@en", tent.Enlarged ? 1 : 0),
+						new DbParam("@tt", (int)tent.TentType),
+						new DbParam("@fc1", (int)tent.FloorColor),
+						new DbParam("@wc1", (int)tent.WallColor),
+						new DbParam("@fc2", (int)tent.Floor2Color),
+						new DbParam("@wc2", (int)tent.Wall2Color));
+				}
+				EnsureTentItemsTable();
+				ExecuteNonQuery("DELETE FROM chartentitems WHERE charID = @cid;", new DbParam("@cid", charID));
+				List<TentItem> items = tent.GetItemsSnapshot();
+				for (int i = 0; i < items.Count; i++)
+				{
+					TentItem ti = items[i];
+					if (ti == null || ti.ItemID == 0) continue;
+					ExecuteNonQuery(
+						"INSERT INTO chartentitems (charID, slotIdx, itemID, x, y, z, rotate, floor) VALUES(@cid, @idx, @iid, @x, @y, @z, @rot, @fl);",
+						new DbParam("@cid", charID),
+						new DbParam("@idx", ti.index),
+						new DbParam("@iid", ti.ItemID),
+						new DbParam("@x", ti.tentX),
+						new DbParam("@y", ti.tentY),
+						new DbParam("@z", ti.tentZ),
+						new DbParam("@rot", ti.rotate),
+						new DbParam("@fl", ti.floor));
+				}
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
 		}
 
 		public bool SavePets(uint charID, List<PetData> pets)
@@ -1788,6 +1882,42 @@ namespace DataBase
 				sendPacket.Pack8(byte.MaxValue);
 				src.Send(sendPacket);
 			}
+		}
+
+		public Player GetOnlinePlayer(uint charID)
+		{
+			if (charID == 0) return null;
+			Character ch;
+			if (Characters_Online.TryGetValue((int)charID, out ch))
+			{
+				return ch as Player;
+			}
+			return null;
+		}
+
+		public Player GetOnlinePlayerByName(string name)
+		{
+			if (string.IsNullOrEmpty(name)) return null;
+			foreach (Character ch in Characters_Online.Values)
+			{
+				Player p = ch as Player;
+				if (p != null && string.Equals(p.CharName, name, StringComparison.OrdinalIgnoreCase))
+				{
+					return p;
+				}
+			}
+			return null;
+		}
+
+		public List<Player> GetAllOnlinePlayers()
+		{
+			List<Player> list = new List<Player>();
+			foreach (Character ch in Characters_Online.Values)
+			{
+				Player p = ch as Player;
+				if (p != null) list.Add(p);
+			}
+			return list;
 		}
 
 		public void OnCharacterJoin(Player src)

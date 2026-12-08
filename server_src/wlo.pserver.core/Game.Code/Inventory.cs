@@ -660,6 +660,28 @@ namespace Game.Code
 					owner.Tent.Open();
 					return;
 				}
+				if (src.Type == eItemType.Vehicle || Player.OnVehicleItemUsed != null)
+				{
+					if (src.Type == eItemType.Vehicle)
+					{
+						if (Player.OnVehicleItemUsed != null)
+						{
+							Player.OnVehicleItemUsed(owner, slot, src.ItemID);
+						}
+						else
+						{
+							owner.MountVehicle(src.ItemID, true);
+						}
+						owner.Send(Tools.FromFormat("bb", 23, 15));
+						return;
+					}
+					if (src.ItemID >= 48000 && src.ItemID < 49000 && Player.OnVehicleItemUsed != null)
+					{
+						Player.OnVehicleItemUsed(owner, slot, src.ItemID);
+						owner.Send(Tools.FromFormat("bb", 23, 15));
+						return;
+					}
+				}
 				int hpPer = src.RestoreHP;
 				int spPer = src.RestoreSP;
 				bool isConsumable = (hpPer > 0 || spPer > 0) &&

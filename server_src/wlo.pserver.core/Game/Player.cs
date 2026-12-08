@@ -68,10 +68,16 @@ namespace Game
 
 		public static Action<uint, List<PetData>> OnPetsSaved;
 		public static Action<uint, Player> OnPlayerDirty;
+		public static Action<Player, byte, ushort> OnVehicleItemUsed;
+		public static Action<uint, Player> OnFriendsDirty;
 		private readonly object _petLock = new object();
 		private readonly PetData[] _pets = new PetData[4];
 		private byte _activePetSlot;
 		private byte _mountedPetSlot;
+		private readonly object _friendLock = new object();
+		private readonly List<uint> _friends = new List<uint>();
+
+		public ushort ActiveVehicleId { get; private set; }
 
 		public TimeSpan TimeIdle
 		{
@@ -976,6 +982,10 @@ namespace Game
 		public bool MountPet(byte slot, bool notifyClient = true)
 		{
 			if (slot < 1 || slot > 4) return false;
+			if (ActiveVehicleId != 0)
+			{
+				DismountVehicle(notifyClient);
+			}
 			uint npcId = 0;
 			lock (_petLock)
 			{
@@ -1229,6 +1239,160 @@ namespace Game
 			}
 			field = value;
 			OnPropertyChanged(propertyName);
+			return true;
+		}
+
+		// --- Vehicle System ---
+
+		public bool MountVehicle(ushort itemId, bool broadcast = true)
+		{
+			if (itemId == 0) return false;
+			if (_mountedPetSlot != 0)
+			{
+				DismountPet(broadcast);
+			}
+			ActiveVehicleId = itemId;
+			if (broadcast)
+			{
+				SendPacket pkt = new SendPacket(17652);
+				pkt.Pack8(15);
+				pkt.Pack8(15);
+				pkt.Pack32(CharID);
+				pkt.Pack16(itemId);
+				Send(pkt);
+				if (CurMap != null)
+				{
+					CurMap.Broadcast(pkt, "Ex", CharID);
+				}
+			}
+			return true;
+		}
+
+		public void DismountVehicle(bool broadcast = true)
+		{
+			if (ActiveVehicleId == 0) return;
+			ushort oldId = ActiveVehicleId;
+			ActiveVehicleId = 0;
+			if (broadcast)
+			{
+				SendPacket pkt = new SendPacket(17652);
+				pkt.Pack8(15);
+				pkt.Pack8(14);
+				pkt.Pack32(CharID);
+				pkt.Pack16(oldId);
+				Send(pkt);
+				if (CurMap != null)
+				{
+					CurMap.Broadcast(pkt, "Ex", CharID);
+				}
+			}
+		}
+
+		// --- Friends System ---
+
+		public void LoadFriends(string csv)
+		{
+			lock (_friendLock)
+			{
+				_friends.Clear();
+				if (string.IsNullOrEmpty(csv)) return;
+				string[] parts = csv.Split(',');
+				for (int i = 0; i < parts.Length && _friends.Count < 50; i++)
+				{
+					uint fid = 0;
+					if (uint.TryParse(parts[i].Trim(), out fid) && fid > 0 && fid != CharID && !_friends.Contains(fid))
+					{
+						_friends.Add(fid);
+					}
+				}
+			}
+		}
+
+		public string SerializeFriends()
+		{
+			lock (_friendLock)
+			{
+				if (_friends.Count == 0) return "";
+				string[] arr = new string[_friends.Count];
+				for (int i = 0; i < _friends.Count; i++)
+				{
+					arr[i] = _friends[i].ToString();
+				}
+				return string.Join(",", arr);
+			}
+		}
+
+		public List<uint> GetFriendsSnapshot()
+		{
+			lock (_friendLock)
+			{
+				return new List<uint>(_friends);
+			}
+		}
+
+		public bool HasFriend(uint charId)
+		{
+			lock (_friendLock)
+			{
+				return _friends.Contains(charId);
+			}
+		}
+
+		public bool AddFriend(uint charId)
+		{
+			if (charId == 0 || charId == CharID) return false;
+			bool added = false;
+			lock (_friendLock)
+			{
+				if (!_friends.Contains(charId) && _friends.Count < 50)
+				{
+					_friends.Add(charId);
+					added = true;
+				}
+			}
+			if (added && OnFriendsDirty != null && CharID > 0)
+			{
+				try { OnFriendsDirty(CharID, this); } catch { }
+			}
+			return added;
+		}
+
+		public bool RemoveFriend(uint charId)
+		{
+			bool removed = false;
+			lock (_friendLock)
+			{
+				removed = _friends.Remove(charId);
+			}
+			if (removed && OnFriendsDirty != null && CharID > 0)
+			{
+				try { OnFriendsDirty(CharID, this); } catch { }
+			}
+			return removed;
+		}
+
+		// --- Rebirth System ---
+
+		public bool PerformReborn(RebornJob targetJob)
+		{
+			if (targetJob == RebornJob.none || Reborn)
+			{
+				return false;
+			}
+			Job = targetJob;
+			TotalExp = 0L;
+			SkillPoints = (ushort)(SkillPoints + 50);
+			CurHP = FullHP;
+			CurSP = FullSP;
+			if (m_socket != null)
+			{
+				Send8_1(true);
+				SendCharacterData();
+			}
+			if (OnPlayerDirty != null && CharID > 0)
+			{
+				try { OnPlayerDirty(CharID, this); } catch { }
+			}
 			return true;
 		}
 	}
