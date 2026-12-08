@@ -1,0 +1,83 @@
+# 02. Opcode Index（封包路由速查表）
+
+> 查表原則：遇到封包問題先在此定位 **Client 位址** 與 **Server Handler**，不要全專案盲搜或重跑 Ghidra 找分派表。  
+> Client 總表來源：`aLogin.exe` RECV (`0x006d1a75` → `0x006d1b3d`) / SEND (`0x006b6261` → `0x006b6329`)。
+
+---
+
+## 1. Server 已實作的 Action Codes（高頻核心）
+
+| AC | Hex | 方向 | 關鍵 Subcodes / 功能 | Client RECV (`S→C`) | Client SEND (`C→S`) | Server Handler |
+| :-: | :-: | :-: | :--- | :---: | :---: | :--- |
+| **0** | `0x00` | C↔S | 連線握手 / 心跳 | `0x006d1cb9` | `0x006b648d` | `Network.ActionCodes/AC0.cs` |
+| **2** | `0x02` | C↔S | 聊天訊息、GM 指令（`:battle` `:skill` `:delcode` `:warp` `:reborn` 等） | `0x006d2ca9` | `0x006b669e` | `Network.ActionCodes/AC02.cs` |
+| **3** | `0x03` | S→C | 玩家外觀進入視野（`ToAC3Packet`） | `0x006d39bc` | `0x006b6b46` | `Player.cs` / `GameMap.cs` |
+| **5** | `0x05` | S→C | 角色基礎外觀/裝備(`0`)、技能列表(`3`: `Send_5_3`)、角色顯示(`8`)、快捷/欄位(`13`) | `0x006d4635` | `0x006b6bbb` | `Player.cs` / `GameMap.cs` / `GenericMap.cs` |
+| **6** | `0x06` | C↔S | 地圖移動（`sub 1`: 走路座標廣播） | `0x006d4ad5` | `0x006b7186` | `Network.ActionCodes/AC06.cs` |
+| **7** | `0x07` | S→C | 玩家座標同步（`charId, mapId, x, y`） | `0x006d4e64` | `0x006b7394` | `GameMap.cs` |
+| **8** | `0x08` | C↔S | 屬性配點/同步（`sub 1`: 玩家屬性/經驗/技能；`sub 2`: 寵物屬性 `SendPetStat`） | `0x006d50c6` | `0x006b7441` | `ActionCodes/AC08.cs`、`Player.cs` |
+| **9** | `0x09` | C↔S | 角色建立(`1`)、角色刪除與暗碼驗證(`2`) | `0x006d547c` | `0x006b755b` | `Network.ActionCodes/AC09.cs` |
+| **10** | `0x0a` | S→C | 玩家狀態/頭銜/顯示控制（`sub 3`） | `0x006d554f` | `0x006b79b9` | `GameMap.cs` |
+| **11** | `0x0b` | C↔S | 進入戰鬥(`250`: `Send_11_250` 32B/fighter)、離戰(`0`/`1`)、戰鬥請求 | `0x006d5a66` | `0x006b7dfc` | `ActionCodes/AC11.cs`、`BattleManager.cs` |
+| **12** | `0x0c` | C↔S | 地圖傳送門（`sub 1`: 踩傳點 `Warp_In`/`Warp_Out`） | `0x006d5cd8` | `0x006b854e` | `ActionCodes/AC12.cs`、`GameMap.cs` |
+| **13** | `0x0d` | C↔S | 組隊系統（`1`邀請、`3`同意、`4`踢人/離隊、`5`隊長轉移、`10`拒邀） | `0x006d60d8` | `0x006b85c3` | `ActionCodes/AC13.cs`、`PartyManager.cs` |
+| **14** | `0x0e` | C↔S | 好友系統（`1`列表、`2`新增、`3`刪除、`4`狀態通知、`5`私訊） | `0x006d6561` | `0x006b8da0` | `ActionCodes/AC14.cs` |
+| **15** | `0x0f` | C↔S | 寵物出戰/休息/改名/放生/騎乘（`11`騎乘請求、`16`上坐騎、`17`下坐騎） | `0x006d6d90` | `0x006b943a` | `ActionCodes/AC15.cs`、`Player.cs` |
+| **19** | `0x13` | C↔S | 寵物出戰(`1`) / 休息(`2`) 同步 | `0x006d76f9` | `0x006bb8be` | `ActionCodes/AC19.cs` |
+| **20** | `0x14` | C↔S | **NPC 互動與任務對話**（C→S：`1`點擊NPC、`6`對話下一頁、`8`踩門/觸發、`9`選單選擇；S→C：`1..6`對話/選單、`7`傳送鎖定、`8`結束解鎖） | `0x006d788a` | `0x006bba84` | `ActionCodes/AC20.cs`、`QuestEventEngine.cs` |
+| **22** | `0x16` | S→C | **地圖 NPC/物件狀態控制**（詳見下方第 2 節：`1`鎖定影格 `0x11f`、`2`NPC移動、`4`批次狀態、`6`設 `0x1eec`、`10`隱藏、`11`顯示） | `0x006d91a0` | `0x006bbf96` | `QuestEventEngine.cs`、`GenericMap.cs` |
+| **23** | `0x17` | C↔S | **背包/裝備/合成/撿取/過圖標記**（`2`撿物、`4`地上物、`9/15`扣物/更新、`13/14`合成、`17/18/22/23/24`寵物裝備、`32/76/102/112/122/132/138`過圖控制、`54/87/115`消耗/裝備） | `0x006d960e` | `0x006bc093` | `ActionCodes/AC23.cs`、`Inventory.cs`、`GameMap.cs` |
+| **25** | `0x19` | C↔S | 玩家交易（`1`申請、`2`同意、`3`放物、`4`放金幣、`10`確認、`11`取消、`23`完成） | `0x006dce03` | `0x006c3987` | `ActionCodes/AC25.cs`、`TradeManager.cs` |
+| **27** | `0x1b` | C↔S | 商店買賣（`1`買、`2`賣） | `0x006dd6c7` | `0x006c44a6` | `ActionCodes/AC27.cs` |
+| **30** | `0x1e` | C↔S | 倉庫存取（`1..5` 開啟/存入/取出/金幣） | `0x006ddb93` | `0x006c47bc` | `ActionCodes/AC30.cs` |
+| **32** | `0x20` | C↔S | 表情動作（`2`表情、`3`姿勢/坐下） | `0x006de117` | `0x006c4edb` | `ActionCodes/AC32.cs` |
+| **34** | `0x22` | C↔S | 載具/交通工具上下車與移動 | `0x006de3d8` | `0x006c53a6` | `ActionCodes/AC34.cs`、`VehicleHelper.cs` |
+| **35** | `0x23` | C↔S | 創角/選角/登入流程控制（`2`登入完成確認） | `0x006de498` | `0x006c54c1` | `Network.ActionCodes/AC35.cs` |
+| **50** | `0x32` | C↔S | **戰鬥指令與演出**（C→S：玩家/寵物出招；S→C：`1`單人或合擊多區塊行動封包 `BuildComboActionPacket`、`6`回合切換） | `0x006e0b68` | `0x006c7b8d` | `ActionCodes/AC50.cs`、`BattleManager.cs` |
+| **62** | `0x3e` | C↔S | 工作台製作（`Compound2.dat` 配方，家具/道具製造 `sub 6..22`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Compound2DatLoader.cs` |
+| **63** | `0x3f` | C↔S | 帳號登入驗證、伺服器列表、選角進遊戲（`sub 0..4`） | `0x006e1337` | `0x006cc882` | `Network.ActionCodes/AC63.cs`、`UserDataBase.cs` |
+| **65** | `0x41` | C↔S | 帳篷/小屋進出、擺設家具與收納（`1, 3, 4, 5, 14`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
+| **75** | `0x4b` | C↔S | 商城/特殊介面與輔助功能（`1, 2, 3, 5`） | `0x006e2215` | `0x006ce8e2` | `ActionCodes/AC75.cs` |
+| **195** | `0xc3` | S→C | 登入驗證初始封包 | - | - | `Network.ActionCodes/AC195.cs` |
+
+---
+
+## 2. 已逆向驗證的關鍵 Subcode Wire Format
+
+### `RECV AC = 22`（`0x006d91a0` 跳表 `0x006d91b7`，地圖物件/NPC 控制）
+| Sub | Client 位址 / 函式 | Wire Format（`Tools.FromFormat`） | 行為 |
+| :-: | :--- | :--- | :--- |
+| `1` | `0x006d91eb` → `FUN_007fbc60` | `"bbWb", 22, 1, clickId, state` | 設定 `npc[clickId]+0x11f = state`（`0`=完整、`1`=碎裂/開啟）；若由 `0 -> 1` 且 `Npc.dat+0x60 != 0` 會播放碎裂音效 |
+| `2` | `0x006d91ff` → `FUN_00809f6c` | `"bbWWWb", 22, 2, clickId, x, y, dir` | 移動地圖上 NPC/怪物至 `(x, y)` |
+| `4` | `0x006d939a` → `FUN_00781344` | 14B/筆：`clickId(2), state(1), pad(1), x(2), y(2), vis(1), timer(4), dir(1)` | 批次初始化地圖 NPC 狀態（`FUN_00872bcc` 為真時套用 `+0x11f`） |
+| `5` | `0x006d93ae` → `FUN_008150c8` | `"bbWWW", 22, 5, clickId, x, y` | 瞬移 NPC 座標 |
+| `6` | `0x006d9462` | `"bbWb", 22, 6, clickId, val` | 直接寫入 `npc[clickId]+0x1eec = val`（`1`顯示、`2`隱藏） |
+| `10` | `0x006d94f9` → `FUN_0080a0a8` | `"bbWW", 22, 10, clickId, sec` | 隱藏物件 `sec` 秒（`sec = 0xFFFF` 時 `0xFFFF*1000 = 0x03E7FC18` → 永久隱藏 `+0x1eec=2`） |
+| `11` | `0x006d957d` → `FUN_0080a0f8` | `"bbWW", 22, 11, clickId, sec` | 顯示物件 `sec` 秒（`sec = 0xFFFF` → 永久顯示 `+0x1eec=1`） |
+
+### `RECV AC = 50, sub = 1`（戰鬥行動 / 合擊，Client `0x00786572..0x00786758`）
+- 外層：`[50, 1]` 後接 **1 至多個** `ComboActionBlock`（每個區塊開頭帶 `ushort blockLen`，支援同一回合多人／人寵合擊）。
+- 每個區塊：`ushort blockLen`, `byte srcX`, `byte srcY`, `ushort skillId`, `byte unknown`, `byte targetCount`, 接 `targetCount` 筆目標結果（每筆含 `dstX, dstY, hit, atkType, effectCount` 與 `(effectType, value, unknown)`）。
+
+---
+
+## 3. Client 完整 AC 分派位址（未實作參考用）
+
+> 僅列出 `aLogin.exe` 非預設落點之 AC（十進位 `AC: RECV / SEND`），要逆向新系統直接跳對應位址即可：
+
+- `1`: `0x006d26c3` / `0x006b64a3` | `4`: `0x006d4472` / `-` | `16`: `0x006d7237` / `0x006b9f28` | `18`: `-` / `0x006bb7f5`
+- `21`: `0x006d90d7` / `0x006bbd4c` | `24`: `0x006dc8c7` / `0x006c350e` | `26`: `0x006dd14e` / `0x006c40f7` | `28`: `-` / `0x006c43a5`
+- `29`: `0x006dd99b` / `0x006c45e6` | `31`: `0x006ddd11` / `0x006c4ba1` | `33`: `0x006de1b0` / `0x006c519f` | `36`: `0x006df6e4` / `0x006c5d89`
+- `37`: `0x006df840` / `0x006c5ed5` | `38`: `0x006df91b` / `-` | `39`: `0x006df93d` / `0x006c5f60` | `40`: `0x006e0494` / `0x006c6f52`
+- `41`: `0x006e04b6` / `0x006c6fe0` | `43`: `0x006e04d8` / `0x006c7103` | `44`: `0x006e0625` / `0x006c72e7` | `45`: `0x006e07fd` / `0x006c739a`
+- `51`: `0x006e0c13` / `0x006c80fd` | `52`: `0x006e0c4a` / `-` | `53`: `0x006e0c77` / `-` | `54`: `0x006e0e1b` / `0x006c8268`
+- `55`: `0x006e0e2c` / `0x006c828d` | `56`: `0x006e0eb2` / `-` | `57`: `0x006e0ebe` / `0x006c8316` | `58`: `0x006e0fe9` / `0x006c93f8`
+- `59`: `0x006e100b` / `0x006c9495` | `60`: `0x006e105c` / `0x006c952a` | `61`: `0x006e10c4` / `0x006c969a` | `64`: `0x006e140b` / `0x006cce7b`
+- `66`: `0x006e15c0` / `0x006cd674` | `67`: `0x006e16b2` / `0x006cd718` | `68`: `0x006e1851` / `0x006cd7a6` | `69`: `0x006e1941` / `0x006cdb2e`
+- `70`: `0x006e1998` / `0x006cdbcb` | `71`: `0x006e1ad8` / `0x006cdc35` | `72`: `0x006e21b0` / `0x006ce5c3` | `74`: `0x006e21c4` / `0x006ce724`
+- `76`: `0x006e2338` / `0x006ceb51` | `77`: `0x006e234c` / `0x006cec12` | `78`: `0x006e239d` / `0x006cec87` | `79`: `0x006e23cd` / `0x006cedef`
+- `80`: `0x006e2406` / `0x006cefcf` | `81`: `0x006e2532` / `0x006cf142` | `82`: `0x006e262e` / `0x006cf1b7` | `83`: `0x006e28eb` / `-`
+- `84`: `0x006e2a3d` / `0x006cfc7e` | `85`: `0x006e2acd` / `0x006cfd6f` | `86`: `0x006e2c64` / `0x006d0499` | `87`: `0x006e2cb8` / `0x006d0596`
+- `88`: `0x006e2f43` / `0x006d0619` | `89`: `0x006e305b` / `0x006d069c` | `90`: `0x006e313f` / `0x006d07cd` | `91`: `0x006e3153` / `0x006d088e`
+- `92`: `0x006e3167` / `0x006d095e` | `104`: `0x006e317b` / `0x006d09b5` | `105`: `0x006e31b5` / `0x006d0a99` | `107`: `0x006e31ef` / `-`
+- `183`: `0x006e3211` / `0x006d0b27` | `184`: `0x006e3225` / `0x006d0d48` | `186`: `0x006e3239` / `0x006d0df8` | `191`: `-` / `0x006d1175` | `199`: `0x006e324d` / `0x006d1209`

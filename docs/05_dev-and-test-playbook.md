@@ -1,0 +1,61 @@
+# 05. Dev & Test Playbook（建置、測試、Log 與踩坑備忘）
+
+---
+
+## 1. 編譯與部署
+- 語法限制：**嚴格使用 C# 5（`/langversion:5`）**，不可使用 C# 6+ 語法（`?.`、`$"..."`、expression-bodied members 等）。
+- 建置前須先關閉執行中的 `Wonderland Private Server.exe`（否則覆寫鎖檔）。
+- 建置並部署到 `D:\Game\WLO\server\`：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File D:\Game\WLO\server_src\build.ps1 -Deploy
+  ```
+
+---
+
+## 2. 本機啟動與停止
+- **一般玩家／實機測試**：直接執行 `D:\Game\WLO\一键启动.bat`（依序啟動 MariaDB `3306` → 伺服端 `6414` → `aLogin.exe`）與 `D:\Game\WLO\一键停止.bat`。
+- **獨立啟動資料庫（MariaDB 10.11）**：
+  ```powershell
+  D:\Game\WLO\mysql\bin\mysqld.exe --defaults-file=D:\Game\WLO\mysql\my.ini --basedir=D:\Game\WLO\mysql --datadir=D:\Game\WLO\mysql\data
+  ```
+- **資料庫連線參數**：`127.0.0.1:3306` / DB `wlo` / User `wlodbadmin` / Pass `0penf1r3`。
+
+---
+
+## 3. 自動化回歸測試（6 套套件）
+> 測試執行檔與原始碼位於對話暫存 `scratch\`，執行前須確認 MariaDB（`3306`）已啟動：
+- `TestPhase3B.exe` — 任務條件分支、步驟推進、MariaDB `charquest`/`charunlocks`
+- `TestPhase3C.exe` — 技能表、`Send_5_3`、`charskills`、屬性相剋/護盾/AoE、`dp == 4` 戰後回呼
+- `TestPhase3D.exe` — 寵物/坐騎/載具與 `charpets`
+- `TestPhase3E.exe` — `Compound.dat` 鍊金、寵物裝備與倉庫存檔
+- `TestPhase3F.exe` — `Compound2.dat` 工作台製造、小屋帳篷與家具持久化
+- `TestPhase4.exe` — 組隊共戰、原子交易、好友、轉職、任務傳送、合擊 `AC 50,1`、自動註冊、可破壞物件 `AC 22,1 & w1==3`
+
+### 常見測試地雷
+1. **切勿把 `wlo.pserver.core.dll` / `PhoenixData.dll` / `Wonderland Private Server.exe` / `RCLibrary.dll` / `MySql.Data.dll` 複製到 `scratch\`**：否則測試會載入舊版 DLL 而非 `D:\Game\WLO\server\` 最新部署版。統一用 `AppDomain.CurrentDomain.AssemblyResolve`（加 `[ThreadStatic] _inResolve` 防遞迴）從 `D:\Game\WLO\server\` 載入。
+2. **MySql.Data 8.0.33 BindingRedirect**：任何連線 MariaDB 的獨立測試 `.exe`，同目錄須配有 `.exe.config`（複製自 `D:\Game\WLO\server\Wonderland Private Server.exe.config`），將 `MySql.Data 0.0.0.0-6.9.7.0` 重導至 `8.0.33.0`。
+3. **驗證封包不需走真實 Socket 編碼**：測試 `CreateTestPlayer` 設定 `is_sending = true`，所有 `Player.Send` 封包會直接排入 `Client3.m_OutgoingPackets`，透過反射 `TryDequeue` 即可精準驗證每個封包 byte。
+
+---
+
+## 4. 除錯 Log 對照（`D:\Game\WLO\server\Logs\`）
+| Log 檔案 | 用途 |
+| :--- | :--- |
+| `_ac_dispatch.log` | 客戶端送入的所有 Action Code 明細 |
+| `_ac20_debug.log` | NPC 點擊、冷卻跳過、踩傳點與 `Teleport` 紀錄 |
+| `_quest_debug.log` | 任務分支命中、旗標讀寫、`GiveItem`、`PropState`、`AutoPropBreak`、`dp == 4` 戰後回呼 |
+| `_battle_debug.log` | 開戰、技能、合擊、掉落、升級與離戰 |
+| `_pet_debug.log` | 寵物入隊、出戰、捕捉與 `charpets` 存讀檔 |
+| `_ac23_debug.log` / `_ac32_debug.log` / `_ac09_debug.log` | 背包合成、表情與創刪角 |
+| `_writeplayer_debug.log` / `_loadfinal_debug.log` | 角色登入讀檔與登出存檔明細 |
+
+---
+
+## 5. 本機逆向工具一覽
+- **Ghidra 12.2**（專案 `D:\Game\WLO\ghidra_out\project\wlo`）：`D:\Tools\ghidra_12.2_PUBLIC\support\analyzeHeadless.bat`
+- **動態除錯（32-bit `aLogin.exe`）**：`D:\Tools\x64dbg\release\x32\x32dbg.exe`
+- **記憶體結構檢視**：`D:\Tools\ReClass.NET\x86\ReClass.NET.exe`
+- **二進位結構檢視**：`C:\Program Files\ImHex\imhex-gui.exe`
+- **封包時間軸**：`C:\Program Files\Wireshark\Wireshark.exe`
+- **Hook 腳本**：`frida` ＋ `D:\Game\WLO\tools\frida_trace.py`
+- **PE 辨識**：`D:\Tools\DIE\die.exe`
