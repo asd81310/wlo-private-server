@@ -79,6 +79,8 @@ namespace Game
 
 		public ushort ActiveVehicleId { get; private set; }
 
+		public byte ActiveVehicleSlot { get; private set; }
+
 		public TimeSpan TimeIdle
 		{
 			get
@@ -1246,17 +1248,38 @@ namespace Game
 
 		public bool MountVehicle(ushort itemId, bool broadcast = true)
 		{
+			return MountVehicle(itemId, broadcast, 0);
+		}
+
+		public bool MountVehicle(ushort itemId, bool broadcast, byte invSlot)
+		{
 			if (itemId == 0) return false;
 			if (_mountedPetSlot != 0)
 			{
 				DismountPet(broadcast);
 			}
+			byte slotToSend = invSlot;
+			if ((slotToSend < 1 || slotToSend > 50) && Inv != null)
+			{
+				for (byte s = 1; s <= 50; s++)
+				{
+					if (Inv[s] != null && Inv[s].ItemID == itemId)
+					{
+						slotToSend = s;
+						break;
+					}
+				}
+			}
+			if (slotToSend < 1 || slotToSend > 50) slotToSend = 1;
 			ActiveVehicleId = itemId;
+			ActiveVehicleSlot = slotToSend;
 			if (broadcast)
 			{
+				// Client RECV AC=15 sub=10 (FUN_0083bf94 -> FUN_0083cb9c): invSlot(1), charId(4), itemId(2)
 				SendPacket pkt = new SendPacket(17652);
 				pkt.Pack8(15);
-				pkt.Pack8(15);
+				pkt.Pack8(10);
+				pkt.Pack8(slotToSend);
 				pkt.Pack32(CharID);
 				pkt.Pack16(itemId);
 				Send(pkt);
@@ -1270,16 +1293,25 @@ namespace Game
 
 		public void DismountVehicle(bool broadcast = true)
 		{
-			if (ActiveVehicleId == 0) return;
-			ushort oldId = ActiveVehicleId;
+			DismountVehicle(broadcast, 0);
+		}
+
+		public void DismountVehicle(bool broadcast, byte invSlotOverride)
+		{
+			if (ActiveVehicleId == 0 && invSlotOverride == 0) return;
+			byte slotToSend = (ActiveVehicleSlot >= 1 && ActiveVehicleSlot <= 50)
+				? ActiveVehicleSlot
+				: ((invSlotOverride >= 1 && invSlotOverride <= 50) ? invSlotOverride : (byte)1);
 			ActiveVehicleId = 0;
+			ActiveVehicleSlot = 0;
 			if (broadcast)
 			{
+				// Client RECV AC=15 sub=11 (FUN_0083be7c): invSlot(1), charId(4)
 				SendPacket pkt = new SendPacket(17652);
 				pkt.Pack8(15);
-				pkt.Pack8(14);
+				pkt.Pack8(11);
+				pkt.Pack8(slotToSend);
 				pkt.Pack32(CharID);
-				pkt.Pack16(oldId);
 				Send(pkt);
 				if (CurMap != null)
 				{

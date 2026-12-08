@@ -555,22 +555,31 @@ namespace Game.Code
 				}
 				break;
 			}
+			case 3:
 			case 124:
 			{
 				byte b3 = p.Unpack8();
 				byte b4 = p.Unpack8();
 				byte b5 = p.Unpack8();
+				if (b3 >= 1 && b3 <= 50 && this[b3].ItemID == 0 && this[b3].Parent >= 1 && this[b3].Parent <= 50)
+				{
+					b3 = this[b3].Parent;
+				}
 				if (b3 >= 1 && b3 <= 50 && b4 > 0 && this[b3].ItemID > 0)
 				{
 					byte actual = Math.Min(b4, this[b3].Ammt);
 					ushort iid = this[b3].ItemID;
+					if (owner != null && owner.ActiveVehicleId != 0 && (owner.ActiveVehicleSlot == b3 || owner.ActiveVehicleId == iid))
+					{
+						owner.DismountVehicle(true, b3);
+					}
 					SendPacket dropAck = new SendPacket(17652);
 					dropAck.Pack8(23);
 					dropAck.Pack8(26);
 					dropAck.Pack16(iid);
-					dropAck.Pack8(actual);
-					owner.Send(dropAck);
-					RemoveItem(b3, actual);
+					dropAck.Pack8(1);
+					if (owner != null) owner.Send(dropAck);
+					RemoveItem(b3, actual, true);
 				}
 				break;
 			}

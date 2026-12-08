@@ -39,6 +39,74 @@ namespace Wonderland_Private_Server.ActionCodes
 						p.RemovePet(slot, true);
 					}
 				}
+				else if (sub == 9)
+				{
+					// Client mount/use vehicle from inventory (SEND AC=15, sub=9, invSlot, itemId[2])
+					if (!BattleManager.IsInBattle(p.CharID))
+					{
+						byte invSlot = (r.Count >= 3) ? r.Unpack8() : (byte)0;
+						ushort itemId = (r.Count >= 5) ? r.Unpack16() : (ushort)0;
+						if (p.Inv != null && invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null)
+						{
+							if (p.Inv[invSlot].ItemID == 0 && p.Inv[invSlot].Parent >= 1 && p.Inv[invSlot].Parent <= 50)
+							{
+								invSlot = p.Inv[invSlot].Parent;
+							}
+							if (itemId == 0)
+							{
+								itemId = p.Inv[invSlot].ItemID;
+							}
+						}
+						if (itemId > 0)
+						{
+							ushort vehId = DataFiles.TrafficDatLoader.ResolveVehicleId(itemId);
+							if (vehId == 0 && itemId >= 48000 && itemId < 49000)
+							{
+								vehId = itemId;
+							}
+							bool hasItem = false;
+							if (p.Inv != null)
+							{
+								if (invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null && p.Inv[invSlot].ItemID == itemId)
+								{
+									hasItem = true;
+								}
+								else
+								{
+									for (byte s = 1; s <= 50; s++)
+									{
+										if (p.Inv[s] != null && p.Inv[s].ItemID == itemId)
+										{
+											invSlot = s;
+											hasItem = true;
+											break;
+										}
+									}
+								}
+							}
+							if (hasItem && vehId > 0)
+							{
+								if (p.ActiveVehicleId == vehId)
+								{
+									p.DismountVehicle(true, invSlot);
+								}
+								else
+								{
+									p.MountVehicle(vehId, true, invSlot);
+								}
+							}
+						}
+					}
+				}
+				else if (sub == 10)
+				{
+					// Recall / dismount vehicle
+					if (!BattleManager.IsInBattle(p.CharID))
+					{
+						byte invSlot = (r.Count >= 3) ? r.Unpack8() : (byte)0;
+						p.DismountVehicle(true, invSlot);
+					}
+				}
 				else if (sub == 11)
 				{
 					// Client mount pet (send15[11]: AC=15, sub=11, slot, npcId)
@@ -58,10 +126,11 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				else if (sub == 14)
 				{
-					// Dismount vehicle
+					// Dismount vehicle (SEND AC=15, sub=14, invSlot, itemId[2])
 					if (!BattleManager.IsInBattle(p.CharID))
 					{
-						p.DismountVehicle(true);
+						byte invSlot = (r.Count >= 3) ? r.Unpack8() : (byte)0;
+						p.DismountVehicle(true, invSlot);
 					}
 				}
 				else if (sub == 15)
@@ -69,10 +138,11 @@ namespace Wonderland_Private_Server.ActionCodes
 					// Mount vehicle by item ID or inventory slot
 					if (!BattleManager.IsInBattle(p.CharID))
 					{
+						byte invSlot = 0;
 						ushort vehId = (r.Count >= 4) ? r.Unpack16() : (ushort)0;
 						if (vehId == 0 && r.Count >= 3)
 						{
-							byte invSlot = r.Unpack8();
+							invSlot = r.Unpack8();
 							if (p.Inv != null && invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null)
 							{
 								vehId = DataFiles.TrafficDatLoader.ResolveVehicleId(p.Inv[invSlot].ItemID);
@@ -80,11 +150,11 @@ namespace Wonderland_Private_Server.ActionCodes
 						}
 						if (vehId > 0)
 						{
-							p.MountVehicle(vehId, true);
+							p.MountVehicle(vehId, true, invSlot);
 						}
 						else if (p.ActiveVehicleId != 0)
 						{
-							p.DismountVehicle(true);
+							p.DismountVehicle(true, invSlot);
 						}
 					}
 				}

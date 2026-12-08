@@ -22,7 +22,7 @@
 | **12** | `0x0c` | C↔S | 地圖傳送門（`sub 1`: 踩傳點 `Warp_In`/`Warp_Out`） | `0x006d5cd8` | `0x006b854e` | `ActionCodes/AC12.cs`、`GameMap.cs` |
 | **13** | `0x0d` | C↔S | 組隊系統（`1`邀請、`3`同意、`4`踢人/離隊、`5`隊長轉移、`10`拒邀） | `0x006d60d8` | `0x006b85c3` | `ActionCodes/AC13.cs`、`PartyManager.cs` |
 | **14** | `0x0e` | C↔S | 好友系統（`1`列表、`2`新增、`3`刪除、`4`狀態通知、`5`私訊） | `0x006d6561` | `0x006b8da0` | `ActionCodes/AC14.cs` |
-| **15** | `0x0f` | C↔S | 寵物出戰/休息/改名/放生/騎乘（`11`騎乘請求、`16`上坐騎、`17`下坐騎） | `0x006d6d90` | `0x006b943a` | `ActionCodes/AC15.cs`、`Player.cs` |
+| **15** | `0x0f` | C↔S | 寵物出戰/休息/改名/放生/騎乘（`2`放生、`11/12`騎寵上下）與載具上下（C→S：`9`乘坐、`10/14`下船；S→C：`10`上載具、`11`下載具） | `0x006d6d90` | `0x006b943a` | `ActionCodes/AC15.cs`、`Player.cs` |
 | **19** | `0x13` | C↔S | 寵物出戰(`1`) / 休息(`2`) 同步 | `0x006d76f9` | `0x006bb8be` | `ActionCodes/AC19.cs` |
 | **20** | `0x14` | C↔S | **NPC 互動與任務對話**（C→S：`1`點擊NPC、`6`對話下一頁、`8`踩門/觸發、`9`選單選擇；S→C：`1..6`對話/選單、`7`傳送鎖定、`8`結束解鎖） | `0x006d788a` | `0x006bba84` | `ActionCodes/AC20.cs`、`QuestEventEngine.cs` |
 | **22** | `0x16` | S→C | **地圖 NPC/物件狀態控制**（詳見下方第 2 節：`1`鎖定影格 `0x11f`、`2`NPC移動、`4`批次狀態、`6`設 `0x1eec`、`10`隱藏、`11`顯示） | `0x006d91a0` | `0x006bbf96` | `QuestEventEngine.cs`、`GenericMap.cs` |
@@ -43,6 +43,20 @@
 ---
 
 ## 2. 已逆向驗證的關鍵 Subcode Wire Format
+
+### `AC = 15` 載具系統（Client SEND `0x006b943a` / RECV `0x006d6d90`）
+| 方向 | Sub | Client 位址 / 函式 | Wire Format | 行為 |
+| :-: | :-: | :--- | :--- | :--- |
+| C→S | `9` | `0x006b98e9` | `15, 9, invSlot(1), itemId(2)` | 從背包點擊使用/乘坐載具（如木筏 `48016`） |
+| C→S | `14` | `0x006b9d01` | `15, 14, invSlot(1), itemId(2)` | 下載具 / 收回載具 |
+| S→C | `10` | `0x006d6e93` → `FUN_0083bf94` → `FUN_0083cb9c` | `"bbbDW", 15, 10, invSlot, charId, itemId` | **實際上載具**：建立 `player+0x2084`、設騎乘狀態 `+0x207d=2`、標記背包格 `+0x1c=2` |
+| S→C | `11` | `0x006d6ea7` → `FUN_0083be7c` | `"bbbD", 15, 11, invSlot, charId` | **實際下載具**：解除 `+0x2084` 與 `+0x207d=0`，清背包格 `+0x1c=0`（`invSlot` 須為 `1..50`） |
+| S→C | `15` | `0x006d6ef7` → `FUN_0083b504` | `"bbDW", 15, 15, charId, itemId` | 僅播放膠囊召喚特效，不會進入載具騎乘狀態 |
+
+### `AC = 23` 丟棄物品（Client SEND `0x006bc093` / RECV `0x006d960e`）
+- **C→S `sub = 3`**（`0x006bc497`）：`23, 3, slot(1), qty(1), flag(1)` — 拖出背包丟棄物品（多格道具需先透過 `Inv[slot].Parent` 還原主格）。
+- **S→C `sub = 9`**（`0x006d9a2e` → `FUN_007c82f0`）：`"bbbb", 23, 9, slot, qty` — 自客戶端背包扣除指定格數量。
+- **S→C `sub = 26`**（`0x006d9e94` → `FUN_007cb17c`）：`"bbWb", 23, 26, itemId, 1` — 顯示丟棄提示訊息（末位為 `1` 才顯示）。
 
 ### `RECV AC = 22`（`0x006d91a0` 跳表 `0x006d91b7`，地圖物件/NPC 控制）
 | Sub | Client 位址 / 函式 | Wire Format（`Tools.FromFormat`） | 行為 |

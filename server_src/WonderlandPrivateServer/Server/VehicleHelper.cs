@@ -16,10 +16,10 @@ namespace Server
 
 			if (p.ActiveVehicleId == resolved)
 			{
-				p.DismountVehicle(true);
+				p.DismountVehicle(true, invSlot);
 				return true;
 			}
-			return p.MountVehicle(resolved, true);
+			return p.MountVehicle(resolved, true, invSlot);
 		}
 	}
 }
