@@ -77,6 +77,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				p.Send(Tools.FromFormat("bb", 20, 8));
 				return;
 			}
+			if (p.CurMap is Game.Code.Tent)
+			{
+				((Game.Code.Tent)p.CurMap).Exit(p);
+				AC23._lastTeleport[p.CharID] = DateTime.Now;
+				return;
+			}
 			if (p.CurMap.MapID == 10001 && num == 1)
 			{
 				WarpData warpData = new WarpData();
@@ -362,6 +368,12 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (p.CurMap == null)
 			{
 				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			if (p.CurMap is Game.Code.Tent)
+			{
+				((Game.Code.Tent)p.CurMap).Exit(p);
+				AC23._lastTeleport[p.CharID] = DateTime.Now;
 				return;
 			}
 			if (!QuestEventEngine.OnMenuChoice(p, b))

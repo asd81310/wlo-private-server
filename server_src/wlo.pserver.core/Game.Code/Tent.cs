@@ -30,6 +30,8 @@ namespace Game.Code
 
 		private bool _closed;
 
+		private bool _starterSeeded;
+
 		private ushort _floorcolor = 39062;
 
 		private ushort _wallcolor = 39064;
@@ -189,6 +191,27 @@ namespace Game.Code
 						}
 					}
 				}
+				if (_items.Count > 0)
+				{
+					_starterSeeded = true;
+				}
+			}
+		}
+
+		private void EnsureStarterFacilities()
+		{
+			if (_starterSeeded) return;
+			_starterSeeded = true;
+			bool empty;
+			lock (_tentLock)
+			{
+				empty = (_items.Count == 0);
+			}
+			if (empty)
+			{
+				TentItem dummy;
+				AddFurnitureDirect(38049, 420, 420, 0, 0, 1, out dummy); // 工作平台
+				AddFurnitureDirect(38055, 560, 420, 0, 0, 1, out dummy); // 資源回收桶
 			}
 		}
 
@@ -460,6 +483,10 @@ namespace Game.Code
 
 		protected override void SendMapInfo(Player t, bool login = false)
 		{
+			if (_owner != null && t == _owner)
+			{
+				EnsureStarterFacilities();
+			}
 			SendPacket fc = new SendPacket(17652);
 			fc.Pack8(62);
 			fc.Pack8(14);

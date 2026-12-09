@@ -312,9 +312,9 @@ namespace Game
 				snapshot = m_playerlist.ToArray();
 			}
 			Broadcast(src.ToAC3Packet(), "Ex", src.CharID);
-			if (teletype != TeleportType.Login && from != null)
+			if (teletype != TeleportType.Login && teletype != TeleportType.Tent && from != null)
 			{
-				SendAc12(src, portalID, from, teletype == TeleportType.Tent || Type == MapType.Tent);
+				SendAc12(src, portalID, from, Type == MapType.Tent);
 			}
 			SendPacket loginShow = new SendPacket(17652);
 			loginShow.Pack8(5);
