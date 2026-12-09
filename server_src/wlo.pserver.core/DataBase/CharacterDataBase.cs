@@ -762,7 +762,12 @@ namespace DataBase
 		{
 			try
 			{
-				ExecuteNonQuery("CREATE TABLE IF NOT EXISTS chartentitems (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, charID INT NOT NULL, slotIdx TINYINT NOT NULL, itemID SMALLINT UNSIGNED NOT NULL, x SMALLINT UNSIGNED NOT NULL, y SMALLINT UNSIGNED NOT NULL, z SMALLINT UNSIGNED NOT NULL, rotate TINYINT NOT NULL, floor TINYINT NOT NULL, INDEX idx_chartentitems_char (charID)) ENGINE=InnoDB DEFAULT CHARSET=utf8;");
+				ExecuteNonQuery("CREATE TABLE IF NOT EXISTS chartentitems (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, charID INT NOT NULL, slotIdx TINYINT NOT NULL, itemID SMALLINT UNSIGNED NOT NULL, x SMALLINT UNSIGNED NOT NULL, y SMALLINT UNSIGNED NOT NULL, z SMALLINT UNSIGNED NOT NULL, rotate TINYINT NOT NULL, floor TINYINT NOT NULL, parentSlot TINYINT UNSIGNED NOT NULL DEFAULT 0, INDEX idx_chartentitems_char (charID)) ENGINE=InnoDB DEFAULT CHARSET=utf8;");
+				DataTable cols = GetDataTable("SHOW COLUMNS FROM chartentitems LIKE 'parentSlot'");
+				if (cols == null || cols.Rows.Count == 0)
+				{
+					ExecuteNonQuery("ALTER TABLE chartentitems ADD COLUMN parentSlot TINYINT UNSIGNED NOT NULL DEFAULT 0;");
+				}
 			}
 			catch
 			{
@@ -1602,7 +1607,7 @@ namespace DataBase
 					TentItem ti = items[i];
 					if (ti == null || ti.ItemID == 0) continue;
 					ExecuteNonQuery(
-						"INSERT INTO chartentitems (charID, slotIdx, itemID, x, y, z, rotate, floor) VALUES(@cid, @idx, @iid, @x, @y, @z, @rot, @fl);",
+						"INSERT INTO chartentitems (charID, slotIdx, itemID, x, y, z, rotate, floor, parentSlot) VALUES(@cid, @idx, @iid, @x, @y, @z, @rot, @fl, @ps);",
 						new DbParam("@cid", charID),
 						new DbParam("@idx", ti.index),
 						new DbParam("@iid", ti.ItemID),
@@ -1610,7 +1615,8 @@ namespace DataBase
 						new DbParam("@y", ti.tentY),
 						new DbParam("@z", ti.tentZ),
 						new DbParam("@rot", ti.rotate),
-						new DbParam("@fl", ti.floor));
+						new DbParam("@fl", ti.floor),
+						new DbParam("@ps", ti.parentSlot));
 				}
 				return true;
 			}

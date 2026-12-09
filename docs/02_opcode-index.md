@@ -19,7 +19,7 @@
 | **8** | `0x08` | C↔S | 屬性配點/同步（`sub 1`: 玩家屬性/經驗/技能；`sub 2`: 寵物屬性 `SendPetStat`） | `0x006d50c6` | `0x006b7441` | `ActionCodes/AC08.cs`、`Player.cs` |
 | **9** | `0x09` | C↔S | 角色建立(`1`)、角色刪除與暗碼驗證(`2`) | `0x006d547c` | `0x006b755b` | `Network.ActionCodes/AC09.cs` |
 | **10** | `0x0a` | S→C | 玩家狀態/頭銜/顯示控制（`sub 3`） | `0x006d554f` | `0x006b79b9` | `GameMap.cs` |
-| **11** | `0x0b` | C↔S | 進入戰鬥(`250`: `Send_11_250` 32B/fighter)、離戰(`0`)、移出戰格(`1`: `11,1,gx,gy`)、戰中增援/召寵(`5`: `battleType`+31B/fighter) | `0x006d5a66` | `0x006b7dfc` | `ActionCodes/AC11.cs`、`BattleManager.cs` |
+| **11** | `0x0b` | C↔S | 進入戰鬥(`250`: `Send_11_250` 32B/fighter，須將收件者本人排第一位以取得 `slot 1`)、離戰(`0`)、移出戰格(`1`: `11,1,gx,gy`)、戰中增援/召寵(`5`: `battleType`+31B/fighter) | `0x006d5a66` | `0x006b7dfc` | `ActionCodes/AC11.cs`、`BattleManager.cs` |
 | **12** | `0x0c` | C↔S | 地圖傳送門（`sub 1`: 踩傳點 `Warp_In`/`Warp_Out`） | `0x006d5cd8` | `0x006b854e` | `ActionCodes/AC12.cs`、`GameMap.cs` |
 | **13** | `0x0d` | C↔S | 組隊系統（`1`邀請、`3`同意、`4`踢人/離隊、`5`隊長轉移、`10`拒邀） | `0x006d60d8` | `0x006b85c3` | `ActionCodes/AC13.cs`、`PartyManager.cs` |
 | **14** | `0x0e` | C↔S | 好友系統（`1`列表、`2`新增、`3`刪除、`4`狀態通知、`5`私訊） | `0x006d6561` | `0x006b8da0` | `ActionCodes/AC14.cs` |
@@ -28,6 +28,7 @@
 | **20** | `0x14` | C↔S | **NPC 互動與任務對話**（C→S：`1`點擊NPC、`6`對話下一頁、`8`踩門/觸發、`9`選單選擇；S→C：`1..6`對話/選單、`7`傳送鎖定、`8`結束解鎖） | `0x006d788a` | `0x006bba84` | `ActionCodes/AC20.cs`、`QuestEventEngine.cs` |
 | **22** | `0x16` | S→C | **地圖 NPC/物件狀態控制**（詳見下方第 2 節：`1`鎖定影格 `0x11f`、`2`NPC移動、`4`批次狀態、`6`設 `0x1eec`、`10`隱藏、`11`顯示） | `0x006d91a0` | `0x006bbf96` | `QuestEventEngine.cs`、`GenericMap.cs` |
 | **23** | `0x17` | C↔S | **背包/裝備/合成/撿取/過圖標記**（`2`撿物、`4`地上物、`9/15`扣物/更新、`13/14`合成、`17/18/22/23/24`寵物裝備、`32/76/102/112/122/132/138`過圖控制、`54/87/115`消耗/裝備） | `0x006d960e` | `0x006bc093` | `ActionCodes/AC23.cs`、`Inventory.cs`、`GameMap.cs` |
+| **24** | `0x18` | S→C | **任務記事本（`Mark.dat`）**（`1`進度+、`2`進度-、`4`清除、`5`完成bit、`6`登入批次進行中、`7`登入批次已完成bit） | `0x006dc8c7` | `0x006c350e` | `MissionHelper.cs`、`MarkDatLoader.cs` |
 | **25** | `0x19` | C↔S | 玩家交易（`1`申請、`2`同意、`3`放物、`4`放金幣、`10`確認、`11`取消、`23`完成） | `0x006dce03` | `0x006c3987` | `ActionCodes/AC25.cs`、`TradeManager.cs` |
 | **27** | `0x1b` | C↔S | 商店買賣（`1`買、`2`賣） | `0x006dd6c7` | `0x006c44a6` | `ActionCodes/AC27.cs` |
 | **30** | `0x1e` | C↔S | 倉庫存取（`1..5` 開啟/存入/取出/金幣） | `0x006ddb93` | `0x006c47bc` | `ActionCodes/AC30.cs` |
@@ -35,8 +36,9 @@
 | **34** | `0x22` | C↔S | 載具/交通工具上下車與移動 | `0x006de3d8` | `0x006c53a6` | `ActionCodes/AC34.cs`、`VehicleHelper.cs` |
 | **35** | `0x23` | C↔S | 創角/選角/登入流程控制（`2`登入完成確認） | `0x006de498` | `0x006c54c1` | `Network.ActionCodes/AC35.cs` |
 | **50** | `0x32` | C↔S | **戰鬥指令與演出**（C→S：玩家/寵物出招；S→C：`1`單人或合擊多區塊行動封包 `BuildComboActionPacket`、`6`回合切換） | `0x006e0b68` | `0x006c7b8d` | `ActionCodes/AC50.cs`、`BattleManager.cs` |
-| **62** | `0x3e` | C↔S | 工作台製作（`Compound2.dat` 配方，家具/道具製造 `sub 6..22`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Compound2DatLoader.cs` |
+| **62** | `0x3e` | C↔S | 帳篷家具擺設/移動/收納/地板牆壁樣式（`sub 1..4, 6..9, 14, 15, 19, 20`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Tent.cs` |
 | **63** | `0x3f` | C↔S | 帳號登入驗證、伺服器列表、選角進遊戲（`sub 0..4`） | `0x006e1337` | `0x006cc882` | `Network.ActionCodes/AC63.cs`、`UserDataBase.cs` |
+| **64** | `0x40` | C↔S | 工作台製作（`Compound2.dat` 依 1-based record index 製造：`sub 1..4` / `S→C 1..5, 11`） | `0x006e140b` | `0x006cce7b` | `ActionCodes/AC64.cs`、`Compound2DatLoader.cs` |
 | **65** | `0x41` | C↔S | 帳篷/小屋進出、擺設家具與收納（`1, 3, 4, 5, 14`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
 | **75** | `0x4b` | C↔S | 商城/特殊介面與輔助功能（`1, 2, 3, 5`） | `0x006e2215` | `0x006ce8e2` | `ActionCodes/AC75.cs` |
 | **195** | `0xc3` | S→C | 登入驗證初始封包 | - | - | `Network.ActionCodes/AC195.cs` |
@@ -63,7 +65,7 @@
 | C→S | `3` | `0x006c3b59` | `25, 3, flag(1)` | `1`=確認交易（「交易」按鈕）、`2`=取消交易（「取消」按鈕） |
 | S→C | `1` | `0x006dcea1` → `FUN_007ba790` | `"bbD", 25, 1, partnerCharId` | 開啟交易視窗（顯示對方名稱，雙方皆須收到） |
 | S→C | `2` | `0x006dceb5` → `FUN_007ba848` | `"bbb", 25, 2, statusCode` | 關閉交易視窗並顯示結果（`3`=取消交易、`4`=雙方交易完成、`6`=金錢不足、`7`=物品過多、`8`=戰鬥中） |
-| S→C | `3` | `0x006dcec9` → `FUN_007bacc4` | `25, 3, gold(4), [29B item block]...` | 同步對方鎖定內容（每筆道具 29B：`itemId(2), qty(1), damage(1), 25B zeros`） |
+| S→C | `3` | `0x006dcec9` → `FUN_007bacc4` | `25, 3, gold(4), [30B item block]...` | 同步對方鎖定內容（每筆道具 30B：`itemId(2), qty(1), damage(1), 26B zeros`；`FUN_007bacc4` 以 `(len-5)/29` 計數但每輪呼叫 `FUN_00504f14` 讀 30B） |
 
 ### `AC = 23` 丟棄與地上撿取物品（Client SEND `0x006bc093` / RECV `0x006d960e`）
 - **C→S `sub = 3`**（`0x006bc497`）：`23, 3, slot(1), qty(1), flag(1)` — 拖出背包丟棄物品（多格道具需先透過 `Inv[slot].Parent` 還原主格）。
@@ -87,11 +89,34 @@
 - 外層：`[50, 1]` 後接 **1 至多個** `ComboActionBlock`（每個區塊開頭帶 `ushort blockLen`，支援同一回合多人／人寵合擊）。
 - 每個區塊：`ushort blockLen`, `byte srcX`, `byte srcY`, `ushort skillId`, `byte unknown`, `byte targetCount`, 接 `targetCount` 筆目標結果（每筆含 `dstX, dstY, hit, atkType, effectCount` 與 `(effectType, value, unknown)`）。
 
-### `AC = 62` 帳篷家具系統（Client RECV `0x006e1323` → `0x007d1a50`）
-- `S→C 62, 4`（整批家具載入）：`"bbD"`（`ownerCharId`）接 `N * 59B`（`slotIndex(2)` + `57B TentFurnitureRecord`：`itemId(2), X(4), Y(4), Z(4), rot(1), 32B zeros, floor(1), 9B zeros`）；一樓小帳篷有效格座標為 `X ∈ [29..44], Y ∈ [38..50], Z=1, floor=0`（`FUN_007c02ec` / `FUN_007c0f7c` / `FUN_007c1110`）。
-- `S→C 62, 1` / `62, 2` / `62, 3`：單筆新增（`slotIndex(2)` + `57B`）／移除（`slotIndex(2)`）／移動（`slotIndex(2), X(4), Y(4), Z(4), rot(1)`）。
-- `S→C 62, 14` / `62, 15`：地板／牆壁樣式（`ushort`）。
+### `AC = 62` 帳篷家具系統（Client SEND `0x006c982b` / RECV `0x006e1323` → `0x007d1a50`）
+- **C→S `62, 1`**：擺放地上家具 `invSlot(1), X(4), Y(4), Z(4), rot(1)`。
+- **C→S `62, 2`**：收納家具 `slotIndex(2)`。
+- **C→S `62, 3`**：移動／旋轉家具 `slotIndex(2), X(4), Y(4), Z(4), rot(1)`。
+- **C→S `62, 4`**：將背包工具掛上工作台／父家具 `invSlot(1), parentSlot(2)`。
+- **C→S `62, 5`**：資源回收桶回收物品 `invSlot(1), qty(1), furnSlot(2)`。
+- **C→S `62, 6`**：從父家具拆下子工具 `childSlot(2), parentSlot(2)`。
+- **S→C `62, 4`（整批家具載入）**：`"bbD"`（`ownerCharId`）接 `N * 59B`（`slotIndex(2)` + `57B TentFurnitureRecord`：`itemId(2), X(4), Y(4), Z(4), rot(1), parentSlot(2), 30B zeros, floor(1), 9B zeros`；對應 `+0x0f` 為 `parentSlot`、`+0x13..+0x26` 為 10 個子工具槽位）；一樓小帳篷有效格座標為 `X ∈ [29..44], Y ∈ [38..50], Z=1, floor=0`（`FUN_007c02ec` / `FUN_007c0f7c` / `FUN_007c1110`）。
+- **S→C `62, 1` / `62, 2` / `62, 3`**：單筆新增（`slotIndex(2)` + `57B`）／移除（`slotIndex(2)`）／移動（`slotIndex(2), X(4), Y(4), Z(4), rot(1)`）。
+- **S→C `62, 5`**：掛載子工具至父家具 `childSlot(2), childItemId(2), parentSlot(2)`（`FUN_007bdbb4` + `FUN_007c0aa8` + `FUN_0060fb40`）。
+- **S→C `62, 14` / `62, 15`**：地板／牆壁樣式（`ushort`）。
 - 註：`S→C 65, 7`（`0x007DA438`）為帳篷開放參觀／禁止進入狀態，並非家具列表。
+
+### `AC = 24` 任務記事本同步（Client RECV `0x006dc8c7`）
+- **S→C `24, 1` / `24, 2` / `24, 4`（進行中任務，`BitIndex == 0`）**：`"bbWb", 24, 1, markId, delta`（進度+）／`"bbWb", 24, 2, markId, delta`（進度-）／`"bbW", 24, 4, markId`（清除），寫入 `player+0x2393`（最多 200 筆，`3B/slot`: `markId(2), progress(1)`）。
+- **S→C `24, 5`（已完成任務 bit，`BitIndex > 0`）**：`"bbWb", 24, 5, bitIndex, val(0|1)`（注意參數為 `Mark.dat` 之 `BitIndex`，非 `MarkID`），寫入 `player+0x25ef + byteIdx`（`byteIdx = (bitIndex + 7) / 8`, `bitMask = 1 << ((bitIndex - 1) % 8)`）。
+- **S→C `24, 6`（登入批次進行中）**：`24, 6, N * (slot(1), markId(2), val(1))`（`slot = 1..200`）。
+- **S→C `24, 7`（登入批次已完成 bit）**：`24, 7, N * (byteIdx(1), bitMaskByte(1))`（`byteIdx = 1..255`）。
+
+### `AC = 64` 工作台製作（Client SEND `0x006cce7b` / RECV `0x006e140b` → `FUN_007d5c08`）
+- **C→S `64, 1`**（`FUN_0052f28c` / `FUN_0060fb40`）：`furnSlot(2), recipeIdx(2)`（`Compound2.dat` 1-based record index）, `batchQty(1), waterSlot(1), waterQty(2), oilSlot(1), oilQty(2), invMatCount(1), [invSlot(1), qty(1)]..., tentFurnMatCount(1), [furnSlot(2)]..., unk(2), workerPetSlot(1), workerPetNpcId(4)`。
+- **C→S `64, 2 / 3 / 4`**：恢復 / 暫停(`queueSlot(1)`) / 取消(`queueSlot(1)`) 製作。
+- **S→C `64, 1`**：`64, 1, queueSlot(1), outputItemId(2), remainingMs(4), batchQty(1)`（寫入製造佇列）。
+- **S→C `64, 2 / 3 / 4 / 5 / 11`**：`64, 2, queueSlot(1)` 開始製作、`64, 3, queueSlot(1)` 暫停、`64, 4, queueSlot(1)` 完成並提示製作完成、`64, 5, queueSlot(1)` 取消、`64, 11` 解鎖工作台操作（`Player+0x212d = 0`）。
+
+### `AC = 11` 組隊進入／離開戰鬥（Client RECV `0x006d5a66`）
+- `S→C 11, 250` 必須為每位參戰者單獨組包並將**該收件者本人排在第一位**：Client `FUN_007853e0` 僅在 `slot[1]` 空閒時將本機玩家放入 `slot 1`（`fighter+0x48 == 1`），而 `FUN_0078fc30`（`RECV 11, 1`）僅在 `fighter+0x48 == 1 && fighter.CharID == selfCharID` 時才觸發 `FUN_00784310` 退出戰鬥場景。
+- `FinishBattle` 先對所有參戰者個別送完 `11, 1`（寵物與玩家）及 `11, 0` 後，再對同地圖非參戰者廣播 `11, 0`。
 
 ---
 
@@ -106,7 +131,7 @@
 - `41`: `0x006e04b6` / `0x006c6fe0` | `43`: `0x006e04d8` / `0x006c7103` | `44`: `0x006e0625` / `0x006c72e7` | `45`: `0x006e07fd` / `0x006c739a`
 - `51`: `0x006e0c13` / `0x006c80fd` | `52`: `0x006e0c4a` / `-` | `53`: `0x006e0c77` / `-` | `54`: `0x006e0e1b` / `0x006c8268`
 - `55`: `0x006e0e2c` / `0x006c828d` | `56`: `0x006e0eb2` / `-` | `57`: `0x006e0ebe` / `0x006c8316` | `58`: `0x006e0fe9` / `0x006c93f8`
-- `59`: `0x006e100b` / `0x006c9495` | `60`: `0x006e105c` / `0x006c952a` | `61`: `0x006e10c4` / `0x006c969a` | `64`: `0x006e140b` / `0x006cce7b`
+- `59`: `0x006e100b` / `0x006c9495` | `60`: `0x006e105c` / `0x006c952a` | `61`: `0x006e10c4` / `0x006c969a`
 - `66`: `0x006e15c0` / `0x006cd674` | `67`: `0x006e16b2` / `0x006cd718` | `68`: `0x006e1851` / `0x006cd7a6` | `69`: `0x006e1941` / `0x006cdb2e`
 - `70`: `0x006e1998` / `0x006cdbcb` | `71`: `0x006e1ad8` / `0x006cdc35` | `72`: `0x006e21b0` / `0x006ce5c3` | `74`: `0x006e21c4` / `0x006ce724`
 - `76`: `0x006e2338` / `0x006ceb51` | `77`: `0x006e234c` / `0x006cec12` | `78`: `0x006e239d` / `0x006cec87` | `79`: `0x006e23cd` / `0x006cedef`

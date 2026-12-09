@@ -57,6 +57,16 @@
   - `10`：雙態地形機關（`19000 地窖入口`、`19148 石門`、`19168 繩梯` 等）
 - `+0x60`：`ushort` 物件切換 `0 -> 1` 時播放的音效 ID
 
+### `Item.dat` 紀錄（每筆 451 bytes = `0x1c3`，解碼見 `ItemDatLoader.cs`）
+- `+413`（`0x19d`，解碼後 `ushort`）：`ExclusiveNpcID` — 人寵／夥伴專屬道具綁定之 `NpcID`（`0` 為通用裝備，非 `0` 為指定夥伴專用／初始裝備）。
+
+### `Mark.dat` 紀錄（每筆 553 bytes = `0x229`，解碼見 `MarkDatLoader.cs`）
+- `+0`：`byte titleLen`；`+1..+254`（254B 反序 Big5）：任務標題。
+- `+255`：`byte flagType`（`(raw ^ 0x90) - 7`）。
+- `+256`：`ushort MarkID`（`(raw ^ 0x2774) - 7`，對應 `eve.Emg` `questFlagId`）。
+- `+258`：`ushort BitIndex`（`(raw ^ 0x2774) - 7`，`0` 表示進行中任務，`> 0` 表示已完成 bit 索引，用於 `AC 24, 5 / 24, 7`）。
+- `+261`：`byte descLen`；`+262..+515`（254B 反序 Big5）：任務說明（`#01..#99` 分段）。
+
 ---
 
 ## 3. `eve.Emg` 腳本條件與動作語義（對應 `QuestEventEngine.cs`）
@@ -100,3 +110,4 @@
 - `sec[0]` NPC 紀錄的 `bType` 決定進圖預設顯隱：`5`=預設顯示、`4`=預設隱藏（Client `0x1eec=2`，需由伺服端送 `AC 22, 11` 顯示）。
 - `sec[0]` 漫遊欄位：`moveType`（`npcId` 4B 後第 2 個 byte：`1`=靜止、`2`=定線巡邏、`4/5`=區域漫遊）與 `walkRangeX` / `walkRangeY`（`n4*12` + 2B 後之兩組 `uint32` 漫遊半徑）；`GenericMap.IsRoamingWildMob` 僅對 `bType == 5 && (moveType == 4 || moveType == 5) && (walkRangeX > 0 || walkRangeY > 0)` 且含 `dp == 4` 戰鬥事件之野外怪執行 `TickMobWandering`，避免靜止任務物件／劇情 NPC（如 `12007` 卷軸、小小變色龍、`12002` 強盜）亂跑。
 - `sec[9]`（檔尾索引表 `+36`，`前置事件`）與 `sec[4]` 同結構（1,107 張地圖全數吻合），於 `GenericMap.SendMapInfo` 呼叫 `QuestEventEngine.ApplyPreEvents` 依玩家旗標/夥伴條件批次套用 `AC 22, 10/11` 顯隱與 `AC 22, 1` 物件影格狀態（如 `12007` 山洞三樓捲軸／變色龍／蘿卡、`12003` 占卜婆婆、`12002` 小蘭家強盜）。
+- `sec[8]`（檔尾索引表 `+32`，**戰鬥群組表 `TAIL[8]`**，1,107/1,107 張地圖全數吻合）：開頭 `u16 groupCount`，每筆依序為 `u16 groupId`、`20B name`、`12B unk`、`4B flags`、`u8 mobCount` + `mobCount * (u16 npcId, u8 gridPos)`、`u8 allyCount` + `allyCount * (u16 npcId, u8 gridPos)`、`u8 trailing`。事件 `dp == 4` 的 `d2` 即對應此表 `groupId`（例如地圖 `12007` 群組 `2` 為 `17175 大變色龍`，而非觸發事件的 `Type=9` 道具 `19051 小小變色龍`）。

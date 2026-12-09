@@ -191,11 +191,13 @@ namespace Server
 			List<byte> damages = new List<byte>();
 			if (items != null)
 			{
-				for (int i = 0; i < items.Count && validated.Count < 8; i++)
+				HashSet<byte> seenSlots = new HashSet<byte>();
+				for (int i = 0; i < items.Count && validated.Count < 20; i++)
 				{
 					byte slot = items[i].InvSlot;
 					byte qty = items[i].Qty;
 					if (slot < 1 || slot > 50 || qty == 0) continue;
+					if (!seenSlots.Add(slot)) continue;
 					InvItem inv = p.Inv[slot];
 					if (inv == null || inv.ItemID == 0 || inv.Ammt < qty)
 					{
@@ -229,7 +231,8 @@ namespace Server
 			}
 			if (otherPlayer != null)
 			{
-				// Client RECV AC=25 sub=3 (FUN_007bacc4): gold(4) + N * 29B item blocks
+				// Client RECV AC=25 sub=3 (FUN_007bacc4): gold(4) + N * 30B item blocks
+				// Note: client checks (len - 5) / 29 (IDIV 0x1d) but reads 15 fields = 30B per iteration!
 				SendPacket offerPkt = new SendPacket(17652);
 				offerPkt.Pack8(25);
 				offerPkt.Pack8(3);
@@ -239,7 +242,7 @@ namespace Server
 					offerPkt.Pack16(validated[i].ItemID);
 					offerPkt.Pack8(validated[i].Qty);
 					offerPkt.Pack8(damages[i]);
-					for (int z = 0; z < 25; z++) offerPkt.Pack8(0);
+					for (int z = 0; z < 26; z++) offerPkt.Pack8(0);
 				}
 				otherPlayer.Send(offerPkt);
 			}
@@ -329,9 +332,9 @@ namespace Server
 				}
 				if (existing == null)
 				{
-					if (mine.Items.Count >= 8)
+					if (mine.Items.Count >= 20)
 					{
-						msg = "單次交易最多 8 格物品";
+						msg = "單次交易最多 20 格物品";
 						return false;
 					}
 					existing = new TradeOfferItem();

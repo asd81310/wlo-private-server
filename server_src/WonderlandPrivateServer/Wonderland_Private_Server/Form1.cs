@@ -386,6 +386,14 @@ namespace Wonderland_Private_Server
 			DebugSystem.Write("[Init] - Npc.dat loaded: " + NpcDatLoader.Count + " npcs");
 			SkillDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Skill.dat");
 			DebugSystem.Write("[Init] - Skill.dat loaded: " + SkillDatLoader.Count + " skills");
+			string markPath = Path.Combine(Environment.CurrentDirectory, "Data\\Mark.dat");
+			if (!File.Exists(markPath))
+			{
+				markPath = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..\\client\\data\\Mark.dat"));
+			}
+			MarkDatLoader.Load(markPath);
+			DebugSystem.Write("[Init] - Mark.dat loaded: " + MarkDatLoader.Count + " marks");
+			Game.Player.OnQuestFlagChanged = Server.MissionHelper.OnQuestFlagChanged;
 			Game.Player.SkillSlotResolver = SkillDatLoader.GetLearnedSlotIdx;
 			Game.Player.OnPlayerDirty = delegate(uint cid, Game.Player pl)
 			{

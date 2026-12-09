@@ -224,9 +224,18 @@ namespace DataBase
 							ushort wc2 = 39064; ushort.TryParse(tr[w2c].ToString(), out wc2); if (wc2 > 0) c.Tent.Wall2Color = wc2;
 						}
 					}
-					DataTable tidt = GetDataTable("SELECT slotIdx, itemID, x, y, z, rotate, floor FROM chartentitems WHERE charID = @cid ORDER BY slotIdx ASC", new DbParam("@cid", c.CharID));
+					DataTable tidt = null;
+					try
+					{
+						tidt = GetDataTable("SELECT slotIdx, itemID, x, y, z, rotate, floor, parentSlot FROM chartentitems WHERE charID = @cid ORDER BY slotIdx ASC", new DbParam("@cid", c.CharID));
+					}
+					catch
+					{
+						tidt = GetDataTable("SELECT slotIdx, itemID, x, y, z, rotate, floor FROM chartentitems WHERE charID = @cid ORDER BY slotIdx ASC", new DbParam("@cid", c.CharID));
+					}
 					if (tidt != null && tidt.Rows.Count > 0)
 					{
+						bool hasParentCol = tidt.Columns.Contains("parentSlot");
 						List<TentItem> tiList = new List<TentItem>(tidt.Rows.Count);
 						for (int i = 0; i < tidt.Rows.Count; i++)
 						{
@@ -246,6 +255,10 @@ namespace DataBase
 							ushort.TryParse(tidt.Rows[i]["z"].ToString(), out ti.tentZ);
 							byte.TryParse(tidt.Rows[i]["rotate"].ToString(), out ti.rotate);
 							byte.TryParse(tidt.Rows[i]["floor"].ToString(), out ti.floor);
+							if (hasParentCol && tidt.Rows[i]["parentSlot"] != DBNull.Value)
+							{
+								byte.TryParse(tidt.Rows[i]["parentSlot"].ToString(), out ti.parentSlot);
+							}
 							if (ti.ItemID > 0) tiList.Add(ti);
 						}
 						c.Tent.LoadItems(tiList);

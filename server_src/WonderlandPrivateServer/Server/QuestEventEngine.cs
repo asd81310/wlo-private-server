@@ -53,6 +53,9 @@ namespace Server
 			public bool WaitingDialog;
 			public bool WaitingMenu;
 			public bool WaitingBattle;
+			public bool ShowedInteraction;
+			public bool MutatedState;
+			public int ChainDepth;
 			public DateTime UpdatedAt;
 		}
 
@@ -848,6 +851,7 @@ namespace Server
 					}
 					int prevVal = p.GetQuestFlag(ss.d1);
 					p.SetQuestFlag(ss.d1, newVal);
+					session.MutatedState = true;
 					if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
 					{
 						cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, ss.d1, newVal);
@@ -907,6 +911,7 @@ namespace Server
 							session.WaitingMenu = true;
 							session.WaitingDialog = false;
 						}
+						session.ShowedInteraction = true;
 						Log(string.Format("PlayerMenu map={0} click={1} group={2}", session.MapId, session.ClickId, ss.d2));
 						return;
 					}
@@ -949,6 +954,7 @@ namespace Server
 						}
 						Log(string.Format("QuestWarp map={0} portal={1} dst={2} ok={3}",
 							session.MapId, ss.d2, eveWarp != null ? eveWarp.DstMap : (ushort)0, warped));
+						session.ShowedInteraction = true;
 						ClearSession(p.CharID);
 						return;
 					}
@@ -961,14 +967,16 @@ namespace Server
 					session.WaitingDialog = false;
 					session.WaitingMenu = false;
 					session.WaitingBattle = true;
+					session.ShowedInteraction = true;
 					session.UpdatedAt = DateTime.Now;
-					Log(string.Format("StartBattle map={0} click={1} npc={2}", session.MapId, session.ClickId, session.Npc != null ? session.Npc.npcId : (ushort)0));
-					AC20.StartEventBattle(p, session.MapId, session.Npc, OnBattleResult);
+					Log(string.Format("StartBattle map={0} click={1} npc={2} grp={3}", session.MapId, session.ClickId, session.Npc != null ? session.Npc.npcId : (ushort)0, ss.d2));
+					AC20.StartEventBattle(p, session.MapId, session.Npc, ss.d2, OnBattleResult);
 					return;
 				}
 
 				if (ss.dialogPtr == 7)
 				{
+					session.ShowedInteraction = true;
 					ClearSession(p.CharID);
 					AC20.OpenShop(p, ss);
 					AC32._lastDialog[p.CharID] = DateTime.Now;
@@ -994,6 +1002,7 @@ namespace Server
 						session.WaitingMenu = true;
 						session.WaitingDialog = false;
 					}
+					session.ShowedInteraction = true;
 					return;
 				}
 
@@ -1006,6 +1015,7 @@ namespace Server
 							PetData pet = PetHelper.CreateByNpcId(ss.d2);
 							if (pet != null && p.AddPet(pet, true))
 							{
+								session.MutatedState = true;
 								if (p.ActivePetSlot == 0)
 								{
 									p.SetActivePet(pet.Slot, true);
@@ -1017,6 +1027,7 @@ namespace Server
 					else if (ss.d1 == 2 && ss.d2 > 0)
 					{
 						bool removed = p.RemovePetByNpcId(ss.d2, true);
+						if (removed) session.MutatedState = true;
 						Log(string.Format("CompanionLeave map={0} npc={1} ok={2}", session.MapId, ss.d2, removed));
 					}
 					else if (ss.d1 == 5 && ss.d2 > 0)
@@ -1037,6 +1048,7 @@ namespace Server
 				{
 					if (ss.d1 == 1)
 					{
+						session.ShowedInteraction = true;
 						ClearSession(p.CharID);
 						AC30.SendStorageOpen(p);
 						AC32._lastDialog[p.CharID] = DateTime.Now;
@@ -1097,6 +1109,7 @@ namespace Server
 						p.Send(styPkt);
 						session.WaitingDialog = true;
 						session.WaitingMenu = false;
+						session.ShowedInteraction = true;
 						AC32._lastDialog[p.CharID] = DateTime.Now;
 						Log(string.Format("StoryCutscene map={0} click={1} mode={2} sty={3}", session.MapId, session.ClickId, ss.d1, styId));
 						return;
@@ -1117,9 +1130,28 @@ namespace Server
 						p.Send(dlgPkt);
 						session.WaitingDialog = true;
 						session.WaitingMenu = false;
+						session.ShowedInteraction = true;
 						AC32._lastDialog[p.CharID] = DateTime.Now;
 						return;
 					}
+				}
+			}
+
+			if (!session.ShowedInteraction && session.MutatedState && session.ChainDepth < 3)
+			{
+				EvBranch chained = FindMatchingClickBranch(p, session.Branches);
+				if (chained != null && chained != session.ActiveBranch)
+				{
+					session.ActiveBranch = chained;
+					session.ActionIndex = 0;
+					session.MutatedState = false;
+					session.ChainDepth++;
+					Log(string.Format("ChainBranch map={0} click={1} ev={2} -> sub=#{3}",
+						session.MapId, session.ClickId,
+						session.Event != null ? session.Event.clickID : (ushort)0,
+						chained.Head != null ? chained.Head.subIndex : 0));
+					AdvanceSession(p, session);
+					return;
 				}
 			}
 

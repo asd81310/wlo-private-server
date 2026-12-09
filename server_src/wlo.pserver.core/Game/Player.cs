@@ -341,10 +341,14 @@ namespace Game
 			}
 		}
 
+		public static Action<Player, ushort, int, int> OnQuestFlagChanged;
+
 		public void SetQuestFlag(ushort flagId, int val)
 		{
+			int oldVal = 0;
 			lock (_questLock)
 			{
+				_questFlags.TryGetValue(flagId, out oldVal);
 				if (val == 0)
 				{
 					_questFlags.Remove(flagId);
@@ -352,6 +356,16 @@ namespace Game
 				else
 				{
 					_questFlags[flagId] = val;
+				}
+			}
+			if (oldVal != val && OnQuestFlagChanged != null)
+			{
+				try
+				{
+					OnQuestFlagChanged(this, flagId, oldVal, val);
+				}
+				catch
+				{
 				}
 			}
 		}
@@ -874,13 +888,33 @@ namespace Game
 		{
 			if (pet == null) return;
 			Send(BuildPetAddPacket(pet));
-			if (pet.CurHP != pet.FullHP)
+			bool hasEquips = false;
+			if (pet.EquipIds != null)
 			{
-				SendPetStat(pet.Slot, 25, pet.CurHP, 0);
+				for (int eq = 0; eq < pet.EquipIds.Length; eq++)
+				{
+					if (pet.EquipIds[eq] > 0)
+					{
+						hasEquips = true;
+						byte dmg = (pet.EquipDamages != null && eq < pet.EquipDamages.Length) ? pet.EquipDamages[eq] : (byte)0;
+						SendPetEquipLogin(pet.Slot, pet.EquipIds[eq], dmg);
+					}
+				}
 			}
-			if (pet.CurSP != pet.FullSP)
+			if (hasEquips)
 			{
-				SendPetStat(pet.Slot, 26, pet.CurSP, 0);
+				SendPetAllStats(pet);
+			}
+			else
+			{
+				if (pet.CurHP != pet.FullHP)
+				{
+					SendPetStat(pet.Slot, 25, pet.CurHP, 0);
+				}
+				if (pet.CurSP != pet.FullSP)
+				{
+					SendPetStat(pet.Slot, 26, pet.CurSP, 0);
+				}
 			}
 		}
 
@@ -1026,17 +1060,6 @@ namespace Game
 			for (int i = 0; i < snap.Count; i++)
 			{
 				SendPetAdd(snap[i]);
-				if (snap[i].EquipIds != null)
-				{
-					for (int eq = 0; eq < snap[i].EquipIds.Length; eq++)
-					{
-						if (snap[i].EquipIds[eq] > 0)
-						{
-							byte dmg = (snap[i].EquipDamages != null && eq < snap[i].EquipDamages.Length) ? snap[i].EquipDamages[eq] : (byte)0;
-							SendPetEquipLogin(snap[i].Slot, snap[i].EquipIds[eq], dmg);
-						}
-					}
-				}
 			}
 			PetData active = GetActivePet();
 			if (active != null && active.NpcID > 0)

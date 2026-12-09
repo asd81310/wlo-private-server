@@ -41,5 +41,7 @@ namespace Game.Code
 		public byte pick;
 
 		public byte floor;
+
+		public byte parentSlot;
 	}
 }

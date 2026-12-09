@@ -25,6 +25,18 @@ namespace Server
 			pet.Element = (info.Element >= 1 && info.Element <= 4) ? (Affinity)info.Element : Affinity.Normal;
 			pet.Amity = 60;
 			pet.TotalExp = PetData.ExpForLevel(pet.Level);
+
+			byte defSlot;
+			ushort defEquipId;
+			if (TryGetDefaultEquip(pet.NpcID, out defSlot, out defEquipId) && defSlot >= 1 && defSlot <= 6 && defEquipId > 0)
+			{
+				if (pet.EquipIds == null || pet.EquipIds.Length < 6) pet.EquipIds = new ushort[6];
+				if (pet.EquipDamages == null || pet.EquipDamages.Length < 6) pet.EquipDamages = new byte[6];
+				pet.EquipIds[defSlot - 1] = defEquipId;
+				pet.EquipDamages[defSlot - 1] = 0;
+				RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
+			}
+
 			pet.CurHP = pet.FullHP;
 			pet.CurSP = pet.FullSP;
 
@@ -113,20 +125,82 @@ namespace Server
 				if (info == null || info.StatusType == null || info.StatusUp == null) continue;
 				for (int j = 0; j < 2 && j < info.StatusType.Length && j < info.StatusUp.Length; j++)
 				{
+					if (info.StatusUp[j] <= 0) continue;
+					int bonus = info.StatusUp[j] - 100;
 					switch (info.StatusType[j])
 					{
-						case 207: pet.EquipMaxHP += info.StatusUp[j]; break;
-						case 208: pet.EquipMaxSP += info.StatusUp[j]; break;
-						case 210: pet.EquipAtk += info.StatusUp[j]; break;
-						case 211: pet.EquipDef += info.StatusUp[j]; break;
-						case 214: pet.EquipSpd += info.StatusUp[j]; break;
-						case 215: pet.EquipMatk += info.StatusUp[j]; break;
-						case 216: pet.EquipMdef += info.StatusUp[j]; break;
+						case 207: pet.EquipMaxHP += bonus; break;
+						case 208: pet.EquipMaxSP += bonus; break;
+						case 210: pet.EquipAtk += bonus; break;
+						case 211: pet.EquipDef += bonus; break;
+						case 214: pet.EquipSpd += bonus; break;
+						case 215: pet.EquipMatk += bonus; break;
+						case 216: pet.EquipMdef += bonus; break;
 					}
 				}
 			}
 			if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
 			if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
+		}
+
+		public static bool TryGetDefaultEquip(ushort npcId, out byte wearSlot, out ushort itemId)
+		{
+			switch (npcId)
+			{
+				// Base human companions (Item.dat offset 413 ExclusiveNpcID)
+				case 14162: wearSlot = 3; itemId = 10063; return true; // 蘿卡 -> 蘿卡的彎刀
+				case 14156: wearSlot = 6; itemId = 25028; return true; // 小蘭 -> 小蘭的玉珮
+				case 14175: wearSlot = 3; itemId = 18065; return true; // 克里夫 -> 克里夫的木棒
+				case 12068: wearSlot = 3; itemId = 11100; return true; // 麥哲倫 -> 麥哲倫的劍
+				case 14615: wearSlot = 3; itemId = 14074; return true; // 娜琪拉 -> 娜琪拉之杖
+				case 12147: wearSlot = 3; itemId = 20046; return true; // 路易斯 -> 路易斯火繩槍
+				case 14242: wearSlot = 3; itemId = 12085; return true; // 依娃 -> 惡魔叉
+				case 14637: wearSlot = 3; itemId = 15059; return true; // 鈴音 -> 迅雷風爪
+				case 15689: wearSlot = 3; itemId = 10075; return true; // 疾風 -> 春雨
+				case 14274: wearSlot = 3; itemId = 11119; return true; // 薩爾斯 -> 狼之魂
+				case 14548: wearSlot = 3; itemId = 13067; return true; // 加奈子 -> 月影弓
+				case 15657: wearSlot = 3; itemId = 11124; return true; // 燕玲 -> 燕玲雙劍
+				case 35253: wearSlot = 3; itemId = 11143; return true; // 貞德 -> 聖女之劍
+				case 14243: wearSlot = 6; itemId = 25537; return true; // 安琪拉 -> 天使臂環
+				case 12095: wearSlot = 3; itemId = 11109; return true; // 弗雷德 -> 基加爾劍
+				case 12149: wearSlot = 6; itemId = 25630; return true; // 維納斯 -> 維納斯臂環
+				case 12148: wearSlot = 3; itemId = 12095; return true; // 雅典娜 -> 雅典娜戰矛
+				case 17999: wearSlot = 3; itemId = 10093; return true; // 帝國蘿卡 -> 帝國銀彎刀
+				case 12217: wearSlot = 3; itemId = 11159; return true; // 影弗雷德 -> 黯影魔劍
+				case 12219: wearSlot = 6; itemId = 25692; return true; // 聖安琪拉 -> 聖天使臂環
+				case 14259: wearSlot = 3; itemId = 11112; return true; // 卡爾(Lv80) -> 卡爾護衛劍
+				case 14265: wearSlot = 3; itemId = 11113; return true; // 卡爾(Lv160) -> 卡爾護衛劍
+				case 14260: wearSlot = 3; itemId = 14107; return true; // 修蓮(Lv80) -> 修蓮權杖
+				case 14266: wearSlot = 3; itemId = 14112; return true; // 修蓮(Lv160) -> 修蓮權杖
+				case 14261: wearSlot = 3; itemId = 14108; return true; // 米蘭達(Lv80) -> 米蘭達法杖
+				case 14267: wearSlot = 3; itemId = 14113; return true; // 米蘭達(Lv160) -> 米蘭達法杖
+
+				// Reborn human companions
+				case 31025: wearSlot = 3; itemId = 10077; return true; // 蘿卡(轉生) -> 裂斬彎刀
+				case 31026: wearSlot = 3; itemId = 14139; return true; // 妮絲(轉生) -> 冰雪法杖
+				case 31027: wearSlot = 3; itemId = 14142; return true; // 小蘭(轉生) -> 獄蝕魔杖
+				case 31028: wearSlot = 3; itemId = 18072; return true; // 克里夫(轉生) -> 暴風狼牙棒
+				case 31029: wearSlot = 3; itemId = 20048; return true; // 艾琳(轉生) -> 等離子光束晶片
+				case 31030: wearSlot = 3; itemId = 12126; return true; // 依娃(轉生) -> 深淵惡魔叉
+				case 31031: wearSlot = 3; itemId = 14179; return true; // 安琪拉(轉生) -> 潔羽之星
+				case 31032: wearSlot = 3; itemId = 11155; return true; // 薩爾斯(轉生) -> 狂狼之怒
+				case 31033: wearSlot = 3; itemId = 13070; return true; // 加奈子(轉生) -> 水月弓
+				case 31034: wearSlot = 3; itemId = 14141; return true; // 莎莎(轉生) -> 凍球魔杖
+				case 31035: wearSlot = 3; itemId = 14140; return true; // 娜琪拉(轉生) -> 凝氣法杖
+				case 31037: wearSlot = 3; itemId = 11137; return true; // 麥哲倫(轉生) -> 鋼岩西洋劍
+				case 31038: wearSlot = 3; itemId = 11142; return true; // 弗雷德(轉生) -> 魔域之劍
+				case 31039: wearSlot = 3; itemId = 11153; return true; // 燕玲(轉生) -> 紅炎雙龍刃
+				case 31040: wearSlot = 3; itemId = 10081; return true; // 疾風(轉生) -> 村正
+				case 31082: wearSlot = 3; itemId = 10094; return true; // 帝國蘿卡(轉生) -> 帝國秘銀彎刀
+				case 35834: wearSlot = 3; itemId = 11182; return true; // 貞德(轉生) -> 暮光聖劍
+				case 12320: wearSlot = 3; itemId = 12171; return true; // 雅典娜(轉生) -> 勝利戰矛
+				case 12321: wearSlot = 6; itemId = 25873; return true; // 維納斯(轉生) -> 美神臂環
+
+				default:
+					wearSlot = 0;
+					itemId = 0;
+					return false;
+			}
 		}
 	}
 }

@@ -99,7 +99,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
 				AC23._lastTeleport[p.CharID] = DateTime.Now;
 			}
-			else if (p.CurMap != null && p.CurMap.MapID == 12001)
+			else if (p.CurMap != null && p.CurMap.MapID == 12001 && num == 1)
 			{
 				WarpData warpData = new WarpData();
 				warpData.DstMap = 12000;
@@ -212,19 +212,42 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static void StartEventBattle(Player p, ushort mapId, EvNpc npc, Action<Player, bool> onFinished = null)
 		{
-			DataFiles.NpcInfo mob = (npc != null) ? DataFiles.NpcDatLoader.Get(npc.npcId) : null;
-			if (mob == null && npc != null)
-			{
-				mob = DataFiles.NpcDatLoader.Get((ushort)(npc.npcId + 1));
-			}
+			StartEventBattle(p, mapId, npc, 0, onFinished);
+		}
+
+		internal static void StartEventBattle(Player p, ushort mapId, EvNpc npc, ushort battleGroupId, Action<Player, bool> onFinished = null)
+		{
 			p.Send(Tools.FromFormat("bb", 20, 8));
 			List<DataFiles.NpcInfo> mobs = new List<DataFiles.NpcInfo>();
-			if (mob != null)
+
+			EvBattleGroup bg = (battleGroupId > 0) ? EveEventLoader.GetBattleGroup(mapId, battleGroupId) : null;
+			if (bg != null && bg.mobNpcIds != null && bg.mobNpcIds.Count > 0)
 			{
-				int cnt = new Random().Next(1, 4);
-				for (int i = 0; i < cnt; i++) mobs.Add(mob);
+				for (int i = 0; i < bg.mobNpcIds.Count && mobs.Count < 5; i++)
+				{
+					DataFiles.NpcInfo gm = DataFiles.NpcDatLoader.Get(bg.mobNpcIds[i]);
+					if (gm != null && !QuestEventEngine.IsStatefulPropType(gm.Type))
+					{
+						mobs.Add(gm);
+					}
+				}
 			}
-			else
+
+			if (mobs.Count == 0 && npc != null)
+			{
+				DataFiles.NpcInfo mob = DataFiles.NpcDatLoader.Get(npc.npcId);
+				if (mob == null)
+				{
+					mob = DataFiles.NpcDatLoader.Get((ushort)(npc.npcId + 1));
+				}
+				if (mob != null && !QuestEventEngine.IsStatefulPropType(mob.Type))
+				{
+					int cnt = new Random().Next(1, 4);
+					for (int i = 0; i < cnt; i++) mobs.Add(mob);
+				}
+			}
+
+			if (mobs.Count == 0)
 			{
 				mobs = DataFiles.NpcDatLoader.PickWildMobs(mapId, p.Level, new Random());
 			}

@@ -37,13 +37,19 @@ namespace Wonderland_Private_Server.ActionCodes
 					System.Collections.Generic.List<TradeOfferItem> items = new System.Collections.Generic.List<TradeOfferItem>();
 					if (p.Buffer != null && r.Inv != null)
 					{
+						System.Collections.Generic.HashSet<byte> seenSlots = new System.Collections.Generic.HashSet<byte>();
 						for (int off = 10; off < p.Buffer.Length; off++)
 						{
 							byte slot = p.Buffer[off];
 							if (slot >= 1 && slot <= 50)
 							{
 								Game.Code.InvItem inv = r.Inv[slot];
-								if (inv != null && inv.ItemID > 0 && inv.Ammt > 0)
+								if (inv != null && inv.ItemID == 0 && inv.Parent > 0 && inv.Parent <= 50)
+								{
+									slot = inv.Parent;
+									inv = r.Inv[slot];
+								}
+								if (inv != null && inv.ItemID > 0 && inv.Ammt > 0 && seenSlots.Add(slot))
 								{
 									TradeOfferItem oi = new TradeOfferItem();
 									oi.InvSlot = slot;

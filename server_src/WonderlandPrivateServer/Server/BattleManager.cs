@@ -366,6 +366,50 @@ namespace Server
 			return StartWildBattle(p, mobInfos, background, null);
 		}
 
+		private static void AppendParticipantInit(SendPacket init, BattleParticipant part)
+		{
+			if (init == null || part == null || part.Player == null) return;
+			Player ally = part.Player;
+			init.Pack8((byte)eBattleType.normal); // 3 = normal wild battle (sets client +0x1f16 for THIS player!)
+			init.Pack8((byte)eFighterType.player);
+			init.Pack32(ally.CharID);
+			init.Pack16(0);
+			init.Pack32(0);
+			init.Pack8(part.GridX);
+			init.Pack8(part.GridY);
+			init.Pack32((uint)Math.Max(1, ally.FullHP));
+			init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, ally.FullSP)));
+			init.Pack32((uint)Math.Max(1, ally.CurHP));
+			init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, ally.CurSP)));
+			init.Pack8(ally.Level);
+			init.Pack8((byte)ally.Element);
+			init.Pack8((byte)(ally.Reborn ? 1 : 0));
+			init.Pack8((byte)ally.Job);
+			init.Pack8(0);
+			init.Pack8(0);
+
+			if (part.Pet != null)
+			{
+				init.Pack8((byte)eBattleType.normal);
+				init.Pack8((byte)eFighterType.Pet);
+				init.Pack32(part.Pet.NpcID);
+				init.Pack16(0);
+				init.Pack32(ally.CharID);
+				init.Pack8(part.PetGridX);
+				init.Pack8(part.PetGridY);
+				init.Pack32((uint)Math.Max(1, part.Pet.FullHP));
+				init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, part.Pet.FullSP)));
+				init.Pack32((uint)Math.Max(1, part.Pet.CurHP));
+				init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, part.Pet.CurSP)));
+				init.Pack8(part.Pet.Level);
+				init.Pack8((byte)part.Pet.Element);
+				init.Pack8((byte)(part.Pet.Reborn ? 1 : 0));
+				init.Pack8(part.Pet.Job);
+				init.Pack8(0);
+				init.Pack8(0);
+			}
+		}
+
 		public static bool StartWildBattle(Player p, List<NpcInfo> mobInfos, ushort background, Action<Player, bool> onFinished)
 		{
 			if (p == null || p.isDisconnected() || mobInfos == null || mobInfos.Count == 0)
@@ -482,79 +526,51 @@ namespace Server
 			}
 
 			// 2. Send AC 11,250 (Enter battle + fighter list, exact 32-byte fighter stride)
-			// Client FUN_00782908 reads [battleType(1), fighterType(1), id(4), clickId(2), ownerId(4), gx(1), gy(1),
-			//   maxHP(4), maxSP(2), curHP(4), curSP(2), lv(1), elem(1), reborn(1), job(1), pad(2)] = 32 bytes PER fighter!
-			SendPacket init = new SendPacket();
-			init.Pack8(11);
-			init.Pack8(250);
-			init.Pack16(session.Background);
-
-			for (int i = 0; i < session.Participants.Count; i++)
+			// Pack each recipient FIRST in their own AC 11,250 packet so client FUN_007853e0
+			// allocates slot 1 (fighter+0x48 == 1), which FUN_0078fc30 requires to exit battle cleanly!
+			for (int r = 0; r < session.Participants.Count; r++)
 			{
-				BattleParticipant part = session.Participants[i];
-				Player ally = part.Player;
-				init.Pack8((byte)eBattleType.normal); // 3 = normal wild battle (sets client +0x1f16 for THIS player!)
-				init.Pack8((byte)eFighterType.player);
-				init.Pack32(ally.CharID);
-				init.Pack16(0);
-				init.Pack32(0);
-				init.Pack8(part.GridX);
-				init.Pack8(part.GridY);
-				init.Pack32((uint)Math.Max(1, ally.FullHP));
-				init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, ally.FullSP)));
-				init.Pack32((uint)Math.Max(1, ally.CurHP));
-				init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, ally.CurSP)));
-				init.Pack8(ally.Level);
-				init.Pack8((byte)ally.Element);
-				init.Pack8((byte)(ally.Reborn ? 1 : 0));
-				init.Pack8((byte)ally.Job);
-				init.Pack8(0);
-				init.Pack8(0);
+				BattleParticipant recipient = session.Participants[r];
+				if (recipient == null || recipient.Player == null || recipient.Player.isDisconnected()) continue;
 
-				if (part.Pet != null)
+				SendPacket init = new SendPacket();
+				init.Pack8(11);
+				init.Pack8(250);
+				init.Pack16(session.Background);
+
+				AppendParticipantInit(init, recipient);
+				for (int i = 0; i < session.Participants.Count; i++)
+				{
+					BattleParticipant other = session.Participants[i];
+					if (other != recipient)
+					{
+						AppendParticipantInit(init, other);
+					}
+				}
+
+				// Mob fighter entries (32 bytes each, battleType=3, fighterType=7)
+				foreach (MobFighter m in session.Mobs)
 				{
 					init.Pack8((byte)eBattleType.normal);
-					init.Pack8((byte)eFighterType.Pet);
-					init.Pack32(part.Pet.NpcID);
-					init.Pack16(0);
-					init.Pack32(ally.CharID);
-					init.Pack8(part.PetGridX);
-					init.Pack8(part.PetGridY);
-					init.Pack32((uint)Math.Max(1, part.Pet.FullHP));
-					init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, part.Pet.FullSP)));
-					init.Pack32((uint)Math.Max(1, part.Pet.CurHP));
-					init.Pack16((ushort)Math.Min(ushort.MaxValue, Math.Max(0, part.Pet.CurSP)));
-					init.Pack8(part.Pet.Level);
-					init.Pack8((byte)part.Pet.Element);
-					init.Pack8((byte)(part.Pet.Reborn ? 1 : 0));
-					init.Pack8(part.Pet.Job);
+					init.Pack8((byte)eFighterType.Npc_Mob);
+					init.Pack32(m.ID);
+					init.Pack16(m.ClickID);
+					init.Pack32(0);
+					init.Pack8(m.GridX);
+					init.Pack8(m.GridY);
+					init.Pack32((uint)m.MaxHP);
+					init.Pack16((ushort)Math.Max(0, (int)m.MaxSP));
+					init.Pack32((uint)m.CurHP);
+					init.Pack16((ushort)Math.Max(0, m.CurSP));
+					init.Pack8(m.Level);
+					init.Pack8((byte)m.Element);
+					init.Pack8(0);
+					init.Pack8(0);
 					init.Pack8(0);
 					init.Pack8(0);
 				}
+				recipient.Player.Send(init);
 			}
-
-			// Mob fighter entries (32 bytes each, battleType=3, fighterType=7)
-			foreach (MobFighter m in session.Mobs)
-			{
-				init.Pack8((byte)eBattleType.normal);
-				init.Pack8((byte)eFighterType.Npc_Mob);
-				init.Pack32(m.ID);
-				init.Pack16(m.ClickID);
-				init.Pack32(0);
-				init.Pack8(m.GridX);
-				init.Pack8(m.GridY);
-				init.Pack32((uint)m.MaxHP);
-				init.Pack16((ushort)Math.Max(0, (int)m.MaxSP));
-				init.Pack32((uint)m.CurHP);
-				init.Pack16((ushort)Math.Max(0, m.CurSP));
-				init.Pack8(m.Level);
-				init.Pack8((byte)m.Element);
-				init.Pack8(0);
-				init.Pack8(0);
-				init.Pack8(0);
-				init.Pack8(0);
-			}
-			BroadcastSession(session, init);
 
 			// 2.5 Set battle round duration (AC 11,10,1 -> sets client [gBattleObj+0xCE2] = 20 seconds!)
 			BroadcastSession(session, Tools.FromFormat("bbb", 11, 10, 1));
@@ -1611,7 +1627,7 @@ namespace Server
 			if (pkt != null) BroadcastSession(session, pkt);
 		}
 
-		private static void SendParticipantExit(BattleSession session, BattleParticipant part, bool questNotify)
+		private static void SendParticipantExit(BattleSession session, BattleParticipant part, bool questNotify, bool broadcastMap)
 		{
 			if (part == null || part.Player == null || part.Player.isDisconnected()) return;
 			Player p = part.Player;
@@ -1637,10 +1653,15 @@ namespace Server
 			pEnd.Pack32(p.CharID);
 			pEnd.Pack16(0);
 			p.Send(pEnd);
-			if (p.CurMap != null)
+			if (broadcastMap && p.CurMap != null)
 			{
 				p.CurMap.Broadcast(pEnd, "Ex", p.CharID);
 			}
+		}
+
+		private static void SendParticipantExit(BattleSession session, BattleParticipant part, bool questNotify)
+		{
+			SendParticipantExit(session, part, questNotify, true);
 		}
 
 		private static void ScheduleAnimWait(BattleSession session, int ms)
@@ -1790,7 +1811,23 @@ namespace Server
 					Log(string.Format("Fled char={0}", p.CharID));
 				}
 
-				SendParticipantExit(session, part, true);
+				SendParticipantExit(session, part, true, false);
+			}
+
+			for (int i = 0; i < session.Participants.Count; i++)
+			{
+				BattleParticipant part = session.Participants[i];
+				if (part == null || part.Fled || part.Player == null || part.Player.isDisconnected()) continue;
+				Player p = part.Player;
+				if (p.CurMap != null)
+				{
+					SendPacket pEnd = new SendPacket();
+					pEnd.Pack8(11);
+					pEnd.Pack8(0);
+					pEnd.Pack32(p.CharID);
+					pEnd.Pack16(0);
+					p.CurMap.Broadcast(pEnd, "Ex", p.CharID);
+				}
 			}
 
 			if (session.OnBattleFinished != null && session.Player != null && !session.Player.isDisconnected())

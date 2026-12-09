@@ -246,7 +246,7 @@ namespace Game.Code
 
 		private byte NextFreeSlotIndex()
 		{
-			for (byte idx = 1; idx <= 64; idx++)
+			for (byte idx = 1; idx <= 130; idx++)
 			{
 				bool used = false;
 				for (int i = 0; i < _items.Count; i++)
@@ -326,6 +326,139 @@ namespace Game.Code
 			return true;
 		}
 
+		public TentItem GetFurnitureByIndex(byte idx)
+		{
+			if (idx == 0) return null;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].index == idx)
+					{
+						return _items[i];
+					}
+				}
+			}
+			return null;
+		}
+
+		public bool HasChildren(byte parentIdx)
+		{
+			if (parentIdx == 0) return false;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].parentSlot == parentIdx)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		public int CountChildren(byte parentIdx)
+		{
+			if (parentIdx == 0) return 0;
+			int cnt = 0;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].parentSlot == parentIdx)
+					{
+						cnt++;
+					}
+				}
+			}
+			return cnt;
+		}
+
+		public bool AttachTool(Player p, byte invSlot, byte parentIdx, out TentItem child)
+		{
+			child = null;
+			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID || parentIdx == 0)
+			{
+				return false;
+			}
+			InvItem inv = p.Inv[invSlot];
+			if (inv == null || inv.ItemID == 0 || inv.Ammt == 0)
+			{
+				return false;
+			}
+			lock (_tentLock)
+			{
+				TentItem parent = null;
+				int childCount = 0;
+				for (int i = 0; i < _items.Count; i++)
+				{
+					TentItem ti = _items[i];
+					if (ti == null) continue;
+					if (ti.index == parentIdx) parent = ti;
+					if (ti.parentSlot == parentIdx) childCount++;
+				}
+				if (parent == null || parent.parentSlot != 0 || childCount >= 10)
+				{
+					return false;
+				}
+				byte idx = NextFreeSlotIndex();
+				if (idx == 0) return false;
+				InvItem removed = p.Inv.RemoveItem(invSlot, 1, true);
+				if (removed == null || removed.ItemID == 0)
+				{
+					return false;
+				}
+				TentItem c = new TentItem();
+				c.CopyFrom(removed);
+				c.index = idx;
+				c.parentSlot = parentIdx;
+				c.tentX = 0;
+				c.tentY = 0;
+				c.tentZ = 0;
+				c.rotate = 0;
+				c.floor = 0;
+				_items.Add(c);
+				child = c;
+			}
+			MarkDirty();
+			return true;
+		}
+
+		public bool DetachTool(Player p, byte childIdx, byte parentIdx, out ushort itemId)
+		{
+			itemId = 0;
+			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID || childIdx == 0)
+			{
+				return false;
+			}
+			TentItem removed = null;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					TentItem ti = _items[i];
+					if (ti != null && ti.index == childIdx && ti.parentSlot > 0 && (parentIdx == 0 || ti.parentSlot == parentIdx))
+					{
+						if (p.Inv.AddItem(ti.ItemID, 1) <= 0)
+						{
+							return false;
+						}
+						itemId = ti.ItemID;
+						removed = ti;
+						_items.RemoveAt(i);
+						break;
+					}
+				}
+			}
+			if (removed != null)
+			{
+				MarkDirty();
+				return true;
+			}
+			return false;
+		}
+
 		public bool MoveFurniture(byte idx, ushort x, ushort y, ushort z, byte rotate, byte floor)
 		{
 			bool found = false;
@@ -340,7 +473,7 @@ namespace Game.Code
 						ti.tentY = y;
 						ti.tentZ = z;
 						ti.rotate = rotate;
-						ti.floor = floor;
+						if (floor != 255) ti.floor = floor;
 						found = true;
 						break;
 					}
@@ -367,6 +500,29 @@ namespace Game.Code
 						{
 							return false;
 						}
+						removed = _items[i];
+						_items.RemoveAt(i);
+						break;
+					}
+				}
+			}
+			if (removed != null)
+			{
+				MarkDirty();
+				return true;
+			}
+			return false;
+		}
+
+		public bool RemoveFurniture(byte idx)
+		{
+			TentItem removed = null;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].index == idx)
+					{
 						removed = _items[i];
 						_items.RemoveAt(i);
 						break;
@@ -494,6 +650,63 @@ namespace Game.Code
 			base.Warp_Out(portalID, src, To, toTent);
 		}
 
+		private static void Pack57BRecord(SendPacket pkt, TentItem ti)
+		{
+			// 57-byte (0x39) TentFurnitureRecord matching aLogin.exe FUN_007cf598
+			pkt.Pack16(ti.ItemID);
+			pkt.Pack32((uint)ti.tentX);
+			pkt.Pack32((uint)ti.tentY);
+			pkt.Pack32((uint)((ti.parentSlot == 0 && ti.tentZ == 0) ? 1 : ti.tentZ));
+			pkt.Pack8(ti.rotate);
+			pkt.Pack16((ushort)ti.parentSlot);
+			pkt.PackArray(new byte[30]);
+			pkt.Pack8(ti.floor);
+			pkt.PackArray(new byte[9]);
+		}
+
+		public SendPacket BuildFurnitureAddPacket(TentItem ti)
+		{
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(62);
+			pkt.Pack8(1);
+			pkt.Pack16((ushort)ti.index);
+			Pack57BRecord(pkt, ti);
+			return pkt;
+		}
+
+		public SendPacket BuildFurnitureRemovePacket(ushort slotIdx)
+		{
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(62);
+			pkt.Pack8(2);
+			pkt.Pack16(slotIdx);
+			return pkt;
+		}
+
+		public SendPacket BuildFurnitureMovePacket(TentItem ti)
+		{
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(62);
+			pkt.Pack8(3);
+			pkt.Pack16((ushort)ti.index);
+			pkt.Pack32((uint)ti.tentX);
+			pkt.Pack32((uint)ti.tentY);
+			pkt.Pack32((uint)(ti.tentZ == 0 ? 1 : ti.tentZ));
+			pkt.Pack8(ti.rotate);
+			return pkt;
+		}
+
+		public SendPacket BuildToolAttachPacket(TentItem child)
+		{
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(62);
+			pkt.Pack8(5);
+			pkt.Pack16((ushort)child.index);
+			pkt.Pack16(child.ItemID);
+			pkt.Pack16((ushort)child.parentSlot);
+			return pkt;
+		}
+
 		public SendPacket BuildFurnitureListPacket()
 		{
 			List<TentItem> items = GetItemsSnapshot();
@@ -504,19 +717,38 @@ namespace Game.Code
 			for (int i = 0; i < items.Count; i++)
 			{
 				TentItem ti = items[i];
-				if (ti == null || ti.ItemID == 0 || ti.index == 0 || ti.index > 130) continue;
+				if (ti == null || ti.ItemID == 0 || ti.index == 0 || ti.index > 130 || ti.parentSlot > 0) continue;
 				pkt.Pack16((ushort)ti.index);
-				// 57-byte (0x39) TentFurnitureRecord matching aLogin.exe FUN_007cf598
-				pkt.Pack16(ti.ItemID);
-				pkt.Pack32((uint)ti.tentX);
-				pkt.Pack32((uint)ti.tentY);
-				pkt.Pack32((uint)(ti.tentZ == 0 ? 1 : ti.tentZ));
-				pkt.Pack8(ti.rotate);
-				pkt.PackArray(new byte[32]);
-				pkt.Pack8(ti.floor);
-				pkt.PackArray(new byte[9]);
+				Pack57BRecord(pkt, ti);
 			}
 			return pkt;
+		}
+
+		public void SendAttachedTools(Player t)
+		{
+			if (t == null) return;
+			List<TentItem> items = GetItemsSnapshot();
+			for (int i = 0; i < items.Count; i++)
+			{
+				TentItem ti = items[i];
+				if (ti != null && ti.ItemID > 0 && ti.index > 0 && ti.index <= 130 && ti.parentSlot > 0)
+				{
+					t.Send(BuildToolAttachPacket(ti));
+				}
+			}
+		}
+
+		public void BroadcastAttachedTools()
+		{
+			List<TentItem> items = GetItemsSnapshot();
+			for (int i = 0; i < items.Count; i++)
+			{
+				TentItem ti = items[i];
+				if (ti != null && ti.ItemID > 0 && ti.index > 0 && ti.index <= 130 && ti.parentSlot > 0)
+				{
+					Broadcast(BuildToolAttachPacket(ti));
+				}
+			}
 		}
 
 		protected override void SendMapInfo(Player t, bool login = false)
@@ -538,6 +770,7 @@ namespace Game.Code
 			t.Send(wc);
 
 			t.Send(BuildFurnitureListPacket());
+			SendAttachedTools(t);
 			t.Send(Tools.FromFormat("bb", 23, 138));
 			Player[] snapshot = GetPlayersSnapshot();
 			foreach (Player item in snapshot)

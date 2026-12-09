@@ -13,6 +13,7 @@ namespace DataFiles
 
 	public sealed class Compound2Recipe
 	{
+		public ushort RecordIndex;
 		public ushort OutputItemID;
 		public byte Category;
 		public ushort ToolItemID;
@@ -27,6 +28,7 @@ namespace DataFiles
 		private const int RecordBytes = 65;
 
 		private static Dictionary<ushort, Compound2Recipe> _byOutput = new Dictionary<ushort, Compound2Recipe>();
+		private static Dictionary<ushort, Compound2Recipe> _byIndex = new Dictionary<ushort, Compound2Recipe>();
 		private static List<Compound2Recipe> _all = new List<Compound2Recipe>();
 
 		public static bool Loaded { get; private set; }
@@ -61,6 +63,7 @@ namespace DataFiles
 					return false;
 				}
 				Dictionary<ushort, Compound2Recipe> byOut = new Dictionary<ushort, Compound2Recipe>();
+				Dictionary<ushort, Compound2Recipe> byIdx = new Dictionary<ushort, Compound2Recipe>();
 				List<Compound2Recipe> all = new List<Compound2Recipe>();
 				for (int off = RecordBytes; off + RecordBytes <= data.Length; off += RecordBytes)
 				{
@@ -68,6 +71,7 @@ namespace DataFiles
 					if (outId == 0) continue;
 
 					Compound2Recipe rec = new Compound2Recipe();
+					rec.RecordIndex = (ushort)(off / RecordBytes);
 					rec.OutputItemID = outId;
 					rec.Category = DecodeByte(data[off + 4]);
 					rec.ToolItemID = DecodeWord(data, off + 5);
@@ -90,12 +94,14 @@ namespace DataFiles
 					}
 					if (rec.Materials.Count == 0) continue;
 					all.Add(rec);
+					byIdx[rec.RecordIndex] = rec;
 					if (!byOut.ContainsKey(outId))
 					{
 						byOut[outId] = rec;
 					}
 				}
 				_byOutput = byOut;
+				_byIndex = byIdx;
 				_all = all;
 				Loaded = true;
 				return true;
@@ -110,6 +116,12 @@ namespace DataFiles
 		{
 			Compound2Recipe rec;
 			return _byOutput.TryGetValue(outputItemId, out rec) ? rec : null;
+		}
+
+		public static Compound2Recipe GetByIndex(ushort recordIndex)
+		{
+			Compound2Recipe rec;
+			return _byIndex.TryGetValue(recordIndex, out rec) ? rec : null;
 		}
 
 		public static List<Compound2Recipe> GetByTool(ushort toolItemId)

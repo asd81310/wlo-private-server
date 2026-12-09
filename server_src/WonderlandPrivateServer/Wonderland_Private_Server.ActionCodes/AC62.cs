@@ -44,70 +44,129 @@ namespace Wonderland_Private_Server.ActionCodes
 
 				switch (sub)
 				{
+				case 1:
+				{
+					// C->S 62, 1: Place floor furniture from bag: invSlot(1), X(4), Y(4), Z(4), rot(1)
+					if (tent.Owner != r || p.GetPtr() + 1 > p.Count) return;
+					byte invSlot = p.Unpack8();
+					uint x = (p.GetPtr() + 4 <= p.Count) ? p.Unpack32() : 35u;
+					uint y = (p.GetPtr() + 4 <= p.Count) ? p.Unpack32() : 42u;
+					uint z = (p.GetPtr() + 4 <= p.Count) ? p.Unpack32() : 1u;
+					byte rot = (p.GetPtr() + 1 <= p.Count) ? p.Unpack8() : (byte)0;
+					TentItem placed;
+					if (tent.PlaceFurniture(r, invSlot, (ushort)x, (ushort)y, (ushort)z, rot, 0, out placed))
+					{
+						tent.Broadcast(tent.BuildFurnitureAddPacket(placed));
+						if (Player.OnPlayerDirty != null && r.CharID > 0)
+						{
+							try { Player.OnPlayerDirty(r.CharID, r); } catch { }
+						}
+					}
+					break;
+				}
+				case 2:
+				{
+					// C->S 62, 2: Pick up floor furniture: slotIdx(2)
+					if (tent.Owner != r || p.GetPtr() + 2 > p.Count) return;
+					ushort slotIdx = p.Unpack16();
+					if (slotIdx == 0 || slotIdx > 255) return;
+					if (tent.HasChildren((byte)slotIdx))
+					{
+						SendNotice(r, "[小屋] 請先取下工作台上的工具再收納");
+						return;
+					}
+					if (tent.PickupFurniture(r, (byte)slotIdx))
+					{
+						tent.Broadcast(tent.BuildFurnitureRemovePacket(slotIdx));
+						if (Player.OnPlayerDirty != null && r.CharID > 0)
+						{
+							try { Player.OnPlayerDirty(r.CharID, r); } catch { }
+						}
+					}
+					break;
+				}
+				case 3:
+				{
+					// C->S 62, 3: Move/rotate floor furniture: slotIdx(2), X(4), Y(4), Z(4), rot(1)
+					if (tent.Owner != r || p.GetPtr() + 2 > p.Count) return;
+					ushort slotIdx = p.Unpack16();
+					if (slotIdx == 0 || slotIdx > 255) return;
+					uint x = (p.GetPtr() + 4 <= p.Count) ? p.Unpack32() : 35u;
+					uint y = (p.GetPtr() + 4 <= p.Count) ? p.Unpack32() : 42u;
+					uint z = (p.GetPtr() + 4 <= p.Count) ? p.Unpack32() : 1u;
+					byte rot = (p.GetPtr() + 1 <= p.Count) ? p.Unpack8() : (byte)0;
+					if (tent.MoveFurniture((byte)slotIdx, (ushort)x, (ushort)y, (ushort)z, rot, 255))
+					{
+						TentItem ti = tent.GetFurnitureByIndex((byte)slotIdx);
+						if (ti != null)
+						{
+							tent.Broadcast(tent.BuildFurnitureMovePacket(ti));
+						}
+					}
+					break;
+				}
+				case 4:
+				{
+					// C->S 62, 4: Mount tool from bag onto parent furniture: invSlot(1), parentSlot(2)
+					if (tent.Owner != r || p.GetPtr() + 3 > p.Count) return;
+					byte invSlot = p.Unpack8();
+					ushort parentSlot = p.Unpack16();
+					if (parentSlot == 0 || parentSlot > 255) return;
+					TentItem child;
+					if (tent.AttachTool(r, invSlot, (byte)parentSlot, out child))
+					{
+						tent.Broadcast(tent.BuildToolAttachPacket(child));
+						if (Player.OnPlayerDirty != null && r.CharID > 0)
+						{
+							try { Player.OnPlayerDirty(r.CharID, r); } catch { }
+						}
+					}
+					else
+					{
+						SendNotice(r, "[工作台] 無法放置此工具（工作台空間已滿或無效）");
+					}
+					break;
+				}
+				case 5:
+				{
+					// C->S 62, 5: Recycle/trash item into recycling bin: invSlot(1), qty(1), furnSlot(2)
+					if (tent.Owner != r || p.GetPtr() + 4 > p.Count) return;
+					byte invSlot = p.Unpack8();
+					byte qty = p.Unpack8();
+					ushort furnSlot = p.Unpack16();
+					if (furnSlot == 0 || furnSlot > 255) return;
+					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+					if (target != null && target.ItemID == 38055 && invSlot >= 1 && invSlot <= 50 && qty > 0 && r.Inv != null)
+					{
+						InvItem removed = r.Inv.RemoveItem(invSlot, qty, true);
+						if (removed != null && removed.ItemID > 0)
+						{
+							SendNotice(r, "[資源回收桶] 已回收物品");
+							if (Player.OnPlayerDirty != null && r.CharID > 0)
+							{
+								try { Player.OnPlayerDirty(r.CharID, r); } catch { }
+							}
+						}
+					}
+					break;
+				}
 				case 6:
 				{
-					if (tent.Owner != r) return;
-					byte invSlot = p.Unpack8();
-					ushort x = (p.Count >= 5) ? p.Unpack16() : (ushort)400;
-					ushort y = (p.Count >= 7) ? p.Unpack16() : (ushort)400;
-					ushort z = (p.Count >= 9) ? p.Unpack16() : (ushort)0;
-					byte rot = (p.Count >= 10) ? p.Unpack8() : (byte)0;
-					byte fl = (p.Count >= 11) ? p.Unpack8() : (byte)1;
-					TentItem placed;
-					if (tent.PlaceFurniture(r, invSlot, x, y, z, rot, fl, out placed))
+					// C->S 62, 6: Detach child tool from parent furniture: childSlot(2), parentSlot(2)
+					if (tent.Owner != r || p.GetPtr() + 4 > p.Count) return;
+					ushort childSlot = p.Unpack16();
+					ushort parentSlot = p.Unpack16();
+					if (childSlot == 0 || childSlot > 255 || parentSlot > 255) return;
+					ushort detachedId;
+					if (tent.DetachTool(r, (byte)childSlot, (byte)parentSlot, out detachedId))
 					{
-						SendPacket ack = new SendPacket(17652);
-						ack.Pack8(62);
-						ack.Pack8(6);
-						ack.Pack16(placed.ItemID);
-						ack.Pack8(placed.index);
-						ack.Pack16(placed.tentX);
-						ack.Pack16(placed.tentY);
-						ack.Pack16(placed.tentZ);
-						ack.Pack8(placed.rotate);
-						ack.Pack8(placed.floor);
-						tent.Broadcast(ack);
-					}
-					break;
-				}
-				case 7:
-				{
-					if (tent.Owner != r) return;
-					byte idx = p.Unpack8();
-					ushort x = (p.Count >= 5) ? p.Unpack16() : (ushort)400;
-					ushort y = (p.Count >= 7) ? p.Unpack16() : (ushort)400;
-					ushort z = (p.Count >= 9) ? p.Unpack16() : (ushort)0;
-					byte rot = (p.Count >= 10) ? p.Unpack8() : (byte)0;
-					byte fl = (p.Count >= 11) ? p.Unpack8() : (byte)1;
-					if (tent.MoveFurniture(idx, x, y, z, rot, fl))
-					{
-						SendPacket ack = new SendPacket(17652);
-						ack.Pack8(62);
-						ack.Pack8(7);
-						ack.Pack8(idx);
-						ack.Pack16(x);
-						ack.Pack16(y);
-						ack.Pack16(z);
-						ack.Pack8(rot);
-						ack.Pack8(fl);
-						tent.Broadcast(ack);
-					}
-					break;
-				}
-				case 8:
-				case 9:
-				case 19:
-				case 20:
-				{
-					if (tent.Owner != r) return;
-					byte idx = p.Unpack8();
-					if (tent.PickupFurniture(r, idx))
-					{
-						SendPacket ack = new SendPacket(17652);
-						ack.Pack8(62);
-						ack.Pack8(sub);
-						ack.Pack8(idx);
-						tent.Broadcast(ack);
+						tent.Broadcast(tent.BuildFurnitureRemovePacket(childSlot));
+						tent.Broadcast(tent.BuildFurnitureListPacket());
+						tent.BroadcastAttachedTools();
+						if (Player.OnPlayerDirty != null && r.CharID > 0)
+						{
+							try { Player.OnPlayerDirty(r.CharID, r); } catch { }
+						}
 					}
 					break;
 				}
@@ -123,29 +182,6 @@ namespace Wonderland_Private_Server.ActionCodes
 					if (tent.Owner != r) return;
 					ushort color = p.Unpack16();
 					tent.SetWallColor(color);
-					break;
-				}
-				case 10:
-				case 12:
-				case 16:
-				case 21:
-				case 22:
-				{
-					if (p.Count >= 4)
-					{
-						ushort outItemId = p.Unpack16();
-						byte qty = (p.Count >= 5) ? p.Unpack8() : (byte)1;
-						if (qty == 0) qty = 1;
-						string msg;
-						bool ok = Compound2DatLoader.TryCraft(r, outItemId, qty, true, out msg);
-						SendNotice(r, "[工作台] " + msg);
-						SendPacket ack = new SendPacket(17652);
-						ack.Pack8(62);
-						ack.Pack8(sub);
-						ack.Pack8((byte)(ok ? 1 : 0));
-						ack.Pack16(outItemId);
-						r.Send(ack);
-					}
 					break;
 				}
 				}

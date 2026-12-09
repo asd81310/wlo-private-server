@@ -67,6 +67,7 @@ namespace Server
 						int num5 = (int)U32(d, num4 + 12);
 						int p2 = (int)(item.dataptr + U32(d, num4 + 16));
 						int num6 = (int)U32(d, num4 + 28);
+						int battleOff = (int)U32(d, num4 + 32);
 						int preOff = (int)U32(d, num4 + 36);
 						LoadNpcs(d, p, evMap);
 						if (doorOff != 0)
@@ -81,6 +82,10 @@ namespace Server
 						if (num6 != 0)
 						{
 							LoadShops(d, (int)item.dataptr + num6, evMap);
+						}
+						if (battleOff != 0)
+						{
+							LoadBattleGroups(d, (int)item.dataptr + battleOff, evMap);
 						}
 						if (preOff != 0)
 						{
@@ -330,6 +335,45 @@ namespace Server
 			}
 		}
 
+		private static void LoadBattleGroups(byte[] d, int p, EvMap m)
+		{
+			if (p < 0 || p + 2 > d.Length) return;
+			int gcnt = U16(d, p);
+			p += 2;
+			for (int i = 0; i < gcnt; i++)
+			{
+				if (p + 39 > d.Length) break;
+				EvBattleGroup bg = new EvBattleGroup();
+				bg.groupId = U16(d, p);
+				p += 2;
+				p += 20; // name
+				p += 12; // unk12
+				p += 4;  // flags
+				int mcnt = d[p];
+				p++;
+				for (int j = 0; j < mcnt; j++)
+				{
+					if (p + 3 > d.Length) break;
+					ushort mobId = U16(d, p);
+					p += 3; // mobId(2) + gridPos(1)
+					if (mobId > 0)
+					{
+						bg.mobNpcIds.Add(mobId);
+					}
+				}
+				if (p + 1 > d.Length) break;
+				int acnt = d[p];
+				p++;
+				p += acnt * 3;
+				if (p + 1 > d.Length) break;
+				p += 1; // trailing byte
+				if (bg.groupId > 0)
+				{
+					m.battleGroups[bg.groupId] = bg;
+				}
+			}
+		}
+
 		public static EvMap GetMap(ushort mapID)
 		{
 			EvMap value;
@@ -397,6 +441,17 @@ namespace Server
 				return null;
 			}
 			return map.preEvents;
+		}
+
+		public static EvBattleGroup GetBattleGroup(ushort mapID, ushort groupId)
+		{
+			EvMap map = GetMap(mapID);
+			if (map == null || map.battleGroups == null)
+			{
+				return null;
+			}
+			EvBattleGroup bg;
+			return map.battleGroups.TryGetValue(groupId, out bg) ? bg : null;
 		}
 
 		private static ushort U16(byte[] d, int p)
