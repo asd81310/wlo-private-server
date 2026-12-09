@@ -1,0 +1,376 @@
+﻿#pragma warning disable 168
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using DataBase;
+using DataFiles;
+using Game;
+using Game.Code;
+using Network;
+using Server;
+// Domain: World (tests run in original order; use dev.ps1 -TestFilter World)
+static partial class Phase4Tests
+{
+	// Original [Test 7] (migrated from TestPhase4.cs)
+	public static void T07_World_7(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+		GenericMap gm10003 = new GenericMap(10003);
+			Console.WriteLine("[Test 7] Breakable Props & Two-State Objects (AC 22,1 & w1==3)");
+			Assert(QuestEventEngine.IsStatefulPropType(6) && QuestEventEngine.IsStatefulPropType(9) && QuestEventEngine.IsStatefulPropType(10),
+				"IsStatefulPropType matches Npc.Type 6/9/10");
+			Assert(!QuestEventEngine.IsStatefulPropType(8) && !QuestEventEngine.IsStatefulPropType(4),
+				"IsStatefulPropType excludes animated Type 8 & NPCs");
+
+			p1.CurMap = gm10003;
+			p1.SetQuestFlag(12028, 0);
+			p1.SetQuestFlag(12029, 0);
+			QuestEventEngine.ClearPlayerState(cid1);
+			// Drain outgoing packet queue on p1 before prop test
+			DrainOutgoingPackets(p1);
+
+			Assert(QuestEventEngine.GetPropState(p1, 10003, 2) == 0, "Map 10003 click=2 (wood box) initial state == 0");
+			QuestEventEngine.SendInitialPropStates(p1, 10003);
+			List<byte[]> initPkts = DrainOutgoingPackets(p1);
+			bool sawInitBox0 = false;
+			for (int i = 0; i < initPkts.Count; i++)
+			{
+				byte[] pk = initPkts[i];
+				if (pk.Length >= 9 && pk[4] == 22 && pk[5] == 1 && (pk[6] | (pk[7] << 8)) == 2 && pk[8] == 0)
+					sawInitBox0 = true;
+			}
+			Assert(sawInitBox0, "SendInitialPropStates(10003) queued AC 22,1 (click=2, state=0)");
+
+			EvNpc box10003 = EveEventLoader.GetNpc(10003, 2);
+			Assert(box10003 != null && QuestEventEngine.StartNpcInteraction(p1, 10003, 2, box10003), "Broke 10003 click=2 wood box");
+			List<byte[]> breakPkts = DrainOutgoingPackets(p1);
+			bool sawBreakBox1 = false;
+			for (int i = 0; i < breakPkts.Count; i++)
+			{
+				byte[] pk = breakPkts[i];
+				if (pk.Length >= 9 && pk[4] == 22 && pk[5] == 1 && (pk[6] | (pk[7] << 8)) == 2 && pk[8] == 1)
+					sawBreakBox1 = true;
+			}
+			Assert(sawBreakBox1, "Breaking 10003 click=2 queued AC 22,1 (click=2, state=1)");
+			Assert(p1.GetQuestFlag(12029) == 1 && p1.HasUnlock(10003, 2), "Flag 12029=1 & unlock(10003,2) saved");
+
+			// Clear transient cache -> simulate relog / re-enter 10003 -> must stay broken (state=1)
+			QuestEventEngine.ClearPlayerState(cid1);
+			Assert(QuestEventEngine.GetPropState(p1, 10003, 2) == 1, "10003 click=2 stays broken (state=1) after re-enter");
+
+			// Map 12052 click=3 (Type 6 瓶子) uses w1==3 without dp=2,d2=5 -> AutoPropBreak must fire!
+			GenericMap gm12052 = new GenericMap(12052);
+			p1.CurMap = gm12052;
+			EvNpc bottle12052 = EveEventLoader.GetNpc(12052, 3);
+			Assert(bottle12052 != null, "Found 12052 click=3 bottle");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.GetPropState(p1, 12052, 3) == 0, "12052 bottle starts intact (0)");
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12052, 3, bottle12052), "Clicked 12052 bottle");
+			List<byte[]> bottlePkts = DrainOutgoingPackets(p1);
+			bool sawBottleBreak = false;
+			for (int i = 0; i < bottlePkts.Count; i++)
+			{
+				byte[] pk = bottlePkts[i];
+				if (pk.Length >= 9 && pk[4] == 22 && pk[5] == 1 && (pk[6] | (pk[7] << 8)) == 3 && pk[8] == 1)
+					sawBottleBreak = true;
+			}
+			Assert(sawBottleBreak, "12052 bottle auto-queued AC 22,1 (click=3, state=1)");
+			Assert(QuestEventEngine.GetPropState(p1, 12052, 3) == 1, "12052 bottle state is now broken (1)");
+			// Map 12002 click=1 (Type 6 陶罐) has SUB#1(prop==1 dialog) & SUB#2(prop==0 loot) -> must match SUB#2 first, then SUB#1!
+			GenericMap gm12002_18 = new GenericMap(12002);
+			p1.CurMap = gm12002_18;
+			EvNpc pot12002 = EveEventLoader.GetNpc(12002, 1);
+			Assert(pot12002 != null && QuestEventEngine.StartNpcInteraction(p1, 12002, 1, pot12002), "Broke 12002 click=1 jar");
+			Assert(QuestEventEngine.GetPropState(p1, 12002, 1) == 1 && p1.HasUnlock(12002, 1), "12002 jar transitioned to broken (1) & saved unlock");
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12002, 1, pot12002), "Re-clicked broken 12002 jar");
+			bool wd2, wm2; int act2;
+			Assert(QuestEventEngine.GetSessionState(cid1, out wd2, out wm2, out act2) && wd2, "Re-clicking broken 12002 jar opened empty-jar dialog instead of duplicating loot");
+			QuestEventEngine.ClearPlayerState(cid1);
+	}
+
+	// Original [Test 8] (migrated from TestPhase4.cs)
+	public static void T08_World_8(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+			Console.WriteLine("[Test 8] Item Drop (AC 23,3) & Raft/Vehicle (AC 15,9/14)");
+			TrafficDatLoader.Load(@"D:\Game\WLO\server\Data\TrafficSetting.txt");
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Inv.AddItem(41001, 5); // stackable in slot 1
+			// Place raft (48016) at slot 6
+			InvItem raftItem = new InvItem();
+			PhxItemInfo raftInfo = itemDat.GetItemByID(48016);
+			if (raftInfo == null) { raftInfo = new PhxItemInfo(); raftInfo.ItemID = 48016; }
+			raftItem.CopyFrom(raftInfo);
+			raftItem.Ammt = 1;
+			p1.Inv.AddItem(raftItem, 6, false);
+			Assert(p1.Inv[1].ItemID == 41001 && p1.Inv[1].Ammt == 5, "Added stackable 41001 x5 to slot 1");
+			Assert(p1.Inv[6].ItemID == 48016, "Added raft 48016 to slot 6");
+
+			// 8a. Partial drop via AC 23,3 (slot=1, qty=2, flag=1)
+			DrainOutgoingPackets(p1);
+			RecievePacket dropPkt1 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 3, 1, 2, 1 });
+			p1.Inv.ProcessSocket(dropPkt1);
+			Assert(p1.Inv[1].ItemID == 41001 && p1.Inv[1].Ammt == 3, "AC 23,3 partial drop reduced slot 1 from 5 to 3");
+			List<byte[]> dropOut = DrainOutgoingPackets(p1);
+			bool sawDropToast = false, sawDropRem = false;
+			for (int i = 0; i < dropOut.Count; i++)
+			{
+				byte[] b = dropOut[i];
+				if (b.Length >= 9 && b[4] == 23 && b[5] == 26 && (ushort)(b[6] | (b[7] << 8)) == 41001 && b[8] == 1) sawDropToast = true;
+				if (b.Length >= 8 && b[4] == 23 && b[5] == 9 && b[6] == 1 && b[7] == 2) sawDropRem = true;
+			}
+			Assert(sawDropToast && sawDropRem, "AC 23,3 emitted AC 23,26 toast & AC 23,9 (slot=1, qty=2)");
+
+			// 8b. Mount raft via AC 15,9 (invSlot=6, itemId=48016 = 0xBB90 -> 144, 187)
+			Wonderland_Private_Server.ActionCodes.AC15 ac15 = new Wonderland_Private_Server.ActionCodes.AC15();
+			DrainOutgoingPackets(p1);
+			RecievePacket mountPkt = new RecievePacket(new byte[] { 244, 68, 5, 0, 15, 9, 6, 144, 187 });
+			mountPkt.Unpack8(); // consume AC=15 like dispatcher
+			ac15.ProcessPkt(p1, mountPkt);
+			Assert(p1.ActiveVehicleId == 48016 && p1.ActiveVehicleSlot == 6, "AC 15,9 mounted raft 48016 at slot 6");
+			List<byte[]> mountOut = DrainOutgoingPackets(p1);
+			bool sawMount10 = false;
+			for (int i = 0; i < mountOut.Count; i++)
+			{
+				byte[] b = mountOut[i];
+				if (b.Length >= 13 && b[4] == 15 && b[5] == 10 && b[6] == 6)
+				{
+					uint cidSent = BitConverter.ToUInt32(b, 7);
+					ushort vehSent = BitConverter.ToUInt16(b, 11);
+					if (cidSent == cid1 && vehSent == 48016) sawMount10 = true;
+				}
+			}
+			Assert(sawMount10, "AC 15,9 emitted RECV AC 15,10 (slot=6, charId, itemId=48016)");
+
+			// 8c. Dismount raft via AC 15,14 (invSlot=6, itemId=48016)
+			DrainOutgoingPackets(p1);
+			RecievePacket dismountPkt = new RecievePacket(new byte[] { 244, 68, 5, 0, 15, 14, 6, 144, 187 });
+			dismountPkt.Unpack8();
+			ac15.ProcessPkt(p1, dismountPkt);
+			Assert(p1.ActiveVehicleId == 0 && p1.ActiveVehicleSlot == 0, "AC 15,14 dismounted raft cleanly");
+			List<byte[]> dismountOut = DrainOutgoingPackets(p1);
+			bool sawDismount11 = false;
+			for (int i = 0; i < dismountOut.Count; i++)
+			{
+				byte[] b = dismountOut[i];
+				if (b.Length >= 11 && b[4] == 15 && b[5] == 11 && b[6] == 6 && BitConverter.ToUInt32(b, 7) == cid1)
+				{
+					sawDismount11 = true;
+				}
+			}
+			Assert(sawDismount11, "AC 15,14 emitted RECV AC 15,11 (slot=6, charId)");
+
+			// 8d. Drop multi-cell raft via child cell (if Width/Height > 1, cell 7 has Parent=6) while mounted -> auto-dismounts & drops
+			p1.MountVehicle(48016, true, 6);
+			DrainOutgoingPackets(p1);
+			byte dropCell = (p1.Inv[7].Parent == 6) ? (byte)7 : (byte)6;
+			RecievePacket dropRaftPkt = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 3, dropCell, 1, 1 });
+			p1.Inv.ProcessSocket(dropRaftPkt);
+			Assert(p1.ActiveVehicleId == 0 && p1.Inv[6].ItemID == 0, "Dropping mounted raft via cell " + dropCell + " auto-dismounted & cleared slot 6");
+			DrainOutgoingPackets(p1);
+	}
+
+	// Original [Test 10] (migrated from TestPhase4.cs)
+	public static void T10_World_10(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+			Console.WriteLine("[Test 10] Player Disconnect Despawn Broadcast (AC 1,1)");
+			GenericMap despawnMap = new GenericMap(10003);
+			despawnMap.Warp_In(TeleportType.Login, p1, null, 0);
+			despawnMap.Warp_In(TeleportType.Login, p2, null, 0);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			despawnMap.RemovePlayer(p2);
+			List<byte[]> p1AfterLeave = DrainOutgoingPackets(p1);
+			bool sawDespawn1_1 = false;
+			for (int i = 0; i < p1AfterLeave.Count; i++)
+			{
+				byte[] b = p1AfterLeave[i];
+				if (b.Length >= 10 && b[4] == 1 && b[5] == 1 && BitConverter.ToUInt32(b, 6) == cid2)
+				{
+					sawDespawn1_1 = true;
+				}
+			}
+			Assert(sawDespawn1_1, "GameMap.RemovePlayer(p2) broadcast AC 1,1 (charId=p2) to p1");
+			Player[] remSnap = despawnMap.GetPlayersSnapshot();
+			Assert(remSnap.Length == 1 && remSnap[0].CharID == cid1, "GameMap snapshot only contains p1 after p2 removed");
+	}
+
+	// Original [Test 11] (migrated from TestPhase4.cs)
+	public static void T11_World_11(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+			Console.WriteLine("[Test 11] Map 10003 Sea Border Doors (sec[1]) & Vehicle Wear (AC 15,14)");
+			EvNpc door9 = EveEventLoader.GetDoor(10003, 9);
+			Assert(door9 != null && door9.ev.Count > 0 && door9.ev[0] == 17, "EveEventLoader loaded map 10003 door #9 -> ev=17");
+			EvEvent ev17 = EveEventLoader.GetEvent(10003, 17);
+			Assert(ev17 != null, "Map 10003 ev=17 exists for sea border portal #9");
+			Game.Maps.WarpData w10003_1 = EveWarpLoader.GetWarp(10003, 1);
+			Assert(w10003_1 != null && w10003_1.DstMap == 11016, "Map 10003 warp #1 targets Novice Coast 11016");
+
+			// 11b. Vehicle movement wear -> increments Damage and emits RECV AC 15,14
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			InvItem raft11 = new InvItem();
+			PhxItemInfo rInfo11 = itemDat.GetItemByID(48016);
+			if (rInfo11 == null) { rInfo11 = new PhxItemInfo(); rInfo11.ItemID = 48016; }
+			raft11.CopyFrom(rInfo11);
+			raft11.Ammt = 1;
+			raft11.Damage = 0;
+			p1.Inv.AddItem(raft11, 6, false);
+			Assert(p1.MountVehicle(48016, true, 6), "Mounted fresh raft 48016 at slot 6");
+			DrainOutgoingPackets(p1);
+			p1.OnVehicleMove(1000, 1000, 1600, 1000); // 600px -> +1 wear
+			Assert(p1.Inv[6].Damage == 1, "Moving 600px on raft incremented Damage to 1 (got " + p1.Inv[6].Damage + ")");
+			List<byte[]> wearOut = DrainOutgoingPackets(p1);
+			bool sawWear15_14 = false;
+			for (int i = 0; i < wearOut.Count; i++)
+			{
+				byte[] b = wearOut[i];
+				if (b.Length >= 17 && b[4] == 15 && b[5] == 14 && b[6] == 6 && BitConverter.ToUInt32(b, 7) == cid1 && BitConverter.ToUInt16(b, 15) == 1)
+				{
+					sawWear15_14 = true;
+				}
+			}
+			Assert(sawWear15_14, "OnVehicleMove emitted RECV AC 15,14 (slot=6, charId, fuelTicks, dmg=1)");
+			p1.DismountVehicle(true, 6);
+			DrainOutgoingPackets(p1);
+
+			// 11c. Disposable raft 48016 breaking on sea map 10003 -> dismount, remove raft, resolve warp to 11016
+			Player.ResolveVehicleMaxFuelTicks = VehicleHelper.ResolveMaxFuelTicks;
+			Assert(VehicleHelper.ResolveMaxFuelTicks(48016) == 10800u, "ResolveMaxFuelTicks(48016 Rank=5) == 10800 (round(5*1.3)*1800)");
+			Assert(VehicleHelper.ResolveMaxFuelTicks(48003) == 1800u, "ResolveMaxFuelTicks(48003 Rank=1) == 1800 (round(1*1.3)*1800)");
+			Player.OnVehicleBroken = delegate(Player pl, byte slot, ushort vid) { VehicleHelper.OnVehicleBroken(pl, slot, vid); };
+			Game.Maps.WarpData seaWarpDst = VehicleHelper.ResolveSeaBreakWarp(p1, 10003);
+			Assert(seaWarpDst != null && seaWarpDst.DstMap == 11016, "ResolveSeaBreakWarp(10003) returns Novice Coast (11016)");
+			Assert(VehicleHelper.ResolveSeaBreakWarp(p1, 12000) == null, "ResolveSeaBreakWarp(12000) returns null on normal land map");
+			GenericMap gmSea10003 = new GenericMap(10003);
+			p1.CurMap = gmSea10003;
+			p1.Inv[6].Damage = 99;
+			Assert(p1.MountVehicle(48016, true, 6), "Mounted raft 48016 at 99 damage on map 10003");
+			DrainOutgoingPackets(p1);
+			p1.OnVehicleMove(1000, 1000, 1600, 1000); // hits 100 -> breaks!
+			Assert(p1.ActiveVehicleId == 0 && p1.Inv[6].ItemID == 0, "Broken raft 48016 auto-dismounted and vanished from slot 6");
+			DrainOutgoingPackets(p1);
+
+			// 11d. Crafted vehicle 48003 breaking on normal land map 12000 -> dismount only, NO warp, stays in bag
+			GenericMap gmLand12000 = new GenericMap(12000);
+			p1.CurMap = gmLand12000;
+			InvItem boat11 = new InvItem();
+			PhxItemInfo bInfo11 = itemDat.GetItemByID(48003);
+			if (bInfo11 == null) { bInfo11 = new PhxItemInfo(); bInfo11.ItemID = 48003; }
+			boat11.CopyFrom(bInfo11);
+			boat11.Ammt = 1;
+			boat11.Damage = 99;
+			p1.Inv.AddItem(boat11, 6, false);
+			Assert(p1.MountVehicle(48003, true, 6), "Mounted crafted boat 48003 at 99 damage on land map 12000");
+			DrainOutgoingPackets(p1);
+			p1.OnVehicleMove(500, 500, 1100, 500);
+			Assert(p1.ActiveVehicleId == 0 && p1.Inv[6].ItemID == 48003 && p1.Inv[6].Damage == 100, "Crafted vehicle 48003 dismounted and remained in bag at Damage=100");
+			List<byte[]> landBreakOut = DrainOutgoingPackets(p1);
+			bool sawLandWarp = false;
+			for (int i = 0; i < landBreakOut.Count; i++)
+			{
+				byte[] b = landBreakOut[i];
+				if (b.Length >= 5 && b[4] == 12) sawLandWarp = true;
+			}
+			Assert(!sawLandWarp, "Vehicle breaking on normal land map 12000 did NOT warp player");
+			Player.OnVehicleBroken = null;
+	}
+
+	// Original [Test 14] (migrated from TestPhase4.cs)
+	public static void T14_World_14(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+		GenericMap gm11016 = new GenericMap(11016);
+		Game.Maps.WarpData wdP1 = new Game.Maps.WarpData { DstMap = 11016, DstX_Axis = 900, DstY_Axis = 700 };
+			Console.WriteLine("[Test 14] Robinson's Raft (48016) Auto-Destroy on Arrival at 11016");
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Inv.AddItem((ushort)48016, 1);
+			byte raftSlot14 = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 48016) { raftSlot14 = s; break; } }
+			Assert(raftSlot14 > 0, "Added Robinson raft 48016 to inventory at slot " + raftSlot14);
+			p1.MountVehicle(48016, true, raftSlot14);
+			GenericMap gm10003Check = new GenericMap(10003);
+			gm10003Check.Warp_In(TeleportType.CmD, p1, new Game.Maps.WarpData { DstMap = 10003, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+			Assert(p1.Inv.ContainsItem(48016) && p1.ActiveVehicleId == 48016, "Robinson raft 48016 preserved on map 10003");
+			DrainOutgoingPackets(p1);
+			gm11016.Warp_In(TeleportType.CmD, p1, wdP1, 0);
+			Assert(!p1.Inv.ContainsItem(48016) && p1.ActiveVehicleId == 0, "Robinson raft 48016 auto-dismounted and destroyed on arriving at 11016");
+			List<byte[]> p1RaftCleanup = DrainOutgoingPackets(p1);
+			bool gotAc23_9 = false;
+			for (int i = 0; i < p1RaftCleanup.Count; i++)
+			{
+				byte[] b = p1RaftCleanup[i];
+				if (b.Length >= 8 && b[4] == 23 && b[5] == 9 && b[6] == raftSlot14) gotAc23_9 = true;
+			}
+			Assert(gotAc23_9, "Client received AC 23,9 removal packet for Robinson raft");
+	}
+
+	// Original [Test 20r] (migrated from TestPhase4.cs)
+	public static void T20_World_20r(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+			Console.WriteLine("[Test 20] Return to Respawn Point (AC 5, 17)");
+			Game.Maps.WarpData rw1 = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(p1, 1);
+			Game.Maps.WarpData rw2 = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(p1, 2);
+			Game.Maps.WarpData rw3 = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(p1, 3);
+			Assert(rw1.DstMap == 11016 && rw1.DstX_Axis == 1181 && rw1.DstY_Axis == 243, "AC 5,17 choice 1 -> Beach 11016 (1181,243)");
+			Assert(rw2.DstMap == 12000 && rw2.DstX_Axis == 892 && rw2.DstY_Axis == 734, "AC 5,17 choice 2 -> Kelan Village 12000 (892,734)");
+			Assert(rw3.DstMap == 11094 && rw3.DstX_Axis == 1141 && rw3.DstY_Axis == 852, "AC 5,17 choice 3 -> Amusement Park 11094 (1141,852)");
+			Wonderland_Private_Server.ActionCodes.AC05 ac05 = new Wonderland_Private_Server.ActionCodes.AC05();
+			Assert(ac05.ID == 5, "AC05.ID == 5");
+			byte[] ac5Raw = new byte[7];
+			ac5Raw[0] = 244; ac5Raw[1] = 68; ac5Raw[2] = 3; ac5Raw[3] = 0;
+			ac5Raw[4] = 5; ac5Raw[5] = 17; ac5Raw[6] = 1;
+			RecievePacket ac5Rp = new RecievePacket(ac5Raw);
+			ac5Rp.Unpack8();
+			DrainOutgoingPackets(p1);
+			ac05.ProcessPkt(p1, ac5Rp);
+			Assert(true, "AC05.ProcessPkt(5, 17, 1) executed safely");
+	}
+
+	// Original [Test 22] (migrated from TestPhase4.cs)
+	public static void T22_World_22(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+			Console.WriteLine("[Test 22] eve.Emg sec[0] Roaming Wild Mob Filter (Map 12007/12002/60000)");
+			Assert(EveEventLoader.MapCount == 1107, "EveEventLoader parsed all 1107 maps");
+			for (ushort cidStatic = 1; cidStatic <= 6; cidStatic++)
+			{
+				EvNpc stNpc = EveEventLoader.GetNpc(12007, cidStatic);
+				Assert(stNpc != null && stNpc.moveType == 1 && stNpc.walkRangeX == 0 && stNpc.walkRangeY == 0
+					&& !GenericMap.IsRoamingWildMob(12007, stNpc),
+					"12007 static/quest NPC click=" + cidStatic + " is NOT roaming wild mob");
+			}
+			EvNpc mob12007_7 = EveEventLoader.GetNpc(12007, 7);
+			EvNpc mob12007_8 = EveEventLoader.GetNpc(12007, 8);
+			Assert(mob12007_7 != null && mob12007_7.bType == 5 && mob12007_7.moveType == 5
+				&& mob12007_7.walkRangeX == 206 && mob12007_7.walkRangeY == 192
+				&& GenericMap.IsRoamingWildMob(12007, mob12007_7),
+				"12007 click=7 (Red Rock) is roaming wild mob with range (206,192)");
+			Assert(mob12007_8 != null && mob12007_8.bType == 5 && mob12007_8.moveType == 5
+				&& mob12007_8.walkRangeX == 287 && mob12007_8.walkRangeY == 196
+				&& GenericMap.IsRoamingWildMob(12007, mob12007_8),
+				"12007 click=8 (Green Rock) is roaming wild mob with range (287,196)");
+			EvNpc rob4 = EveEventLoader.GetNpc(12002, 4);
+			EvNpc rob5 = EveEventLoader.GetNpc(12002, 5);
+			Assert(!GenericMap.IsRoamingWildMob(12002, rob4) && !GenericMap.IsRoamingWildMob(12002, rob5),
+				"12002 robbers (click=4,5) are NOT roaming wild mobs");
+			EvNpc m60k_1 = EveEventLoader.GetNpc(60000, 1);
+			EvNpc m60k_5 = EveEventLoader.GetNpc(60000, 5);
+			Assert(GenericMap.IsRoamingWildMob(60000, m60k_1) && !GenericMap.IsRoamingWildMob(60000, m60k_5),
+				"60000 click=1 is roaming wild mob and click=5 is stationary prop");
+	}
+
+}

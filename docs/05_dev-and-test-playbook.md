@@ -23,7 +23,7 @@
 ---
 
 ## 3. 自動化回歸測試（6 套套件）
-> 測試執行檔與原始碼位於對話暫存 `scratch\`，執行前須確認 MariaDB（`3306`）已啟動：
+> **測試原始碼已納入版控 `tests/`**（`tests/Phase3B..3F/`、`tests/Phase4/` 依領域拆檔、共用 `tests/common/TestEnv.cs`），編譯輸出在 `tests/build/`（gitignored）。一鍵執行：`powershell -ExecutionPolicy Bypass -File D:\Game\WLO\tools\dev.ps1`（停服 → 建置部署 → 確保 MariaDB → 編譯並跑全部套件 → 摘要）。常用參數：`-SkipBuild`、`-BuildOnly`、`-Suite 3E,4`、`-TestFilter Tent`（Phase4 方法名稱子字串）。Phase4 每個測試以 `Phase4Ctx.Reset()` 取得全新 Player/DB 資料，互不污染；新增測試請加在 `tests/Phase4/<領域>Tests.cs`，命名 `T##_<領域>_<編號>(Phase4Ctx c)`。
 - `TestPhase3B.exe` — 任務條件分支、步驟推進、MariaDB `charquest`/`charunlocks`
 - `TestPhase3C.exe` — 技能表、`Send_5_3`、`charskills`、屬性相剋/護盾/AoE、`dp == 4` 戰後回呼
 - `TestPhase3D.exe` — 寵物/坐騎/載具與 `charpets`

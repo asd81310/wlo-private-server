@@ -19,7 +19,11 @@ Follow this order to avoid aimless searching:
 3. **Trace Server Handler & Data**: Read the single target handler in `server_src/` and check the corresponding `eve.Emg` / `.dat` record.
 4. **Escalate to Client RE Only When Needed**: Only invoke Ghidra, Frida, or x32dbg when the root cause involves client-side parsing, rendering, state flags, or an undocumented opcode.
 
-## 2. Scenario-to-Tool Matrix
+## 2. Stop-and-Confirm Rule (Avoid Rabbit-Hole Reproduction)
+- If logs and initial code/tool investigation (e.g., server logs, DB queries, Ghidra) cannot reproduce or pinpoint the bug scenario after a couple of focused passes, **stop digging deeper** instead of endlessly chasing speculative code paths or trying to force a reproduction.
+- Step back and ask the user to re-test and confirm the exact reproduction steps / real scenario, or capture fresh matching server logs / screenshots first (the issue may be low-frequency, intermittent, or specific to a rare sequence). Only resume deep investigation once reproducible evidence or clear logs are available.
+
+## 3. Scenario-to-Tool Matrix
 `aLogin.exe` is a **32-bit (x86)** executable — always use the 32-bit tool variants.
 
 | Scenario | Primary Tool | Path / Command |
@@ -32,7 +36,7 @@ Follow this order to avoid aimless searching:
 | Binary `.dat` / `eve.Emg` / raw packet structure inspection | ImHex | `C:\Program Files\ImHex\imhex-gui.exe` |
 | Unknown external `.exe` / `.dll` packer or compiler check | Detect It Easy | `D:\Tools\DIE\die.exe` |
 
-## 3. Verification & Pitfall Checks
+## 4. Verification & Pitfall Checks
 - **Packet Byte Verification**: Prefer deterministic unit/regression tests (`CreateTestPlayer` with `is_sending = true`, dequeuing `Client3.m_OutgoingPackets` via reflection) over manual in-game clicking alone.
 - **State Sync Consistency**: For map/prop/NPC/quest issues, verify both initial map-entry sync (`GenericMap.SendMapInfo`) and live interaction updates (e.g., `AC 22, 1` prop state sync, `w0`/`w1` condition checks).
 - **Document Findings**: Record any newly discovered opcode, VA, struct offset, or `eve.Emg` quirk in `docs/02_opcode-index.md` or `docs/04_client-structs-and-eve.md` before finishing.

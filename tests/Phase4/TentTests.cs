@@ -1,0 +1,328 @@
+﻿#pragma warning disable 168
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using DataBase;
+using DataFiles;
+using Game;
+using Game.Code;
+using Network;
+using Server;
+// Domain: Tent (tests run in original order; use dev.ps1 -TestFilter Tent)
+static partial class Phase4Tests
+{
+	// Original [Test 19] (migrated from TestPhase4.cs)
+	public static void T19_Tent_19(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+			Console.WriteLine("[Test 19] Tent Entry MapID 63507 (CharID=10002 collision fix)");
+			Player tentPlayer = CreateTestPlayer(10002u, "TentOwner10002", itemDat);
+			GenericMap gm12000_19 = new GenericMap(12000);
+			gm12000_19.Warp_In(TeleportType.Login, tentPlayer, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+			tentPlayer.Tent.Open();
+			DrainOutgoingPackets(tentPlayer);
+			gm12000_19.onEnterTent(10002u, tentPlayer);
+			Assert(tentPlayer.CurMap is Tent && tentPlayer.Flags.HasFlag(PlayerFlag.InTent), "tentPlayer entered Tent instance with InTent flag");
+			List<byte[]> tentAc12 = DrainOutgoingPackets(tentPlayer);
+			int ac12Count19 = 0;
+			bool anyBad10002 = false;
+			for (int i = 0; i < tentAc12.Count; i++)
+			{
+				byte[] b = tentAc12[i];
+				if (b.Length >= 11 && b[4] == 12)
+				{
+					ac12Count19++;
+					ushort dstMap = BitConverter.ToUInt16(b, 9);
+					if (dstMap != 63507) anyBad10002 = true;
+				}
+			}
+			Assert(ac12Count19 == 1 && !anyBad10002, "Single Warp_Out AC 12 packet used DstMap=63507 (no duplicate banner and no 10002 leak)");
+			Assert(tentPlayer.Tent.HasItem(38049) && tentPlayer.Tent.HasItem(38055), "Starter Workbench (38049) and Recycling Bin (38055) seeded in fresh tent");
+			Wonderland_Private_Server.ActionCodes.AC20 ac20_19 = new Wonderland_Private_Server.ActionCodes.AC20();
+			byte[] exitTentRaw = new byte[8];
+			exitTentRaw[0] = 244; exitTentRaw[1] = 68; exitTentRaw[2] = 4; exitTentRaw[3] = 0;
+			exitTentRaw[4] = 20; exitTentRaw[5] = 8; exitTentRaw[6] = 1; exitTentRaw[7] = 0;
+			RecievePacket exitTentRp = new RecievePacket(exitTentRaw);
+			exitTentRp.Unpack8();
+			ac20_19.ProcessPkt(tentPlayer, exitTentRp);
+			Assert(tentPlayer.CurMap == gm12000_19 && !tentPlayer.Flags.HasFlag(PlayerFlag.InTent), "AC 20,8 portal=1 cleanly exited tent back to Map 12000");
+			tentPlayer.Tent.Close();
+			gm12000_19.RemovePlayer(tentPlayer);
+	}
+
+	// Original [Test 23] (migrated from TestPhase4.cs)
+	public static void T23_Tent_23(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+			Console.WriteLine("[Test 23] Tent Furniture List AC 62,4 & Legacy Coordinate Migration");
+			Player tent23 = CreateTestPlayer(10002u, "TentOwner23", itemDat);
+			GenericMap gm12000_23 = new GenericMap(12000);
+			gm12000_23.Warp_In(TeleportType.Login, tent23, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+			tent23.Tent.Open();
+			DrainOutgoingPackets(tent23);
+			gm12000_23.onEnterTent(10002u, tent23);
+			List<byte[]> tentPkts23 = DrainOutgoingPackets(tent23);
+			byte[] ac62_4 = null;
+			bool gotWrong65_7 = false;
+			for (int i = 0; i < tentPkts23.Count; i++)
+			{
+				byte[] b = tentPkts23[i];
+				if (b.Length >= 6 && b[4] == 65 && b[5] == 7) gotWrong65_7 = true;
+				if (b.Length >= 10 && b[4] == 62 && b[5] == 4) ac62_4 = b;
+			}
+			Assert(!gotWrong65_7, "onEnterTent did NOT emit wrong AC 65,7 packet");
+			Assert(ac62_4 != null && ac62_4.Length == 128, "AC 62,4 packet emitted with exact length 128B (10 + 2*59)");
+			Assert(BitConverter.ToUInt32(ac62_4, 6) == 10002u, "AC 62,4 ownerCharId == 10002");
+			// Entry #0 at offset 10: slot=1, item=38049, X=32, Y=40, Z=1, rot=0, floor=0 (+49=59)
+			Assert(BitConverter.ToUInt16(ac62_4, 10) == 1 && BitConverter.ToUInt16(ac62_4, 12) == 38049
+				&& BitConverter.ToUInt32(ac62_4, 14) == 32 && BitConverter.ToUInt32(ac62_4, 18) == 40
+				&& BitConverter.ToUInt32(ac62_4, 22) == 1 && ac62_4[26] == 0 && ac62_4[59] == 0,
+				"Entry #0 (Workbench 38049) encoded at (32,40,1) floor=0");
+			// Entry #1 at offset 69: slot=2, item=38055, X=38, Y=40, Z=1, rot=0, floor=0 (+49=118)
+			Assert(BitConverter.ToUInt16(ac62_4, 69) == 2 && BitConverter.ToUInt16(ac62_4, 71) == 38055
+				&& BitConverter.ToUInt32(ac62_4, 73) == 38 && BitConverter.ToUInt32(ac62_4, 77) == 40
+				&& BitConverter.ToUInt32(ac62_4, 81) == 1 && ac62_4[85] == 0 && ac62_4[118] == 0,
+				"Entry #1 (Recycling Bin 38055) encoded at (38,40,1) floor=0");
+
+			// Legacy invalid pixel/floor rows auto-migrate on LoadItems
+			List<TentItem> legacy = new List<TentItem>();
+			PhxItemInfo infoWb = new PhxItemInfo(); infoWb.ItemID = 38049;
+			PhxItemInfo infoRb = new PhxItemInfo(); infoRb.ItemID = 38055;
+			TentItem legWb = new TentItem(); legWb.CopyFrom(infoWb); legWb.index = 1; legWb.tentX = 420; legWb.tentY = 420; legWb.tentZ = 0; legWb.floor = 1;
+			TentItem legRb = new TentItem(); legRb.CopyFrom(infoRb); legRb.index = 2; legRb.tentX = 560; legRb.tentY = 420; legRb.tentZ = 0; legRb.floor = 1;
+			legacy.Add(legWb); legacy.Add(legRb);
+			tent23.Tent.LoadItems(legacy);
+			List<TentItem> migratedSnap = tent23.Tent.GetItemsSnapshot();
+			Assert(migratedSnap.Count == 2
+				&& migratedSnap[0].tentX == 32 && migratedSnap[0].tentY == 40 && migratedSnap[0].tentZ == 1 && migratedSnap[0].floor == 0
+				&& migratedSnap[1].tentX == 38 && migratedSnap[1].tentY == 40 && migratedSnap[1].tentZ == 1 && migratedSnap[1].floor == 0,
+				"Legacy (420,420,0,fl=1) & (560,420,0,fl=1) migrated to valid 1F grid coords");
+			tent23.Tent.Close();
+			gm12000_23.RemovePlayer(tent23);
+	}
+
+	// Original [Test 25] (migrated from TestPhase4.cs)
+	public static void T26_Tent_25(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
+		GenericMap gm12000_23 = new GenericMap(12000);
+		Wonderland_Private_Server.ActionCodes.AC64 ac64 = new Wonderland_Private_Server.ActionCodes.AC64();
+			Console.WriteLine("[Test 25] Tent Furniture AC 62 (1..6), Tool Mount & Mission Notebook AC 24");
+			cdb.EnsureTentItemsTable();
+			Tent t25 = p1.Tent;
+			p1.CurMap = gm12000_23;
+			p1.CurX = 500;
+			p1.CurY = 500;
+			t25.Open();
+			gm12000_23.onEnterTent(cid1, p1);
+			Assert(p1.CurMap == t25, "25a p1 entered Tent via onEnterTent");
+			Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+
+			// 25a. Mount 石刀 (38058) from bag onto 工作平台 (38049, slot 1) via C->S 62,4
+			p1.Inv.AddItem(38058, 1);
+			byte knifeBagSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38058) { knifeBagSlot = s; break; } }
+			Assert(knifeBagSlot > 0, "25a Added 38058 to bag slot " + knifeBagSlot);
+			DrainOutgoingPackets(p1);
+			byte[] mntRaw = new byte[] { 244, 68, 5, 0, 62, 4, knifeBagSlot, 1, 0 };
+			RecievePacket mntRp = new RecievePacket(mntRaw); mntRp.Unpack8();
+			ac62.ProcessPkt(p1, mntRp);
+			List<byte[]> mntPkts = DrainOutgoingPackets(p1);
+			byte[] p62_5 = mntPkts.Find(delegate(byte[] b) { return b.Length >= 12 && b[4] == 62 && b[5] == 5; });
+			Assert(p62_5 != null && BitConverter.ToUInt16(p62_5, 6) == 3 && BitConverter.ToUInt16(p62_5, 8) == 38058 && BitConverter.ToUInt16(p62_5, 10) == 1,
+				"25a C->S 62,4 emitted S->C 62,5 (childSlot=3, item=38058, parentSlot=1)");
+			Assert(t25.HasItem(38058) && p1.Inv[knifeBagSlot].ItemID == 0, "25a Tent has 38058 & bag slot cleared");
+
+			// 25b. Craft a recipe requiring ToolItemID == 38058 via AC 64,1
+			ushort rec38058Idx = 0;
+			Compound2Recipe rec38058 = null;
+			for (ushort ri = 1; ri <= 800; ri++)
+			{
+				Compound2Recipe cand = Compound2DatLoader.GetByIndex(ri);
+				if (cand != null && cand.ToolItemID == 38058 && cand.Materials.Count > 0)
+				{
+					rec38058Idx = ri;
+					rec38058 = cand;
+					break;
+				}
+			}
+			Assert(rec38058 != null, "25b Found Compound2 recipe requiring 38058: idx=" + rec38058Idx + " out=" + (rec38058 != null ? rec38058.OutputItemID : 0));
+			for (int mi = 0; mi < rec38058.Materials.Count; mi++)
+			{
+				p1.Inv.AddItem(rec38058.Materials[mi].ItemID, (byte)rec38058.Materials[mi].Qty);
+			}
+			DrainOutgoingPackets(p1);
+			byte[] c58Raw = new byte[] {
+				244, 68, 12, 0,
+				64, 1, 1, 0,
+				(byte)(rec38058Idx & 0xFF), (byte)(rec38058Idx >> 8),
+				1,
+				0, 0, 0, 0, 0, 0
+			};
+			RecievePacket c58Rp = new RecievePacket(c58Raw); c58Rp.Unpack8();
+			ac64.ProcessPkt(p1, c58Rp);
+			Assert(p1.Inv.ContainsItem(rec38058.OutputItemID), "25b Crafted " + rec38058.OutputItemID + " using mounted 38058");
+
+			// 25c. Place floor workstation 木工鋸台 (38007) via C->S 62,1, move/rotate via C->S 62,3, and craft 37010
+			p1.Inv.AddItem(38007, 1);
+			byte sawBagSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38007) { sawBagSlot = s; break; } }
+			Assert(sawBagSlot > 0, "25c Added 38007 to bag slot " + sawBagSlot);
+			DrainOutgoingPackets(p1);
+			byte[] plRaw = new byte[4 + 16];
+			plRaw[0] = 244; plRaw[1] = 68; plRaw[2] = 16; plRaw[3] = 0;
+			plRaw[4] = 62; plRaw[5] = 1; plRaw[6] = sawBagSlot;
+			BitConverter.GetBytes(35u).CopyTo(plRaw, 7);
+			BitConverter.GetBytes(44u).CopyTo(plRaw, 11);
+			BitConverter.GetBytes(1u).CopyTo(plRaw, 15);
+			plRaw[19] = 1;
+			RecievePacket plRp = new RecievePacket(plRaw); plRp.Unpack8();
+			ac62.ProcessPkt(p1, plRp);
+			List<byte[]> plPkts = DrainOutgoingPackets(p1);
+			byte[] p62_1 = plPkts.Find(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 1; });
+			Assert(p62_1 != null && p62_1.Length == 65 && t25.HasItem(38007), "25c C->S 62,1 placed 38007 & emitted 65B S->C 62,1");
+			ushort sawFurnSlot = BitConverter.ToUInt16(p62_1, 6);
+
+			DrainOutgoingPackets(p1);
+			byte[] mvRaw = new byte[4 + 17];
+			mvRaw[0] = 244; mvRaw[1] = 68; mvRaw[2] = 17; mvRaw[3] = 0;
+			mvRaw[4] = 62; mvRaw[5] = 3;
+			BitConverter.GetBytes(sawFurnSlot).CopyTo(mvRaw, 6);
+			BitConverter.GetBytes(36u).CopyTo(mvRaw, 8);
+			BitConverter.GetBytes(45u).CopyTo(mvRaw, 12);
+			BitConverter.GetBytes(1u).CopyTo(mvRaw, 16);
+			mvRaw[20] = 2;
+			RecievePacket mvRp = new RecievePacket(mvRaw); mvRp.Unpack8();
+			ac62.ProcessPkt(p1, mvRp);
+			List<byte[]> mvPkts = DrainOutgoingPackets(p1);
+			byte[] p62_3 = mvPkts.Find(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 3; });
+			TentItem sawTi = t25.GetFurnitureByIndex((byte)sawFurnSlot);
+			Assert(p62_3 != null && p62_3.Length == 21 && sawTi != null && sawTi.tentX == 36 && sawTi.tentY == 45 && sawTi.rotate == 2,
+				"25c C->S 62,3 moved 38007 to (36,45,rot=2) & emitted 21B S->C 62,3");
+
+			// Craft 37010 (requires 38007)
+			ushort rec38007Idx = 0;
+			Compound2Recipe rec38007 = null;
+			for (ushort ri = 1; ri <= 800; ri++)
+			{
+				Compound2Recipe cand = Compound2DatLoader.GetByIndex(ri);
+				if (cand != null && cand.OutputItemID == 37010 && cand.ToolItemID == 38007)
+				{
+					rec38007Idx = ri;
+					rec38007 = cand;
+					break;
+				}
+			}
+			Assert(rec38007 != null, "25c Found 37010 recipe requiring 38007 idx=" + rec38007Idx);
+			for (int mi = 0; mi < rec38007.Materials.Count; mi++)
+			{
+				p1.Inv.AddItem(rec38007.Materials[mi].ItemID, (byte)rec38007.Materials[mi].Qty);
+			}
+			byte[] c07Raw = new byte[] {
+				244, 68, 12, 0,
+				64, 1, (byte)(sawFurnSlot & 0xFF), (byte)(sawFurnSlot >> 8),
+				(byte)(rec38007Idx & 0xFF), (byte)(rec38007Idx >> 8),
+				1,
+				0, 0, 0, 0, 0, 0
+			};
+			RecievePacket c07Rp = new RecievePacket(c07Raw); c07Rp.Unpack8();
+			ac64.ProcessPkt(p1, c07Rp);
+			Assert(p1.Inv.ContainsItem(37010), "25c Crafted 37010 using placed floor workstation 38007");
+
+			// 25d. MariaDB chartentitems parentSlot persistence + SendMapInfo AC 62,4 + 62,5
+			Assert(cdb.SaveTent(cid1, t25), "25d SaveTent persisted tent + attached 38058 + placed 38007");
+			Player p1Reload25 = CreateTestPlayer(cid1, "P1Rel", itemDat);
+			gdb.LoadFinalData(p1Reload25);
+			TentItem relKnife = p1Reload25.Tent.GetFurnitureByIndex(3);
+			TentItem relSaw = p1Reload25.Tent.GetFurnitureByIndex((byte)sawFurnSlot);
+			Assert(relKnife != null && relKnife.ItemID == 38058 && relKnife.parentSlot == 1, "25d Reloaded 38058 with parentSlot=1");
+			Assert(relSaw != null && relSaw.ItemID == 38007 && relSaw.tentX == 36 && relSaw.tentY == 45, "25d Reloaded 38007 at (36,45)");
+
+			DrainOutgoingPackets(p1);
+			MethodInfo sendMapInfo25 = typeof(Tent).GetMethod("SendMapInfo", BindingFlags.Instance | BindingFlags.NonPublic);
+			sendMapInfo25.Invoke(t25, new object[] { p1, false });
+			List<byte[]> enterPkts = DrainOutgoingPackets(p1);
+			bool has62_4 = enterPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 4; });
+			bool has62_5 = enterPkts.Exists(delegate(byte[] b) { return b.Length >= 12 && b[4] == 62 && b[5] == 5 && BitConverter.ToUInt16(b, 8) == 38058; });
+			Assert(has62_4 && has62_5, "25d Tent SendMapInfo emitted AC 62,4 + AC 62,5 for attached 38058");
+
+			// 25e. Pickup guard when workbench has child, Detach (62,6), Pickup (62,2), Recycle (62,5)
+			byte[] pkParentRaw = new byte[] { 244, 68, 4, 0, 62, 2, 1, 0 };
+			RecievePacket pkParentRp = new RecievePacket(pkParentRaw); pkParentRp.Unpack8();
+			ac62.ProcessPkt(p1, pkParentRp);
+			Assert(t25.HasItem(38049), "25e Pickup of parent workbench blocked while 38058 attached");
+
+			byte[] detRaw = new byte[] { 244, 68, 6, 0, 62, 6, 3, 0, 1, 0 };
+			RecievePacket detRp = new RecievePacket(detRaw); detRp.Unpack8();
+			ac62.ProcessPkt(p1, detRp);
+			Assert(!t25.HasItem(38058) && p1.Inv.ContainsItem(38058), "25e C->S 62,6 detached 38058 back to bag");
+
+			byte[] pkSawRaw = new byte[] { 244, 68, 4, 0, 62, 2, (byte)(sawFurnSlot & 0xFF), (byte)(sawFurnSlot >> 8) };
+			RecievePacket pkSawRp = new RecievePacket(pkSawRaw); pkSawRp.Unpack8();
+			ac62.ProcessPkt(p1, pkSawRp);
+			Assert(!t25.HasItem(38007) && p1.Inv.ContainsItem(38007), "25e C->S 62,2 picked up 38007 back to bag");
+
+			p1.Inv.AddItem(41001, 1);
+			byte trashSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 41001) { trashSlot = s; break; } }
+			Assert(trashSlot > 0, "25e Added 41001 to bag slot " + trashSlot + " for recycle test");
+			byte[] recRaw = new byte[] { 244, 68, 6, 0, 62, 5, trashSlot, 1, 2, 0 };
+			RecievePacket recRp = new RecievePacket(recRaw); recRp.Unpack8();
+			ac62.ProcessPkt(p1, recRp);
+			Assert(p1.Inv[trashSlot].ItemID == 0, "25e C->S 62,5 recycled 41001 into recycling bin slot 2");
+
+			// 25f. Mission Notebook (Mark.dat + AC 24)
+			Assert(MarkDatLoader.Load(@"D:\Game\WLO\client\data\Mark.dat"), "25f Loaded Mark.dat");
+			Assert(MarkDatLoader.Count >= 2000, "25f MarkDatLoader.Count >= 2000 (got " + MarkDatLoader.Count + ")");
+			MarkInfo m13044 = MarkDatLoader.Get(13044);
+			MarkInfo m13045 = MarkDatLoader.Get(13045);
+			Assert(m13044 != null && m13044.BitIndex == 0 && m13045 != null && m13045.BitIndex == 59,
+				"25f Mark.dat 13044 BitIndex=0, 13045 BitIndex=59");
+
+			Player.OnQuestFlagChanged = MissionHelper.OnQuestFlagChanged;
+			p1.SetQuestFlag(13044, 0);
+			p1.SetQuestFlag(13045, 0);
+			DrainOutgoingPackets(p1);
+			p1.SetQuestFlag(13044, 1);
+			p1.SetQuestFlag(13044, 3);
+			p1.SetQuestFlag(13044, 0);
+			p1.SetQuestFlag(13045, 1);
+			List<byte[]> qPkts = DrainOutgoingPackets(p1);
+			Assert(qPkts.Count == 4, "25f SetQuestFlag emitted 4 AC 24 packets (got " + qPkts.Count + ")");
+			Assert(qPkts[0][4] == 24 && qPkts[0][5] == 1 && BitConverter.ToUInt16(qPkts[0], 6) == 13044 && qPkts[0][8] == 1, "25f AC 24,1 (13044, +1)");
+			Assert(qPkts[1][4] == 24 && qPkts[1][5] == 1 && BitConverter.ToUInt16(qPkts[1], 6) == 13044 && qPkts[1][8] == 2, "25f AC 24,1 (13044, +2)");
+			Assert(qPkts[2][4] == 24 && qPkts[2][5] == 4 && BitConverter.ToUInt16(qPkts[2], 6) == 13044, "25f AC 24,4 (13044 cleared)");
+			Assert(qPkts[3][4] == 24 && qPkts[3][5] == 5 && BitConverter.ToUInt16(qPkts[3], 6) == 59 && qPkts[3][8] == 1, "25f AC 24,5 (BitIndex=59, 1)");
+
+			Player pLog = CreateTestPlayer(9999983u, "P24Log", itemDat);
+			pLog.SetQuestFlag(13004, 2);
+			pLog.SetQuestFlag(13045, 1); // BitIndex 59 -> byteIdx=8, mask=1<<2=0x04
+			pLog.SetQuestFlag(13033, 1); // BitIndex 32 -> byteIdx=4, mask=1<<7=0x80
+			DrainOutgoingPackets(pLog);
+			MissionHelper.SendAllMissionsOnLogin(pLog);
+			List<byte[]> logPkts = DrainOutgoingPackets(pLog);
+			byte[] p24_6 = logPkts.Find(delegate(byte[] b) { return b.Length >= 10 && b[4] == 24 && b[5] == 6; });
+			byte[] p24_7 = logPkts.Find(delegate(byte[] b) { return b.Length >= 10 && b[4] == 24 && b[5] == 7; });
+			Assert(p24_6 != null && p24_6[6] == 1 && BitConverter.ToUInt16(p24_6, 7) == 13004 && p24_6[9] == 2,
+				"25f SendAllMissionsOnLogin emitted AC 24,6 (slot=1, 13004, 2)");
+			bool hasBit32 = false, hasBit59 = false;
+			if (p24_7 != null)
+			{
+				for (int idx = 6; idx + 1 < p24_7.Length; idx += 2)
+				{
+					if (p24_7[idx] == 4 && (p24_7[idx + 1] & 0x80) != 0) hasBit32 = true;
+					if (p24_7[idx] == 8 && (p24_7[idx + 1] & 0x04) != 0) hasBit59 = true;
+				}
+			}
+			Assert(hasBit32 && hasBit59, "25f SendAllMissionsOnLogin emitted AC 24,7 with BitIndex 32 (4,0x80) & 59 (8,0x04)");
+			QuestEventEngine.ClearPlayerState(cid1);
+	}
+
+}

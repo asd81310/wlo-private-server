@@ -24,8 +24,13 @@ Before searching broadly across `server_src/` or running Ghidra / reverse-engine
 ## 3. Regression Testing & DLL Hygiene
 - Start MariaDB (`3306`) as a background daemon before running DB-backed tests.
 - **Never copy server DLLs** (`wlo.pserver.core.dll`, `PhoenixData.dll`, `Wonderland Private Server.exe`, `RCLibrary.dll`, `MySql.Data.dll`) into test `scratch\` directories. Always resolve them from `D:\Game\WLO\server\` via `AppDomain.CurrentDomain.AssemblyResolve` (with a `[ThreadStatic]` re-entrancy guard), and ensure standalone test executables have a matching `.exe.config` redirecting `MySql.Data` to `8.0.33.0`.
-- After modifying `server_src/`, verify with the 6 regression suites (`TestPhase3B`, `TestPhase3C`, `TestPhase3D`, `TestPhase3E`, `TestPhase3F`, `TestPhase4`) and add a new regression test for any newly fixed bug.
+- **Test sources live in version-controlled `tests/`** (`tests/Phase3B..3F/`, `tests/Phase4/` split by domain: Party/Trade/Battle/Quest/World/Tent/Account, shared helpers in `tests/common/TestEnv.cs`). Never put regression tests in conversation `scratch\`.
+- **One-command loop**: `powershell -ExecutionPolicy Bypass -File D:\Game\WLO\tools\dev.ps1` (stop server → build/deploy → ensure MariaDB → compile + run all suites → PASS/FAIL summary). Useful flags: `-SkipBuild`, `-BuildOnly`, `-Suite 3E,4`, `-TestFilter Tent` (Phase4 method-name substring).
+- After modifying `server_src/`, verify with the 6 regression suites (`TestPhase3B`–`TestPhase3F`, `TestPhase4`) via `dev.ps1` and add a new regression test for any newly fixed bug. Phase4 tests are `public static void T##_<Domain>_<N>(Phase4Ctx c)` in `tests/Phase4/<Domain>Tests.cs`; each test gets fresh Players/DB rows from `Phase4Ctx.Reset()`, so never depend on state left by another test.
 
 ## 4. Living Documentation & Git Hygiene
 - Whenever a new opcode, packet format, client VA/struct offset, or `eve.Emg` rule is verified, update `docs/02_opcode-index.md` and/or `docs/04_client-structs-and-eve.md`.
 - Never commit runtime logs, MariaDB data, temporary scratch files, or unrelated untracked files (e.g., `TEST_CHECKLIST.md`). Always check `git diff --cached --name-only` before committing.
+
+## 5. Debugging Escalation & Stop-and-Confirm
+- If a bug cannot be reproduced or narrowed down from logs and initial tool/code checks after focused passes, **stop digging deeper** instead of endlessly chasing speculative scenarios. Ask the user to re-test and confirm the exact reproduction steps or capture matching logs first (see `.agents/rules/wlo-debug-and-tools.md`).
