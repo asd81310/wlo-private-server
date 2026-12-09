@@ -28,7 +28,7 @@
 - **TCP 埠號**：`127.0.0.1:6414`
 - **加密**：線路上逐位元組 `XOR 0xAD`（由 `RCLibrary.dll` 的 `Client3` / `SocketClient` 處理）
 - **封包頭**：`0xF4 0x44`（`ushort 17652`）＋ `ushort payloadLen` ＋ `[byte AC][byte Sub][payload...]`
-- **組包工具**：`Tools.FromFormat("bbWb", ac, sub, ...)`（`server_src/wlo.pserver.core/System/Tools.cs`）或 `new SendPacket(17652)`
+- **組包工具**：`Tools.FromFormat("bbWb", ac, sub, ...)`（`server_src/wlo.pserver.core/System/Tools.cs`）、`new SendPacket(17652)`，或領域封包 Builder（`server_src/wlo.pserver.core/Network/Packets/`：`MissionPackets`、`TentPackets`、`PetPackets`）
 
 ### Server 端入口
 1. **監聽與連線**：`server_src/WonderlandPrivateServer/Server/LoginServer.cs` 接受 TCP 連線，建立 `Player`（包裝 `SocketClient`）。
@@ -55,5 +55,5 @@
 | 類別 | 檔案 | 負責資料表 |
 | :--- | :--- | :--- |
 | `UserDataBase` | `server_src/wlo.pserver.core/DataBase/UserDataBase.cs` | `user`（帳號密碼驗證、不存在自動註冊且 `char_delete_code = password`、`character1ID`/`character2ID`、`IM`） |
-| `CharacterDataBase` | `server_src/wlo.pserver.core/DataBase/CharacterDataBase.cs` | `characters`、`stats`、`inventory`、`charactersextdata`、`charquest`、`charunlocks`、`charskills`、`charpets`、`chartent`、`chartentitems` |
+| `CharacterDataBase` | `server_src/wlo.pserver.core/DataBase/CharacterDataBase*.cs`（依領域拆分為 `Schema` / `Tent` / `Pets` / `QuestSkills`）＋ `SchemaMigrator.cs` | `characters`、`stats`、`inventory`、`charactersextdata`、`charquest`、`charunlocks`、`charskills`、`charpets`、`chartent`、`chartentitems` |
 | `GameDataBase` | `server_src/wlo.pserver.core/DataBase/GameDataBase.cs` | `charquest` / `charunlocks` 輔助與遊戲世界設定 |

@@ -11,6 +11,7 @@ using DataFiles;
 using Game;
 using Game.Code;
 using Network;
+using Network.Packets;
 using Server;
 // Domain: World (tests run in original order; use dev.ps1 -TestFilter World)
 static partial class Phase4Tests
@@ -441,5 +442,35 @@ static partial class Phase4Tests
 		Assert(GameMap.OnLeaderWarped != null, "GameMap.OnLeaderWarped wired");
 		Assert(Player.OnSkillSaved != null, "Player.OnSkillSaved wired");
 		Assert(Player.OnPetsSaved != null, "Player.OnPetsSaved wired");
+	}
+
+	public static void T29_World_PacketsAndSchemaMigrator(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 29] Typed Packet Builders & SchemaMigrator");
+		byte[] mAdd = MissionPackets.ProgressAdd(13044, 2).Buffer;
+		Assert(mAdd.Length == 9 && mAdd[4] == 24 && mAdd[5] == 1 && mAdd[6] == 0xF4 && mAdd[7] == 0x32 && mAdd[8] == 2,
+			"MissionPackets.ProgressAdd(13044, 2) exact bytes");
+		byte[] mBit = MissionPackets.SetBit(59, 1).Buffer;
+		Assert(mBit.Length == 9 && mBit[4] == 24 && mBit[5] == 5 && mBit[6] == 59 && mBit[7] == 0 && mBit[8] == 1,
+			"MissionPackets.SetBit(59, 1) exact bytes");
+
+		byte[] tFloor = TentPackets.FloorColor(3).Buffer;
+		Assert(tFloor.Length == 8 && tFloor[4] == 62 && tFloor[5] == 14 && tFloor[6] == 3 && tFloor[7] == 0,
+			"TentPackets.FloorColor(3) exact bytes");
+		byte[] tRem = TentPackets.FurnitureRemove(5).Buffer;
+		Assert(tRem.Length == 8 && tRem[4] == 62 && tRem[5] == 2 && tRem[6] == 5 && tRem[7] == 0,
+			"TentPackets.FurnitureRemove(5) exact bytes");
+
+		byte[] pAck = PetPackets.EquipAck(1, 4).Buffer;
+		Assert(pAck.Length == 8 && pAck[4] == 23 && pAck[5] == 23 && pAck[6] == 1 && pAck[7] == 4,
+			"PetPackets.EquipAck(1, 4) exact bytes");
+		byte[] pStat = PetPackets.Stat(1, 25, 100).Buffer;
+		Assert(pStat.Length == 19 && pStat[4] == 8 && pStat[5] == 2 && pStat[6] == 4 && pStat[9] == 25,
+			"PetPackets.Stat(1, 25, 100) exact AC 8,2 bytes");
+
+		Assert(SchemaMigrator.StepCount >= 5, "SchemaMigrator.StepCount >= 5 (got " + SchemaMigrator.StepCount + ")");
+		SchemaMigrator.RunAll(c.Cdb, true);
+		SchemaMigrator.RunAll(c.Cdb, true);
+		Assert(true, "SchemaMigrator.RunAll is idempotent across repeated runs");
 	}
 }

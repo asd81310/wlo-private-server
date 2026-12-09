@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DataFiles;
 using Game;
 using Network;
+using Network.Packets;
 
 namespace Server
 {
@@ -20,7 +21,7 @@ namespace Server
 				{
 					if (oldVal > 0)
 					{
-						p.Send(Tools.FromFormat("bbW", 24, 4, flagId));
+						p.Send(MissionPackets.Clear(flagId));
 					}
 				}
 				else if (newVal > oldVal)
@@ -29,7 +30,7 @@ namespace Server
 					byte delta = (byte)Math.Min(255, newVal - baseVal);
 					if (delta > 0)
 					{
-						p.Send(Tools.FromFormat("bbWb", 24, 1, flagId, delta));
+						p.Send(MissionPackets.ProgressAdd(flagId, delta));
 					}
 				}
 				else if (newVal < oldVal)
@@ -37,14 +38,14 @@ namespace Server
 					byte delta = (byte)Math.Min(255, oldVal - newVal);
 					if (delta > 0)
 					{
-						p.Send(Tools.FromFormat("bbWb", 24, 2, flagId, delta));
+						p.Send(MissionPackets.ProgressSub(flagId, delta));
 					}
 				}
 			}
 			else
 			{
 				byte bitVal = (byte)(newVal > 0 ? 1 : 0);
-				p.Send(Tools.FromFormat("bbWb", 24, 5, info.BitIndex, bitVal));
+				p.Send(MissionPackets.SetBit(info.BitIndex, bitVal));
 			}
 		}
 
@@ -88,32 +89,12 @@ namespace Server
 
 			if (ongoing.Count > 0)
 			{
-				SendPacket pkt6 = new SendPacket(17652);
-				pkt6.Pack8(24);
-				pkt6.Pack8(6);
-				for (int i = 0; i < ongoing.Count; i++)
-				{
-					pkt6.Pack8((byte)(i + 1));
-					pkt6.Pack16(ongoing[i].Key);
-					pkt6.Pack8(ongoing[i].Value);
-				}
-				p.Send(pkt6);
+				p.Send(MissionPackets.SyncOngoing(ongoing));
 			}
 
 			if (hasBits)
 			{
-				SendPacket pkt7 = new SendPacket(17652);
-				pkt7.Pack8(24);
-				pkt7.Pack8(7);
-				for (int b = 1; b <= 255; b++)
-				{
-					if (bitBytes[b] != 0)
-					{
-						pkt7.Pack8((byte)b);
-						pkt7.Pack8(bitBytes[b]);
-					}
-				}
-				p.Send(pkt7);
+				p.Send(MissionPackets.SyncCompletedBits(bitBytes));
 			}
 		}
 	}

@@ -11,6 +11,7 @@ using Game.Battle;
 using Game.Code;
 using Game.Maps;
 using Network;
+using Network.Packets;
 using Network.ActionCodes;
 using RCLibrary.Core.Networking;
 using log4net;
@@ -853,35 +854,7 @@ namespace Game
 
 		public SendPacket BuildPetAddPacket(PetData pet)
 		{
-			SendPacket pkt = new SendPacket();
-			pkt.Pack8(15);
-			pkt.Pack8(1);
-			pkt.Pack32(CharID);
-			pkt.Pack32(pet.NpcID);
-			pkt.Pack8(1); // 1 = normal companion mode (0 = quest NPC red-name mode)
-			pkt.Pack16(pet.Str);
-			pkt.Pack16(pet.Con);
-			pkt.Pack16(pet.Int);
-			pkt.Pack16(pet.Wis);
-			pkt.Pack16(pet.Agi);
-			pkt.Pack8(pet.Level);
-			pkt.Pack32((uint)Math.Min(uint.MaxValue, Math.Max(0L, pet.TotalExp)));
-			pkt.Pack8((pet.SkillLvs != null && pet.SkillLvs.Length > 0) ? pet.SkillLvs[0] : (byte)1);
-			pkt.Pack32(0);
-			pkt.Pack8((pet.SkillLvs != null && pet.SkillLvs.Length > 1) ? pet.SkillLvs[1] : (byte)1);
-			pkt.Pack32(0);
-			pkt.Pack8((pet.SkillLvs != null && pet.SkillLvs.Length > 2) ? pet.SkillLvs[2] : (byte)1);
-			pkt.Pack32(0);
-			pkt.Pack8(pet.Amity);
-			pkt.Pack16(0);
-			pkt.Pack8(0);
-			pkt.Pack8((byte)(pet.Reborn ? 1 : 0));
-			pkt.Pack8(pet.Job);
-			pkt.Pack8(0);
-			pkt.Pack8(0);
-			pkt.Pack8(0);
-			pkt.Pack16(0);
-			return pkt;
+			return PetPackets.Add(CharID, pet);
 		}
 
 		public void SendPetAdd(PetData pet)
@@ -920,12 +893,7 @@ namespace Game
 
 		public SendPacket BuildPetRemovePacket(byte slot)
 		{
-			SendPacket pkt = new SendPacket();
-			pkt.Pack8(15);
-			pkt.Pack8(2);
-			pkt.Pack32(CharID);
-			pkt.Pack8(slot);
-			return pkt;
+			return PetPackets.Remove(CharID, slot);
 		}
 
 		public void SendPetRemove(byte slot)
@@ -935,7 +903,7 @@ namespace Game
 
 		public void SendPetStat(byte slot, byte statId, int val, int param4 = 0)
 		{
-			Send(Tools.FromFormat("bbbwbbdd", 8, 2, 4, (ushort)slot, statId, 1, val, param4));
+			Send(PetPackets.Stat(slot, statId, val, param4));
 		}
 
 		public void SendPetAllStats(PetData pet)
@@ -968,22 +936,7 @@ namespace Game
 
 		public SendPacket BuildPetEquipLoginPacket(byte petSlot, ushort itemId, byte damage)
 		{
-			SendPacket pkt = new SendPacket();
-			pkt.Pack8(23);
-			pkt.Pack8(24);
-			pkt.Pack8(petSlot);
-			pkt.Pack16(itemId);
-			pkt.Pack8(damage);
-			pkt.Pack8(0);
-			pkt.Pack8(0);
-			pkt.Pack16(0);
-			pkt.PackArray(new byte[8]);
-			pkt.Pack8(0);
-			pkt.Pack8(0);
-			pkt.Pack16(0);
-			pkt.Pack8(0);
-			pkt.Pack8(0);
-			return pkt;
+			return PetPackets.EquipLogin(petSlot, itemId, damage);
 		}
 
 		public void SendPetEquipLogin(byte petSlot, ushort itemId, byte damage)
@@ -993,17 +946,17 @@ namespace Game
 
 		public void SendPetEquipAck(byte petSlot, byte bagSlot)
 		{
-			Send(Tools.FromFormat("bbbb", 23, 23, petSlot, bagSlot));
+			Send(PetPackets.EquipAck(petSlot, bagSlot));
 		}
 
 		public void SendPetUnequipAck(byte petSlot, byte eqSlot, byte bagSlot)
 		{
-			Send(Tools.FromFormat("bbbbb", 23, 22, petSlot, eqSlot, bagSlot));
+			Send(PetPackets.UnequipAck(petSlot, eqSlot, bagSlot));
 		}
 
 		public void SendActivePet(uint npcId)
 		{
-			Send(Tools.FromFormat("bbd", 19, 1, npcId));
+			Send(PetPackets.ActivePet(npcId));
 		}
 
 		public void SendRestPet()

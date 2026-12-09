@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Game.Maps;
 using Network;
+using Network.Packets;
 using RCLibrary.Core.Networking;
 
 namespace Game.Code
@@ -650,78 +651,29 @@ namespace Game.Code
 			base.Warp_Out(portalID, src, To, toTent);
 		}
 
-		private static void Pack57BRecord(SendPacket pkt, TentItem ti)
-		{
-			// 57-byte (0x39) TentFurnitureRecord matching aLogin.exe FUN_007cf598
-			pkt.Pack16(ti.ItemID);
-			pkt.Pack32((uint)ti.tentX);
-			pkt.Pack32((uint)ti.tentY);
-			pkt.Pack32((uint)((ti.parentSlot == 0 && ti.tentZ == 0) ? 1 : ti.tentZ));
-			pkt.Pack8(ti.rotate);
-			pkt.Pack16((ushort)ti.parentSlot);
-			pkt.PackArray(new byte[30]);
-			pkt.Pack8(ti.floor);
-			pkt.PackArray(new byte[9]);
-		}
-
 		public SendPacket BuildFurnitureAddPacket(TentItem ti)
 		{
-			SendPacket pkt = new SendPacket(17652);
-			pkt.Pack8(62);
-			pkt.Pack8(1);
-			pkt.Pack16((ushort)ti.index);
-			Pack57BRecord(pkt, ti);
-			return pkt;
+			return TentPackets.FurnitureAdd(ti);
 		}
 
 		public SendPacket BuildFurnitureRemovePacket(ushort slotIdx)
 		{
-			SendPacket pkt = new SendPacket(17652);
-			pkt.Pack8(62);
-			pkt.Pack8(2);
-			pkt.Pack16(slotIdx);
-			return pkt;
+			return TentPackets.FurnitureRemove(slotIdx);
 		}
 
 		public SendPacket BuildFurnitureMovePacket(TentItem ti)
 		{
-			SendPacket pkt = new SendPacket(17652);
-			pkt.Pack8(62);
-			pkt.Pack8(3);
-			pkt.Pack16((ushort)ti.index);
-			pkt.Pack32((uint)ti.tentX);
-			pkt.Pack32((uint)ti.tentY);
-			pkt.Pack32((uint)(ti.tentZ == 0 ? 1 : ti.tentZ));
-			pkt.Pack8(ti.rotate);
-			return pkt;
+			return TentPackets.FurnitureMove(ti);
 		}
 
 		public SendPacket BuildToolAttachPacket(TentItem child)
 		{
-			SendPacket pkt = new SendPacket(17652);
-			pkt.Pack8(62);
-			pkt.Pack8(5);
-			pkt.Pack16((ushort)child.index);
-			pkt.Pack16(child.ItemID);
-			pkt.Pack16((ushort)child.parentSlot);
-			return pkt;
+			return TentPackets.ToolAttach(child);
 		}
 
 		public SendPacket BuildFurnitureListPacket()
 		{
-			List<TentItem> items = GetItemsSnapshot();
-			SendPacket pkt = new SendPacket(17652);
-			pkt.Pack8(62);
-			pkt.Pack8(4);
-			pkt.Pack32(_owner != null ? _owner.CharID : 0u);
-			for (int i = 0; i < items.Count; i++)
-			{
-				TentItem ti = items[i];
-				if (ti == null || ti.ItemID == 0 || ti.index == 0 || ti.index > 130 || ti.parentSlot > 0) continue;
-				pkt.Pack16((ushort)ti.index);
-				Pack57BRecord(pkt, ti);
-			}
-			return pkt;
+			return TentPackets.FurnitureList(_owner != null ? _owner.CharID : 0u, GetItemsSnapshot());
 		}
 
 		public void SendAttachedTools(Player t)
@@ -757,17 +709,8 @@ namespace Game.Code
 			{
 				EnsureStarterFacilities();
 			}
-			SendPacket fc = new SendPacket(17652);
-			fc.Pack8(62);
-			fc.Pack8(14);
-			fc.Pack16(_floorcolor);
-			t.Send(fc);
-
-			SendPacket wc = new SendPacket(17652);
-			wc.Pack8(62);
-			wc.Pack8(15);
-			wc.Pack16(_wallcolor);
-			t.Send(wc);
+			t.Send(TentPackets.FloorColor(_floorcolor));
+			t.Send(TentPackets.WallColor(_wallcolor));
 
 			t.Send(BuildFurnitureListPacket());
 			SendAttachedTools(t);

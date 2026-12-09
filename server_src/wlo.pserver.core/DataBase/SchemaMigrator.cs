@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using RCLibrary.Core;
+
+namespace DataBase
+{
+	public sealed class MigrationStep
+	{
+		public string Id;
+		public string Description;
+		public string MySqlSql;
+		public string SqliteSql;
+		public bool IgnoreError;
+
+		public MigrationStep(string id, string description, string mySqlSql, string sqliteSql, bool ignoreError)
+		{
+			Id = id;
+			Description = description;
+			MySqlSql = mySqlSql;
+			SqliteSql = sqliteSql;
+			IgnoreError = ignoreError;
+		}
+	}
+
+	/// <summary>Centralized idempotent schema migrations for extension tables/columns.</summary>
+	public static class SchemaMigrator
+	{
+		private static readonly List<MigrationStep> Migrations = new List<MigrationStep>
+		{
+			new MigrationStep(
+				"001_chartentitems_table",
+				"Ensure chartentitems table exists",
+				"CREATE TABLE IF NOT EXISTS chartentitems (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, charID INT NOT NULL, slotIdx TINYINT NOT NULL, itemID SMALLINT UNSIGNED NOT NULL, x SMALLINT UNSIGNED NOT NULL, y SMALLINT UNSIGNED NOT NULL, z SMALLINT UNSIGNED NOT NULL, rotate TINYINT NOT NULL, floor TINYINT NOT NULL, parentSlot TINYINT UNSIGNED NOT NULL DEFAULT 0, INDEX idx_chartentitems_char (charID)) ENGINE=InnoDB DEFAULT CHARSET=utf8;",
+				"CREATE TABLE IF NOT EXISTS chartentitems (id INTEGER PRIMARY KEY AUTOINCREMENT, charID INTEGER NOT NULL, slotIdx INTEGER NOT NULL, itemID INTEGER NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, rotate INTEGER NOT NULL, floor INTEGER NOT NULL, parentSlot INTEGER NOT NULL DEFAULT 0);",
+				false),
+			new MigrationStep(
+				"002_chartentitems_parentSlot",
+				"Ensure chartentitems.parentSlot column exists",
+				"ALTER TABLE chartentitems ADD COLUMN parentSlot TINYINT UNSIGNED NOT NULL DEFAULT 0;",
+				"ALTER TABLE chartentitems ADD COLUMN parentSlot INTEGER NOT NULL DEFAULT 0;",
+				true),
+			new MigrationStep(
+				"003_charpets_table",
+				"Ensure charpets table exists",
+				"CREATE TABLE IF NOT EXISTS charpets (charID INT NOT NULL, slot TINYINT UNSIGNED NOT NULL, npcID INT UNSIGNED NOT NULL, name VARCHAR(32) NOT NULL DEFAULT '', level TINYINT UNSIGNED NOT NULL DEFAULT 1, totalExp BIGINT NOT NULL DEFAULT 0, curHP INT NOT NULL DEFAULT 100, curSP INT NOT NULL DEFAULT 50, str SMALLINT UNSIGNED NOT NULL DEFAULT 1, con SMALLINT UNSIGNED NOT NULL DEFAULT 1, intel SMALLINT UNSIGNED NOT NULL DEFAULT 1, wis SMALLINT UNSIGNED NOT NULL DEFAULT 1, agi SMALLINT UNSIGNED NOT NULL DEFAULT 1, element TINYINT UNSIGNED NOT NULL DEFAULT 0, amity TINYINT UNSIGNED NOT NULL DEFAULT 60, isActive TINYINT UNSIGNED NOT NULL DEFAULT 0, equips VARCHAR(128) NOT NULL DEFAULT '', PRIMARY KEY (charID, slot)) ENGINE=InnoDB DEFAULT CHARSET=utf8;",
+				"CREATE TABLE IF NOT EXISTS charpets (charID INTEGER NOT NULL, slot INTEGER NOT NULL, npcID INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', level INTEGER NOT NULL DEFAULT 1, totalExp INTEGER NOT NULL DEFAULT 0, curHP INTEGER NOT NULL DEFAULT 100, curSP INTEGER NOT NULL DEFAULT 50, str INTEGER NOT NULL DEFAULT 1, con INTEGER NOT NULL DEFAULT 1, intel INTEGER NOT NULL DEFAULT 1, wis INTEGER NOT NULL DEFAULT 1, agi INTEGER NOT NULL DEFAULT 1, element INTEGER NOT NULL DEFAULT 0, amity INTEGER NOT NULL DEFAULT 60, isActive INTEGER NOT NULL DEFAULT 0, equips TEXT NOT NULL DEFAULT '', PRIMARY KEY (charID, slot));",
+				false),
+			new MigrationStep(
+				"004_charpets_equips",
+				"Ensure charpets.equips column exists",
+				"ALTER TABLE charpets ADD COLUMN equips VARCHAR(128) NOT NULL DEFAULT '';",
+				"ALTER TABLE charpets ADD COLUMN equips TEXT NOT NULL DEFAULT '';",
+				true),
+			new MigrationStep(
+				"005_charskills_table",
+				"Ensure charskills table exists",
+				"CREATE TABLE IF NOT EXISTS charskills (charID INT NOT NULL, skillID SMALLINT UNSIGNED NOT NULL, level TINYINT UNSIGNED NOT NULL DEFAULT 1, exp INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (charID, skillID)) ENGINE=InnoDB DEFAULT CHARSET=utf8;",
+				"CREATE TABLE IF NOT EXISTS charskills (charID INTEGER NOT NULL, skillID INTEGER NOT NULL, level INTEGER NOT NULL DEFAULT 1, exp INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (charID, skillID));",
+				false)
+		};
+
+		public static int StepCount
+		{
+			get { return Migrations.Count; }
+		}
+
+		public static void RunAll(RCLibrary.Core.DataBase db, bool isMySql)
+		{
+			if (db == null) return;
+			for (int i = 0; i < Migrations.Count; i++)
+			{
+				ExecuteStep(db, isMySql, Migrations[i]);
+			}
+		}
+
+		public static void RunStep(RCLibrary.Core.DataBase db, bool isMySql, string id)
+		{
+			if (db == null || string.IsNullOrEmpty(id)) return;
+			for (int i = 0; i < Migrations.Count; i++)
+			{
+				if (string.Equals(Migrations[i].Id, id, StringComparison.Ordinal))
+				{
+					ExecuteStep(db, isMySql, Migrations[i]);
+					return;
+				}
+			}
+		}
+
+		private static void ExecuteStep(RCLibrary.Core.DataBase db, bool isMySql, MigrationStep step)
+		{
+			string sql = isMySql ? step.MySqlSql : step.SqliteSql;
+			if (string.IsNullOrEmpty(sql)) return;
+			try
+			{
+				db.ExecuteNonQuery(sql);
+			}
+			catch
+			{
+				if (!step.IgnoreError) throw;
+			}
+		}
+	}
+}
