@@ -109,12 +109,18 @@ namespace Wonderland_Private_Server.ActionCodes
 				p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
 				AC23._lastTeleport[p.CharID] = DateTime.Now;
 			}
-			else if (!p.CurMap.Teleport(TeleportType.Regular, p, (byte)num))
+			else
 			{
 				ushort curMapId = (ushort)p.CurMap.MapID;
 				EvNpc door = EveEventLoader.GetDoor(curMapId, num);
-				if (door != null && door.ev != null && door.ev.Count > 0 &&
-					QuestEventEngine.StartNpcInteraction(p, curMapId, num, door))
+				if (door != null && door.ev != null && door.ev.Count > 0)
+				{
+					if (QuestEventEngine.StartNpcInteraction(p, curMapId, num, door))
+					{
+						AC23._lastTeleport[p.CharID] = DateTime.Now;
+					}
+				}
+				else if (p.CurMap.Teleport(TeleportType.Regular, p, (byte)num))
 				{
 					AC23._lastTeleport[p.CharID] = DateTime.Now;
 				}
@@ -122,10 +128,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					p.Send(Tools.FromFormat("bb", 20, 8));
 				}
-			}
-			else
-			{
-				AC23._lastTeleport[p.CharID] = DateTime.Now;
 			}
 		}
 
@@ -235,7 +237,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			switch (ss.dialogPtr)
 			{
 			case 1:
-				sendPacket.Pack8((byte)ss.d3);
+				sendPacket.Pack8((ss.d1 == 4 && ss.d2 > 0) ? (byte)6 : (byte)ss.d3);
 				sendPacket.Pack8(7);
 				sendPacket.Pack16(0);
 				sendPacket.Pack32(ss.dw2);

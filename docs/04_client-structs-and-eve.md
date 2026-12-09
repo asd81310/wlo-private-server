@@ -82,7 +82,7 @@
 | `1` | `1` | `qty` | `d3=itemId`, `delta=(short)d4>>8` | 給道具（`>0`）或收道具（`<0`）並寫入 `Unlock` |
 | `1` | `2` | `dlgId` | `dlgId >= 100` | 玩家旁白對話（`AC 20`） |
 | `1` | `3` | `portalId` | - | 任務傳送（查 `HasPortal` / `EveWarpLoader.GetWarp`） |
-| `1` | `4` | `*` | - | 玩家與出戰寵物滿血滿魔 |
+| `1` | `4` | `groupId` | - | `d2 > 0` 為玩家選擇選單（`AC 20, sub=1, actionType=6, targetKind=7, groupId=d2` → `FUN_006f9558 case 6`）；`d2 == 0` 時才作玩家與出戰寵物滿血滿魔 |
 | `1` | `11` | `itemId` | - | 給予裝備道具 x1 |
 | `2` | `clickId` | `1` | `d3 >= 100, d4 == 0` | NPC 對話（`AC 20`） |
 | `2` | `clickId` | `2` / `3` | `d3=sec`, `d4hi<0` 表永久 `0xFFFF` | 隱藏(`2` → `AC 22, 10`) / 顯示(`3` → `AC 22, 11`) 地圖 NPC/物件 |

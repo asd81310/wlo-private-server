@@ -801,6 +801,28 @@ namespace Server
 
 				if (ss.dialogPtr == 1 && ss.d1 == 4)
 				{
+					if (ss.d2 > 0)
+					{
+						UpdateShopTracking(p, session.MapId, ss.d2);
+						SendPacket menuPkt = AC20.BuildDialog(session.Event, ss);
+						if (menuPkt != null)
+						{
+							p.Send(menuPkt);
+						}
+						AC32._lastDialog[p.CharID] = DateTime.Now;
+						if (IsBuyStoreGroup(session.MapId, ss.d2))
+						{
+							ClearSession(p.CharID);
+						}
+						else
+						{
+							session.PendingMenuGroupId = ss.d2;
+							session.WaitingMenu = true;
+							session.WaitingDialog = false;
+						}
+						Log(string.Format("PlayerMenu map={0} click={1} group={2}", session.MapId, session.ClickId, ss.d2));
+						return;
+					}
 					p.FillHP();
 					p.FillSP();
 					p.Send8_1(false);
