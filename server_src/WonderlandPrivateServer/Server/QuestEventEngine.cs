@@ -59,6 +59,45 @@ namespace Server
 		private static readonly ConcurrentDictionary<uint, EventSession> _sessions = new ConcurrentDictionary<uint, EventSession>();
 		private static readonly ConcurrentDictionary<string, byte> _propStates = new ConcurrentDictionary<string, byte>();
 
+		private static readonly Dictionary<ushort, byte> _supplementalStarRewards = new Dictionary<ushort, byte>
+		{
+			{ 13033, 1 }, // 被搶劫的祖孫倆 (北島 克蘭村 12002 EV#5/7)
+			{ 10023, 1 }, // 小紅帽的故事 (北島 60001 EV#9)
+			{ 50021, 1 }, // 山豬入夢記 (北島 克蘭村 12000 EV#28)
+			{ 13007, 2 }, // 尋找勇氣之石 (南島 基督村 11004 EV#8)
+			{ 13025, 2 }, // 大教堂的異教徒 (南島 基督村 11015 EV#8)
+			{ 13087, 2 }, // 小蘭的命運 (司徒華島 11077 EV#7/12)
+			{ 14107, 1 }, // 大老鷹抓小貓咪 (南島 11198 EV#2/4)
+			{ 12001, 1 }, // 美麗狐仙 (中國漁村 12100 EV#15)
+			{ 13063, 1 }, // 私奔的公主 (京都 12251 EV#5)
+			{ 15083, 1 }, // 被遺忘的公主 (馬丘比丘 12656 EV#2)
+			{ 16039, 1 }, // 米希亞的指示 (京都 12866 EV#2..6)
+			{ 20021, 1 }, // 火星歷險 (火星 11164 EV#2)
+			{ 40027, 1 }  // 大毛與小曼 (曼谷 30014 EV#1)
+		};
+
+		public static byte GetSupplementalStarReward(ushort flagId)
+		{
+			byte qty;
+			return _supplementalStarRewards.TryGetValue(flagId, out qty) ? qty : (byte)0;
+		}
+
+		private static bool BranchGrantsItem(List<EvSubSub> actions, ushort itemId)
+		{
+			if (actions == null || itemId == 0) return false;
+			for (int i = 0; i < actions.Count; i++)
+			{
+				EvSubSub a = actions[i];
+				if (a != null && a.dialogPtr == 1 && a.d1 == 1 && a.d3 == itemId)
+				{
+					int delta = ((short)a.d4) >> 8;
+					if (delta == 0) delta = (a.d2 > 0 && a.d2 <= 99) ? a.d2 : 1;
+					if (delta > 0) return true;
+				}
+			}
+			return false;
+		}
+
 		private static void Log(string msg)
 		{
 			try
@@ -807,12 +846,22 @@ namespace Server
 					{
 						newVal = (ss.d3 > 0) ? ss.d3 : 1;
 					}
+					int prevVal = p.GetQuestFlag(ss.d1);
 					p.SetQuestFlag(ss.d1, newVal);
 					if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
 					{
 						cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, ss.d1, newVal);
 					}
 					RecordUnlockIfNeeded(p, session);
+					if (prevVal == 0 && newVal > 0 && p.Inv != null)
+					{
+						byte bonusStars = GetSupplementalStarReward(ss.d1);
+						if (bonusStars > 0 && !BranchGrantsItem(actions, 30025))
+						{
+							int addedStars = p.Inv.AddItem(30025, bonusStars);
+							Log(string.Format("BonusStar char={0} flag={1} qty={2} added={3}", p.CharID, ss.d1, bonusStars, addedStars));
+						}
+					}
 					Log(string.Format("Flag char={0} flag={1} d2={2} d4={3} -> val={4}", p.CharID, ss.d1, ss.d2, ss.d4, newVal));
 					continue;
 				}
