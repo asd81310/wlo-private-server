@@ -10,6 +10,8 @@ namespace Server
 
 		public Dictionary<ushort, EvEvent> events = new Dictionary<ushort, EvEvent>();
 
+		public List<EvEvent> preEvents = new List<EvEvent>();
+
 		public List<EvGroundItem> groundItems = new List<EvGroundItem>();
 
 		public List<EvShopGroup> shops = new List<EvShopGroup>();

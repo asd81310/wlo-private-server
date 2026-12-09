@@ -95,3 +95,7 @@
 | `8` | `1..4` | `0` | `styId = (d4>>8) \| (dw1<<8)` | 播放 `client\sty\<styId>.sty` 劇情演出（`AC 20, sub=1, actionType=5` → `FUN_006f9558 case 5`，播完由 `FUN_006fb888` 自動回送 `C→S AC 20, 6` 推進事件） |
 | `10` | `1` | `*` | - | 開啟倉庫（`AC30.SendStorageOpen`） |
 | `14` | `skillId` | `*` | - | 教授技能（`p.SetSkill`） |
+
+### `eve.Emg` NPC 預設顯隱與進圖前置事件（`sec[0]` / `sec[9]`）
+- `sec[0]` NPC 紀錄的 `bType` 決定進圖預設顯隱：`5`=預設顯示、`4`=預設隱藏（Client `0x1eec=2`，需由伺服端送 `AC 22, 11` 顯示）。
+- `sec[9]`（檔尾索引表 `+36`，`前置事件`）與 `sec[4]` 同結構（1,107 張地圖全數吻合），於 `GenericMap.SendMapInfo` 呼叫 `QuestEventEngine.ApplyPreEvents` 依玩家旗標/夥伴條件批次套用 `AC 22, 10/11` 顯隱與 `AC 22, 1` 物件影格狀態（如 `12007` 山洞三樓捲軸／變色龍／蘿卡、`12003` 占卜婆婆、`12002` 小蘭家強盜）。

@@ -543,6 +543,44 @@ namespace Server
 			}
 		}
 
+		public static void ApplyPreEvents(Player p, ushort mapId)
+		{
+			if (p == null || mapId == 0) return;
+			List<EvEvent> preEvents = EveEventLoader.GetPreEvents(mapId);
+			if (preEvents == null || preEvents.Count == 0) return;
+
+			for (int i = 0; i < preEvents.Count; i++)
+			{
+				EvEvent ev = preEvents[i];
+				if (ev == null || ev.subs == null) continue;
+				List<EvBranch> branches = ParseBranches(ev);
+				for (int bIdx = 0; bIdx < branches.Count; bIdx++)
+				{
+					EvBranch b = branches[bIdx];
+					if (b == null || b.IsChoiceBranch || b.Actions == null) continue;
+					if (!EvaluateBranchConditions(p, b, mapId, true)) continue;
+
+					for (int aIdx = 0; aIdx < b.Actions.Count; aIdx++)
+					{
+						EvSubSub ss = b.Actions[aIdx];
+						if (ss == null) continue;
+						if (ss.dialogPtr == 2 && (ss.d2 == 2 || ss.d2 == 3) && (ss.d3 < 100 || ss.d4 != 0) && ss.d1 > 0)
+						{
+							bool show = (ss.d2 == 3);
+							ushort sec = (((short)ss.d4 >> 8) < 0 || ss.d3 == 0) ? (ushort)0xFFFF : ss.d3;
+							SendPropVisibility(p, ss.d1, show, sec);
+						}
+						else if (ss.dialogPtr == 2 && ss.d2 == 5 && ss.d1 > 0)
+						{
+							byte propState = (byte)((ss.d4 >> 8) & 0xFF);
+							SetPropState(p, mapId, ss.d1, propState);
+							SendPropState(p, ss.d1, propState);
+						}
+					}
+				}
+			}
+		}
+
 		public static bool StartNpcInteraction(Player p, ushort mapId, ushort clickId, EvNpc npc)
 		{
 			if (p == null || npc == null || npc.ev == null || npc.ev.Count == 0)

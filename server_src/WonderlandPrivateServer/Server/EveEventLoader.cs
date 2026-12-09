@@ -67,6 +67,7 @@ namespace Server
 						int num5 = (int)U32(d, num4 + 12);
 						int p2 = (int)(item.dataptr + U32(d, num4 + 16));
 						int num6 = (int)U32(d, num4 + 28);
+						int preOff = (int)U32(d, num4 + 36);
 						LoadNpcs(d, p, evMap);
 						if (doorOff != 0)
 						{
@@ -80,6 +81,10 @@ namespace Server
 						if (num6 != 0)
 						{
 							LoadShops(d, (int)item.dataptr + num6, evMap);
+						}
+						if (preOff != 0)
+						{
+							LoadPreEvents(d, (int)item.dataptr + preOff, evMap);
 						}
 					}
 					catch
@@ -210,8 +215,9 @@ namespace Server
 			}
 		}
 
-		private static void LoadEvents(byte[] d, int p, EvMap m)
+		private static List<EvEvent> ParseEventList(byte[] d, int p)
 		{
+			List<EvEvent> list = new List<EvEvent>();
 			int num = U16(d, p);
 			p += 2;
 			for (int i = 0; i < num; i++)
@@ -266,7 +272,26 @@ namespace Server
 					}
 					evEvent.subs.Add(evSub);
 				}
-				m.events[evEvent.clickID] = evEvent;
+				list.Add(evEvent);
+			}
+			return list;
+		}
+
+		private static void LoadEvents(byte[] d, int p, EvMap m)
+		{
+			List<EvEvent> list = ParseEventList(d, p);
+			for (int i = 0; i < list.Count; i++)
+			{
+				m.events[list[i].clickID] = list[i];
+			}
+		}
+
+		private static void LoadPreEvents(byte[] d, int p, EvMap m)
+		{
+			List<EvEvent> list = ParseEventList(d, p);
+			for (int i = 0; i < list.Count; i++)
+			{
+				m.preEvents.Add(list[i]);
 			}
 		}
 
@@ -358,6 +383,16 @@ namespace Server
 				return null;
 			}
 			return map.shops;
+		}
+
+		public static List<EvEvent> GetPreEvents(ushort mapID)
+		{
+			EvMap map = GetMap(mapID);
+			if (map == null)
+			{
+				return null;
+			}
+			return map.preEvents;
 		}
 
 		private static ushort U16(byte[] d, int p)
