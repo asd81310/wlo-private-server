@@ -373,4 +373,45 @@ static partial class Phase4Tests
 				"60000 click=1 is roaming wild mob and click=5 is stationary prop");
 	}
 
+
+	public static void T27_World_PacketTrace(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 27] PacketTrace FIRST-SEEN, UNHANDLED & C>S/S>C Hex Trace");
+		Player p1 = c.P1;
+		string unPath = global::System.ServerLog.LogPath("_unhandled.log");
+		string fsPath = global::System.ServerLog.LogPath("_packet_firstseen.log");
+		string trPath = global::System.ServerLog.LogPath("_packet_trace.log");
+		long unLen0 = File.Exists(unPath) ? new FileInfo(unPath).Length : 0;
+		long fsLen0 = File.Exists(fsPath) ? new FileInfo(fsPath).Length : 0;
+		long trLen0 = File.Exists(trPath) ? new FileInfo(trPath).Length : 0;
+
+		try
+		{
+			PacketTrace.ResetFirstSeen();
+			PacketTrace.ApplyConfig(new string[] { p1.CharName, "ac=62,25" });
+			Assert(PacketTrace.TraceEnabled, "PacketTrace.TraceEnabled == true after ApplyConfig");
+
+			PacketTrace.OnRecv(p1, new byte[] { 244, 68, 3, 0, 199, 7, 42 }, null);
+			string unText = File.Exists(unPath) ? File.ReadAllText(unPath).Substring((int)unLen0) : "";
+			string fsText = File.Exists(fsPath) ? File.ReadAllText(fsPath).Substring((int)fsLen0) : "";
+			Assert(unText.IndexOf("AC=199 sub=7", StringComparison.Ordinal) >= 0 && unText.IndexOf("c7 07 2a", StringComparison.Ordinal) >= 0,
+				"_unhandled.log recorded NO-HANDLER AC=199 sub=7 hex");
+			Assert(fsText.IndexOf("AC=199 sub=7", StringComparison.Ordinal) >= 0 && fsText.IndexOf("c7 07 2a", StringComparison.Ordinal) >= 0,
+				"_packet_firstseen.log recorded AC=199 sub=7 hex");
+
+			PacketTrace.Unhandled(p1, new RecievePacket(new byte[] { 244, 68, 3, 0, 62, 99, 1 }), "unit-test");
+			unText = File.ReadAllText(unPath).Substring((int)unLen0);
+			Assert(unText.IndexOf("AC=62 sub=99", StringComparison.Ordinal) >= 0 && unText.IndexOf("unit-test", StringComparison.Ordinal) >= 0,
+				"_unhandled.log recorded PacketTrace.Unhandled AC=62 sub=99");
+
+			PacketTrace.OnSend(p1, new byte[] { 244, 68, 3, 0, 62, 1, 5 });
+			string trText = File.Exists(trPath) ? File.ReadAllText(trPath).Substring((int)trLen0) : "";
+			Assert(trText.IndexOf("S>C", StringComparison.Ordinal) >= 0 && trText.IndexOf("AC=62 sub=1", StringComparison.Ordinal) >= 0,
+				"_packet_trace.log recorded S>C AC=62 sub=1");
+		}
+		finally
+		{
+			PacketTrace.ApplyConfig(null);
+		}
+	}
 }

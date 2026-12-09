@@ -10,6 +10,7 @@ Follow this order to avoid aimless searching:
 1. **Locate via Index**: Check `docs/02_opcode-index.md`, `docs/03_module-map.md`, and `docs/04_client-structs-and-eve.md` to jump straight to the relevant handler, client VA, or `eve.Emg` record.
 2. **Verify Runtime Evidence**: Inspect the targeted log in `D:\Game\WLO\server\Logs\` before hypothesizing:
    - `_ac_dispatch.log` — All incoming client Action Codes
+   - `_unhandled.log` / `_packet_firstseen.log` — Unhandled AC/subcodes and first-seen raw hex (`PacketTrace`); enable per-player C→S + S→C hex trace via `D:\Game\WLO\server\trace.cfg` → `_packet_trace.log`
    - `_ac20_debug.log` — NPC clicks, cooldown skips, warps, `Teleport`
    - `_quest_debug.log` — Quest branches, flags, `GiveItem`, `PropState`, `AutoPropBreak`, `dp == 4` battle callbacks
    - `_battle_debug.log` — Battle start, skills, combo, drops, level-up, battle end
@@ -28,9 +29,10 @@ Follow this order to avoid aimless searching:
 
 | Scenario | Primary Tool | Path / Command |
 | :--- | :--- | :--- |
-| Server handler / quest / battle logic bug | Server Logs + Index Docs | `D:\Game\WLO\server\Logs\` + `docs/02_opcode-index.md` |
+| Server handler / quest / battle logic bug | Server Logs + Index Docs | `D:\Game\WLO\server\Logs\` (`_unhandled.log`, `_packet_trace.log`) + `docs/02_opcode-index.md` |
+| Static `.dat` / `eve.Emg` lookup (item, npc, mark, recipe, map) | `wlo_inspect.py` | `python D:\Game\WLO\tools\wlo_inspect.py <item\|npc\|mark\|recipe\|eve> ...` |
 | Packet wire bytes, live send/recv trace, XOR verification | Frida / Wireshark | `D:\Game\WLO\tools\frida_trace.py` / `C:\Program Files\Wireshark\Wireshark.exe` |
-| Client opcode handler, static decompilation, `aLogin.exe` logic | Ghidra 12.2 (Headless) | `D:\Tools\ghidra_12.2_PUBLIC\support\analyzeHeadless.bat` on `D:\Game\WLO\ghidra_out\project\wlo` (`/aLogin.exe`) |
+| Client opcode handler, static decompilation, `aLogin.exe` logic | `re.ps1` (Ghidra 12.2) | `powershell -ExecutionPolicy Bypass -File D:\Game\WLO\tools\re.ps1 ac <N>` (or `decompile` / `pseudo` / `xref`) |
 | Live breakpoints, UI click flow, register/branch verification | x32dbg | `D:\Tools\x64dbg\release\x32\x32dbg.exe` |
 | Live memory struct layout & field offset discovery | ReClass.NET (x86) | `D:\Tools\ReClass.NET\x86\ReClass.NET.exe` |
 | Binary `.dat` / `eve.Emg` / raw packet structure inspection | ImHex | `C:\Program Files\ImHex\imhex-gui.exe` |

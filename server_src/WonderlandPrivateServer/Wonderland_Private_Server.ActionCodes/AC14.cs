@@ -48,6 +48,9 @@ namespace Wonderland_Private_Server.ActionCodes
 					}
 					break;
 				}
+					default:
+						PacketTrace.Unhandled(r, p, "AC14 switch has no case for this sub");
+						break;
 				}
 			}
 			catch

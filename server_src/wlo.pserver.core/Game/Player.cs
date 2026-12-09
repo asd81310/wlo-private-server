@@ -1096,6 +1096,12 @@ namespace Game
 			}
 		}
 
+		private void RawSend(SendPacket p)
+		{
+			PacketTrace.OnSend(this, p.Buffer);
+			m_socket.SendPacket(p);
+		}
+
 		public void Send(byte[] src)
 		{
 			Send(src, PacketFlags.None);
@@ -1117,7 +1123,7 @@ namespace Game
 			else
 			{
 				p.Flags = pFlags;
-				m_socket.SendPacket(p);
+				RawSend(p);
 			}
 		}
 
@@ -1139,6 +1145,7 @@ namespace Game
 					{
 					}
 					AC action = AC.GetAction(b);
+					PacketTrace.OnRecv(this, recievePacket.Buffer, action == null ? null : action.GetType().Name);
 					if (action != null)
 					{
 						action.ProcessPkt(this, recievePacket);
@@ -1233,7 +1240,7 @@ namespace Game
 			{
 				if (pkt != null)
 				{
-					m_socket.SendPacket(pkt);
+					RawSend(pkt);
 				}
 				return !QueueData.IsEmpty;
 			}

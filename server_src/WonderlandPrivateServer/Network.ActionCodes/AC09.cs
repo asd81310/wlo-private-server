@@ -27,6 +27,9 @@ namespace Network.ActionCodes
 			case 2:
 				Recv2(r, p);
 				break;
+				default:
+					PacketTrace.Unhandled(r, p, "AC09 switch has no case for this sub");
+					break;
 			}
 		}
 

@@ -42,6 +42,9 @@
 | Log 檔案 | 用途 |
 | :--- | :--- |
 | `_ac_dispatch.log` | 客戶端送入的所有 Action Code 明細 |
+| `_unhandled.log` | `[UNHANDLED]` 未實作 AC 或 switch default subcode 之原始 hex（對應 `PacketTrace`） |
+| `_packet_firstseen.log` | 每次開服首次出現之 `(AC, sub)` 原始 hex 與處理器名稱（`NO-HANDLER` 表尚未實作） |
+| `_packet_trace.log` | 單一玩家 C→S / S→C 完整 Hex Trace（於執行檔旁建立 `trace.cfg` 熱重載啟用，刪檔即關閉） |
 | `_ac20_debug.log` | NPC 點擊、冷卻跳過、踩傳點與 `Teleport` 紀錄 |
 | `_quest_debug.log` | 任務分支命中、旗標讀寫、`GiveItem`、`PropState`、`AutoPropBreak`、`dp == 4` 戰後回呼 |
 | `_battle_debug.log` | 開戰、技能、合擊、掉落、升級與離戰 |
@@ -51,8 +54,15 @@
 
 ---
 
-## 5. 本機逆向工具一覽
-- **Ghidra 12.2**（專案 `D:\Game\WLO\ghidra_out\project\wlo`）：`D:\Tools\ghidra_12.2_PUBLIC\support\analyzeHeadless.bat`
+## 5. Protocol-First 新功能解析與逆向工具鏈
+標準開發節奏（先確認雙向協定與靜態資料再動手）：
+1. **抓封包**：實機點擊觸發後看 `_unhandled.log` / `_packet_firstseen.log`，必要時於 `server\trace.cfg` 寫入角色名或 `CharID`（可加 `ac=62,25`）開啟 `_packet_trace.log`。
+2. **查 Client**：執行 `powershell -ExecutionPolicy Bypass -File D:\Game\WLO\tools\re.ps1 ac <N>`（單次 JVM 啟動同時列出 RECV/SEND 跳表與反編譯；亦支援 `aclist`、`decompile`、`pseudo`、`disasm`、`xref`、`bytes`、`jt`、`func` 及 `-Batch`）。
+3. **查靜態資料**：執行 `python D:\Game\WLO\tools\wlo_inspect.py <item|npc|mark|recipe|eve> ...` 反查 `Item.dat`、`Npc.dat`、`Mark.dat`、`Compound2.dat`、`eve.Emg`。
+4. **寫規格與測試**：將驗證後格式寫入 `docs/02_opcode-index.md` / `docs/04_client-structs-and-eve.md`，實作後於 `tests/Phase4/` 補測試並跑 `tools\dev.ps1`。
+
+- **Ghidra 12.2 參數化查詢**：`D:\Game\WLO\tools\re.ps1` ＋ `D:\Game\WLO\tools\ghidra_scripts\InspectWlo.java`（專案 `D:\Game\WLO\ghidra_out\project\wlo`，`-readOnly` 安全查詢）
+- **靜態資料 CLI**：`D:\Game\WLO\tools\wlo_inspect.py`
 - **動態除錯（32-bit `aLogin.exe`）**：`D:\Tools\x64dbg\release\x32\x32dbg.exe`
 - **記憶體結構檢視**：`D:\Tools\ReClass.NET\x86\ReClass.NET.exe`
 - **二進位結構檢視**：`C:\Program Files\ImHex\imhex-gui.exe`

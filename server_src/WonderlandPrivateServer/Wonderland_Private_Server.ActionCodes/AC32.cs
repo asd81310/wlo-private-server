@@ -31,6 +31,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 3:
 				Recv3(r, p);
 				break;
+				default:
+					PacketTrace.Unhandled(r, p, "AC32 switch has no case for this sub");
+					break;
 			}
 		}
 

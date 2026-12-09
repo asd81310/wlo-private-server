@@ -89,6 +89,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 3:
 				SendBalance(r);
 				return;
+				default:
+					PacketTrace.Unhandled(r, p, "AC75 switch has no case for this sub");
+					break;
 			}
 			r.Send(Tools.FromFormat("bb", 20, 8));
 		}

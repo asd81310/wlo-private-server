@@ -29,6 +29,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 1:
 				Recv1(r, p);
 				break;
+				default:
+					PacketTrace.Unhandled(r, p, "AC08 switch has no case for this sub");
+					break;
 			}
 		}
 

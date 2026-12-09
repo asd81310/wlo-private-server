@@ -42,6 +42,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 2:
 				Sell(r, p);
 				break;
+				default:
+					PacketTrace.Unhandled(r, p, "AC27 switch has no case for this sub");
+					break;
 			}
 		}
 

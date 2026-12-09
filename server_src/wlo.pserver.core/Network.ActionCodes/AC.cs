@@ -26,6 +26,7 @@ namespace Network.ActionCodes
 		public virtual void ProcessPkt(Player c, RecievePacket p)
 		{
 			byte? b = p.B;
+			PacketTrace.Unhandled(c, p, "AC base ProcessPkt (handler class does not override)");
 			DebugSystem.Write("Action Code " + p.A + "," + p.B + "has not been coded");
 		}
 

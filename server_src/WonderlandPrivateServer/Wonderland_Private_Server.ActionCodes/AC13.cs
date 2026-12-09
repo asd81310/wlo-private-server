@@ -68,6 +68,9 @@ namespace Wonderland_Private_Server.ActionCodes
 					PartyManager.Leave(r);
 					break;
 				}
+					default:
+						PacketTrace.Unhandled(r, p, "AC13 switch has no case for this sub");
+						break;
 				}
 			}
 			catch

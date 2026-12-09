@@ -110,6 +110,9 @@ namespace Wonderland_Private_Server.ActionCodes
 					r.Send(cancelAck);
 					break;
 				}
+					default:
+						PacketTrace.Unhandled(r, p, "AC64 switch has no case for this sub");
+						break;
 				}
 			}
 			catch
