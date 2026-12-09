@@ -85,12 +85,13 @@
 | `1` | `4` | `*` | - | 玩家與出戰寵物滿血滿魔 |
 | `1` | `11` | `itemId` | - | 給予裝備道具 x1 |
 | `2` | `clickId` | `1` | `d3 >= 100, d4 == 0` | NPC 對話（`AC 20`） |
-| `2` | `clickId` | `3` / `4` | `d3=sec`, `d4hi<0` 表永久 `0xFFFF` | 隱藏(`3` → `AC 22, 10`) / 顯示(`4` → `AC 22, 11`) 地圖物件 |
+| `2` | `clickId` | `2` / `3` | `d3=sec`, `d4hi<0` 表永久 `0xFFFF` | 隱藏(`2` → `AC 22, 10`) / 顯示(`3` → `AC 22, 11`) 地圖 NPC/物件 |
 | `2` | `clickId` | `5` | `state = (d4 >> 8) & 0xFF` | 設定物件影格狀態並送 `AC 22, 1 (clickId, state)` |
 | `2` | `clickId` | `6` | `d3=groupId` | 開啟對話選單或商店群組 |
 | `3` | `1`/`2`/`5` | `npcId` | `d4hi=delta` | 夥伴入隊(`1`) / 離隊(`2`) / 好感度(`5`) |
 | `4` | `*` | `*` | - | 觸發任務戰鬥（戰後回呼 `QuestEventEngine.OnBattleResult`） |
 | `5` | `flagId` | `0`/`1`/`2` | `d2=2`清0、`d2=1`加 `d4>>8` | 讀寫任務旗標並持久化至 MariaDB `charquest` |
 | `7` | `*` | `*` | - | 開啟 NPC 商店 |
+| `8` | `1..4` | `0` | `styId = (d4>>8) \| (dw1<<8)` | 播放 `client\sty\<styId>.sty` 劇情演出（`AC 20, sub=1, actionType=5` → `FUN_006f9558 case 5`，播完由 `FUN_006fb888` 自動回送 `C→S AC 20, 6` 推進事件） |
 | `10` | `1` | `*` | - | 開啟倉庫（`AC30.SendStorageOpen`） |
 | `14` | `skillId` | `*` | - | 教授技能（`p.SetSkill`） |

@@ -961,17 +961,37 @@ namespace Server
 					continue;
 				}
 
-				if (ss.dialogPtr == 2 && (ss.d2 == 3 || ss.d2 == 4) && (ss.d3 < 100 || ss.d4 != 0) && ss.d1 > 0)
+				if (ss.dialogPtr == 2 && (ss.d2 == 2 || ss.d2 == 3) && (ss.d3 < 100 || ss.d4 != 0) && ss.d1 > 0)
 				{
-					bool show = (ss.d2 == 4);
+					bool show = (ss.d2 == 3);
 					ushort sec = (((short)ss.d4 >> 8) < 0 || ss.d3 == 0) ? (ushort)0xFFFF : ss.d3;
 					SendPropVisibility(p, ss.d1, show, sec);
 					Log(string.Format("PropVis map={0} click={1} show={2} sec={3}", session.MapId, ss.d1, show, sec));
 					continue;
 				}
 
-				if ((ss.dialogPtr == 2 || ss.dialogPtr == 8) && (ss.d3 < 100 || ss.d4 != 0))
+				if (ss.dialogPtr == 2 && (ss.d3 < 100 || ss.d4 != 0))
 				{
+					continue;
+				}
+
+				if (ss.dialogPtr == 8)
+				{
+					uint styId = ((uint)(ss.d4 >> 8)) | (ss.dw1 << 8);
+					if (ss.d1 < 1 || ss.d1 > 4 || styId == 0)
+					{
+						continue;
+					}
+					SendPacket styPkt = AC20.BuildDialog(session.Event, ss);
+					if (styPkt != null)
+					{
+						p.Send(styPkt);
+						session.WaitingDialog = true;
+						session.WaitingMenu = false;
+						AC32._lastDialog[p.CharID] = DateTime.Now;
+						Log(string.Format("StoryCutscene map={0} click={1} mode={2} sty={3}", session.MapId, session.ClickId, ss.d1, styId));
+						return;
+					}
 					continue;
 				}
 
@@ -980,7 +1000,7 @@ namespace Server
 					continue;
 				}
 
-				if (ss.dialogPtr == 1 || ss.dialogPtr == 2 || ss.dialogPtr == 8)
+				if (ss.dialogPtr == 1 || ss.dialogPtr == 2)
 				{
 					SendPacket dlgPkt = AC20.BuildDialog(session.Event, ss);
 					if (dlgPkt != null)
