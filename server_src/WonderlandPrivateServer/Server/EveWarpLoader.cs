@@ -121,18 +121,19 @@ namespace Server
 
 		private static void ApplyKnownWarpFixes(Dictionary<ushort, Dictionary<ushort, WarpData>> warps)
 		{
+			if (warps == null) return;
 			Dictionary<ushort, WarpData> m12000;
-			if (warps != null && warps.TryGetValue(12000, out m12000) && m12000 != null)
+			if (warps.TryGetValue(12000, out m12000) && m12000 != null)
 			{
-				// Restore authentic Map 12000 sec[6] warp targets matching sec[1] doors & EV#1/3/4/24:
-				// door #7 (EV#1 -> wid=2) -> 60001 Forest
-				// door #4 (EV#3 -> wid=3) -> 12001 Loka's House
-				// door #2 (EV#4 -> wid=4) -> 12002 Xiao Lan's House
-				// door #5 (EV#24 -> wid=7) -> 12005 Loka's Cave 1F (near door #1 exit 3460,2440)
-				m12000[2] = new WarpData { DstMap = 60001, DstX_Axis = 2344, DstY_Axis = 269 };
-				m12000[3] = new WarpData { DstMap = 12001, DstX_Axis = 400, DstY_Axis = 360 };
-				m12000[4] = new WarpData { DstMap = 12002, DstX_Axis = 295, DstY_Axis = 439 };
-				m12000[7] = new WarpData { DstMap = 12005, DstX_Axis = 3360, DstY_Axis = 2340 };
+				// Map 12000 portal #5 is Loka's Cave 1F (12005), not duplicate 12004
+				m12000[5] = new WarpData { DstMap = 12005, DstX_Axis = 3360, DstY_Axis = 2340 };
+			}
+			Dictionary<ushort, WarpData> m12005;
+			if (warps.TryGetValue(12005, out m12005) && m12005 != null)
+			{
+				// Map 12005 portal #1 (bottom-right) exits to 12000, portal #2 (top-left) enters 12006
+				m12005[1] = new WarpData { DstMap = 12000, DstX_Axis = 2316, DstY_Axis = 472 };
+				m12005[2] = new WarpData { DstMap = 12006, DstX_Axis = 2907, DstY_Axis = 2321 };
 			}
 		}
 
