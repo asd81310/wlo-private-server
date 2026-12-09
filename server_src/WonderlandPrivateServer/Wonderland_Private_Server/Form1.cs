@@ -336,15 +336,10 @@ namespace Wonderland_Private_Server
 			DebugSystem.VerboseLvl = 1;
 			DebugSystem.Write("[Init] - Initializing DataFile Objects");
 			log.Info("[Init] - Initializing DataFile Objects");
-			cGlobal.ItemDatManager = new PhxItemDat();
-			cGlobal.ItemDatManager.onDebug = delegate(object msg) { if (msg != null) DebugSystem.Write(msg.ToString()); };
-			cGlobal.ItemDatManager.Load(Environment.CurrentDirectory + "\\Data\\itemDat.wpdat");
 			DebugSystem.Write("[Init] - Initializing DataBase Objects");
 			cGlobal.gUserDataBase = new UserDataBase();
 			cGlobal.gCharacterDataBase = new CharacterDataBase();
-			cGlobal.gCharacterDataBase.ItemDat = cGlobal.ItemDatManager;
 			cGlobal.gGameDataBase = new GameDataBase();
-			cGlobal.gGameDataBase.ItemDat = cGlobal.ItemDatManager;
 			DebugSystem.Write("[Init] - Intializing Systems Please Wait.....");
 			cGlobal.ApplicationTasks = new TaskManager();
 			cGlobal.Update_System = new UpdateSystem();
@@ -355,91 +350,7 @@ namespace Wonderland_Private_Server
 			phostManager.Intialize();
 			cGlobal.gLoginServer = new LoginServer();
 			cGlobal.gWorld = new WorldServer(phostManager);
-			EveWarpLoader.Load(Environment.CurrentDirectory + "\\Data\\eve.Emg");
-			DebugSystem.Write("[Init] - Eve warp tables loaded: " + EveWarpLoader.MapCount + " maps, " + EveWarpLoader.WarpCount + " warps");
-			EveEventLoader.Load(Environment.CurrentDirectory + "\\Data\\eve.Emg");
-			DebugSystem.Write("[Init] - Eve event tables loaded: " + EveEventLoader.MapCount + " maps");
-			ItemDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Item.dat");
-			DebugSystem.Write("[Init] - Item.dat prices loaded: " + ItemDatLoader.Count + " items");
-			string compoundPath = Environment.CurrentDirectory + "\\Data\\Compound.dat";
-			if (!File.Exists(compoundPath))
-			{
-				compoundPath = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..\\client\\data\\Compound.dat"));
-			}
-			CompoundDatLoader.Load(compoundPath);
-			DebugSystem.Write("[Init] - Compound.dat loaded: " + CompoundDatLoader.Count + " rules");
-			string compound2Path = Path.Combine(Environment.CurrentDirectory, "Data\\Compound2.dat");
-			if (!File.Exists(compound2Path))
-			{
-				compound2Path = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..\\client\\data\\Compound2.dat"));
-			}
-			Compound2DatLoader.Load(compound2Path);
-			DebugSystem.Write("[Init] - Compound2.dat loaded: " + Compound2DatLoader.Count + " recipes");
-			string trafficPath = Path.Combine(Environment.CurrentDirectory, "Data\\TrafficSetting.txt");
-			if (!File.Exists(trafficPath))
-			{
-				trafficPath = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..\\client\\data\\TrafficSetting.txt"));
-			}
-			TrafficDatLoader.Load(trafficPath);
-			DebugSystem.Write("[Init] - TrafficSetting loaded: " + TrafficDatLoader.Count + " vehicles");
-			NpcDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Npc.dat");
-			DebugSystem.Write("[Init] - Npc.dat loaded: " + NpcDatLoader.Count + " npcs");
-			SkillDatLoader.Load(Environment.CurrentDirectory + "\\Data\\Skill.dat");
-			DebugSystem.Write("[Init] - Skill.dat loaded: " + SkillDatLoader.Count + " skills");
-			string markPath = Path.Combine(Environment.CurrentDirectory, "Data\\Mark.dat");
-			if (!File.Exists(markPath))
-			{
-				markPath = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..\\client\\data\\Mark.dat"));
-			}
-			MarkDatLoader.Load(markPath);
-			DebugSystem.Write("[Init] - Mark.dat loaded: " + MarkDatLoader.Count + " marks");
-			Game.Player.OnQuestFlagChanged = Server.MissionHelper.OnQuestFlagChanged;
-			Game.Player.SkillSlotResolver = SkillDatLoader.GetLearnedSlotIdx;
-			Game.Player.OnPlayerDirty = delegate(uint cid, Game.Player pl)
-			{
-				if (cGlobal.gCharacterDataBase != null && cid > 0 && pl != null)
-				{
-					cGlobal.gCharacterDataBase.WritePlayer(cid, pl);
-				}
-			};
-			Game.Player.OnFriendsDirty = delegate(uint cid, Game.Player pl)
-			{
-				if (cGlobal.gCharacterDataBase != null && cid > 0 && pl != null)
-				{
-					cGlobal.gCharacterDataBase.WritePlayer(cid, pl);
-				}
-			};
-			Game.Code.Tent.OnTentDirty = delegate(uint cid, Game.Code.Tent t)
-			{
-				if (cGlobal.gCharacterDataBase != null && cid > 0 && t != null)
-				{
-					cGlobal.gCharacterDataBase.SaveTent(cid, t);
-				}
-			};
-			Game.Player.OnVehicleItemUsed = delegate(Game.Player pl, byte slot, ushort iid)
-			{
-				Server.VehicleHelper.UseVehicleItem(pl, slot, iid);
-			};
-			Game.Player.OnVehicleBroken = delegate(Game.Player pl, byte slot, ushort vid)
-			{
-				Server.VehicleHelper.OnVehicleBroken(pl, slot, vid);
-			};
-			Game.Player.ResolveVehicleMaxFuelTicks = Server.VehicleHelper.ResolveMaxFuelTicks;
-			Game.GameMap.OnLeaderWarped = Server.PartyManager.OnLeaderWarped;
-			Game.Player.OnSkillSaved = delegate(uint cid, ushort sid, byte lv)
-			{
-				if (cGlobal.gCharacterDataBase != null && cid > 0)
-				{
-					cGlobal.gCharacterDataBase.SaveSkill(cid, sid, lv);
-				}
-			};
-			Game.Player.OnPetsSaved = delegate(uint cid, System.Collections.Generic.List<Game.PetData> pets)
-			{
-				if (cGlobal.gCharacterDataBase != null && cid > 0)
-				{
-					cGlobal.gCharacterDataBase.SavePets(cid, pets);
-				}
-			};
+			ServerBootstrap.Initialize(Path.Combine(Environment.CurrentDirectory, "Data"), cGlobal.gCharacterDataBase, cGlobal.gGameDataBase, delegate(string s) { DebugSystem.Write(s); });
 			cGlobal.SrvSettings = new Settings();
 			DebugSystem.Write("Loading Settings File");
 			if (File.Exists(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) + "\\PServer\\Config.settings.wlo"))

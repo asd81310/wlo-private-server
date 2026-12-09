@@ -244,10 +244,8 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 
 			// 11c. Disposable raft 48016 breaking on sea map 10003 -> dismount, remove raft, resolve warp to 11016
-			Player.ResolveVehicleMaxFuelTicks = VehicleHelper.ResolveMaxFuelTicks;
 			Assert(VehicleHelper.ResolveMaxFuelTicks(48016) == 10800u, "ResolveMaxFuelTicks(48016 Rank=5) == 10800 (round(5*1.3)*1800)");
 			Assert(VehicleHelper.ResolveMaxFuelTicks(48003) == 1800u, "ResolveMaxFuelTicks(48003 Rank=1) == 1800 (round(1*1.3)*1800)");
-			Player.OnVehicleBroken = delegate(Player pl, byte slot, ushort vid) { VehicleHelper.OnVehicleBroken(pl, slot, vid); };
 			Game.Maps.WarpData seaWarpDst = VehicleHelper.ResolveSeaBreakWarp(p1, 10003);
 			Assert(seaWarpDst != null && seaWarpDst.DstMap == 11016, "ResolveSeaBreakWarp(10003) returns Novice Coast (11016)");
 			Assert(VehicleHelper.ResolveSeaBreakWarp(p1, 12000) == null, "ResolveSeaBreakWarp(12000) returns null on normal land map");
@@ -282,7 +280,6 @@ static partial class Phase4Tests
 				if (b.Length >= 5 && b[4] == 12) sawLandWarp = true;
 			}
 			Assert(!sawLandWarp, "Vehicle breaking on normal land map 12000 did NOT warp player");
-			Player.OnVehicleBroken = null;
 	}
 
 	// Original [Test 14] (migrated from TestPhase4.cs)
@@ -413,5 +410,36 @@ static partial class Phase4Tests
 		{
 			PacketTrace.ApplyConfig(null);
 		}
+	}
+
+	public static void T28_World_BootstrapAndItemDat(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 28] ServerBootstrap Wiring & Item.dat Single Source of Truth");
+		Assert(c.ItemDat.Count >= 7000, "PhxItemDat loaded >= 7000 items from Item.dat (got " + c.ItemDat.Count + ")");
+		PhxItemInfo impScim = c.ItemDat.GetItemByID(10093);
+		Assert(impScim.ItemID == 10093 && impScim.StatusUp != null && impScim.StatusUp[0] == 123,
+			"Item 10093 (missing from legacy wpdat) loaded in PhxItemDat with StatusUp[0]==123");
+		PhxItemInfo notebook = c.ItemDat.GetItemByID(34038);
+		Assert(notebook.ItemID == 34038, "Item 34038 (Notebook) loaded in PhxItemDat");
+		PhxItemInfo raft = c.ItemDat.GetItemByID(48016);
+		Assert(raft.ItemID == 48016 && raft.cellwidth == 4 && raft.cellheight == 3,
+			"Item 48016 (Raft) has cellwidth=4, cellheight=3");
+
+		ItemPriceInfo lokaScim = ItemDatLoader.Get(10063);
+		Assert(lokaScim != null && lokaScim.ExclusiveNpcID == 14162,
+			"ItemDatLoader(10063).ExclusiveNpcID == 14162");
+		ItemPriceInfo knife = ItemDatLoader.Get(38058);
+		Assert(knife != null && !string.IsNullOrEmpty(knife.Description),
+			"ItemDatLoader(38058).Description populated");
+
+		Assert(Player.OnQuestFlagChanged != null, "Player.OnQuestFlagChanged wired");
+		Assert(Player.SkillSlotResolver != null, "Player.SkillSlotResolver wired");
+		Assert(Player.OnPlayerDirty != null, "Player.OnPlayerDirty wired");
+		Assert(Game.Code.Tent.OnTentDirty != null, "Tent.OnTentDirty wired");
+		Assert(Player.OnVehicleItemUsed != null, "Player.OnVehicleItemUsed wired");
+		Assert(Player.OnVehicleBroken != null, "Player.OnVehicleBroken wired");
+		Assert(GameMap.OnLeaderWarped != null, "GameMap.OnLeaderWarped wired");
+		Assert(Player.OnSkillSaved != null, "Player.OnSkillSaved wired");
+		Assert(Player.OnPetsSaved != null, "Player.OnPetsSaved wired");
 	}
 }

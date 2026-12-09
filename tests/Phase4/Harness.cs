@@ -77,27 +77,17 @@ static partial class Phase4Tests
 	static int Run(string[] args)
 	{
 		string srv = TestEnv.SrvDir;
-		Assert(ItemDatLoader.Load(Path.Combine(srv, @"Data\Item.dat")), "Loaded Item.dat");
-		Assert(Compound2DatLoader.Load(Path.Combine(srv, @"Data\Compound2.dat")), "Loaded Compound2.dat");
-		Assert(NpcDatLoader.Load(Path.Combine(srv, @"Data\Npc.dat")), "Loaded Npc.dat");
-		Assert(SkillDatLoader.Load(Path.Combine(srv, @"Data\Skill.dat")), "Loaded Skill.dat");
-		PhxItemDat itemDat = new PhxItemDat();
-		itemDat.onDebug = delegate(object o) { };
-		Assert(itemDat.Load(Path.Combine(srv, @"Data\itemDat.wpdat")).Result, "Loaded PhxItemDat");
-
 		Phase4Ctx ctx = new Phase4Ctx();
-		ctx.ItemDat = itemDat;
 		ctx.Cdb = new CharacterDataBase();
 		ctx.Gdb = new GameDataBase();
-		ctx.Cdb.ItemDat = itemDat;
-		ctx.Gdb.ItemDat = itemDat;
 		TestEnv.ConfigureDb(ctx.Cdb);
 		TestEnv.ConfigureDb(ctx.Gdb);
 		Assert(ctx.Cdb.TestConnection(), "CharacterDataBase.TestConnection()");
-		Type cgType = typeof(BattleManager).Assembly.GetType("System.cGlobal");
-		BindingFlags sbf = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-		cgType.GetField("gCharacterDataBase", sbf).SetValue(null, ctx.Cdb);
-		cgType.GetField("gGameDataBase", sbf).SetValue(null, ctx.Gdb);
+		ctx.ItemDat = ServerBootstrap.Initialize(Path.Combine(srv, "Data"), ctx.Cdb, ctx.Gdb, null);
+		Assert(ctx.ItemDat != null && ctx.ItemDat.Count > 0, "ServerBootstrap.Initialize loaded Item.dat");
+		Assert(Compound2DatLoader.Loaded, "Loaded Compound2.dat");
+		Assert(NpcDatLoader.Loaded, "Loaded Npc.dat");
+		Assert(SkillDatLoader.Loaded, "Loaded Skill.dat");
 
 		List<MethodInfo> tests = new List<MethodInfo>();
 		foreach (MethodInfo mi in typeof(Phase4Tests).GetMethods(BindingFlags.Static | BindingFlags.Public))

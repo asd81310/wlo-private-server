@@ -85,7 +85,15 @@ namespace DataFiles
 						itemPriceInfo.Rank = array2[45];
 						itemPriceInfo.WearAt = array2[46];
 						itemPriceInfo.Level = U16(array2, 123);
+						itemPriceInfo.ExclusiveNpcID = U16(array2, 413);
+						itemPriceInfo.CellWidth = (array2[406] > 0) ? array2[406] : (byte)1;
+						itemPriceInfo.CellHeight = (array2[407] > 0) ? array2[407] : (byte)1;
+						itemPriceInfo.StatusType0 = U16(array2, 30);
+						itemPriceInfo.StatusType1 = U16(array2, 32);
+						itemPriceInfo.StatusUp0 = (int)U32(array2, 36);
+						itemPriceInfo.StatusUp1 = (int)U32(array2, 40);
 						itemPriceInfo.Name = DecodeName(array2, num);
+						itemPriceInfo.Description = DecodeDesc(array2);
 						if (!dictionary.ContainsKey(num2))
 						{
 							dictionary[num2] = itemPriceInfo;
@@ -141,6 +149,20 @@ namespace DataFiles
 			catch
 			{
 				return Encoding.ASCII.GetString(rec, 1, len).TrimEnd('\0');
+			}
+		}
+
+		private static string DecodeDesc(byte[] rec)
+		{
+			int dlen = Math.Min((int)rec[146], 254);
+			if (dlen <= 0) return "";
+			try
+			{
+				return Encoding.GetEncoding(950).GetString(rec, 147, dlen).TrimEnd('\0');
+			}
+			catch
+			{
+				return Encoding.ASCII.GetString(rec, 147, dlen).TrimEnd('\0');
 			}
 		}
 

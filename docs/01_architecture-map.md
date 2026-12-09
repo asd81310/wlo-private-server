@@ -33,8 +33,9 @@
 ### Server 端入口
 1. **監聽與連線**：`server_src/WonderlandPrivateServer/Server/LoginServer.cs` 接受 TCP 連線，建立 `Player`（包裝 `SocketClient`）。
 2. **封包分派**：`AC.GetAction(byte ac)`（`server_src/wlo.pserver.core/Network.ActionCodes/AC.cs`）依第一個位元組 `AC` 派發至 `Network.ActionCodes/AC*.cs` 或 `Wonderland_Private_Server.ActionCodes/AC*.cs` 的 `ProcessPkt(Player, RecievePacket)`。
-3. **主迴圈 / 排程**：
-   - `Form1.cs` 啟動 `LoginServer`、`WorldServer`、`TaskManager`，載入 `NpcDatLoader`、`ItemDatLoader`、`SkillDatLoader`、`CompoundDatLoader`、`Compound2DatLoader`、`TrafficDatLoader`、`EveEventLoader`、`EveWarpLoader`。
+3. **主迴圈 / 排程與共用啟動**：
+   - `ServerBootstrap.cs`（`server_src/WonderlandPrivateServer/Server/ServerBootstrap.cs`）：統一初始化根節點，負責從 `Item.dat`（單一道具真值來源，`PhxItemDat.LoadItemDat` ＋ `ItemDatLoader`）與其餘 `.dat`/`eve.Emg` 載入靜態資料，並接線全部 11 個靜態委派；`Form1.cs` 與測試 `Harness.cs` 共用同一份 `ServerBootstrap.Initialize`。
+   - `Form1.cs` 啟動 `LoginServer`、`WorldServer`、`TaskManager`，並呼叫 `ServerBootstrap.Initialize`。
    - `WorldServer.cs` 維護線上玩家、地圖管理（`GetMap` 建立 `GenericMap`）、登入完成（`AC 23/63`）、離線清理（`OnPlayerDisconnected`）。
    - `BattleManager.TickAll()` 與 `GenericMap.TickMobWandering()` 由背景計時迴圈驅動戰鬥回合與怪物巡邏。
 

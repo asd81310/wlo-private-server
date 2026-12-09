@@ -16,6 +16,22 @@ namespace DataFiles
 
 		public ushort Level;
 
+		public ushort ExclusiveNpcID;
+
+		public byte CellWidth;
+
+		public byte CellHeight;
+
+		public ushort StatusType0;
+
+		public ushort StatusType1;
+
+		public int StatusUp0;
+
+		public int StatusUp1;
+
 		public string Name;
+
+		public string Description;
 	}
 }
