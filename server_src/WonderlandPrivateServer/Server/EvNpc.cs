@@ -12,6 +12,14 @@ namespace Server
 
 		public uint y;
 
+		public byte bType;
+
+		public byte moveType;
+
+		public uint walkRangeX;
+
+		public uint walkRangeY;
+
 		public List<byte> ev = new List<byte>();
 	}
 }

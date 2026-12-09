@@ -96,6 +96,7 @@
 | `10` | `1` | `*` | - | 開啟倉庫（`AC30.SendStorageOpen`） |
 | `14` | `skillId` | `*` | - | 教授技能（`p.SetSkill`） |
 
-### `eve.Emg` NPC 預設顯隱與進圖前置事件（`sec[0]` / `sec[9]`）
+### `eve.Emg` NPC 預設顯隱、漫遊參數與進圖前置事件（`sec[0]` / `sec[9]`）
 - `sec[0]` NPC 紀錄的 `bType` 決定進圖預設顯隱：`5`=預設顯示、`4`=預設隱藏（Client `0x1eec=2`，需由伺服端送 `AC 22, 11` 顯示）。
+- `sec[0]` 漫遊欄位：`moveType`（`npcId` 4B 後第 2 個 byte：`1`=靜止、`2`=定線巡邏、`4/5`=區域漫遊）與 `walkRangeX` / `walkRangeY`（`n4*12` + 2B 後之兩組 `uint32` 漫遊半徑）；`GenericMap.IsRoamingWildMob` 僅對 `bType == 5 && (moveType == 4 || moveType == 5) && (walkRangeX > 0 || walkRangeY > 0)` 且含 `dp == 4` 戰鬥事件之野外怪執行 `TickMobWandering`，避免靜止任務物件／劇情 NPC（如 `12007` 卷軸、小小變色龍、`12002` 強盜）亂跑。
 - `sec[9]`（檔尾索引表 `+36`，`前置事件`）與 `sec[4]` 同結構（1,107 張地圖全數吻合），於 `GenericMap.SendMapInfo` 呼叫 `QuestEventEngine.ApplyPreEvents` 依玩家旗標/夥伴條件批次套用 `AC 22, 10/11` 顯隱與 `AC 22, 1` 物件影格狀態（如 `12007` 山洞三樓捲軸／變色龍／蘿卡、`12003` 占卜婆婆、`12002` 小蘭家強盜）。

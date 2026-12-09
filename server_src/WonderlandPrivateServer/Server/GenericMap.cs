@@ -139,6 +139,28 @@ namespace Server
 			return true;
 		}
 
+		public static bool IsRoamingWildMob(ushort mapId, EvNpc npc)
+		{
+			if (npc == null || npc.ev == null || npc.ev.Count == 0) return false;
+			if (npc.bType != 5) return false;
+			if (npc.moveType != 4 && npc.moveType != 5) return false;
+			if (npc.walkRangeX == 0 && npc.walkRangeY == 0) return false;
+			foreach (byte evId in npc.ev)
+			{
+				EvEvent ev = EveEventLoader.GetEvent(mapId, evId);
+				if (ev == null || ev.subs == null) continue;
+				foreach (EvSub sub in ev.subs)
+				{
+					if (sub.items == null) continue;
+					foreach (EvSubSub ss in sub.items)
+					{
+						if (ss.dialogPtr == 4) return true;
+					}
+				}
+			}
+			return false;
+		}
+
 		public void TickMobWandering()
 		{
 			Wonderland_Private_Server.ActionCodes.AC23.TickGroundRespawns(this);
@@ -156,24 +178,10 @@ namespace Server
 				{
 					foreach (EvNpc npc in evMap.npcs.Values)
 					{
-						if (npc.ev == null || npc.ev.Count == 0) continue;
-						bool isMob = false;
-						foreach (byte evId in npc.ev)
+						if (IsRoamingWildMob((ushort)_mapID, npc))
 						{
-							EvEvent ev = EveEventLoader.GetEvent((ushort)_mapID, evId);
-							if (ev == null || ev.subs == null) continue;
-							foreach (EvSub sub in ev.subs)
-							{
-								if (sub.items == null) continue;
-								foreach (EvSubSub ss in sub.items)
-								{
-									if (ss.dialogPtr == 4) { isMob = true; break; }
-								}
-								if (isMob) break;
-							}
-							if (isMob) break;
+							_battleMobs.Add(npc);
 						}
-						if (isMob) _battleMobs.Add(npc);
 					}
 				}
 			}
@@ -204,9 +212,15 @@ namespace Server
 			{
 				EvNpc mob = candidates[_wanderRng.Next(candidates.Count)];
 				if (!moved.Add(mob.clickId)) continue;
-				int dx = _wanderRng.Next(-90, 91);
-				int dy = _wanderRng.Next(-90, 91);
-				if (Math.Abs(dx) < 20 && Math.Abs(dy) < 20) dx = (dx >= 0) ? 45 : -45;
+				int rx = (mob.walkRangeX > 0) ? Math.Min(90, (int)mob.walkRangeX) : 0;
+				int ry = (mob.walkRangeY > 0) ? Math.Min(90, (int)mob.walkRangeY) : 0;
+				int dx = (rx > 0) ? _wanderRng.Next(-rx, rx + 1) : 0;
+				int dy = (ry > 0) ? _wanderRng.Next(-ry, ry + 1) : 0;
+				if (Math.Abs(dx) < 20 && Math.Abs(dy) < 20)
+				{
+					if (rx >= 20) dx = (dx >= 0) ? Math.Min(45, rx) : -Math.Min(45, rx);
+					else if (ry >= 20) dy = (dy >= 0) ? Math.Min(45, ry) : -Math.Min(45, ry);
+				}
 				int nx = Math.Min(ushort.MaxValue, Math.Max(40, (int)mob.x + dx));
 				int ny = Math.Min(ushort.MaxValue, Math.Max(40, (int)mob.y + dy));
 				byte dir = (dx >= 0) ? ((dy >= 0) ? (byte)5 : (byte)7) : ((dy >= 0) ? (byte)3 : (byte)1);

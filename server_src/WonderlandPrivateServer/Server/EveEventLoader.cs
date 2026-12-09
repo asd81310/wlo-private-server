@@ -113,6 +113,7 @@ namespace Server
 				evNpc.clickId = U16(d, p);
 				p += 2;
 				p += 20;
+				evNpc.bType = d[p];
 				p++;
 				evNpc.x = U32(d, p);
 				p += 4;
@@ -131,7 +132,8 @@ namespace Server
 				p++;
 				evNpc.npcId = U16(d, p);
 				p += 4;
-				p++;
+				p++; // initial facing direction
+				evNpc.moveType = d[p];
 				p++;
 				p++;
 				int num4 = d[p];
@@ -139,7 +141,9 @@ namespace Server
 				p += num4 * 12;
 				p++;
 				p++;
+				evNpc.walkRangeX = U32(d, p);
 				p += 4;
+				evNpc.walkRangeY = U32(d, p);
 				p += 4;
 				p++;
 				p++;
