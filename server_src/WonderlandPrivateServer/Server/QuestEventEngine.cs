@@ -1068,6 +1068,14 @@ namespace Server
 
 				if (ss.dialogPtr == 9)
 				{
+					if (ss.d1 >= 6 && ss.d1 <= 22)
+					{
+						p.Send(Tools.FromFormat("bbbWb", 57, 1, (byte)ss.d1, ss.d2, (byte)ss.d3));
+						Log(string.Format("OpenMiniGame char={0} type={1} param={2} flag={3}", p.CharID, ss.d1, ss.d2, ss.d3));
+						EventSession removedMini;
+						_sessions.TryRemove(p.CharID, out removedMini);
+						return;
+					}
 					Log(string.Format("Skip emote dp={0} d1={1} d2={2}", ss.dialogPtr, ss.d1, ss.d2));
 					continue;
 				}

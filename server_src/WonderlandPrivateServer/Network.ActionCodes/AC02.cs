@@ -817,6 +817,37 @@ namespace Network.ActionCodes
 						SendLocalNotice(p, "[系統] :reborn 指令格式錯誤");
 						break;
 					}
+				case ":im":
+				case ":points":
+					try
+					{
+						int amount = 1000;
+						if (array.Length >= 2)
+						{
+							int parsed;
+							if (!int.TryParse(array[1], out parsed))
+							{
+								SendLocalNotice(p, "[商城] 用法: :im <點數> (預設 1000)");
+								break;
+							}
+							amount = parsed;
+						}
+						if (Wonderland_Private_Server.ActionCodes.AC75.AddIM(p, amount))
+						{
+							int bal = (p.UserAcc != null) ? p.UserAcc.IM : 0;
+							SendLocalNotice(p, "[商城] 點數已更新 (" + (amount >= 0 ? "+" : "") + amount + ")，目前點數: " + bal);
+						}
+						else
+						{
+							SendLocalNotice(p, "[商城] 更新點數失敗（帳號未綁定或資料庫錯誤）");
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :im 指令格式錯誤");
+						break;
+					}
 				default:
 				{
 					if (p.CurMap == null) break;
