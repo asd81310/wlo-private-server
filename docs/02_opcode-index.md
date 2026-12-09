@@ -87,6 +87,12 @@
 - 外層：`[50, 1]` 後接 **1 至多個** `ComboActionBlock`（每個區塊開頭帶 `ushort blockLen`，支援同一回合多人／人寵合擊）。
 - 每個區塊：`ushort blockLen`, `byte srcX`, `byte srcY`, `ushort skillId`, `byte unknown`, `byte targetCount`, 接 `targetCount` 筆目標結果（每筆含 `dstX, dstY, hit, atkType, effectCount` 與 `(effectType, value, unknown)`）。
 
+### `AC = 62` 帳篷家具系統（Client RECV `0x006e1323` → `0x007d1a50`）
+- `S→C 62, 4`（整批家具載入）：`"bbD"`（`ownerCharId`）接 `N * 59B`（`slotIndex(2)` + `57B TentFurnitureRecord`：`itemId(2), X(4), Y(4), Z(4), rot(1), 32B zeros, floor(1), 9B zeros`）；一樓小帳篷有效格座標為 `X ∈ [29..44], Y ∈ [38..50], Z=1, floor=0`（`FUN_007c02ec` / `FUN_007c0f7c` / `FUN_007c1110`）。
+- `S→C 62, 1` / `62, 2` / `62, 3`：單筆新增（`slotIndex(2)` + `57B`）／移除（`slotIndex(2)`）／移動（`slotIndex(2), X(4), Y(4), Z(4), rot(1)`）。
+- `S→C 62, 14` / `62, 15`：地板／牆壁樣式（`ushort`）。
+- 註：`S→C 65, 7`（`0x007DA438`）為帳篷開放參觀／禁止進入狀態，並非家具列表。
+
 ---
 
 ## 3. Client 完整 AC 分派位址（未實作參考用）

@@ -178,6 +178,7 @@ namespace Game.Code
 
 		public void LoadItems(List<TentItem> items)
 		{
+			bool migrated = false;
 			lock (_tentLock)
 			{
 				_items.Clear();
@@ -185,9 +186,20 @@ namespace Game.Code
 				{
 					for (int i = 0; i < items.Count; i++)
 					{
-						if (items[i] != null && items[i].ItemID > 0)
+						TentItem ti = items[i];
+						if (ti != null && ti.ItemID > 0)
 						{
-							_items.Add(items[i]);
+							if (ti.ItemID == 38049 && ti.tentX == 420 && ti.tentY == 420 && ti.tentZ == 0)
+							{
+								ti.tentX = 32; ti.tentY = 40; ti.tentZ = 1; ti.rotate = 0; ti.floor = 0;
+								migrated = true;
+							}
+							else if (ti.ItemID == 38055 && ti.tentX == 560 && ti.tentY == 420 && ti.tentZ == 0)
+							{
+								ti.tentX = 38; ti.tentY = 40; ti.tentZ = 1; ti.rotate = 0; ti.floor = 0;
+								migrated = true;
+							}
+							_items.Add(ti);
 						}
 					}
 				}
@@ -196,6 +208,7 @@ namespace Game.Code
 					_starterSeeded = true;
 				}
 			}
+			if (migrated) MarkDirty();
 		}
 
 		private void EnsureStarterFacilities()
@@ -210,8 +223,8 @@ namespace Game.Code
 			if (empty)
 			{
 				TentItem dummy;
-				AddFurnitureDirect(38049, 420, 420, 0, 0, 1, out dummy); // 工作平台
-				AddFurnitureDirect(38055, 560, 420, 0, 0, 1, out dummy); // 資源回收桶
+				AddFurnitureDirect(38049, 32, 40, 1, 0, 0, out dummy); // 工作平台 (2x2x1, 1F)
+				AddFurnitureDirect(38055, 38, 40, 1, 0, 0, out dummy); // 資源回收桶 (1x1x1, 1F)
 			}
 		}
 
@@ -481,6 +494,31 @@ namespace Game.Code
 			base.Warp_Out(portalID, src, To, toTent);
 		}
 
+		public SendPacket BuildFurnitureListPacket()
+		{
+			List<TentItem> items = GetItemsSnapshot();
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(62);
+			pkt.Pack8(4);
+			pkt.Pack32(_owner != null ? _owner.CharID : 0u);
+			for (int i = 0; i < items.Count; i++)
+			{
+				TentItem ti = items[i];
+				if (ti == null || ti.ItemID == 0 || ti.index == 0 || ti.index > 130) continue;
+				pkt.Pack16((ushort)ti.index);
+				// 57-byte (0x39) TentFurnitureRecord matching aLogin.exe FUN_007cf598
+				pkt.Pack16(ti.ItemID);
+				pkt.Pack32((uint)ti.tentX);
+				pkt.Pack32((uint)ti.tentY);
+				pkt.Pack32((uint)(ti.tentZ == 0 ? 1 : ti.tentZ));
+				pkt.Pack8(ti.rotate);
+				pkt.PackArray(new byte[32]);
+				pkt.Pack8(ti.floor);
+				pkt.PackArray(new byte[9]);
+			}
+			return pkt;
+		}
+
 		protected override void SendMapInfo(Player t, bool login = false)
 		{
 			if (_owner != null && t == _owner)
@@ -499,22 +537,7 @@ namespace Game.Code
 			wc.Pack16(_wallcolor);
 			t.Send(wc);
 
-			List<TentItem> items = GetItemsSnapshot();
-			SendPacket sendPacket = new SendPacket(17652);
-			sendPacket.PackArray(new byte[2] { 65, 7 });
-			sendPacket.Pack16((ushort)items.Count);
-			for (int i = 0; i < items.Count; i++)
-			{
-				TentItem ti = items[i];
-				sendPacket.Pack16(ti.ItemID);
-				sendPacket.Pack8(ti.index);
-				sendPacket.Pack16(ti.tentX);
-				sendPacket.Pack16(ti.tentY);
-				sendPacket.Pack16(ti.tentZ);
-				sendPacket.Pack8(ti.rotate);
-				sendPacket.Pack8(ti.floor);
-			}
-			t.Send(sendPacket);
+			t.Send(BuildFurnitureListPacket());
 			t.Send(Tools.FromFormat("bb", 23, 138));
 			Player[] snapshot = GetPlayersSnapshot();
 			foreach (Player item in snapshot)
