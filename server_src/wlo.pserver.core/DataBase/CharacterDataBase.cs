@@ -735,10 +735,11 @@ namespace DataBase
 					if (kv.Key != 0 && kv.Value > 0)
 					{
 						ExecuteNonQuery(
-							"INSERT INTO charskills (charID, skillID, level, exp) VALUES(@cid, @sid, @lv, 0);",
+							"INSERT INTO charskills (charID, skillID, level, exp) VALUES(@cid, @sid, @lv, @exp);",
 							new DbParam("@cid", charID),
 							new DbParam("@sid", kv.Key),
-							new DbParam("@lv", kv.Value));
+							new DbParam("@lv", kv.Value),
+							new DbParam("@exp", player.GetSkillExp(kv.Key)));
 					}
 				}
 			}

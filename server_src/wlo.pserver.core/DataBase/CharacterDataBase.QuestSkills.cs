@@ -22,6 +22,11 @@ namespace DataBase
 
 		public bool SaveSkill(uint charID, ushort skillID, byte level)
 		{
+			return SaveSkill(charID, skillID, level, 0u);
+		}
+
+		public bool SaveSkill(uint charID, ushort skillID, byte level, uint exp)
+		{
 			if (charID == 0 || skillID == 0) return false;
 			try
 			{
@@ -29,8 +34,8 @@ namespace DataBase
 					new DbParam("@cid", charID), new DbParam("@sid", skillID));
 				if (level > 0)
 				{
-					ExecuteNonQuery("INSERT INTO charskills (charID, skillID, level, exp) VALUES(@cid, @sid, @lv, 0);",
-						new DbParam("@cid", charID), new DbParam("@sid", skillID), new DbParam("@lv", level));
+					ExecuteNonQuery("INSERT INTO charskills (charID, skillID, level, exp) VALUES(@cid, @sid, @lv, @exp);",
+						new DbParam("@cid", charID), new DbParam("@sid", skillID), new DbParam("@lv", level), new DbParam("@exp", exp));
 				}
 				return true;
 			}
@@ -38,6 +43,34 @@ namespace DataBase
 			{
 				return false;
 			}
+		}
+
+		public Dictionary<ushort, uint> LoadSkillExps(uint charID)
+		{
+			Dictionary<ushort, uint> result = new Dictionary<ushort, uint>();
+			if (charID == 0) return result;
+			try
+			{
+				DataTable sdt = GetDataTable("SELECT skillID, exp FROM charskills WHERE charID = @cid", new DbParam("@cid", charID));
+				if (sdt != null && sdt.Rows.Count > 0)
+				{
+					for (int i = 0; i < sdt.Rows.Count; i++)
+					{
+						ushort sid = 0;
+						uint exp = 0u;
+						ushort.TryParse(sdt.Rows[i]["skillID"].ToString(), out sid);
+						uint.TryParse(sdt.Rows[i]["exp"].ToString(), out exp);
+						if (sid > 0)
+						{
+							result[sid] = exp;
+						}
+					}
+				}
+			}
+			catch
+			{
+			}
+			return result;
 		}
 
 		public Dictionary<ushort, byte> LoadSkills(uint charID)

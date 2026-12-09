@@ -22,11 +22,11 @@ namespace Network.Packets
 			pkt.Pack8(pet.Level);
 			pkt.Pack32((uint)Math.Min(uint.MaxValue, Math.Max(0L, pet.TotalExp)));
 			pkt.Pack8((pet.SkillLvs != null && pet.SkillLvs.Length > 0) ? pet.SkillLvs[0] : (byte)1);
-			pkt.Pack32(0);
+			pkt.Pack32((pet.SkillExps != null && pet.SkillExps.Length > 0) ? pet.SkillExps[0] : 0u);
 			pkt.Pack8((pet.SkillLvs != null && pet.SkillLvs.Length > 1) ? pet.SkillLvs[1] : (byte)1);
-			pkt.Pack32(0);
+			pkt.Pack32((pet.SkillExps != null && pet.SkillExps.Length > 1) ? pet.SkillExps[1] : 0u);
 			pkt.Pack8((pet.SkillLvs != null && pet.SkillLvs.Length > 2) ? pet.SkillLvs[2] : (byte)1);
-			pkt.Pack32(0);
+			pkt.Pack32((pet.SkillExps != null && pet.SkillExps.Length > 2) ? pet.SkillExps[2] : 0u);
 			pkt.Pack8(pet.Amity);
 			pkt.Pack16(0);
 			pkt.Pack8(0);

@@ -48,6 +48,8 @@
 | `+0x1ef0..+0x1ef8` | `double/int` | 顯隱計時起始時間與毫秒數 |
 | `+0x1f16` | `byte` | 戰鬥狀態（`0`=非戰鬥） |
 | `+0x235c` | `ushort` | 玩家當前 `MapID` |
+| `+0x30bb + slot*5` | `byte` | 技能等級（依 `Skill.dat +97` `LearnedSlotIdx` 索引，由 `AC 8,1 statId=110` 寫入） |
+| `+0x30bc + slot*5` | `uint32` | **技能累積熟練度 EXP**（不歸零，由 `AC 8,1 statId=111` 寫入；UI 百分比依 `FUN_00762f3c` 計算，超標時鎖定 `99.00%`） |
 
 ### `Npc.dat` 紀錄（每筆 138 bytes = `0x8a`，解碼見 `NpcDatLoader.cs`）
 - `+0x0f`（記憶體解碼後）：`Npc.Type`
@@ -66,6 +68,13 @@
 - `+256`：`ushort MarkID`（`(raw ^ 0x2774) - 7`，對應 `eve.Emg` `questFlagId`）。
 - `+258`：`ushort BitIndex`（`(raw ^ 0x2774) - 7`，`0` 表示進行中任務，`> 0` 表示已完成 bit 索引，用於 `AC 24, 5 / 24, 7`）。
 - `+261`：`byte descLen`；`+262..+515`（254B 反序 Big5）：任務說明（`#01..#99` 分段）。
+
+### `Skill.dat` 與 `Formula.dat` 技能熟練度公式（`0x00685e35` / `FUN_008443e8` / `FUN_00762f3c`）
+- `Skill.dat`（每筆 148 bytes = `0x94`，byte 解碼 `(raw ^ 0xFD) - 4`）：
+  - `+0x69`（105，記憶體 `+0x6d`）：`MaxLevel`（如 `11016 紅焰 = 5`、`11029 紅焰˙改 = 10`、`11025 真˙紅焰 = 15`、普攻 `= 0`）。
+- `Formula.dat`（無 XOR，407 bytes，由 `PTR_DAT_008b54d0` 載入）：
+  - `+0xf1`：`double = 3.1`、`+0x169`：`int32 = 5`。
+  - `FUN_00762ef0(lv)` 升至 `lv` 所需單級 EXP = `lv <= 1 ? 0 : round(lv ^ 3.1) + 5`；`FUN_00762f3c(lv)` 累積總 EXP = `sum_{k=2..lv} FUN_00762ef0(k)`（Lv1=`0`、Lv2=`14`、Lv3=`49`、Lv4=`128`、Lv5=`280`、Lv10=`3777`）。
 
 ---
 

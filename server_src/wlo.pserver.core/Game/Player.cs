@@ -64,8 +64,11 @@ namespace Game
 
 		public static Func<ushort, ushort> SkillSlotResolver;
 		public static Action<uint, ushort, byte> OnSkillSaved;
+		public static Action<uint, ushort, byte, uint> OnSkillFullSaved;
+		public const byte MaxSkillLevel = 10;
 		private readonly object _skillLock = new object();
 		private readonly Dictionary<ushort, byte> _skills = new Dictionary<ushort, byte>();
+		private readonly Dictionary<ushort, uint> _skillExps = new Dictionary<ushort, uint>();
 
 		public static Action<uint, List<PetData>> OnPetsSaved;
 		public static Action<uint, Player> OnPlayerDirty;
@@ -468,28 +471,130 @@ namespace Game
 			}
 		}
 
+		public uint GetSkillExp(ushort skillId)
+		{
+			if (skillId == 0) return 0u;
+			lock (_skillLock)
+			{
+				uint exp;
+				return _skillExps.TryGetValue(skillId, out exp) ? exp : 0u;
+			}
+		}
+
 		public bool SetSkill(ushort skillId, byte level, bool notifyClient = false)
 		{
 			if (skillId == 0) return false;
 			if (level == 0) level = 1;
+			uint curExp = 0u;
 			lock (_skillLock)
 			{
 				_skills[skillId] = level;
-			}
-			Action<uint, ushort, byte> saved = OnSkillSaved;
-			if (saved != null && CharID > 0)
-			{
-				try
+				if (!_skillExps.TryGetValue(skillId, out curExp))
 				{
-					saved(CharID, skillId, level);
-				}
-				catch
-				{
+					_skillExps[skillId] = 0u;
+					curExp = 0u;
 				}
 			}
+			PersistSkill(skillId, level, curExp);
 			if (notifyClient)
 			{
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 110, 1, (int)level, (int)skillId));
+			}
+			return true;
+		}
+
+		private void PersistSkill(ushort skillId, byte level, uint exp)
+		{
+			if (CharID == 0) return;
+			Action<uint, ushort, byte, uint> full = OnSkillFullSaved;
+			if (full != null)
+			{
+				try { full(CharID, skillId, level, exp); } catch { }
+				return;
+			}
+			Action<uint, ushort, byte> saved = OnSkillSaved;
+			if (saved != null)
+			{
+				try { saved(CharID, skillId, level); } catch { }
+			}
+		}
+
+		public bool AddSkillExp(ushort skillId, uint gain, Func<byte, uint> cumulativeExpForLevel, Func<ushort, byte> maxLevelResolver, Func<ushort, ushort> upgradeResolver, out ushort unlockedUpgradeId)
+		{
+			unlockedUpgradeId = 0;
+			if (skillId == 0 || gain == 0) return false;
+			byte maxLv = (maxLevelResolver != null) ? maxLevelResolver(skillId) : MaxSkillLevel;
+			if (maxLv == 0) return false;
+			byte oldLv;
+			byte curLv;
+			uint exp;
+			lock (_skillLock)
+			{
+				if (!_skills.TryGetValue(skillId, out oldLv) || oldLv == 0)
+				{
+					return false;
+				}
+				curLv = oldLv;
+				_skillExps.TryGetValue(skillId, out exp);
+				if (curLv >= maxLv)
+				{
+					curLv = maxLv;
+				}
+				else
+				{
+					uint baseFloor = (cumulativeExpForLevel != null) ? cumulativeExpForLevel(curLv) : 0u;
+					if (exp < baseFloor)
+					{
+						exp = baseFloor;
+					}
+					exp += gain;
+					while (curLv < maxLv)
+					{
+						uint nextReq = (cumulativeExpForLevel != null) ? cumulativeExpForLevel((byte)(curLv + 1)) : (uint)(curLv * 100);
+						if (exp < nextReq) break;
+						curLv++;
+					}
+					if (curLv >= maxLv)
+					{
+						curLv = maxLv;
+						uint capExp = (cumulativeExpForLevel != null) ? cumulativeExpForLevel(maxLv) : exp;
+						if (exp > capExp) exp = capExp;
+					}
+					_skills[skillId] = curLv;
+					_skillExps[skillId] = exp;
+				}
+			}
+
+			if (oldLv >= maxLv)
+			{
+				if (upgradeResolver != null)
+				{
+					ushort nextAtCap = upgradeResolver(skillId);
+					if (nextAtCap > 0 && !HasSkill(nextAtCap))
+					{
+						SetSkill(nextAtCap, 1, true);
+						unlockedUpgradeId = nextAtCap;
+						return true;
+					}
+				}
+				return false;
+			}
+
+			PersistSkill(skillId, curLv, exp);
+			if (curLv > oldLv)
+			{
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 110, 1, (int)curLv, (int)skillId));
+			}
+			Send(Tools.FromFormat("bbbbdd", 8, 1, 111, 1, (int)exp, (int)skillId));
+
+			if (curLv >= maxLv && upgradeResolver != null)
+			{
+				ushort nextId = upgradeResolver(skillId);
+				if (nextId > 0 && !HasSkill(nextId))
+				{
+					SetSkill(nextId, 1, true);
+					unlockedUpgradeId = nextId;
+				}
 			}
 			return true;
 		}
@@ -516,6 +621,39 @@ namespace Game
 					}
 				}
 			}
+		}
+
+		public void LoadSkillExps(Dictionary<ushort, uint> loaded)
+		{
+			lock (_skillLock)
+			{
+				_skillExps.Clear();
+				if (loaded == null) return;
+				foreach (KeyValuePair<ushort, uint> kv in loaded)
+				{
+					if (kv.Key != 0)
+					{
+						_skillExps[kv.Key] = kv.Value;
+					}
+				}
+			}
+		}
+
+		protected override uint GetSend53SkillExp(ushort slotIdx)
+		{
+			Func<ushort, ushort> resolver = SkillSlotResolver;
+			if (resolver == null || slotIdx == 0) return 0u;
+			lock (_skillLock)
+			{
+				foreach (KeyValuePair<ushort, uint> kv in _skillExps)
+				{
+					if (resolver(kv.Key) == slotIdx)
+					{
+						return kv.Value;
+					}
+				}
+			}
+			return 0u;
 		}
 
 		protected override List<KeyValuePair<ushort, byte>> GetSend53Skills()

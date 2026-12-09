@@ -280,4 +280,53 @@ static partial class Phase4Tests
 			Assert(gotHide23_2, "Ground item pickup broadcast RECV AC 23,2 with clickId=1 (not itemID)");
 	}
 
+
+	public static void T32_Battle_SkillProficiencyAndEvolution(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 32] Skill Proficiency EXP, Level-Up & 改/真 Evolution");
+		Assert(SkillDatLoader.GetUpgradeSkill(11016) == 11029, "11016 (紅焰) upgrades to 11029 (紅焰˙改)");
+		Assert(SkillDatLoader.GetUpgradeSkill(11029) == 11025, "11029 (紅焰˙改) upgrades to 11025 (真˙紅焰)");
+		Assert(SkillDatLoader.GetMaxLevel(11016) == 5 && SkillDatLoader.GetMaxLevel(11029) == 10 &&
+			SkillDatLoader.GetMaxLevel(11025) == 15 && SkillDatLoader.GetMaxLevel(10002) == 0,
+			"Skill.dat +0x69 MaxLevel decoded (11016=5, 11029=10, 11025=15, 10002=0)");
+		Assert(SkillDatLoader.CumulativeExpForLevel(1) == 0u &&
+			SkillDatLoader.CumulativeExpForLevel(2) == 14u &&
+			SkillDatLoader.CumulativeExpForLevel(3) == 49u &&
+			SkillDatLoader.CumulativeExpForLevel(5) == 280u &&
+			SkillDatLoader.CumulativeExpForLevel(10) == 3777u,
+			"CumulativeExpForLevel matches aLogin.exe FUN_00762f3c (0, 14, 49, 280, 3777)");
+
+		Player p1 = c.P1;
+		p1.SetSkill(11016, 1, false);
+		DrainOutgoingPackets(p1);
+
+		ushort unlocked;
+		Assert(p1.AddSkillExp(11016, 5u, SkillDatLoader.CumulativeExpForLevel, SkillDatLoader.GetMaxLevel, SkillDatLoader.GetUpgradeSkill, out unlocked), "Added 5 skill EXP to 11016");
+		Assert(p1.GetSkillLevel(11016) == 1 && p1.GetSkillExp(11016) == 5u && unlocked == 0, "11016 stays Lv1 with 5 EXP");
+		List<byte[]> pkts1 = DrainOutgoingPackets(p1);
+		bool saw111 = pkts1.Exists(delegate(byte[] b) { return b.Length >= 16 && b[4] == 8 && b[5] == 1 && b[6] == 111 && BitConverter.ToInt32(b, 8) == 5 && BitConverter.ToInt32(b, 12) == 11016; });
+		Assert(saw111, "AC 8,1 statId=111 (EXP=5, skill=11016) emitted");
+		Assert(p1.AddSkillExp(11016, 9u, SkillDatLoader.CumulativeExpForLevel, SkillDatLoader.GetMaxLevel, SkillDatLoader.GetUpgradeSkill, out unlocked), "Added 9 skill EXP to reach Lv2");
+		Assert(p1.GetSkillLevel(11016) == 2 && p1.GetSkillExp(11016) == 14u && unlocked == 0, "11016 reached Lv2 with cumulative EXP=14 (not reset)");
+		List<byte[]> pkts2_lv2 = DrainOutgoingPackets(p1);
+		bool saw110_lv2 = pkts2_lv2.Exists(delegate(byte[] b) { return b.Length >= 16 && b[4] == 8 && b[5] == 1 && b[6] == 110 && BitConverter.ToInt32(b, 8) == 2 && BitConverter.ToInt32(b, 12) == 11016; });
+		bool saw111_14 = pkts2_lv2.Exists(delegate(byte[] b) { return b.Length >= 16 && b[4] == 8 && b[5] == 1 && b[6] == 111 && BitConverter.ToInt32(b, 8) == 14 && BitConverter.ToInt32(b, 12) == 11016; });
+		Assert(saw110_lv2 && saw111_14, "AC 8,1 emitted statId=110 (Lv2) and cumulative statId=111 (EXP=14)");
+
+		// Total EXP from Lv1 -> Lv5 (max for 11016) = 280 (already has 14 -> need 266)
+		Assert(p1.AddSkillExp(11016, 266u, SkillDatLoader.CumulativeExpForLevel, SkillDatLoader.GetMaxLevel, SkillDatLoader.GetUpgradeSkill, out unlocked), "Leveled 11016 to Max Lv5");
+		Assert(p1.GetSkillLevel(11016) == 5 && p1.GetSkillExp(11016) == 280u && unlocked == 11029 && p1.HasSkill(11029), "11016 reached Max Lv5 and unlocked 11029 (紅焰˙改)");
+		List<byte[]> pkts2 = DrainOutgoingPackets(p1);
+		bool saw110_11016 = pkts2.Exists(delegate(byte[] b) { return b.Length >= 16 && b[4] == 8 && b[5] == 1 && b[6] == 110 && BitConverter.ToInt32(b, 8) == 5 && BitConverter.ToInt32(b, 12) == 11016; });
+		bool saw110_11029 = pkts2.Exists(delegate(byte[] b) { return b.Length >= 16 && b[4] == 8 && b[5] == 1 && b[6] == 110 && BitConverter.ToInt32(b, 8) == 1 && BitConverter.ToInt32(b, 12) == 11029; });
+		Assert(saw110_11016 && saw110_11029, "AC 8,1 statId=110 emitted for both 11016 (Lv5) and 11029 (Lv1)");
+
+		Assert(p1.AddSkillExp(11029, 3777u, SkillDatLoader.CumulativeExpForLevel, SkillDatLoader.GetMaxLevel, SkillDatLoader.GetUpgradeSkill, out unlocked), "Leveled 11029 to Max Lv10");
+		Assert(p1.GetSkillLevel(11029) == 10 && unlocked == 11025 && p1.HasSkill(11025), "11029 (紅焰˙改) Max Lv10 unlocked 11025 (真˙紅焰)");
+
+		Assert(p1.AddSkillExp(11025, 25u, SkillDatLoader.CumulativeExpForLevel, SkillDatLoader.GetMaxLevel, SkillDatLoader.GetUpgradeSkill, out unlocked), "Added 25 EXP to 11025");
+		Assert(p1.GetSkillLevel(11025) == 2 && p1.GetSkillExp(11025) == 25u, "11025 reached Lv2 with 25 cumulative EXP");
+		Dictionary<ushort, uint> dbExps = c.Cdb.LoadSkillExps(p1.CharID);
+		Assert(dbExps.ContainsKey(11025) && dbExps[11025] == 25u, "MariaDB charskills.exp persisted 25 for 11025");
+	}
 }

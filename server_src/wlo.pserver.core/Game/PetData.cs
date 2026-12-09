@@ -22,6 +22,7 @@ namespace Game
 		public byte Job;
 		public ushort[] SkillIDs = new ushort[3];
 		public byte[] SkillLvs = new byte[3] { 1, 1, 1 };
+		public uint[] SkillExps = new uint[3] { 0, 0, 0 };
 		public bool IsActive;
 		public ushort[] EquipIds = new ushort[6];
 		public byte[] EquipDamages = new byte[6];

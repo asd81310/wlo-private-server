@@ -152,22 +152,30 @@ namespace DataBase
 					}
 					c.LoadUnlocks(uList);
 				}
-				DataTable sdt = GetDataTable("SELECT skillID, level FROM charskills WHERE charID = @cid", new DbParam("@cid", c.CharID));
+				DataTable sdt = GetDataTable("SELECT skillID, level, exp FROM charskills WHERE charID = @cid", new DbParam("@cid", c.CharID));
 				if (sdt != null && sdt.Rows.Count > 0)
 				{
 					Dictionary<ushort, byte> skMap = new Dictionary<ushort, byte>(sdt.Rows.Count);
+					Dictionary<ushort, uint> skExpMap = new Dictionary<ushort, uint>(sdt.Rows.Count);
 					for (int i = 0; i < sdt.Rows.Count; i++)
 					{
 						ushort sid = 0;
 						byte lv = 1;
+						uint exp = 0u;
 						ushort.TryParse(sdt.Rows[i]["skillID"].ToString(), out sid);
 						byte.TryParse(sdt.Rows[i]["level"].ToString(), out lv);
+						if (sdt.Columns.Contains("exp") && sdt.Rows[i]["exp"] != DBNull.Value)
+						{
+							uint.TryParse(sdt.Rows[i]["exp"].ToString(), out exp);
+						}
 						if (sid > 0 && lv > 0)
 						{
 							skMap[sid] = lv;
+							skExpMap[sid] = exp;
 						}
 					}
 					c.LoadSkills(skMap);
+					c.LoadSkillExps(skExpMap);
 				}
 				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", c.CharID));
 				if (pdt != null && pdt.Rows.Count > 0)

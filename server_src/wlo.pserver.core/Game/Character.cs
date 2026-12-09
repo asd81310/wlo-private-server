@@ -369,6 +369,11 @@ namespace Game
 			return new List<KeyValuePair<ushort, byte>>();
 		}
 
+		protected virtual uint GetSend53SkillExp(ushort slotIdx)
+		{
+			return 0u;
+		}
+
 		public void Send_5_3()
 		{
 			if (Send == null) return;
@@ -401,7 +406,7 @@ namespace Game
 			{
 				packetBuilder.Add(skillEntries[si].Key);
 				packetBuilder.Add(skillEntries[si].Value);
-				packetBuilder.Add((uint)0);
+				packetBuilder.Add(GetSend53SkillExp(skillEntries[si].Key));
 			}
 			packetBuilder.Add(0);
 			packetBuilder.Add(base.Reborn);

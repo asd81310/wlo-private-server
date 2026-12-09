@@ -131,6 +131,14 @@ namespace Server
 					target.SaveSkill(cid, sid, lv);
 				}
 			};
+			Game.Player.OnSkillFullSaved = delegate(uint cid, ushort sid, byte lv, uint exp)
+			{
+				CharacterDataBase target = cdb ?? global::System.cGlobal.gCharacterDataBase;
+				if (target != null && cid > 0)
+				{
+					target.SaveSkill(cid, sid, lv, exp);
+				}
+			};
 			Game.Player.OnPetsSaved = delegate(uint cid, List<Game.PetData> pets)
 			{
 				CharacterDataBase target = cdb ?? global::System.cGlobal.gCharacterDataBase;

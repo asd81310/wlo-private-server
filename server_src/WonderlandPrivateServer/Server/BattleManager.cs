@@ -1519,6 +1519,7 @@ namespace Server
 						BroadcastBattleStat(session, part.GridX, part.GridY, 26, Math.Max(0, p.CurSP));
 					}
 				}
+				AwardPlayerSkillExp(p, skillId);
 				ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
 				int skillLv = Math.Max(1, (int)p.GetSkillLevel(skillId));
 				double extraMult = (part.AtkBuffTurns > 0 ? 1.30 : 1.0) * comboMult;
@@ -1546,6 +1547,7 @@ namespace Server
 						p.SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
 					}
 				}
+				AwardPetSkillExp(p, pet, skillId);
 				ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
 				return BuildOffensiveAttackBlock(
 					session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
@@ -1998,6 +2000,7 @@ namespace Server
 				}
 			}
 
+			AwardPlayerSkillExp(p, skillId);
 			ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
 			int skillLv = Math.Max(1, (int)p.GetSkillLevel(skillId));
 
@@ -2200,6 +2203,63 @@ namespace Server
 			ExecuteParticipantPetTurn(session, EnsureParticipantForLegacy(session, p), pet, turn);
 		}
 
+		private const uint SkillExpGainPerCast = 5u;
+
+		private static void AwardPlayerSkillExp(Player p, ushort skillId)
+		{
+			if (p == null || skillId == 0 ||
+				skillId == 10001 || skillId == 10002 || skillId == 10008 ||
+				skillId == 18001 || skillId == 60041 ||
+				skillId == 60021 || skillId == 60029 || skillId == 17001 || skillId == 17003)
+			{
+				return;
+			}
+			ushort unlocked;
+			p.AddSkillExp(skillId, SkillExpGainPerCast, SkillDatLoader.CumulativeExpForLevel, SkillDatLoader.GetMaxLevel, SkillDatLoader.GetUpgradeSkill, out unlocked);
+		}
+
+		private static void AwardPetSkillExp(Player owner, PetData pet, ushort skillId)
+		{
+			if (owner == null || pet == null || skillId == 0 || pet.SkillIDs == null) return;
+			int idx = -1;
+			for (int i = 0; i < pet.SkillIDs.Length; i++)
+			{
+				if (pet.SkillIDs[i] == skillId) { idx = i; break; }
+			}
+			if (idx < 0) return;
+			if (pet.SkillLvs == null || pet.SkillLvs.Length <= idx) return;
+			if (pet.SkillExps == null || pet.SkillExps.Length <= idx) pet.SkillExps = new uint[3];
+
+			byte maxLv = SkillDatLoader.GetMaxLevel(skillId);
+			if (maxLv == 0) maxLv = Player.MaxSkillLevel;
+			byte oldLv = Math.Max((byte)1, pet.SkillLvs[idx]);
+			if (oldLv >= maxLv) return;
+			byte curLv = oldLv;
+			uint baseFloor = SkillDatLoader.CumulativeExpForLevel(curLv);
+			uint exp = pet.SkillExps[idx];
+			if (exp < baseFloor) exp = baseFloor;
+			exp += SkillExpGainPerCast;
+			while (curLv < maxLv)
+			{
+				uint nextReq = SkillDatLoader.CumulativeExpForLevel((byte)(curLv + 1));
+				if (exp < nextReq) break;
+				curLv++;
+			}
+			if (curLv >= maxLv)
+			{
+				curLv = maxLv;
+				uint capExp = SkillDatLoader.CumulativeExpForLevel(maxLv);
+				if (exp > capExp) exp = capExp;
+			}
+			pet.SkillLvs[idx] = curLv;
+			pet.SkillExps[idx] = exp;
+			if (curLv > oldLv)
+			{
+				owner.SendPetStat(pet.Slot, 110, (int)curLv, (int)skillId);
+			}
+			owner.SendPetStat(pet.Slot, 111, (int)exp, (int)skillId);
+		}
+
 		private static void ExecuteParticipantPetTurn(BattleSession session, BattleParticipant part, PetData pet, PendingTurn turn)
 		{
 			Player p = part.Player;
@@ -2233,6 +2293,7 @@ namespace Server
 				}
 			}
 
+			AwardPetSkillExp(p, pet, skillId);
 			ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
 			ComboActionBlock block = BuildOffensiveAttackBlock(
 				session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,

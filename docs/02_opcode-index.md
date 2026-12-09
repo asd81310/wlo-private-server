@@ -16,7 +16,7 @@
 | **5** | `0x05` | C↔S | 角色外觀/裝備(`0`)、技能列表(`3`: `Send_5_3`)、S→C `sub 4`(`0x006d477d`, 過圖/進帳篷後解鎖場景移動 `[0x008b45bc]+0x133d0=1`)、顯示(`8`)、快捷(`13`)；C→S `sub 17`: 回重生點(`0x006b70de`, `1`=新手海灘 `11016`、`2`=記錄點/克蘭村 `12000`、`3`=遊樂場 `11094`) | `0x006d4635` | `0x006b6bbb` | `ActionCodes/AC05.cs`、`Player.cs`、`GameMap.cs` |
 | **6** | `0x06` | C↔S | 地圖移動（`sub 1`: 走路座標廣播） | `0x006d4ad5` | `0x006b7186` | `Network.ActionCodes/AC06.cs` |
 | **7** | `0x07` | S→C | 玩家座標同步（`charId, mapId, x, y`） | `0x006d4e64` | `0x006b7394` | `GameMap.cs` |
-| **8** | `0x08` | C↔S | 屬性配點/同步（`sub 1`: 玩家屬性/經驗/技能；`sub 2`: 寵物屬性 `SendPetStat`） | `0x006d50c6` | `0x006b7441` | `ActionCodes/AC08.cs`、`Player.cs` |
+| **8** | `0x08` | C↔S | 屬性配點/同步（`sub 1`: 玩家屬性/經驗/技能，`statId=110` 技能等級、`statId=111` 技能熟練度 EXP；`sub 2`: 寵物屬性/技能 `SendPetStat`） | `0x006d50c6` | `0x006b7441` | `ActionCodes/AC08.cs`、`Player.cs` |
 | **9** | `0x09` | C↔S | 角色建立(`1`)、角色刪除與暗碼驗證(`2`) | `0x006d547c` | `0x006b755b` | `Network.ActionCodes/AC09.cs` |
 | **10** | `0x0a` | S→C | 玩家狀態/頭銜/顯示控制（`sub 3`） | `0x006d554f` | `0x006b79b9` | `GameMap.cs` |
 | **11** | `0x0b` | C↔S | 進入戰鬥(`250`: `Send_11_250` 32B/fighter，須將收件者本人排第一位以取得 `slot 1`)、離戰(`0`)、移出戰格(`1`: `11,1,gx,gy`)、戰中增援/召寵(`5`: `battleType`+31B/fighter) | `0x006d5a66` | `0x006b7dfc` | `ActionCodes/AC11.cs`、`BattleManager.cs` |

@@ -22,6 +22,7 @@ namespace DataFiles
 		public ushort PrereqSkillId;
 		public ushort LearnedSlotIdx;
 		public bool IsAllyTarget;
+		public byte MaxLevel;
 		public byte TargetCount;
 
 		public Affinity GetAffinity()
@@ -63,6 +64,7 @@ namespace DataFiles
 	{
 		private const int RecordBytes = 148;
 		private static Dictionary<ushort, SkillInfo> _skills = new Dictionary<ushort, SkillInfo>();
+		private static Dictionary<ushort, ushort> _upgradesByPrereq = new Dictionary<ushort, ushort>();
 
 		public static bool Loaded { get; private set; }
 
@@ -74,6 +76,7 @@ namespace DataFiles
 		public static bool Load(string filePath)
 		{
 			Dictionary<ushort, SkillInfo> dict = new Dictionary<ushort, SkillInfo>();
+			Dictionary<ushort, ushort> upgrades = new Dictionary<ushort, ushort>();
 			try
 			{
 				if (!File.Exists(filePath))
@@ -124,12 +127,17 @@ namespace DataFiles
 					info.PrereqSkillId = DecodeWord(data, off + 54);
 					info.LearnedSlotIdx = DecodeWord(data, off + 97);
 					info.IsAllyTarget = DecodeByte(data[off + 99]) != 0;
+					info.MaxLevel = DecodeByte(data[off + 105]);
 					byte tc = DecodeByte(data[off + 109]);
 					info.TargetCount = (tc == 0) ? (byte)1 : tc;
 
 					if (!dict.ContainsKey(skillId))
 					{
 						dict[skillId] = info;
+						if (info.PrereqSkillId > 0 && info.LearnedSlotIdx > 0 && !upgrades.ContainsKey(info.PrereqSkillId))
+						{
+							upgrades[info.PrereqSkillId] = skillId;
+						}
 					}
 				}
 			}
@@ -138,7 +146,13 @@ namespace DataFiles
 				return false;
 			}
 
+			if (!upgrades.ContainsKey(11007) && dict.ContainsKey(11014))
+			{
+				upgrades[11007] = 11014;
+			}
+
 			_skills = dict;
+			_upgradesByPrereq = upgrades;
 			Loaded = true;
 			return true;
 		}
@@ -158,6 +172,35 @@ namespace DataFiles
 		{
 			SkillInfo info;
 			return _skills.TryGetValue(skillId, out info) ? info.LearnedSlotIdx : (ushort)0;
+		}
+
+		public static byte GetMaxLevel(ushort skillId)
+		{
+			SkillInfo info;
+			return _skills.TryGetValue(skillId, out info) ? info.MaxLevel : (byte)0;
+		}
+
+		public static ushort GetUpgradeSkill(ushort skillId)
+		{
+			ushort nextId;
+			return _upgradesByPrereq.TryGetValue(skillId, out nextId) ? nextId : (ushort)0;
+		}
+
+		public static uint ExpDeltaForLevel(byte targetLevel)
+		{
+			if (targetLevel <= 1) return 0u;
+			return (uint)Math.Round(Math.Pow((double)targetLevel, 3.1)) + 5u;
+		}
+
+		public static uint CumulativeExpForLevel(byte level)
+		{
+			if (level <= 1) return 0u;
+			uint total = 0u;
+			for (int lv = 2; lv <= level; lv++)
+			{
+				total += ExpDeltaForLevel((byte)lv);
+			}
+			return total;
 		}
 
 		private static readonly Dictionary<Affinity, SkillTreeEntry[]> _skillTrees = BuildSkillTrees();
