@@ -314,7 +314,7 @@ namespace Game
 			Broadcast(src.ToAC3Packet(), "Ex", src.CharID);
 			if (teletype != TeleportType.Login && from != null)
 			{
-				SendAc12(src, portalID, from);
+				SendAc12(src, portalID, from, teletype == TeleportType.Tent || Type == MapType.Tent);
 			}
 			SendPacket loginShow = new SendPacket(17652);
 			loginShow.Pack8(5);
@@ -355,7 +355,7 @@ namespace Game
 					sendPacket = new SendPacket(17652);
 					sendPacket.Pack8(7);
 					sendPacket.Pack32(item.CharID);
-					sendPacket.Pack16((ushort)MapID);
+					sendPacket.Pack16((ushort)(Type == MapType.Tent ? 63507u : MapID));
 					sendPacket.Pack16(item.CurX);
 					sendPacket.Pack16(item.CurY);
 					src.Send(sendPacket);
@@ -700,7 +700,7 @@ namespace Game
 				return;
 			}
 			WarpData warpData = new WarpData();
-			warpData.DstMap = (ushort)Math.Min(ushort.MaxValue, ID);
+			warpData.DstMap = 63507;
 			warpData.DstX_Axis = 460;
 			warpData.DstY_Axis = 700;
 			Warp_Out(0, p, warpData, true);
