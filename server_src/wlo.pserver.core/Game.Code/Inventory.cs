@@ -680,7 +680,10 @@ namespace Game.Code
 				}
 				if (src.Type == eItemType.Tent)
 				{
-					owner.Tent.Open();
+					if (owner.Tent.IsClosed)
+						owner.Tent.Open();
+					else
+						owner.Tent.Close();
 					return;
 				}
 				if (src.Type == eItemType.Vehicle || Player.OnVehicleItemUsed != null)

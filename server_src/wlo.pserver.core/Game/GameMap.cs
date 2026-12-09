@@ -703,6 +703,7 @@ namespace Game
 			warpData.DstMap = 63507;
 			warpData.DstX_Axis = 460;
 			warpData.DstY_Axis = 700;
+			p.Flags.Add(PlayerFlag.Warping);
 			Warp_Out(0, p, warpData, true);
 			p.CurX = warpData.DstX_Axis;
 			p.CurY = warpData.DstY_Axis;

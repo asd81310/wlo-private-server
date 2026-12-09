@@ -325,4 +325,66 @@ static partial class Phase4Tests
 			QuestEventEngine.ClearPlayerState(cid1);
 	}
 
+
+	public static void T30_Tent_EnterRightAfterLoginUnlocksInput(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 30] Tent Entry Right After Login Sets Warping & Emits AC 5,4 on AC 12,1");
+		Player p1 = c.P1;
+		Assert(!p1.Flags.HasFlag(PlayerFlag.Warping), "Fresh login player starts without PlayerFlag.Warping");
+
+		GenericMap gm12000 = new GenericMap(12000);
+		gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+		p1.Tent.Open();
+		DrainOutgoingPackets(p1);
+
+		gm12000.onEnterTent(p1.CharID, p1);
+		Assert(p1.Flags.HasFlag(PlayerFlag.Warping), "onEnterTent set PlayerFlag.Warping");
+		DrainOutgoingPackets(p1);
+
+		Wonderland_Private_Server.ActionCodes.AC12 ac12 = new Wonderland_Private_Server.ActionCodes.AC12();
+		ac12.ProcessPkt(p1, new RecievePacket(new byte[] { 244, 68, 2, 0, 12, 1 }));
+		List<byte[]> enterPkts = DrainOutgoingPackets(p1);
+		bool saw5_4 = enterPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 5 && b[5] == 4; });
+		bool saw20_8 = enterPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+		Assert(saw5_4 && saw20_8, "AC 12,1 after tent entry emitted AC 5,4 (unlock scene input) & AC 20,8");
+
+		p1.Flags.Remove(PlayerFlag.Warping);
+		p1.Tent.Exit(p1);
+		Assert(p1.Flags.HasFlag(PlayerFlag.Warping), "Tent.Exit set PlayerFlag.Warping");
+		DrainOutgoingPackets(p1);
+		ac12.ProcessPkt(p1, new RecievePacket(new byte[] { 244, 68, 2, 0, 12, 1 }));
+		List<byte[]> exitPkts = DrainOutgoingPackets(p1);
+		bool exit5_4 = exitPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 5 && b[5] == 4; });
+		Assert(exit5_4, "AC 12,1 after Tent.Exit emitted AC 5,4");
+	}
+
+	public static void T31_Tent_CloseViaAC65Sub2AndToggle(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 31] Close Open Tent via AC 65,2 (Outside & Inside) + Inventory Toggle");
+		Player p1 = c.P1;
+		GenericMap gm12000 = new GenericMap(12000);
+		gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+		p1.Tent.Open();
+		Assert(!p1.Tent.IsClosed, "Tent opened on map 12000");
+		DrainOutgoingPackets(p1);
+
+		Wonderland_Private_Server.ActionCodes.AC65 ac65 = new Wonderland_Private_Server.ActionCodes.AC65();
+		{ RecievePacket rp65 = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 2, 8 }); rp65.Unpack8(); ac65.ProcessPkt(p1, rp65); }
+		Assert(p1.Tent.IsClosed, "AC 65,2 closed open tent from outside");
+		List<byte[]> outPkts = DrainOutgoingPackets(p1);
+		bool got65_4 = outPkts.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 65 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == p1.CharID; });
+		Assert(got65_4, "AC 65,2 emitted S->C AC 65,4 with CharID");
+
+		p1.Tent.Open();
+		gm12000.onEnterTent(p1.CharID, p1);
+		Assert(p1.CurMap == p1.Tent, "Entered tent");
+		DrainOutgoingPackets(p1);
+
+		{ RecievePacket rp65 = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 2, 8 }); rp65.Unpack8(); ac65.ProcessPkt(p1, rp65); }
+		Assert(p1.Tent.IsClosed, "AC 65,2 closed open tent from inside");
+		Assert(p1.CurMap == gm12000, "Owner warped back to map 12000 on close");
+		List<byte[]> inPkts = DrainOutgoingPackets(p1);
+		bool got65_4_inside = inPkts.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 65 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == p1.CharID; });
+		Assert(got65_4_inside, "Closing tent from inside emitted S->C AC 65,4 to owner");
+	}
 }

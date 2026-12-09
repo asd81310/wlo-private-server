@@ -13,7 +13,7 @@
 | **1** | `0x01` | S→C | 玩家離線移出地圖（`sub 1`: `"bbd", 1, 1, charId` → `0x006d273d`）、版本/系統通知 | `0x006d26c3` | `0x006b64a3` | `GameMap.cs` (`RemovePlayer`)、`AC0.cs` |
 | **2** | `0x02` | C↔S | 聊天訊息、GM 指令（`:battle` `:skill` `:delcode` `:warp` `:reborn` 等） | `0x006d2ca9` | `0x006b669e` | `Network.ActionCodes/AC02.cs` |
 | **3** | `0x03` | S→C | 玩家外觀進入視野（`ToAC3Packet`） | `0x006d39bc` | `0x006b6b46` | `Player.cs` / `GameMap.cs` |
-| **5** | `0x05` | C↔S | 角色外觀/裝備(`0`)、技能列表(`3`: `Send_5_3`)、顯示(`8`)、快捷(`13`)；C→S `sub 17`: 回重生點(`0x006b70de`, `1`=新手海灘 `11016`、`2`=記錄點/克蘭村 `12000`、`3`=遊樂場 `11094`) | `0x006d4635` | `0x006b6bbb` | `ActionCodes/AC05.cs`、`Player.cs`、`GameMap.cs` |
+| **5** | `0x05` | C↔S | 角色外觀/裝備(`0`)、技能列表(`3`: `Send_5_3`)、S→C `sub 4`(`0x006d477d`, 過圖/進帳篷後解鎖場景移動 `[0x008b45bc]+0x133d0=1`)、顯示(`8`)、快捷(`13`)；C→S `sub 17`: 回重生點(`0x006b70de`, `1`=新手海灘 `11016`、`2`=記錄點/克蘭村 `12000`、`3`=遊樂場 `11094`) | `0x006d4635` | `0x006b6bbb` | `ActionCodes/AC05.cs`、`Player.cs`、`GameMap.cs` |
 | **6** | `0x06` | C↔S | 地圖移動（`sub 1`: 走路座標廣播） | `0x006d4ad5` | `0x006b7186` | `Network.ActionCodes/AC06.cs` |
 | **7** | `0x07` | S→C | 玩家座標同步（`charId, mapId, x, y`） | `0x006d4e64` | `0x006b7394` | `GameMap.cs` |
 | **8** | `0x08` | C↔S | 屬性配點/同步（`sub 1`: 玩家屬性/經驗/技能；`sub 2`: 寵物屬性 `SendPetStat`） | `0x006d50c6` | `0x006b7441` | `ActionCodes/AC08.cs`、`Player.cs` |
@@ -39,7 +39,7 @@
 | **62** | `0x3e` | C↔S | 帳篷家具擺設/移動/收納/地板牆壁樣式（`sub 1..4, 6..9, 14, 15, 19, 20`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Tent.cs` |
 | **63** | `0x3f` | C↔S | 帳號登入驗證、伺服器列表、選角進遊戲（`sub 0..4`） | `0x006e1337` | `0x006cc882` | `Network.ActionCodes/AC63.cs`、`UserDataBase.cs` |
 | **64** | `0x40` | C↔S | 工作台製作（`Compound2.dat` 依 1-based record index 製造：`sub 1..4` / `S→C 1..5, 11`） | `0x006e140b` | `0x006cce7b` | `ActionCodes/AC64.cs`、`Compound2DatLoader.cs` |
-| **65** | `0x41` | C↔S | 帳篷/小屋進出、擺設家具與收納（`1, 3, 4, 5, 14`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
+| **65** | `0x41` | C↔S | 帳篷/小屋進出與收起（C→S：`1`進入、`2`收起 `65,2,invSlot`、`3`開啟、`4`關閉、`5`離開、`14`上鎖；S→C：`4`通知收起並清除客戶端狀態 `0x005a75d4`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
 | **75** | `0x4b` | C↔S | 商城/特殊介面與輔助功能（`1, 2, 3, 5`） | `0x006e2215` | `0x006ce8e2` | `ActionCodes/AC75.cs` |
 | **195** | `0xc3` | S→C | 登入驗證初始封包 | - | - | `Network.ActionCodes/AC195.cs` |
 

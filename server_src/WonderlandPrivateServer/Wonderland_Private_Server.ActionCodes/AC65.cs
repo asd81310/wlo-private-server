@@ -42,6 +42,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					}
 					break;
 				}
+				case 2:
 				case 4:
 				{
 					if (r.CurMap is Tent)
@@ -83,6 +84,9 @@ namespace Wonderland_Private_Server.ActionCodes
 					}
 					break;
 				}
+				default:
+					PacketTrace.Unhandled(r, p, "AC65 switch has no case for this sub");
+					break;
 				}
 			}
 			catch

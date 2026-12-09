@@ -601,6 +601,7 @@ namespace Game.Code
 				warpData.DstMap = (ushort)_ownerMap.MapID;
 				warpData.DstX_Axis = (ushort)_mapx;
 				warpData.DstY_Axis = (ushort)_mapy;
+				pl.Flags.Add(PlayerFlag.Warping);
 				Warp_Out(0, pl, warpData, false);
 				_ownerMap.Warp_In(TeleportType.Regular, pl, warpData, 0);
 			}
@@ -616,6 +617,7 @@ namespace Game.Code
 			{
 				if (_ownerMap != null)
 				{
+					bool ownerOnMap = (_owner != null && _owner.CurMap == _ownerMap);
 					_ownerMap.onTentClosing(this);
 					WarpData warpData = new WarpData();
 					warpData.DstMap = (ushort)_ownerMap.MapID;
@@ -627,9 +629,14 @@ namespace Game.Code
 						if (pl != null)
 						{
 							pl.Flags.Remove(PlayerFlag.InTent);
+							pl.Flags.Add(PlayerFlag.Warping);
 							Warp_Out(0, pl, warpData, false);
 							_ownerMap.Warp_In(TeleportType.Regular, pl, warpData, 0);
 						}
+					}
+					if (!ownerOnMap && _owner != null)
+					{
+						_owner.Send(Tools.FromFormat("bbd", 65, 4, MapID));
 					}
 				}
 				_closed = true;

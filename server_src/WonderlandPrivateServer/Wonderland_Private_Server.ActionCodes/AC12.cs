@@ -30,11 +30,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			try
 			{
 				p.Send(Tools.FromFormat("bb", 20, 8));
-				if (p.Flags.HasFlag(PlayerFlag.Warping))
-				{
-					p.Flags.Add(PlayerFlag.InMap);
-					p.Send(Tools.FromFormat("bb", 5, 4));
-				}
+				p.Flags.Add(PlayerFlag.InMap);
+				p.Send(Tools.FromFormat("bb", 5, 4));
 				p.ContinueInteraction();
 			}
 			catch (Exception ex)
