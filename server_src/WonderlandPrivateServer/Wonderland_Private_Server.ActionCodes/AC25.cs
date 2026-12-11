@@ -93,10 +93,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 23:
 				{
-					if (p.Count >= 4)
+					if (p.GetPtr() + 1 <= p.Count)
 					{
 						byte slot = p.Unpack8();
-						byte qty = (p.Count >= 5) ? p.Unpack8() : (byte)1;
+						byte qty = (p.GetPtr() + 1 <= p.Count) ? p.Unpack8() : (byte)1;
 						TradeManager.SetOfferItem(r, slot, qty, out msg);
 					}
 					break;

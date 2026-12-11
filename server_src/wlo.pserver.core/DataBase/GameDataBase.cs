@@ -26,6 +26,15 @@ namespace DataBase
 		public void LoadFinalData(Player c)
 		{
 			if (c == null) return;
+			if (c.Inv != null) c.Inv.RemoveAll(true);
+			if (c.Storage != null) c.Storage.RemoveAll(true);
+			c.LoadFriends("");
+			c.LoadQuestFlags(null);
+			c.LoadUnlocks(null);
+			c.LoadSkills(null);
+			c.LoadSkillExps(null);
+			c.LoadPets(null);
+			if (c.Tent != null) c.Tent.LoadItems(null);
 			DataTable dataTable = GetDataTable("SELECT * FROM inventory WHERE charID = @cid", new DbParam("@cid", c.CharID));
 			try
 			{
@@ -151,6 +160,12 @@ namespace DataBase
 					}
 					c.LoadQuestFlags(qList);
 				}
+			}
+			catch
+			{
+			}
+			try
+			{
 				DataTable udt = GetDataTable("SELECT maploc, clickID FROM charunlocks WHERE charID = @cid", new DbParam("@cid", c.CharID));
 				if (udt != null && udt.Rows.Count > 0)
 				{
@@ -168,6 +183,12 @@ namespace DataBase
 					}
 					c.LoadUnlocks(uList);
 				}
+			}
+			catch
+			{
+			}
+			try
+			{
 				DataTable sdt = GetDataTable("SELECT skillID, level, exp FROM charskills WHERE charID = @cid", new DbParam("@cid", c.CharID));
 				if (sdt != null && sdt.Rows.Count > 0)
 				{
@@ -193,6 +214,12 @@ namespace DataBase
 					c.LoadSkills(skMap);
 					c.LoadSkillExps(skExpMap);
 				}
+			}
+			catch
+			{
+			}
+			try
+			{
 				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips, potential, skillPoints FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", c.CharID));
 				if (pdt != null && pdt.Rows.Count > 0)
 				{
@@ -238,6 +265,12 @@ namespace DataBase
 					}
 					c.LoadPets(petList);
 				}
+			}
+			catch
+			{
+			}
+			try
+			{
 				if (c.Tent != null)
 				{
 					DataTable tdt = GetDataTable("SELECT * FROM chartent WHERE charID = @cid", new DbParam("@cid", c.CharID));
@@ -256,12 +289,8 @@ namespace DataBase
 							ushort wc2 = 39064; ushort.TryParse(tr[w2c].ToString(), out wc2); if (wc2 > 0) c.Tent.Wall2Color = wc2;
 						}
 					}
-					DataTable tidt = null;
-					try
-					{
-						tidt = GetDataTable("SELECT slotIdx, itemID, x, y, z, rotate, floor, parentSlot FROM chartentitems WHERE charID = @cid ORDER BY slotIdx ASC", new DbParam("@cid", c.CharID));
-					}
-					catch
+					DataTable tidt = GetDataTable("SELECT slotIdx, itemID, x, y, z, rotate, floor, parentSlot FROM chartentitems WHERE charID = @cid ORDER BY slotIdx ASC", new DbParam("@cid", c.CharID));
+					if (tidt == null)
 					{
 						tidt = GetDataTable("SELECT slotIdx, itemID, x, y, z, rotate, floor FROM chartentitems WHERE charID = @cid ORDER BY slotIdx ASC", new DbParam("@cid", c.CharID));
 					}

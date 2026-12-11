@@ -69,17 +69,13 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 						((Tent)r.CurMap).Exit(r);
 					}
-					else if (r.Tent != null)
-					{
-						r.Tent.Exit(r);
-					}
 					break;
 				}
 				case 14:
 				{
 					if (r.Tent != null)
 					{
-						bool locked = (p.Count >= 3) ? (p.Unpack8() != 0) : !r.Tent.Locked;
+						bool locked = (p.GetPtr() + 1 <= p.Count) ? (p.Unpack8() != 0) : !r.Tent.Locked;
 						r.Tent.SetLocked(locked);
 					}
 					break;

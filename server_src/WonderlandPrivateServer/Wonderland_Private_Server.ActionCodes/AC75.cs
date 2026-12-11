@@ -254,41 +254,44 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return false;
 			}
-			int cur = r.UserAcc.IM;
-			if (cur < cost)
+			lock (r.UserAcc)
 			{
-				SendBalance(r);
-				return false;
-			}
-			if (cost == 0)
-			{
-				return true;
-			}
-			int newIm = cur - cost;
-			bool dbOk = false;
-			try
-			{
-				dbOk = (cGlobal.gUserDataBase != null) && cGlobal.gUserDataBase.UpdateUser(r.UserAcc.DataBaseID, null, newIm);
-			}
-			catch (Exception ex)
-			{
+				int cur = r.UserAcc.IM;
+				if (cur < cost)
+				{
+					SendBalance(r);
+					return false;
+				}
+				if (cost == 0)
+				{
+					return true;
+				}
+				int newIm = cur - cost;
+				bool dbOk = false;
 				try
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] DeductIM DB EX {1}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+					dbOk = (cGlobal.gUserDataBase != null) && cGlobal.gUserDataBase.UpdateUser(r.UserAcc.DataBaseID, null, newIm);
 				}
-				catch
+				catch (Exception ex)
 				{
+					try
+					{
+						File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] DeductIM DB EX {1}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+					}
+					catch
+					{
+					}
+					dbOk = false;
 				}
-				dbOk = false;
-			}
-			if (!dbOk)
-			{
+				if (!dbOk)
+				{
+					SendBalance(r);
+					return false;
+				}
+				r.UserAcc.IM = newIm;
 				SendBalance(r);
-				return false;
+				return true;
 			}
-			r.UserAcc.IM = newIm;
-			SendBalance(r);
-			return true;
 		}
 
 		internal static bool AddIM(Player r, int delta)
@@ -297,27 +300,30 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return false;
 			}
-			long sum = (long)r.UserAcc.IM + (long)delta;
-			if (sum < 0L) sum = 0L;
-			if (sum > 2000000000L) sum = 2000000000L;
-			int newIm = (int)sum;
-			bool dbOk = false;
-			try
+			lock (r.UserAcc)
 			{
-				dbOk = (cGlobal.gUserDataBase != null) && cGlobal.gUserDataBase.UpdateUser(r.UserAcc.DataBaseID, null, newIm);
-			}
-			catch
-			{
-				dbOk = false;
-			}
-			if (!dbOk)
-			{
+				long sum = (long)r.UserAcc.IM + (long)delta;
+				if (sum < 0L) sum = 0L;
+				if (sum > 2000000000L) sum = 2000000000L;
+				int newIm = (int)sum;
+				bool dbOk = false;
+				try
+				{
+					dbOk = (cGlobal.gUserDataBase != null) && cGlobal.gUserDataBase.UpdateUser(r.UserAcc.DataBaseID, null, newIm);
+				}
+				catch
+				{
+					dbOk = false;
+				}
+				if (!dbOk)
+				{
+					SendBalance(r);
+					return false;
+				}
+				r.UserAcc.IM = newIm;
 				SendBalance(r);
-				return false;
+				return true;
 			}
-			r.UserAcc.IM = newIm;
-			SendBalance(r);
-			return true;
 		}
 
 		private void MallUpgrade(Player r, RecievePacket p)
@@ -338,7 +344,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			InvItem eq = r.Inv[slot];
-			if (eq == null || eq.ItemID == 0 || eq.Ammt == 0 || eq.Wear_At == 0)
+			if (eq == null || eq.ItemID == 0 || eq.Ammt == 0 || (byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6)
 			{
 				r.Send(Tools.FromFormat("bbb", 75, 6, 7));
 				return;
@@ -380,9 +386,28 @@ namespace Wonderland_Private_Server.ActionCodes
 					r.Send(Tools.FromFormat("bbb", 75, 6, 5)); // 擁有強化卷不足,無法進行強化
 					return;
 				}
+				byte savedForge = eq.Forge;
+				ushort savedSocket = eq.SocketID;
+				byte savedBomb = eq.BombID;
+				ushort savedSew = eq.SewID;
 				r.Inv.RemoveItem(scrollSlot, 1, true);
 				r.Inv.RemoveItem(slot, 1, true);
-				r.Inv.AddItem(nextId, 1);
+				PhxItemInfo nextInfo = (cGlobal.ItemDatManager != null) ? cGlobal.ItemDatManager.GetItemByID(nextId) : null;
+				if (nextInfo != null && nextInfo.ItemID != 0)
+				{
+					InvItem upgraded = new InvItem();
+					upgraded.CopyFrom(nextInfo);
+					upgraded.Ammt = 1;
+					upgraded.Forge = savedForge;
+					upgraded.SocketID = savedSocket;
+					upgraded.BombID = savedBomb;
+					upgraded.SewID = savedSew;
+					r.Inv.AddItem(upgraded, 0, true);
+				}
+				else
+				{
+					r.Inv.AddItem(nextId, 1);
+				}
 				r.Send(Tools.FromFormat("bbb", 75, 6, 6)); // 強化成功
 				if (Player.OnPlayerDirty != null && r.CharID > 0)
 				{
@@ -571,6 +596,10 @@ namespace Wonderland_Private_Server.ActionCodes
 					r.Inv.AddItem(grant.Key, chunk);
 					rem -= chunk;
 				}
+			}
+			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(r.CharID, r);
 			}
 			Receipt(r, list, true);
 			SendBalance(r);

@@ -26,6 +26,8 @@ namespace DataBase
 
 		private readonly object _nameLock = new object();
 
+		private readonly object _onlineLifecycleLock = new object();
+
 		private List<string> client_requested_names = new List<string>();
 
 		private ConcurrentDictionary<int, Character> Cache = new ConcurrentDictionary<int, Character>();
@@ -91,7 +93,7 @@ namespace DataBase
 		{
 			if (ID == 0) return;
 			DbParam cidParam = new DbParam("@cid", ID);
-			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "charquest", "charunlocks", "charskills", "charpets" };
+			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "chartentitems", "charquest", "charunlocks", "charskills", "charpets" };
 			foreach (string tbl in tables)
 			{
 				try
@@ -156,8 +158,8 @@ namespace DataBase
 					{
 						if (!potLoaded && dataRow["potential"] != DBNull.Value)
 						{
-							byte pot = 0;
-							if (byte.TryParse(dataRow["potential"].ToString(), out pot))
+							ushort pot = 0;
+							if (ushort.TryParse(dataRow["potential"].ToString(), out pot))
 							{
 								character.Potential = pot;
 								potLoaded = true;
@@ -233,6 +235,13 @@ namespace DataBase
 			{
 				return false;
 			}
+			for (byte b = 1; b <= 6; b++)
+			{
+				if (t[b] != null)
+				{
+					t[b].Clear();
+				}
+			}
 			DataTable dataTable = null;
 			try
 			{
@@ -270,8 +279,8 @@ namespace DataBase
 					{
 						if (!potLoaded && dataRow["potential"] != DBNull.Value)
 						{
-							byte pot = 0;
-							if (byte.TryParse(dataRow["potential"].ToString(), out pot))
+							ushort pot = 0;
+							if (ushort.TryParse(dataRow["potential"].ToString(), out pot))
 							{
 								t.Potential = pot;
 								potLoaded = true;
@@ -348,29 +357,32 @@ namespace DataBase
 			}
 			DataTable dataTable = null;
 			DataRow[] array = new DataRow[0];
-			Dictionary<string, object> dictionary = new Dictionary<string, object>();
-			dictionary.Add("charID", player.CharID);
-			dictionary.Add("slot", player.Slot);
-			dictionary.Add("head", player.Head.ToString());
-			dictionary.Add("body", (byte)player.Body);
-			dictionary.Add("name", player.CharName);
-			dictionary.Add("name_clean", player.CharName.ToLower());
-			dictionary.Add("nickname", player.NickName);
-			dictionary.Add("location_map", player.LoginMap);
-			dictionary.Add("location_x", player.CurX);
-			dictionary.Add("location_y", player.CurY);
-			dictionary.Add("haircolor", player.HairColor);
-			dictionary.Add("skincolor", player.SkinColor);
-			dictionary.Add("clothingcolor", player.ClothingColor);
-			dictionary.Add("eyecolor", player.EyeColor);
-			dictionary.Add("gold", player.Gold);
-			dictionary.Add("element", (byte)player.Element);
-			dictionary.Add("rebirth", BitConverter.GetBytes(player.Reborn)[0]);
-			dictionary.Add("job", (byte)player.Job);
-			dictionary.Add("online", BitConverter.GetBytes(false)[0]);
+			string safeName = player.CharName ?? "";
+			string safeNick = player.NickName ?? "";
 			try
 			{
-				Insert("characters", dictionary);
+				ExecuteNonQuery(
+					"INSERT INTO characters (charID, slot, head, body, name, name_clean, nickname, location_map, location_x, location_y, haircolor, skincolor, clothingcolor, eyecolor, gold, element, rebirth, job, online) " +
+					"VALUES (@cid, @slot, @head, @body, @name, @name_clean, @nick, @map, @x, @y, @hc, @sc, @cc, @ec, @gold, @elem, @reb, @job, @online);",
+					new DbParam("@cid", player.CharID),
+					new DbParam("@slot", player.Slot),
+					new DbParam("@head", player.Head),
+					new DbParam("@body", (byte)player.Body),
+					new DbParam("@name", safeName),
+					new DbParam("@name_clean", safeName.ToLower()),
+					new DbParam("@nick", safeNick),
+					new DbParam("@map", player.LoginMap),
+					new DbParam("@x", player.CurX),
+					new DbParam("@y", player.CurY),
+					new DbParam("@hc", player.HairColor),
+					new DbParam("@sc", player.SkinColor),
+					new DbParam("@cc", player.ClothingColor),
+					new DbParam("@ec", player.EyeColor),
+					new DbParam("@gold", player.Gold),
+					new DbParam("@elem", (byte)player.Element),
+					new DbParam("@reb", BitConverter.GetBytes(player.Reborn)[0]),
+					new DbParam("@job", (byte)player.Job),
+					new DbParam("@online", BitConverter.GetBytes(false)[0]));
 			}
 			catch (MySqlException ex)
 			{
@@ -432,7 +444,7 @@ namespace DataBase
 				dictionary2.Add("statID", item[0].ToString());
 				dictionary2.Add("StatusUp", item[1].ToString());
 				dictionary2.Add("potential", player.Potential.ToString());
-				if (dataTable.Rows.Count == 0)
+				if (dataTable == null || dataTable.Rows.Count == 0)
 				{
 					try
 					{
@@ -471,9 +483,12 @@ namespace DataBase
 				{
 					text += string.Format("('{0}','{1}','0','{2}','{3}','{4}','{5}','{6}','{7}','{8}','{9}'),", inventoryDBDatum.Key, charID, inventoryDBDatum.Value[0], inventoryDBDatum.Value[1], inventoryDBDatum.Value[2], inventoryDBDatum.Value[3], inventoryDBDatum.Value[4], inventoryDBDatum.Value[5], inventoryDBDatum.Value[6], inventoryDBDatum.Value[7]);
 				}
-				text = text.Substring(0, text.Length - 1);
-				text += ";";
-				ExecuteNonQuery(string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
+				if (text.Length > 0)
+				{
+					text = text.Substring(0, text.Length - 1);
+					text += ";";
+					ExecuteNonQuery(string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
+				}
 			}
 			if (player.EqData != null)
 			{
@@ -482,9 +497,12 @@ namespace DataBase
 				{
 					text += string.Format("('{0}','{1}','1','{2}','{3}','{4}','{5}','{6}','{7}','{8}','{9}'),", eqDatum.Key, charID, eqDatum.Value[0], eqDatum.Value[1], eqDatum.Value[2], eqDatum.Value[3], eqDatum.Value[4], eqDatum.Value[5], eqDatum.Value[6], eqDatum.Value[7]);
 				}
-				text = text.Substring(0, text.Length - 1);
-				text += ";";
-				ExecuteNonQuery(string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
+				if (text.Length > 0)
+				{
+					text = text.Substring(0, text.Length - 1);
+					text += ";";
+					ExecuteNonQuery(string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
+				}
 			}
 			if (Cache.ContainsKey((int)charID))
 			{
@@ -667,7 +685,7 @@ namespace DataBase
 			{
 				string friendsCsv = player.SerializeFriends();
 				int extRows = ExecuteNonQuery(
-					"UPDATE charactersextdata SET Settings = @set, Friends = @fr, Guild = '0', Mail = '' WHERE charID = @cid;",
+					"UPDATE charactersextdata SET Settings = @set, Friends = @fr WHERE charID = @cid;",
 					new DbParam("@set", player.Settings != null ? player.Settings.ToString() : ""),
 					new DbParam("@fr", friendsCsv ?? ""),
 					new DbParam("@cid", charID));
@@ -921,15 +939,65 @@ namespace DataBase
 			return list;
 		}
 
+		public void FlushAndReplaceOnline(Player newPlayer)
+		{
+			if (newPlayer == null || newPlayer.CharID == 0) return;
+			Player existingPlayer = null;
+			lock (_onlineLifecycleLock)
+			{
+				Character existing;
+				if (Characters_Online.TryGetValue((int)newPlayer.CharID, out existing) && !object.ReferenceEquals(existing, newPlayer))
+				{
+					Character removed;
+					if (Characters_Online.TryRemove((int)newPlayer.CharID, out removed))
+					{
+						existingPlayer = removed as Player;
+					}
+				}
+			}
+			if (existingPlayer != null)
+			{
+				try
+				{
+					WritePlayer(existingPlayer.CharID, existingPlayer);
+				}
+				catch (Exception ex)
+				{
+					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "FlushAndReplaceOnline", "CharacterDataBase.cs", 0));
+				}
+				try
+				{
+					existingPlayer.Disconnect();
+				}
+				catch
+				{
+				}
+			}
+		}
+
 		public void OnCharacterJoin(Player src)
 		{
-			Characters_Online.TryAdd((int)src.CharID, src);
+			if (src == null || src.CharID == 0) return;
+			lock (_onlineLifecycleLock)
+			{
+				Characters_Online[(int)src.CharID] = src;
+			}
 		}
 
 		public void OnCharacterLeave(Player src)
 		{
-			Character value;
-			if (!Characters_Online.TryRemove((int)src.CharID, out value))
+			if (src == null || src.CharID == 0) return;
+			bool removedSelf = false;
+			lock (_onlineLifecycleLock)
+			{
+				Character existing;
+				if (Characters_Online.TryGetValue((int)src.CharID, out existing) && object.ReferenceEquals(existing, src))
+				{
+					Character value;
+					removedSelf = Characters_Online.TryRemove((int)src.CharID, out value);
+				}
+			}
+			if (!removedSelf)
 			{
 				return;
 			}

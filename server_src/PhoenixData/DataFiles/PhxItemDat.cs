@@ -289,7 +289,7 @@ namespace DataFiles
 					info.IconNum = U16(rec, 18);
 					info.LargeIconNum = U16(rec, 20);
 					info.Equippos = rec[46];
-					info.level = 0;
+					info.level = (rec.Length > 124) ? (ushort)(rec[123] | (rec[124] << 8)) : (ushort)0;
 					info.rank = rec[45];
 					info.cellwidth = (rec[406] > 0) ? rec[406] : (byte)1;
 					info.cellheight = (rec[407] > 0) ? rec[407] : (byte)1;

@@ -35,7 +35,7 @@ namespace Network.ActionCodes
 		{
 			try
 			{
-				if (p == null || r == null || r.Count < 7) return;
+				if (p == null || r == null || r.GetPtr() + 4 > r.Count) return;
 				uint targetId = r.Unpack32();
 				string msg = r.UnpackStringN();
 				if (string.IsNullOrEmpty(msg)) return;
@@ -442,6 +442,11 @@ namespace Network.ActionCodes
 						}
 						else if (subCmd == "del" && array.Length >= 3)
 						{
+							if (Server.BattleManager.IsInBattle(p.CharID))
+							{
+								SendLocalNotice(p, "[系統] 戰鬥中無法放生夥伴");
+								break;
+							}
 							byte slot = byte.Parse(array[2]);
 							if (p.RemovePet(slot, true))
 							{
@@ -528,7 +533,10 @@ namespace Network.ActionCodes
 						}
 						else if (sub == "exit")
 						{
-							p.Tent.Exit(p);
+							if (p.CurMap is Game.Code.Tent)
+							{
+								((Game.Code.Tent)p.CurMap).Exit(p);
+							}
 						}
 						else if (sub == "lock")
 						{

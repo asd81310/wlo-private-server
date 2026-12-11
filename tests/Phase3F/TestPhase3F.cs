@@ -151,15 +151,25 @@ class TestPhase3F
 		Assert(TrafficDatLoader.ResolveVehicleId(48061) == 48044, "Capsule 48061 -> Vehicle 48044 (Duck)");
 		Assert(TrafficDatLoader.ResolveVehicleId(48003) == 48003, "Vehicle 48003 (Canoe) resolved");
 
-		Assert(VehicleHelper.UseVehicleItem(p, 1, 48061), "UseVehicleItem(48061) mounted 48044");
+		Player.ResolveVehicleIdFunc = TrafficDatLoader.ResolveVehicleId;
+		p.Inv.AddItem(48061, 1);
+		byte capSlot = 0;
+		p.Inv.ContainsItem(48061, out capSlot);
+		p.Inv.AddItem(48003, 1);
+		byte canoeSlot = 0;
+		p.Inv.ContainsItem(48003, out canoeSlot);
+
+		Assert(VehicleHelper.UseVehicleItem(p, capSlot, 48061), "UseVehicleItem(48061) mounted 48044");
 		Assert(p.ActiveVehicleId == 48044, "ActiveVehicleId == 48044");
-		Assert(VehicleHelper.UseVehicleItem(p, 1, 48003), "UseVehicleItem(48003) mounted 48003");
+		Assert(VehicleHelper.UseVehicleItem(p, canoeSlot, 48003), "UseVehicleItem(48003) mounted 48003");
 		Assert(p.ActiveVehicleId == 48003, "ActiveVehicleId == 48003");
 
 		EvSub vehCond = new EvSub();
 		vehCond.words = new ushort[6] { 1, 4, 48003, 5, 0, 0 };
 		Assert(QuestEventEngine.EvaluateCondition(p, vehCond), "Quest cond (1,4,48003) passed while mounted");
 		p.DismountVehicle(false);
+		p.Inv.RemoveItem(canoeSlot, 1, false);
+		p.Inv.RemoveItem(capSlot, 1, false);
 		Assert(p.ActiveVehicleId == 0, "DismountVehicle cleared ActiveVehicleId");
 		Assert(!QuestEventEngine.EvaluateCondition(p, vehCond), "Quest cond (1,4,48003) false after dismount & no item in bag");
 

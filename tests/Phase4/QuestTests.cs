@@ -327,9 +327,9 @@ static partial class Phase4Tests
 			Assert(QuestEventEngine.OnDialogNext(p1), "Choice dialog #1");
 			Assert(QuestEventEngine.OnDialogNext(p1), "Choice dialog #2 -> battle");
 			Assert(BattleManager.IsInBattle(cid1), "Xiao Lan battle started for Star test");
-			BattleManager.ForceClear(cid1);
 			QuestEventEngine.OnBattleResult(p1, true);
 			for (int guard = 0; guard < 30 && QuestEventEngine.OnDialogNext(p1); guard++) { }
+			BattleManager.ForceClear(cid1);
 			Assert(p1.GetQuestFlag(13033) == 1, "Xiao Lan completion flag 13033 set to 1");
 
 			int shaleCount = 0, starCount = 0;

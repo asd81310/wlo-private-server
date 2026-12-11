@@ -40,6 +40,9 @@ static partial class Phase4Tests
 			Assert(TradeManager.SetOfferItem(p1, s1, 2, out msg), "p1 offered 41001 x2");
 			Assert(TradeManager.SetOfferGold(p1, 200, out msg), "p1 offered 200 gold");
 			Assert(TradeManager.SetOfferItem(p2, s2, 1, out msg), "p2 offered 41002 x1");
+			Assert(!TradeManager.ConfirmTrade(p1, out msg), "ConfirmTrade rejected before lock");
+			TradeManager.LockOffer(p1);
+			TradeManager.LockOffer(p2);
 			Assert(TradeManager.ConfirmTrade(p1, out msg), "p1 confirmed");
 			Assert(TradeManager.ConfirmTrade(p2, out msg), "p2 confirmed -> atomic swap");
 			Assert(p1.Gold == 300 && p2.Gold == 300, "Gold swapped (p1=300, p2=300)");

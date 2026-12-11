@@ -13,13 +13,18 @@ namespace Server
 	{
 		private TcpListener listener;
 
+		private readonly object _clientListLock = new object();
+
 		private List<LoginClient> ClientList;
 
 		public int Count
 		{
 			get
 			{
-				return ClientList.Count;
+				lock (_clientListLock)
+				{
+					return ClientList.Count;
+				}
 			}
 		}
 
@@ -49,29 +54,39 @@ namespace Server
 						SocketClient socketClient = new SocketClient(m_Socket.Accept());
 						socketClient.SetBlock(false);
 						bool flag2 = false;
+						Player newPlayer = null;
 						DebugSystem.Write(string.Format("New client [{0}] connected from Port " + 6414 + ".", socketClient.SockAddress()));
-						foreach (LoginClient client in ClientList)
+						lock (_clientListLock)
 						{
-							if (client.SrcIP == socketClient.IPAddr)
+							ClientList.RemoveAll(delegate(LoginClient c) { return c == null || c.Count == 0; });
+							foreach (LoginClient client in ClientList)
 							{
-								client.AddSock(socketClient);
-								flag2 = true;
+								if (object.Equals(client.SrcIP, socketClient.IPAddr))
+								{
+									newPlayer = client.AddSock(socketClient);
+									flag2 = true;
+									break;
+								}
+							}
+							if (!flag2)
+							{
+								LoginClient loginClient = new LoginClient();
+								newPlayer = loginClient.AddSock(socketClient);
+								if (newPlayer != null)
+								{
+									ClientList.Add(loginClient);
+								}
 							}
 						}
-						if (!flag2)
+						if (newPlayer == null)
 						{
-							LoginClient loginClient = new LoginClient();
-							Player e;
-							if ((e = loginClient.AddSock(socketClient)) == null)
-							{
-								socketClient.Disconnect();
-								continue;
-							}
-							ClientList.Add(loginClient);
-							if (this.OnNewPlayer != null)
-							{
-								this.OnNewPlayer(this, e);
-							}
+							socketClient.Disconnect();
+							continue;
+						}
+						EventHandler<Player> handler = this.OnNewPlayer;
+						if (handler != null)
+						{
+							handler(this, newPlayer);
 						}
 					}
 					catch (SocketException ex)
@@ -111,12 +126,18 @@ namespace Server
 
 		public bool IsOnline(string name)
 		{
-			int num = 0;
-			foreach (LoginClient client in ClientList)
+			LoginClient[] snapshot;
+			lock (_clientListLock)
 			{
+				snapshot = ClientList.ToArray();
+			}
+			int num = 0;
+			foreach (LoginClient client in snapshot)
+			{
+				if (client == null) continue;
 				foreach (Player value in client.Values)
 				{
-					if (value.UserAcc.UserName == name)
+					if (value != null && value.UserAcc != null && value.UserAcc.UserName == name)
 					{
 						num++;
 					}
@@ -127,12 +148,18 @@ namespace Server
 
 		public bool IsOnline(uint userID)
 		{
-			int num = 0;
-			foreach (LoginClient client in ClientList)
+			LoginClient[] snapshot;
+			lock (_clientListLock)
 			{
+				snapshot = ClientList.ToArray();
+			}
+			int num = 0;
+			foreach (LoginClient client in snapshot)
+			{
+				if (client == null) continue;
 				foreach (Player value in client.Values)
 				{
-					if (value.UserAcc.UserID == userID)
+					if (value != null && value.UserAcc != null && value.UserAcc.UserID == userID)
 					{
 						num++;
 					}
@@ -143,11 +170,17 @@ namespace Server
 
 		public void Disconnect(uint userID)
 		{
-			foreach (LoginClient client in ClientList)
+			LoginClient[] snapshot;
+			lock (_clientListLock)
 			{
+				snapshot = ClientList.ToArray();
+			}
+			foreach (LoginClient client in snapshot)
+			{
+				if (client == null) continue;
 				foreach (Player value in client.Values)
 				{
-					if (value.UserAcc.UserID == userID)
+					if (value != null && value.UserAcc != null && value.UserAcc.UserID == userID)
 					{
 						value.Disconnect();
 					}

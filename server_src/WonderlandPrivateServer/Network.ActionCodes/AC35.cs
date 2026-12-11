@@ -66,10 +66,10 @@ namespace Network.ActionCodes
 						p.UserAcc.Cipher = "";
 						cGlobal.gUserDataBase.UpdateUser(p.UserAcc.DataBaseID, "");
 					}
-					p.Send(Tools.FromFormat("bbbb", 24, 5, 53, 0));
-					p.Send(Tools.FromFormat("bbbb", 24, 5, 52, 0));
-					p.Send(Tools.FromFormat("bbbb", 24, 5, 54, 0));
-					p.Send(Tools.FromFormat("bbbb", 24, 5, 183, 0));
+					p.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)53, (byte)0));
+					p.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)52, (byte)0));
+					p.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)54, (byte)0));
+					p.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)183, (byte)0));
 					p.Send(Tools.FromFormat("bb", 20, 8));
 					p.Send(Tools.FromFormat("bbbb", 35, 2, 1, b));
 					File.AppendAllText(System.ServerLog.LogPath("_ac35_debug.log"), string.Format("[{0}] success frames sent\r\n", DateTime.Now.ToString("HH:mm:ss")));
@@ -101,7 +101,7 @@ namespace Network.ActionCodes
 
 		private void Send_24_5(Player player, byte value)
 		{
-			player.Send(Tools.FromFormat("bbbb", 24, 5, value, 0));
+			player.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)value, (byte)0));
 		}
 	}
 }

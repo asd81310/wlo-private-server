@@ -42,7 +42,21 @@ namespace Wonderland_Private_Server.ActionCodes
 			try
 			{
 				byte emote = r.Unpack8();
-				File.AppendAllText(System.ServerLog.LogPath("_ac32_debug.log"), string.Format("[{0}] Recv2 emote={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), emote));
+				if (p != null)
+				{
+					p.Emote = emote;
+					if (p.CurMap != null)
+					{
+						p.CurMap.Broadcast(Tools.FromFormat("bbdb", 32, 2, p.CharID, emote));
+					}
+				}
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac32_debug.log"), string.Format("[{0}] Recv2 emote={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), emote));
+				}
+				catch
+				{
+				}
 			}
 			catch
 			{

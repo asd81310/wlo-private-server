@@ -621,6 +621,7 @@ namespace Server
 					SendChatNotice(r, "[兌換] 找不到對應的夥伴資料（NPC #" + npcId + "）！");
 					return true;
 				}
+				ushort ticketId = src.ItemID;
 				InvItem removed = r.Inv.RemoveItem(slot, 1, true);
 				if (removed == null || removed.Ammt == 0)
 				{
@@ -629,7 +630,7 @@ namespace Server
 				}
 				if (!r.AddPet(pet, true))
 				{
-					r.Inv.AddItem(src.ItemID, 1);
+					r.Inv.AddItem(ticketId, 1);
 					r.Send(Tools.FromFormat("bb", 23, 15));
 					SendChatNotice(r, "[兌換] 無法加入夥伴，請確認寵物欄狀態！");
 					return true;
@@ -666,20 +667,39 @@ namespace Server
 			{
 				return false;
 			}
-			int needed = (src.Ammt == 1) ? 0 : 1;
-			if (r.Inv.unFilledCount < needed)
+			List<KeyValuePair<ushort, int>> batch = new List<KeyValuePair<ushort, int>>(1);
+			batch.Add(new KeyValuePair<ushort, int>(targetId, 1));
+			bool canFit = r.Inv.CanAddBatch(batch);
+			if (!canFit && src.Ammt == 1)
+			{
+				ItemPriceInfo tgtInfo = ItemDatLoader.Get(targetId);
+				byte cw = (tgtInfo != null && tgtInfo.CellWidth > 0) ? tgtInfo.CellWidth : (byte)1;
+				byte ch = (tgtInfo != null && tgtInfo.CellHeight > 0) ? tgtInfo.CellHeight : (byte)1;
+				if (cw == 1 && ch == 1)
+				{
+					canFit = true;
+				}
+			}
+			if (!canFit)
 			{
 				r.Send(Tools.FromFormat("bb", 23, 15));
 				SendChatNotice(r, "[兌換] 背包空間不足，無法兌換！");
 				return true;
 			}
+			ushort ticketItemId = src.ItemID;
 			InvItem removedItem = r.Inv.RemoveItem(slot, 1, true);
 			if (removedItem == null || removedItem.Ammt == 0)
 			{
 				r.Send(Tools.FromFormat("bb", 23, 15));
 				return true;
 			}
-			r.Inv.AddItem(targetId, 1);
+			if (r.Inv.AddItem(targetId, 1) <= 0)
+			{
+				r.Inv.AddItem(ticketItemId, 1);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[兌換] 背包空間不足，無法兌換！");
+				return true;
+			}
 			r.Send(Tools.FromFormat("bb", 23, 15));
 			SendChatNotice(r, string.Format("[兌換] 使用 {0}，獲得 {1}！", ResolveItemName(info.ItemID), ResolveItemName(targetId)));
 			if (Player.OnPlayerDirty != null && r.CharID > 0)
@@ -984,6 +1004,7 @@ namespace Server
 			ushort next = cur;
 			int nextPts = curPts;
 
+			bool reclaimedStats = false;
 			if (iid == 34351) // 潛能還原丸
 			{
 				if (cur == 0)
@@ -992,15 +1013,21 @@ namespace Server
 					SendChatNotice(r, string.Format("[潛能] {0}目前潛能已為 0，無需還原！", targetLabel));
 					return true;
 				}
+				int sumPts = 0;
+				for (int i = 1; i <= cur && i < _potentialPointDelta.Length; i++) sumPts += _potentialPointDelta[i];
+				if (curPts < sumPts)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[潛能] {0}未分配能力點不足（需要 {1} 點，目前 {2} 點），無法使用潛能還原丸！", targetLabel, sumPts, curPts));
+					return true;
+				}
 				if (r.Inv.RemoveItem(slot, 1, true) == null)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
 					return true;
 				}
-				int sumPts = 0;
-				for (int i = 1; i <= cur && i < _potentialPointDelta.Length; i++) sumPts += _potentialPointDelta[i];
 				next = 0;
-				nextPts = Math.Max(0, curPts - sumPts);
+				nextPts = curPts - sumPts;
 				SendChatNotice(r, string.Format("[潛能] 對 {0} 使用潛能還原丸，潛能已重置為 0！", targetLabel));
 			}
 			else if (iid == 34289) // 潛能祝福丸
@@ -1084,7 +1111,17 @@ namespace Server
 					{
 						int subPts = (cur < _potentialPointDelta.Length) ? _potentialPointDelta[cur] : 0;
 						next = (ushort)(cur - 1);
-						nextPts = Math.Max(0, curPts - subPts);
+						if (curPts >= subPts)
+						{
+							nextPts = curPts - subPts;
+						}
+						else
+						{
+							int shortfall = subPts - curPts;
+							nextPts = 0;
+							ReclaimStatPoints(r, pet, shortfall);
+							reclaimedStats = true;
+						}
 					}
 					SendChatNotice(r, string.Format("[潛能] {0}潛能激發失敗，倒扣至潛能 {1}！", targetLabel, next));
 				}
@@ -1104,6 +1141,10 @@ namespace Server
 			{
 				pet.Potential = (byte)next;
 				pet.SkillPoints = (ushort)Math.Max(0, nextPts);
+				if (reclaimedStats)
+				{
+					r.SendPetAllStats(pet);
+				}
 				r.SendPetStat(pet.Slot, 62, pet.Potential, 0);
 				r.SendPetStat(pet.Slot, 38, pet.SkillPoints, 0);
 				r.SavePetsNow();
@@ -1120,6 +1161,84 @@ namespace Server
 			}
 			r.Send(Tools.FromFormat("bb", 23, 15));
 			return true;
+		}
+
+		private static void ReclaimStatPoints(Player r, PetData pet, int shortfall)
+		{
+			if (shortfall <= 0) return;
+			if (pet != null)
+			{
+				ushort[] vals = new ushort[5] { pet.Str, pet.Con, pet.Agi, pet.Int, pet.Wis };
+				while (shortfall > 0)
+				{
+					int bestIdx = -1;
+					ushort bestVal = 1;
+					for (int i = 0; i < vals.Length; i++)
+					{
+						if (vals[i] > bestVal)
+						{
+							bestVal = vals[i];
+							bestIdx = i;
+						}
+					}
+					if (bestIdx < 0) break;
+					vals[bestIdx]--;
+					shortfall--;
+				}
+				pet.Str = vals[0];
+				pet.Con = vals[1];
+				pet.Agi = vals[2];
+				pet.Int = vals[3];
+				pet.Wis = vals[4];
+				if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
+				if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
+				return;
+			}
+			if (r == null) return;
+			byte[] statIds = new byte[5] { 28, 29, 30, 27, 33 };
+			ushort[] baseVals = new ushort[5];
+			List<long[]> stats = r.Stat_toSave;
+			for (int i = 0; i < stats.Count; i++)
+			{
+				long sid = stats[i][0];
+				long val = stats[i][1];
+				ushort uval = (val < 0L) ? (ushort)0 : ((val > 65535L) ? (ushort)65535 : (ushort)val);
+				for (int j = 0; j < statIds.Length; j++)
+				{
+					if (sid == statIds[j])
+					{
+						baseVals[j] = uval;
+						break;
+					}
+				}
+			}
+			bool[] changed = new bool[5];
+			while (shortfall > 0)
+			{
+				int bestIdx = -1;
+				ushort bestVal = 1;
+				for (int i = 0; i < baseVals.Length; i++)
+				{
+					if (baseVals[i] > bestVal)
+					{
+						bestVal = baseVals[i];
+						bestIdx = i;
+					}
+				}
+				if (bestIdx < 0) break;
+				baseVals[bestIdx]--;
+				changed[bestIdx] = true;
+				shortfall--;
+			}
+			for (int i = 0; i < statIds.Length; i++)
+			{
+				if (changed[i])
+				{
+					r.SetBaseStat(statIds[i], baseVals[i]);
+				}
+			}
+			if (r.CurHP > r.FullHP) r.CurHP = r.FullHP;
+			if (r.CurSP > r.FullSP) r.CurSP = r.FullSP;
 		}
 
 		private static BoxReward RollWeighted(WeightedReward[] pool)

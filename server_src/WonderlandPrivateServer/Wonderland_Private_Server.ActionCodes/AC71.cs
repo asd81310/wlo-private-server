@@ -230,6 +230,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			r.Inv.AddItem(itemId, 1);
+			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(r.CharID, r);
+			}
 			r.Send(Tools.FromFormat("bbbbb", 71, sub, 1, prizeIdx, 0));
 		}
 
@@ -258,6 +262,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			r.Inv.AddItem(itemId, 1);
+			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(r.CharID, r);
+			}
 			r.Send(Tools.FromFormat("bbbbbbbb", 71, 8, 1, prizeIdx, reel1, reel2, reel3, 0));
 		}
 
@@ -291,6 +299,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			r.Inv.AddItem(itemId, 1);
+			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(r.CharID, r);
+			}
 			r.Send(Tools.FromFormat("bbb", 71, 7, 1));
 			r.Send(Tools.FromFormat("bbbDb", 71, 7, 3, (uint)itemId, (byte)1));
 		}
@@ -305,6 +317,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			r.Inv.AddItem(itemId, 1);
+			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(r.CharID, r);
+			}
 			r.Send(Tools.FromFormat("bbb", 71, 9, 1));
 			r.Send(Tools.FromFormat("bbbDb", 71, 9, 4, (uint)itemId, (byte)1));
 		}

@@ -343,20 +343,26 @@ namespace Game.Code
 			return null;
 		}
 
+		private bool HasChildrenUnsafe(byte parentIdx)
+		{
+			if (parentIdx == 0) return false;
+			for (int i = 0; i < _items.Count; i++)
+			{
+				if (_items[i] != null && _items[i].parentSlot == parentIdx)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
 		public bool HasChildren(byte parentIdx)
 		{
 			if (parentIdx == 0) return false;
 			lock (_tentLock)
 			{
-				for (int i = 0; i < _items.Count; i++)
-				{
-					if (_items[i] != null && _items[i].parentSlot == parentIdx)
-					{
-						return true;
-					}
-				}
+				return HasChildrenUnsafe(parentIdx);
 			}
-			return false;
 		}
 
 		public int CountChildren(byte parentIdx)
@@ -493,6 +499,10 @@ namespace Game.Code
 			TentItem removed = null;
 			lock (_tentLock)
 			{
+				if (HasChildrenUnsafe(idx))
+				{
+					return false;
+				}
 				for (int i = 0; i < _items.Count; i++)
 				{
 					if (_items[i] != null && _items[i].index == idx)
@@ -520,6 +530,10 @@ namespace Game.Code
 			TentItem removed = null;
 			lock (_tentLock)
 			{
+				if (HasChildrenUnsafe(idx))
+				{
+					return false;
+				}
 				for (int i = 0; i < _items.Count; i++)
 				{
 					if (_items[i] != null && _items[i].index == idx)
@@ -576,24 +590,30 @@ namespace Game.Code
 
 		public void Open()
 		{
-			if (_closed)
+			GameMap targetMap = null;
+			lock (_tentLock)
 			{
-				if (_owner == null || !(_owner.CurMap is GameMap))
+				if (!_closed)
+				{
+					return;
+				}
+				if (_owner == null || !(_owner.CurMap is GameMap) || _owner.CurMap is Tent)
 				{
 					return;
 				}
 				_mapx = _owner.CurX;
 				_mapy = _owner.CurY;
 				_ownerMap = (GameMap)_owner.CurMap;
-				_ownerMap.onTentOpened(this);
-				_owner.Send(Tools.FromFormat("bbb", 62, 59, 2));
+				targetMap = _ownerMap;
 				_closed = false;
 			}
+			targetMap.onTentOpened(this);
+			_owner.Send(Tools.FromFormat("bbb", 62, 59, 2));
 		}
 
 		public void Exit(Player pl)
 		{
-			if (pl == null) return;
+			if (pl == null || pl.CurMap != this) return;
 			pl.Flags.Remove(PlayerFlag.InTent);
 			if (_ownerMap != null)
 			{
@@ -613,33 +633,50 @@ namespace Game.Code
 
 		public void Close()
 		{
-			if (!_closed)
+			GameMap ownerMap = null;
+			uint mapx = 0;
+			uint mapy = 0;
+			lock (_tentLock)
 			{
-				if (_ownerMap != null)
+				if (_closed)
 				{
-					bool ownerOnMap = (_owner != null && _owner.CurMap == _ownerMap);
-					_ownerMap.onTentClosing(this);
-					WarpData warpData = new WarpData();
-					warpData.DstMap = (ushort)_ownerMap.MapID;
-					warpData.DstX_Axis = (ushort)_mapx;
-					warpData.DstY_Axis = (ushort)_mapy;
-					Player[] occupants = GetPlayersSnapshot();
-					foreach (Player pl in occupants)
-					{
-						if (pl != null)
-						{
-							pl.Flags.Remove(PlayerFlag.InTent);
-							pl.Flags.Add(PlayerFlag.Warping);
-							Warp_Out(0, pl, warpData, false);
-							_ownerMap.Warp_In(TeleportType.Regular, pl, warpData, 0);
-						}
-					}
-					if (!ownerOnMap && _owner != null)
-					{
-						_owner.Send(Tools.FromFormat("bbd", 65, 4, MapID));
-					}
+					return;
 				}
 				_closed = true;
+				ownerMap = _ownerMap;
+				mapx = _mapx;
+				mapy = _mapy;
+			}
+			if (ownerMap != null)
+			{
+				bool ownerOnMap = (_owner != null && _owner.CurMap == ownerMap);
+				ownerMap.onTentClosing(this);
+				WarpData warpData = new WarpData();
+				warpData.DstMap = (ushort)ownerMap.MapID;
+				warpData.DstX_Axis = (ushort)mapx;
+				warpData.DstY_Axis = (ushort)mapy;
+				Player[] occupants = GetPlayersSnapshot();
+				foreach (Player pl in occupants)
+				{
+					if (pl != null)
+					{
+						pl.Flags.Remove(PlayerFlag.InTent);
+						if (pl.isDisconnected())
+						{
+							RemovePlayer(pl);
+						}
+						else
+						{
+							pl.Flags.Add(PlayerFlag.Warping);
+							Warp_Out(0, pl, warpData, false);
+							ownerMap.Warp_In(TeleportType.Regular, pl, warpData, 0);
+						}
+					}
+				}
+				if (!ownerOnMap && _owner != null && !_owner.isDisconnected())
+				{
+					_owner.Send(Tools.FromFormat("bbd", 65, 4, MapID));
+				}
 			}
 		}
 

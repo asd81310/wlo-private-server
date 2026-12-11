@@ -606,7 +606,7 @@ namespace Server
 					{
 						EvSubSub ss = b.Actions[aIdx];
 						if (ss == null) continue;
-						if (ss.dialogPtr == 2 && (ss.d2 == 2 || ss.d2 == 3) && (ss.d3 < 100 || ss.d4 != 0) && ss.d1 > 0)
+						if (ss.dialogPtr == 2 && (ss.d2 == 2 || ss.d2 == 3) && ss.d1 > 0)
 						{
 							bool show = (ss.d2 == 3);
 							ushort sec = (((short)ss.d4 >> 8) < 0 || ss.d3 == 0) ? (ushort)0xFFFF : ss.d3;
@@ -841,9 +841,9 @@ namespace Server
 					}
 					else if (ss.d2 == 1)
 					{
-						int step = ss.d4 >> 8;
-						if (step <= 0) step = 1;
-						newVal = p.GetQuestFlag(ss.d1) + step;
+						int step = ((short)ss.d4) >> 8;
+						if (step == 0) step = 1;
+						newVal = Math.Max(0, p.GetQuestFlag(ss.d1) + step);
 					}
 					else
 					{
@@ -1032,7 +1032,7 @@ namespace Server
 					}
 					else if (ss.d1 == 5 && ss.d2 > 0)
 					{
-						int delta = (ss.d4 >> 8);
+						int delta = ((short)ss.d4) >> 8;
 						if (delta == 0) delta = 1;
 						p.AdjustPetAmity(ss.d2, delta);
 						Log(string.Format("CompanionAmity map={0} npc={1} delta={2}", session.MapId, ss.d2, delta));
@@ -1090,7 +1090,7 @@ namespace Server
 					continue;
 				}
 
-				if (ss.dialogPtr == 2 && (ss.d2 == 2 || ss.d2 == 3) && (ss.d3 < 100 || ss.d4 != 0) && ss.d1 > 0)
+				if (ss.dialogPtr == 2 && (ss.d2 == 2 || ss.d2 == 3) && ss.d1 > 0)
 				{
 					bool show = (ss.d2 == 3);
 					ushort sec = (((short)ss.d4 >> 8) < 0 || ss.d3 == 0) ? (ushort)0xFFFF : ss.d3;

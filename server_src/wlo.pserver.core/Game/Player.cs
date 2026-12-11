@@ -86,7 +86,11 @@ namespace Game
 
 		public ushort ActiveVehicleId { get; private set; }
 
+		public ushort ActiveVehicleItemId { get; private set; }
+
 		public byte ActiveVehicleSlot { get; private set; }
+
+		public static Func<ushort, ushort> ResolveVehicleIdFunc;
 
 		private int _vehicleMoveAccum;
 
@@ -325,6 +329,7 @@ namespace Game
 			lock (_skillLock)
 			{
 				_skills.Clear();
+				_skillExps.Clear();
 			}
 			lock (_petLock)
 			{
@@ -335,6 +340,17 @@ namespace Game
 				_activePetSlot = 0;
 				_mountedPetSlot = 0;
 			}
+			lock (_friendLock)
+			{
+				_friends.Clear();
+			}
+			ActiveVehicleId = 0;
+			ActiveVehicleItemId = 0;
+			ActiveVehicleSlot = 0;
+			_vehicleMoveAccum = 0;
+			VehicleFuelTicks = 0u;
+			ExpBoostMultiplier = 0.0;
+			ExpBoostUntil = DateTime.MinValue;
 			QueueData = new ConcurrentQueue<SendPacket>();
 			if (UserAcc != null) UserAcc.Clear();
 			base.Clear();
@@ -1445,6 +1461,16 @@ namespace Game
 			return MountVehicle(itemId, broadcast, 0);
 		}
 
+		private bool MatchesVehicleItem(byte slot, ushort vehicleOrItemId)
+		{
+			if (Inv == null || slot < 1 || slot > 50) return false;
+			InvItem ii = Inv[slot];
+			if (ii == null || ii.ItemID == 0) return false;
+			if (ii.ItemID == vehicleOrItemId) return true;
+			if (ResolveVehicleIdFunc != null && ResolveVehicleIdFunc(ii.ItemID) == vehicleOrItemId) return true;
+			return false;
+		}
+
 		public bool MountVehicle(ushort itemId, bool broadcast, byte invSlot)
 		{
 			if (itemId == 0) return false;
@@ -1452,19 +1478,24 @@ namespace Game
 			{
 				DismountPet(broadcast);
 			}
-			byte slotToSend = invSlot;
-			if ((slotToSend < 1 || slotToSend > 50) && Inv != null)
+			if (Inv == null) return false;
+			byte slotToSend = 0;
+			if (MatchesVehicleItem(invSlot, itemId))
+			{
+				slotToSend = invSlot;
+			}
+			else
 			{
 				for (byte s = 1; s <= 50; s++)
 				{
-					if (Inv[s] != null && Inv[s].ItemID == itemId)
+					if (MatchesVehicleItem(s, itemId))
 					{
 						slotToSend = s;
 						break;
 					}
 				}
 			}
-			if (slotToSend < 1 || slotToSend > 50) slotToSend = 1;
+			if (slotToSend < 1 || slotToSend > 50) return false;
 			byte curDamage = 0;
 			if (Inv != null && Inv[slotToSend] != null && Inv[slotToSend].ItemID > 0)
 			{
@@ -1484,6 +1515,7 @@ namespace Game
 				curDamage = Inv[slotToSend].Damage;
 			}
 			ActiveVehicleId = itemId;
+			ActiveVehicleItemId = Inv[slotToSend].ItemID;
 			ActiveVehicleSlot = slotToSend;
 			_vehicleMoveAccum = 0;
 			uint maxFuel = GetVehicleMaxFuelTicks(itemId);
@@ -1542,8 +1574,10 @@ namespace Game
 				return;
 			}
 			InvItem vehItem = Inv[ActiveVehicleSlot];
-			if (vehItem == null || vehItem.ItemID == 0)
+			ushort expectedBagItemId = (ActiveVehicleItemId != 0) ? ActiveVehicleItemId : ActiveVehicleId;
+			if (vehItem == null || vehItem.ItemID == 0 || vehItem.ItemID != expectedBagItemId)
 			{
+				DismountVehicle(true, ActiveVehicleSlot);
 				return;
 			}
 			int dist = Math.Abs((int)newX - (int)oldX) + Math.Abs((int)newY - (int)oldY);
@@ -1598,6 +1632,7 @@ namespace Game
 				? ActiveVehicleSlot
 				: ((invSlotOverride >= 1 && invSlotOverride <= 50) ? invSlotOverride : (byte)1);
 			ActiveVehicleId = 0;
+			ActiveVehicleItemId = 0;
 			ActiveVehicleSlot = 0;
 			if (broadcast)
 			{

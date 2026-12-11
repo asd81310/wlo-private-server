@@ -274,14 +274,27 @@ namespace Game
 					ItemsDropped[pos - 1].Clear();
 				}
 			}
-			if (item2 != null && src.Inv.onItemPickedUp_fromMap(item2))
+			if (item2 != null)
 			{
-				SendPacket spSelf = new SendPacket(17652);
-				spSelf.Pack8(23); spSelf.Pack8(2); spSelf.Pack16(item2.ItemID); spSelf.Pack8(1);
-				src.Send(spSelf);
-				SendPacket spOther = new SendPacket(17652);
-				spOther.Pack8(23); spOther.Pack8(2); spOther.Pack16(item2.ItemID); spOther.Pack8(0);
-				Broadcast(spOther, "Ex", src.CharID);
+				if (src.Inv.onItemPickedUp_fromMap(item2))
+				{
+					SendPacket spSelf = new SendPacket(17652);
+					spSelf.Pack8(23); spSelf.Pack8(2); spSelf.Pack16((ushort)pos); spSelf.Pack8(1);
+					src.Send(spSelf);
+					SendPacket spOther = new SendPacket(17652);
+					spOther.Pack8(23); spOther.Pack8(2); spOther.Pack16((ushort)pos); spOther.Pack8(0);
+					Broadcast(spOther, "Ex", src.CharID);
+				}
+				else
+				{
+					lock (mlock)
+					{
+						if (ItemsDropped[pos - 1].ItemID == 0)
+						{
+							ItemsDropped[pos - 1].CopyFrom(item2);
+						}
+					}
+				}
 			}
 		}
 
@@ -314,7 +327,7 @@ namespace Game
 			Broadcast(src.ToAC3Packet(), "Ex", src.CharID);
 			if (teletype != TeleportType.Login && teletype != TeleportType.Tent && from != null)
 			{
-				SendAc12(src, portalID, from, Type == MapType.Tent);
+				SendAc12(src, portalID, from, Type == MapType.Tent, true);
 			}
 			SendPacket loginShow = new SendPacket(17652);
 			loginShow.Pack8(5);
@@ -506,42 +519,43 @@ namespace Game
 				{
 				}
 				GameMap gameMap = myhost.gMapManager.GetMap((ushort)warpDest.DstID);
+				if (gameMap == null)
+				{
+					sender.Flags.Add(PlayerFlag.InMap);
+					sender.Send(Tools.FromFormat("bb", 20, 8));
+					sender.Send(Tools.FromFormat("bb", 5, 4));
+					return false;
+				}
 				if (Type != 0 && portalID == 1)
 				{
 					Warp_Out(portalID, sender, sender.PrevMap);
-					if ((gameMap = myhost.gMapManager.GetMap((ushort)warpDest.DstID)) != null)
-					{
-						gameMap.Warp_In(teletype, sender, new WarpData
-						{
-							DstMap = (ushort)warpDest.DstID,
-							DstX_Axis = (ushort)warpDest.DstX,
-							DstY_Axis = (ushort)warpDest.DstY
-						}, portalID);
-					}
-					break;
-				}
-				if (!Portals.ContainsKey(portalID))
-				{
-					sendPacket = new SendPacket(17652);
-					sendPacket.PackArray(new byte[2] { 20, 8 });
-					sender.Send(sendPacket);
-					return false;
-				}
-				if (gameMap != null)
-				{
-					Warp_Out(portalID, sender, new WarpData
-					{
-						DstMap = (ushort)warpDest.DstID,
-						DstX_Axis = (ushort)warpDest.DstX,
-						DstY_Axis = (ushort)warpDest.DstY
-					});
 					gameMap.Warp_In(teletype, sender, new WarpData
 					{
 						DstMap = (ushort)warpDest.DstID,
 						DstX_Axis = (ushort)warpDest.DstX,
 						DstY_Axis = (ushort)warpDest.DstY
 					}, portalID);
+					break;
 				}
+				if (!Portals.ContainsKey(portalID))
+				{
+					sender.Flags.Add(PlayerFlag.InMap);
+					sender.Send(Tools.FromFormat("bb", 20, 8));
+					sender.Send(Tools.FromFormat("bb", 5, 4));
+					return false;
+				}
+				Warp_Out(portalID, sender, new WarpData
+				{
+					DstMap = (ushort)warpDest.DstID,
+					DstX_Axis = (ushort)warpDest.DstX,
+					DstY_Axis = (ushort)warpDest.DstY
+				});
+				gameMap.Warp_In(teletype, sender, new WarpData
+				{
+					DstMap = (ushort)warpDest.DstID,
+					DstX_Axis = (ushort)warpDest.DstX,
+					DstY_Axis = (ushort)warpDest.DstY
+				}, portalID);
 				break;
 			}
 			case TeleportType.Tent:
@@ -564,6 +578,13 @@ namespace Game
 			}
 			case TeleportType.CmD:
 			{
+				if (warp == null)
+				{
+					sender.Flags.Add(PlayerFlag.InMap);
+					sender.Send(Tools.FromFormat("bb", 20, 8));
+					sender.Send(Tools.FromFormat("bb", 5, 4));
+					return false;
+				}
 				GameMap gameMap = null;
 				if ((gameMap = myhost.gMapManager.GetMap(warp.DstMap)) != null)
 				{
@@ -576,9 +597,9 @@ namespace Game
 					}, portalID);
 					break;
 				}
-				sendPacket = new SendPacket(17652);
-				sendPacket.PackArray(new byte[2] { 20, 8 });
-				sender.Send(sendPacket);
+				sender.Flags.Add(PlayerFlag.InMap);
+				sender.Send(Tools.FromFormat("bb", 20, 8));
+				sender.Send(Tools.FromFormat("bb", 5, 4));
 				return false;
 			}
 				case TeleportType.Login:
@@ -768,7 +789,7 @@ namespace Game
 			}
 		}
 
-		private void SendAc12(Player target, byte portalID, WarpData To, bool toTent = false)
+		private void SendAc12(Player target, byte portalID, WarpData To, bool toTent = false, bool excludeSelf = false)
 		{
 			SendPacket sendPacket = new SendPacket(17652);
 			sendPacket.Pack8(12);
@@ -784,7 +805,14 @@ namespace Game
 				sendPacket.Pack8(1);
 				sendPacket.Pack8(1);
 			}
-			Broadcast(sendPacket);
+			if (excludeSelf)
+			{
+				Broadcast(sendPacket, "Ex", target.CharID);
+			}
+			else
+			{
+				Broadcast(sendPacket);
+			}
 		}
 	}
 }

@@ -267,7 +267,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				byte plierSlot = (a.ItemID == 34155) ? slotA : slotB;
 				byte eqSlot = (a.ItemID == 34155) ? slotB : slotA;
 				InvItem eq = p.Inv[eqSlot];
-				if (eq == null || eq.Wear_At == 0 || eq.SocketID == 0)
+				if (eq == null || (byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6 || eq.SocketID == 0)
 				{
 					p.Send(Tools.FromFormat("bb", 23, 13));
 					SendChatNotice(p, "[煉金] 請放入已鑲嵌寶石的裝備與拆卸小鉗子");
@@ -297,8 +297,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 
 			// 2. Diamond / Jewel Socketing: Equipment (Wear_At != 0) + Gem (Type 52/54)
-			bool aEq = (a.Wear_At != 0);
-			bool bEq = (b.Wear_At != 0);
+			bool aEq = ((byte)a.Wear_At >= 1 && (byte)a.Wear_At <= 6);
+			bool bEq = ((byte)b.Wear_At >= 1 && (byte)b.Wear_At <= 6);
 			bool aGem = IsGemOrDiamond(a);
 			bool bGem = IsGemOrDiamond(b);
 			if ((aEq && bGem) || (bEq && aGem))
@@ -437,9 +437,35 @@ namespace Wonderland_Private_Server.ActionCodes
 				return false;
 			}
 
+			bool willFreeSlot = false;
 			for (int i = 0; i < validSlots.Count; i++)
 			{
-				p.Inv.RemoveItem(validSlots[i], 1, true);
+				if (p.Inv[validSlots[i]].Ammt <= 1)
+				{
+					willFreeSlot = true;
+					break;
+				}
+			}
+			if (!willFreeSlot)
+			{
+				List<KeyValuePair<ushort, int>> outBatch = new List<KeyValuePair<ushort, int>>(1);
+				outBatch.Add(new KeyValuePair<ushort, int>(resultId, 1));
+				if (!p.Inv.CanAddBatch(outBatch))
+				{
+					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendChatNotice(p, "[煉金] 背包空間不足，無法合成");
+					return false;
+				}
+			}
+
+			List<InvItem> consumed = new List<InvItem>(validSlots.Count);
+			for (int i = 0; i < validSlots.Count; i++)
+			{
+				InvItem remItem = p.Inv.RemoveItem(validSlots[i], 1, true);
+				if (remItem != null && remItem.ItemID != 0)
+				{
+					consumed.Add(remItem);
+				}
 			}
 			byte[] prevAmmt = new byte[51];
 			ushort[] prevIds = new ushort[51];
@@ -449,16 +475,23 @@ namespace Wonderland_Private_Server.ActionCodes
 				prevAmmt[s] = p.Inv[s].Ammt;
 			}
 			int added = p.Inv.AddItem(resultId, 1);
-			byte outSlot = 0;
-			if (added > 0)
+			if (added <= 0)
 			{
-				for (byte s = 1; s <= 50; s++)
+				for (int i = 0; i < consumed.Count; i++)
 				{
-					if (p.Inv[s].ItemID == resultId && (prevIds[s] != resultId || p.Inv[s].Ammt > prevAmmt[s]))
-					{
-						outSlot = s;
-						break;
-					}
+					p.Inv.AddItem(consumed[i], 0, true);
+				}
+				p.Send(Tools.FromFormat("bb", 23, 13));
+				SendChatNotice(p, "[煉金] 背包空間不足，無法合成");
+				return false;
+			}
+			byte outSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p.Inv[s].ItemID == resultId && (prevIds[s] != resultId || p.Inv[s].Ammt > prevAmmt[s]))
+				{
+					outSlot = s;
+					break;
 				}
 			}
 			if (outSlot == 0) outSlot = 1;
@@ -491,6 +524,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (petSlot < 1 || petSlot > 4 || bagSlot < 1 || bagSlot > 50) return false;
 			PetData pet = p.GetPet(petSlot);
 			if (pet == null || pet.NpcID == 0) return false;
+			if (p.Inv[bagSlot].ItemID == 0 && p.Inv[bagSlot].Parent >= 1 && p.Inv[bagSlot].Parent <= 50)
+			{
+				bagSlot = p.Inv[bagSlot].Parent;
+			}
 			InvItem bagItem = p.Inv[bagSlot];
 			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0) return false;
 			byte wearAt = (byte)bagItem.Wear_At;
@@ -506,7 +543,11 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (oldId > 0)
 			{
 				InvItem oldInv = CreateInvItem(oldId, oldDmg);
-				p.Inv.AddItem(oldInv, bagSlot, false);
+				if (p.Inv.AddItem(oldInv, bagSlot, false) <= 0)
+				{
+					p.Inv.AddItem(removed, bagSlot, false);
+					return false;
+				}
 			}
 
 			if (pet.EquipIds == null || pet.EquipIds.Length < 6) pet.EquipIds = new ushort[6];

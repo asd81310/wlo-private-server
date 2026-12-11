@@ -1284,37 +1284,55 @@ namespace Game.Code
 				{
 					break;
 				}
+				if (src != null && src.Inv != null && src.Inv[b4].ItemID == 0 && src.Inv[b4].Parent >= 1 && src.Inv[b4].Parent <= 50)
+				{
+					b4 = src.Inv[b4].Parent;
+				}
 				Item item2 = onWearEquip(b4);
 				if (item2 == null || item2.ItemID == 0)
 				{
 					break;
 				}
-				if ((byte)item2.Wear_At < 1 || (byte)item2.Wear_At > 6)
+				byte wearAt = (byte)item2.Wear_At;
+				if (wearAt < 1 || wearAt > 6)
 				{
 					onEquip_Remove(item2, b4, false);
 					break;
 				}
 				Item oldEq = Wear(item2);
+				byte dstSlot = b4;
 				if (oldEq != null && oldEq.ItemID > 0)
 				{
-					bool placed = onEquip_Remove(oldEq, b4, false);
-					if (!placed)
+					byte s = 0;
+					if (onEquip_Remove(oldEq, b4, false))
 					{
-						placed = onEquip_Remove(oldEq, 0, false);
+						s = b4;
 					}
-					if (!placed)
+					else if (src != null && src.Inv != null)
 					{
-						Wear(oldEq);
+						for (byte cand = 1; cand <= 50; cand++)
+						{
+							if (src.Inv[cand].ItemID == 0 && src.Inv[cand].Parent == 0 && onEquip_Remove(oldEq, cand, false))
+							{
+								s = cand;
+								break;
+							}
+						}
+					}
+					if (s == 0)
+					{
+						Wear(wearAt, oldEq);
 						onEquip_Remove(item2, b4, false);
 						break;
 					}
+					dstSlot = s;
 				}
 				Send8_1();
 				SendPacket ackPkt = new SendPacket(17652);
 				ackPkt.Pack8(23);
 				ackPkt.Pack8(17);
 				ackPkt.Pack8(b4);
-				ackPkt.Pack8(b4);
+				ackPkt.Pack8(dstSlot);
 				if (Send != null) Send(ackPkt);
 				if (src != null && src.CurMap != null)
 				{
@@ -1564,7 +1582,7 @@ namespace Game.Code
 		{
 			lock (m_Lock)
 			{
-				if (gold >= 999999)
+				if (g <= 0 || (long)gold + (long)g > 999999L)
 				{
 					return false;
 				}
@@ -1577,7 +1595,7 @@ namespace Game.Code
 		{
 			lock (m_Lock)
 			{
-				if (gold < g)
+				if (g < 0 || gold < g)
 				{
 					return false;
 				}
@@ -1592,7 +1610,21 @@ namespace Game.Code
 
 		public void SetGold(int g)
 		{
-			gold = g;
+			lock (m_Lock)
+			{
+				if (g < 0)
+				{
+					gold = 0;
+				}
+				else if (g > 999999)
+				{
+					gold = 999999;
+				}
+				else
+				{
+					gold = g;
+				}
+			}
 		}
 
 		public int CalcMaxExp(byte rebirth, int Level)

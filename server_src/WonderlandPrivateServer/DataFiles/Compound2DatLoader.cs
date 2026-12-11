@@ -156,7 +156,7 @@ namespace DataFiles
 			return total;
 		}
 
-		private static void ConsumeItem(Player p, ushort itemId, int qty)
+		private static void ConsumeItem(Player p, ushort itemId, int qty, List<Game.Code.InvItem> removedOut)
 		{
 			if (p == null || p.Inv == null || itemId == 0 || qty <= 0) return;
 			int rem = qty;
@@ -165,8 +165,16 @@ namespace DataFiles
 				if (p.Inv[slot] != null && p.Inv[slot].ItemID == itemId && p.Inv[slot].Ammt > 0)
 				{
 					byte take = (byte)Math.Min(rem, (int)p.Inv[slot].Ammt);
-					p.Inv.RemoveItem(slot, take, true);
-					rem -= take;
+					Game.Code.InvItem removed = p.Inv.RemoveItem(slot, take, true);
+					if (removed != null && removed.ItemID > 0)
+					{
+						if (removedOut != null) removedOut.Add(removed);
+						rem -= removed.Ammt;
+					}
+					else
+					{
+						rem -= take;
+					}
 				}
 			}
 		}
@@ -217,11 +225,13 @@ namespace DataFiles
 				return false;
 			}
 
+			List<Game.Code.InvItem> consumed = new List<Game.Code.InvItem>();
 			for (int i = 0; i < rec.Materials.Count; i++)
 			{
-				ConsumeItem(p, rec.Materials[i].ItemID, rec.Materials[i].Qty * batchQty);
+				ConsumeItem(p, rec.Materials[i].ItemID, rec.Materials[i].Qty * batchQty, consumed);
 			}
-			int totalOut = rec.OutputQty * batchQty;
+			int expectedOut = rec.OutputQty * batchQty;
+			int totalOut = expectedOut;
 			int added = 0;
 			while (totalOut > 0)
 			{
@@ -231,8 +241,16 @@ namespace DataFiles
 				added += a;
 				totalOut -= a;
 			}
-			if (added <= 0)
+			if (added < expectedOut)
 			{
+				if (added > 0)
+				{
+					ConsumeItem(p, rec.OutputItemID, added, null);
+				}
+				for (int i = 0; i < consumed.Count; i++)
+				{
+					p.Inv.AddItem(consumed[i], 0, true);
+				}
 				message = "背包空間不足，無法放入成品";
 				return false;
 			}

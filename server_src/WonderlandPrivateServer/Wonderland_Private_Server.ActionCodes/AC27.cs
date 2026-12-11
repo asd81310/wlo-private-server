@@ -117,11 +117,13 @@ namespace Wonderland_Private_Server.ActionCodes
 					return;
 				}
 				ItemPriceInfo itemPriceInfo = ItemDatLoader.Get(value);
-				uint num2 = ((itemPriceInfo != null) ? itemPriceInfo.BuyPrice : 10u);
-				if (num2 == 0)
+				if (itemPriceInfo == null || itemPriceInfo.BuyPrice == 0)
 				{
-					num2 = 10u;
+					LogBuy(p2, list, num, result);
+					ReplyBuy(p, result);
+					return;
 				}
+				uint num2 = itemPriceInfo.BuyPrice;
 				num += (ulong)((long)num2 * (long)item.count);
 				item.itemID = value;
 			}
@@ -143,11 +145,20 @@ namespace Wonderland_Private_Server.ActionCodes
 				ReplyBuy(p, 3);
 				return;
 			}
-			p.SetGold((int)p.Gold - (int)num);
+			if (!p.TakeGold((int)num))
+			{
+				LogBuy(p2, list, num, 2);
+				ReplyBuy(p, 2);
+				return;
+			}
 			p.SendGold();
 			foreach (CartEntry item3 in list)
 			{
 				p.Inv.AddItem(item3.itemID, item3.count);
+			}
+			if (Game.Player.OnPlayerDirty != null && p.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(p.CharID, p);
 			}
 			LogBuy(p2, list, num, 0);
 			ReplyBuy(p, 0);
@@ -197,14 +208,25 @@ namespace Wonderland_Private_Server.ActionCodes
 				return 3;
 			}
 			bool[] array = new bool[51];
+			List<byte> resolvedSlots = new List<byte>(slots.Length);
 			ulong num = 0uL;
-			foreach (byte b in slots)
+			foreach (byte rawSlot in slots)
 			{
-				if (b < 1 || b > 50 || array[b])
+				if (rawSlot < 1 || rawSlot > 50)
+				{
+					return 4;
+				}
+				byte b = rawSlot;
+				if (p.Inv[b].ItemID == 0 && p.Inv[b].Parent >= 1 && p.Inv[b].Parent <= 50)
+				{
+					b = p.Inv[b].Parent;
+				}
+				if (array[b])
 				{
 					return 4;
 				}
 				array[b] = true;
+				resolvedSlots.Add(b);
 				InvItem invItem = p.Inv[b];
 				if (invItem == null || invItem.ItemID == 0 || invItem.Ammt == 0)
 				{
@@ -226,11 +248,19 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return 1;
 			}
-			p.SetGold((int)p.Gold + (int)num);
-			p.SendGold();
-			for (int i = 0; i < slots.Length; i++)
+			if (!p.AddGold((int)num))
 			{
-				p.Inv.RemoveItem(slots[i], p.Inv[slots[i]].Ammt);
+				return 1;
+			}
+			p.SendGold();
+			for (int i = 0; i < resolvedSlots.Count; i++)
+			{
+				byte rs = resolvedSlots[i];
+				p.Inv.RemoveItem(rs, p.Inv[rs].Ammt);
+			}
+			if (Game.Player.OnPlayerDirty != null && p.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(p.CharID, p);
 			}
 			return 0;
 		}
@@ -353,20 +383,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				foreach (EvShopGroup item in shops)
 				{
 					if (item.clickId != lastClick || item.kind < 2) continue;
-					foreach (KeyValuePair<byte, ushort> item2 in item.items)
-					{
-						if (!dictionary.ContainsKey(item2.Key))
-						{
-							dictionary[item2.Key] = item2.Value;
-						}
-					}
-				}
-			}
-			if (dictionary.Count == 0)
-			{
-				foreach (EvShopGroup item in shops)
-				{
-					if (item.kind < 2) continue;
 					foreach (KeyValuePair<byte, ushort> item2 in item.items)
 					{
 						if (!dictionary.ContainsKey(item2.Key))

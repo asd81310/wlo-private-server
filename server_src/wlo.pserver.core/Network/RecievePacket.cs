@@ -57,7 +57,12 @@ namespace Network
 			{
 				result = Big5.GetString(m_buffer, ptr, num);
 			}
-			SetPtr(ptr + num);
+			int nextPtr = ptr + num;
+			if (nextPtr > m_buffer.Length)
+			{
+				nextPtr = m_buffer.Length;
+			}
+			SetPtr(nextPtr);
 			return result;
 		}
 

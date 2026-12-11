@@ -16,9 +16,12 @@ namespace Game.Code
 
 		public int GMlvl
 		{
-			private get
+			get
 			{
-				return gmlvl;
+				lock (mlock)
+				{
+					return gmlvl;
+				}
 			}
 			set
 			{

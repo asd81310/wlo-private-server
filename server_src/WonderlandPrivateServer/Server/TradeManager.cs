@@ -222,11 +222,17 @@ namespace Server
 					msg = "目前不在交易中";
 					return false;
 				}
+				if (mine.Locked)
+				{
+					msg = "交易內容已鎖定，無法重複提交";
+					return false;
+				}
 				mine.Gold = gold;
 				mine.Items.Clear();
 				mine.Items.AddRange(validated);
 				mine.Locked = true;
 				mine.Confirmed = false;
+				other.Confirmed = false;
 				otherPlayer = other.Player;
 			}
 			if (otherPlayer != null)
@@ -253,21 +259,33 @@ namespace Server
 		public static void OnPlayerDisconnect(uint charId)
 		{
 			if (charId == 0) return;
-			Player p = GetOnline(charId);
-			if (p != null)
-			{
-				CancelTrade(p);
-				return;
-			}
+			Player partner = null;
 			lock (_sync)
 			{
 				_pendingRequests.Remove(charId);
 				TradeSession sess;
 				if (_active.TryGetValue(charId, out sess) && sess != null)
 				{
-					if (sess.SideA.Player != null) _active.Remove(sess.SideA.Player.CharID);
-					if (sess.SideB.Player != null) _active.Remove(sess.SideB.Player.CharID);
+					if (sess.SideA.Player != null)
+					{
+						_active.Remove(sess.SideA.Player.CharID);
+						if (sess.SideA.Player.CharID != charId) partner = sess.SideA.Player;
+					}
+					if (sess.SideB.Player != null)
+					{
+						_active.Remove(sess.SideB.Player.CharID);
+						if (sess.SideB.Player.CharID != charId) partner = sess.SideB.Player;
+					}
 				}
+			}
+			if (partner != null && !partner.isDisconnected())
+			{
+				SendPacket cancelPkt = new SendPacket(17652);
+				cancelPkt.Pack8(25);
+				cancelPkt.Pack8(2);
+				cancelPkt.Pack8(3);
+				partner.Send(cancelPkt);
+				SendNotice(partner, "[交易] 對方已離線，交易已取消");
 			}
 		}
 
@@ -424,6 +442,40 @@ namespace Server
 			return true;
 		}
 
+		private static void RemoveItemsById(Inventory inv, ushort itemId, int qty)
+		{
+			if (inv == null || itemId == 0 || qty <= 0) return;
+			int rem = qty;
+			for (byte slot = 1; slot <= 50 && rem > 0; slot++)
+			{
+				InvItem ii = inv[slot];
+				if (ii != null && ii.ItemID == itemId && ii.Ammt > 0)
+				{
+					byte take = (byte)Math.Min(rem, (int)ii.Ammt);
+					inv.RemoveItem(slot, take, true);
+					rem -= take;
+				}
+			}
+		}
+
+		private static void SendCancelPackets(Player a, Player b)
+		{
+			SendPacket cancelPkt = new SendPacket(17652);
+			cancelPkt.Pack8(25);
+			cancelPkt.Pack8(2);
+			cancelPkt.Pack8(3);
+			if (a != null && !a.isDisconnected())
+			{
+				a.Send(cancelPkt);
+				SendNotice(a, "[交易] 交易已取消");
+			}
+			if (b != null && !b.isDisconnected())
+			{
+				b.Send(cancelPkt);
+				SendNotice(b, "[交易] 交易已取消");
+			}
+		}
+
 		public static bool ConfirmTrade(Player p, out string msg)
 		{
 			msg = "";
@@ -432,126 +484,241 @@ namespace Server
 				msg = "玩家無效";
 				return false;
 			}
-			TradeSession sess = null;
-			bool bothConfirmed = false;
+			Player cancelA = null;
+			Player cancelB = null;
+			bool needCancel = false;
+			Player doneA = null;
+			Player doneB = null;
+			bool tradeDone = false;
 			lock (_sync)
 			{
+				TradeSession sess;
 				TradeSide mine, other;
 				if (!TryGetSides(p.CharID, out sess, out mine, out other))
 				{
 					msg = "目前不在交易中";
 					return false;
 				}
-				mine.Locked = true;
+				if (!mine.Locked || !other.Locked)
+				{
+					msg = "雙方必須先鎖定交易內容";
+					return false;
+				}
 				mine.Confirmed = true;
-				bothConfirmed = (mine.Confirmed && other.Confirmed);
-			}
+				if (!other.Confirmed)
+				{
+					msg = "已確認交易，等待對方確認";
+					return true;
+				}
 
-			if (!bothConfirmed)
-			{
-				msg = "已確認交易，等待對方確認";
-				return true;
-			}
-
-			// Execute atomic swap
-			lock (_sync)
-			{
+				// Execute atomic swap under the same lock
 				TradeSide a = sess.SideA;
 				TradeSide b = sess.SideB;
-				if (a.Player == null || b.Player == null || a.Player.Inv == null || b.Player.Inv == null)
+				cancelA = a.Player;
+				cancelB = b.Player;
+				if (a.Player == null || b.Player == null || a.Player.Inv == null || b.Player.Inv == null || a.Player.isDisconnected() || b.Player.isDisconnected())
 				{
-					CancelTrade(p);
+					if (a.Player != null) _active.Remove(a.Player.CharID);
+					if (b.Player != null) _active.Remove(b.Player.CharID);
+					needCancel = true;
 					msg = "交易失敗：玩家狀態異常";
-					return false;
 				}
-				if (a.Player.Gold < a.Gold || b.Player.Gold < b.Gold)
+				else if (a.Player.Gold < a.Gold || b.Player.Gold < b.Gold)
 				{
-					CancelTrade(p);
+					_active.Remove(a.Player.CharID);
+					_active.Remove(b.Player.CharID);
+					needCancel = true;
 					msg = "交易失敗：金幣不足";
-					return false;
 				}
-				for (int i = 0; i < a.Items.Count; i++)
+				else
 				{
-					InvItem ii = a.Player.Inv[a.Items[i].InvSlot];
-					if (ii == null || ii.ItemID != a.Items[i].ItemID || ii.Ammt < a.Items[i].Qty)
+					long aFinalGold = (long)a.Player.Gold - (long)a.Gold + (long)b.Gold;
+					long bFinalGold = (long)b.Player.Gold - (long)b.Gold + (long)a.Gold;
+					if (aFinalGold < 0L || aFinalGold > 999999L || bFinalGold < 0L || bFinalGold > 999999L)
 					{
-						CancelTrade(p);
-						msg = "交易失敗：物品已異動";
-						return false;
+						_active.Remove(a.Player.CharID);
+						_active.Remove(b.Player.CharID);
+						needCancel = true;
+						msg = "交易失敗：金幣超出上限";
+					}
+					else
+					{
+						bool itemsValid = true;
+						int bNeedCells = 0;
+						int aFreedCells = 0;
+						for (int i = 0; i < a.Items.Count; i++)
+						{
+							InvItem ii = a.Player.Inv[a.Items[i].InvSlot];
+							if (ii == null || ii.ItemID != a.Items[i].ItemID || ii.Ammt < a.Items[i].Qty)
+							{
+								itemsValid = false;
+								break;
+							}
+							int cells = Math.Max(1, ii.Width) * Math.Max(1, ii.Height);
+							bNeedCells += cells;
+							if (ii.Ammt == a.Items[i].Qty) aFreedCells += cells;
+						}
+						int aNeedCells = 0;
+						int bFreedCells = 0;
+						if (itemsValid)
+						{
+							for (int i = 0; i < b.Items.Count; i++)
+							{
+								InvItem ii = b.Player.Inv[b.Items[i].InvSlot];
+								if (ii == null || ii.ItemID != b.Items[i].ItemID || ii.Ammt < b.Items[i].Qty)
+								{
+									itemsValid = false;
+									break;
+								}
+								int cells = Math.Max(1, ii.Width) * Math.Max(1, ii.Height);
+								aNeedCells += cells;
+								if (ii.Ammt == b.Items[i].Qty) bFreedCells += cells;
+							}
+						}
+						if (!itemsValid)
+						{
+							_active.Remove(a.Player.CharID);
+							_active.Remove(b.Player.CharID);
+							needCancel = true;
+							msg = "交易失敗：物品已異動";
+						}
+						else if (a.Player.Inv.unFilledCount + aFreedCells < aNeedCells || b.Player.Inv.unFilledCount + bFreedCells < bNeedCells)
+						{
+							_active.Remove(a.Player.CharID);
+							_active.Remove(b.Player.CharID);
+							needCancel = true;
+							msg = "交易失敗：背包空間不足";
+						}
+						else
+						{
+							_active.Remove(a.Player.CharID);
+							_active.Remove(b.Player.CharID);
+
+							uint origAGold = a.Player.Gold;
+							uint origBGold = b.Player.Gold;
+							List<InvItem> removedFromA = new List<InvItem>();
+							List<InvItem> removedFromB = new List<InvItem>();
+							bool removeFailed = false;
+
+							for (int i = 0; i < a.Items.Count; i++)
+							{
+								TradeOfferItem it = a.Items[i];
+								InvItem rem = a.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
+								if (rem == null || rem.ItemID != it.ItemID || rem.Ammt < it.Qty)
+								{
+									if (rem != null && rem.ItemID > 0) removedFromA.Add(rem);
+									removeFailed = true;
+									break;
+								}
+								removedFromA.Add(rem);
+							}
+							if (!removeFailed)
+							{
+								for (int i = 0; i < b.Items.Count; i++)
+								{
+									TradeOfferItem it = b.Items[i];
+									InvItem rem = b.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
+									if (rem == null || rem.ItemID != it.ItemID || rem.Ammt < it.Qty)
+									{
+										if (rem != null && rem.ItemID > 0) removedFromB.Add(rem);
+										removeFailed = true;
+										break;
+									}
+									removedFromB.Add(rem);
+								}
+							}
+
+							if (removeFailed)
+							{
+								for (int i = 0; i < removedFromA.Count; i++) a.Player.Inv.AddItem(removedFromA[i], 0, true);
+								for (int i = 0; i < removedFromB.Count; i++) b.Player.Inv.AddItem(removedFromB[i], 0, true);
+								needCancel = true;
+								msg = "交易失敗：物品已異動";
+							}
+							else
+							{
+								// Transfer gold
+								a.Player.SetGold((int)aFinalGold);
+								b.Player.SetGold((int)bFinalGold);
+
+								// Transfer items with rollback tracking
+								List<KeyValuePair<ushort, int>> addedToB = new List<KeyValuePair<ushort, int>>();
+								List<KeyValuePair<ushort, int>> addedToA = new List<KeyValuePair<ushort, int>>();
+								bool addFailed = false;
+								for (int i = 0; i < removedFromA.Count; i++)
+								{
+									InvItem rem = removedFromA[i];
+									int added = b.Player.Inv.AddItem(rem, 0, true);
+									if (added > 0) addedToB.Add(new KeyValuePair<ushort, int>(rem.ItemID, added));
+									if (added < rem.Ammt)
+									{
+										addFailed = true;
+										break;
+									}
+								}
+								if (!addFailed)
+								{
+									for (int i = 0; i < removedFromB.Count; i++)
+									{
+										InvItem rem = removedFromB[i];
+										int added = a.Player.Inv.AddItem(rem, 0, true);
+										if (added > 0) addedToA.Add(new KeyValuePair<ushort, int>(rem.ItemID, added));
+										if (added < rem.Ammt)
+										{
+											addFailed = true;
+											break;
+										}
+									}
+								}
+
+								if (addFailed)
+								{
+									for (int i = 0; i < addedToB.Count; i++) RemoveItemsById(b.Player.Inv, addedToB[i].Key, addedToB[i].Value);
+									for (int i = 0; i < addedToA.Count; i++) RemoveItemsById(a.Player.Inv, addedToA[i].Key, addedToA[i].Value);
+									for (int i = 0; i < removedFromA.Count; i++) a.Player.Inv.AddItem(removedFromA[i], 0, true);
+									for (int i = 0; i < removedFromB.Count; i++) b.Player.Inv.AddItem(removedFromB[i], 0, true);
+									a.Player.SetGold((int)origAGold);
+									b.Player.SetGold((int)origBGold);
+									needCancel = true;
+									msg = "交易失敗：背包空間不足";
+								}
+								else
+								{
+									a.Player.SendGold();
+									b.Player.SendGold();
+									doneA = a.Player;
+									doneB = b.Player;
+									tradeDone = true;
+									msg = "交易完成";
+								}
+							}
+						}
 					}
 				}
-				for (int i = 0; i < b.Items.Count; i++)
-				{
-					InvItem ii = b.Player.Inv[b.Items[i].InvSlot];
-					if (ii == null || ii.ItemID != b.Items[i].ItemID || ii.Ammt < b.Items[i].Qty)
-					{
-						CancelTrade(p);
-						msg = "交易失敗：物品已異動";
-						return false;
-					}
-				}
-				if (a.Player.Inv.unFilledCount < b.Items.Count || b.Player.Inv.unFilledCount < a.Items.Count)
-				{
-					CancelTrade(p);
-					msg = "交易失敗：背包空間不足";
-					return false;
-				}
+			}
 
-				_active.Remove(a.Player.CharID);
-				_active.Remove(b.Player.CharID);
-
-				// Transfer gold
-				if (a.Gold > 0)
-				{
-					a.Player.SetGold((int)(a.Player.Gold - a.Gold));
-					b.Player.AddGold((int)a.Gold);
-				}
-				if (b.Gold > 0)
-				{
-					b.Player.SetGold((int)(b.Player.Gold - b.Gold));
-					a.Player.AddGold((int)b.Gold);
-				}
-				a.Player.SendGold();
-				b.Player.SendGold();
-
-				// Transfer items
-				for (int i = 0; i < a.Items.Count; i++)
-				{
-					TradeOfferItem it = a.Items[i];
-					InvItem rem = a.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
-					if (rem != null && rem.ItemID > 0)
-					{
-						b.Player.Inv.AddItem(rem, 0, true);
-					}
-				}
-				for (int i = 0; i < b.Items.Count; i++)
-				{
-					TradeOfferItem it = b.Items[i];
-					InvItem rem = b.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
-					if (rem != null && rem.ItemID > 0)
-					{
-						a.Player.Inv.AddItem(rem, 0, true);
-					}
-				}
-
+			if (needCancel)
+			{
+				SendCancelPackets(cancelA, cancelB);
+				return false;
+			}
+			if (tradeDone)
+			{
 				if (cGlobal.gCharacterDataBase != null)
 				{
-					if (a.Player.CharID > 0) { try { cGlobal.gCharacterDataBase.WritePlayer(a.Player.CharID, a.Player); } catch { } }
-					if (b.Player.CharID > 0) { try { cGlobal.gCharacterDataBase.WritePlayer(b.Player.CharID, b.Player); } catch { } }
+					if (doneA != null && doneA.CharID > 0) { try { cGlobal.gCharacterDataBase.WritePlayer(doneA.CharID, doneA); } catch { } }
+					if (doneB != null && doneB.CharID > 0) { try { cGlobal.gCharacterDataBase.WritePlayer(doneB.CharID, doneB); } catch { } }
 				}
-
 				// Client RECV AC=25 sub=2 (FUN_007ba848): status=4 ("雙方交易完成") + closes Trade UI
 				SendPacket done = new SendPacket(17652);
 				done.Pack8(25);
 				done.Pack8(2);
 				done.Pack8(4);
-				a.Player.Send(done);
-				b.Player.Send(done);
-				SendNotice(a.Player, "[交易] 交易完成");
-				SendNotice(b.Player, "[交易] 交易完成");
-				msg = "交易完成";
+				if (doneA != null) { doneA.Send(done); SendNotice(doneA, "[交易] 交易完成"); }
+				if (doneB != null) { doneB.Send(done); SendNotice(doneB, "[交易] 交易完成"); }
 				return true;
 			}
+			return false;
 		}
 	}
 }

@@ -176,10 +176,10 @@ namespace Server
 		{
 			src.Flags.Add(PlayerFlag.Logging_into_Map);
 			src.Send(Tools.FromFormat("bb", 20, 8));
-			src.Send(Tools.FromFormat("bbbw", 24, 5, 183, 0));
-			src.Send(Tools.FromFormat("bbbw", 24, 5, 53, 0));
-			src.Send(Tools.FromFormat("bbbw", 24, 5, 52, 0));
-			src.Send(Tools.FromFormat("bbbw", 24, 5, 54, 0));
+			src.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)183, (byte)0));
+			src.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)53, (byte)0));
+			src.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)52, (byte)0));
+			src.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)54, (byte)0));
 			src.Send(Tools.FromFormat("bbbswb", 70, 1, 23, "Something", 194, 0));
 			src.Send(Tools.FromFormat("bbb", 20, 33, 0));
 			src.Send8_1();
@@ -198,6 +198,7 @@ namespace Server
 				133, 1, 88, 133, 1
 			});
 			src.Send(src2);
+			cGlobal.gCharacterDataBase.FlushAndReplaceOnline(src);
 			cGlobal.gGameDataBase.LoadFinalData(src);
 			if (src.SkillCount == 0 && DataFiles.SkillDatLoader.Loaded)
 			{

@@ -4,6 +4,7 @@ using System.IO;
 using Game;
 using Network;
 using Network.ActionCodes;
+using Server;
 
 namespace Wonderland_Private_Server.ActionCodes
 {
@@ -63,6 +64,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				if (target >= 1 && target <= 4)
 				{
+					if (BattleManager.IsInBattle(p.CharID))
+					{
+						return;
+					}
 					PetData pet = p.GetPet(target);
 					int totalAdd = 0;
 					foreach (KeyValuePair<byte, ushort> kv in deltas) totalAdd += kv.Value;
@@ -71,6 +76,24 @@ namespace Wonderland_Private_Server.ActionCodes
 						Log(string.Format("[{0}] Recv1 pet char={1} slot={2} rejected, curPts={3}",
 							DateTime.Now.ToString("HH:mm:ss"), p.CharID, target, (pet != null) ? pet.SkillPoints : 0));
 						return;
+					}
+					foreach (KeyValuePair<byte, ushort> kv in deltas)
+					{
+						int curVal = 0;
+						switch (kv.Key)
+						{
+							case 28: curVal = pet.Str; break;
+							case 29: curVal = pet.Con; break;
+							case 27: curVal = pet.Int; break;
+							case 33: curVal = pet.Wis; break;
+							case 30: curVal = pet.Agi; break;
+						}
+						if (curVal + kv.Value > 30000)
+						{
+							Log(string.Format("[{0}] Recv1 pet char={1} slot={2} overflow rejected stat={3} cur={4} add={5}",
+								DateTime.Now.ToString("HH:mm:ss"), p.CharID, target, kv.Key, curVal, kv.Value));
+							return;
+						}
 					}
 					pet.SkillPoints = (ushort)(pet.SkillPoints - totalAdd);
 					foreach (KeyValuePair<byte, ushort> kv in deltas)

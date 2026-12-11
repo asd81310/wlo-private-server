@@ -85,13 +85,14 @@ namespace System
 			public void Add(string obj, bool nullstring = false)
 			{
 				byte[] bytes = string.IsNullOrEmpty(obj) ? new byte[0] : Big5.GetBytes(obj);
+				int len = Math.Min(255, bytes.Length);
 				if (!nullstring)
 				{
-					tmp.Add((byte)Math.Min(255, bytes.Length));
+					tmp.Add((byte)len);
 				}
-				if (bytes.Length > 0)
+				for (int i = 0; i < len; i++)
 				{
-					tmp.AddRange(bytes);
+					tmp.Add(bytes[i]);
 				}
 			}
 
@@ -196,8 +197,12 @@ namespace System
 				{
 					string text = Convert.ToString(list[num]) ?? "";
 					byte[] bytes = Big5.GetBytes(text);
-					buf.Add((byte)Math.Min(255, bytes.Length));
-					buf.AddRange(bytes);
+					int len = Math.Min(255, bytes.Length);
+					buf.Add((byte)len);
+					for (int j = 0; j < len; j++)
+					{
+						buf.Add(bytes[j]);
+					}
 					break;
 				}
 				}

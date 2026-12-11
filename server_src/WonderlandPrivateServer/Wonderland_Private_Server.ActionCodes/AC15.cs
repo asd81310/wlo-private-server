@@ -36,7 +36,23 @@ namespace Wonderland_Private_Server.ActionCodes
 					byte slot = r.Unpack8();
 					if (!BattleManager.IsInBattle(p.CharID) && slot >= 1 && slot <= 4)
 					{
-						p.RemovePet(slot, true);
+						PetData pet = p.GetPet(slot);
+						bool hasEquip = false;
+						if (pet != null && pet.EquipIds != null)
+						{
+							for (int i = 0; i < pet.EquipIds.Length; i++)
+							{
+								if (pet.EquipIds[i] > 0)
+								{
+									hasEquip = true;
+									break;
+								}
+							}
+						}
+						if (!hasEquip)
+						{
+							p.RemovePet(slot, true);
+						}
 					}
 				}
 				else if (sub == 9)
@@ -156,18 +172,50 @@ namespace Wonderland_Private_Server.ActionCodes
 					if (!BattleManager.IsInBattle(p.CharID))
 					{
 						byte invSlot = 0;
-						ushort vehId = (r.Count >= 4) ? r.Unpack16() : (ushort)0;
-						if (vehId == 0 && r.Count >= 3)
+						ushort itemId = (r.Count >= 4) ? r.Unpack16() : (ushort)0;
+						if (itemId == 0 && r.Count >= 3)
 						{
 							invSlot = r.Unpack8();
 							if (p.Inv != null && invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null)
 							{
-								vehId = DataFiles.TrafficDatLoader.ResolveVehicleId(p.Inv[invSlot].ItemID);
+								if (p.Inv[invSlot].ItemID == 0 && p.Inv[invSlot].Parent >= 1 && p.Inv[invSlot].Parent <= 50)
+								{
+									invSlot = p.Inv[invSlot].Parent;
+								}
+								itemId = p.Inv[invSlot].ItemID;
 							}
 						}
-						if (vehId > 0)
+						if (itemId > 0)
 						{
-							p.MountVehicle(vehId, true, invSlot);
+							ushort vehId = DataFiles.TrafficDatLoader.ResolveVehicleId(itemId);
+							if (vehId == 0 && itemId >= 48000 && itemId < 49000)
+							{
+								vehId = itemId;
+							}
+							bool hasItem = false;
+							if (p.Inv != null)
+							{
+								if (invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null && p.Inv[invSlot].ItemID == itemId)
+								{
+									hasItem = true;
+								}
+								else
+								{
+									for (byte s = 1; s <= 50; s++)
+									{
+										if (p.Inv[s] != null && p.Inv[s].ItemID == itemId)
+										{
+											invSlot = s;
+											hasItem = true;
+											break;
+										}
+									}
+								}
+							}
+							if (hasItem && vehId > 0)
+							{
+								p.MountVehicle(vehId, true, invSlot);
+							}
 						}
 						else if (p.ActiveVehicleId != 0)
 						{

@@ -44,6 +44,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				switch (b)
 				{
 				default:
+					SendStorageUnlock(p);
 					return;
 				case 1:
 				{
@@ -94,12 +95,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				try
 				{
 					File.AppendAllText(System.ServerLog.LogPath("_ac30_debug.log"), string.Concat("[ac30 catch] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
-					return;
 				}
 				catch
 				{
-					return;
 				}
+				SendStorageUnlock(p);
+				return;
 			}
 			try
 			{
@@ -151,6 +152,10 @@ namespace Wonderland_Private_Server.ActionCodes
 		private void TransferBagToStorage(Player p, byte bagSlot)
 		{
 			if (bagSlot < 1 || bagSlot > 50) return;
+			if (p.Inv[bagSlot].ItemID == 0 && p.Inv[bagSlot].Parent >= 1 && p.Inv[bagSlot].Parent <= 50)
+			{
+				bagSlot = p.Inv[bagSlot].Parent;
+			}
 			InvItem bagItem = p.Inv[bagSlot];
 			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0)
 			{
@@ -246,6 +251,10 @@ namespace Wonderland_Private_Server.ActionCodes
 		private void DepositToSlot(Player p, byte storSlot, byte bagSlot)
 		{
 			if (storSlot < 1 || storSlot > 50 || bagSlot < 1 || bagSlot > 50) return;
+			if (p.Inv[bagSlot].ItemID == 0 && p.Inv[bagSlot].Parent >= 1 && p.Inv[bagSlot].Parent <= 50)
+			{
+				bagSlot = p.Inv[bagSlot].Parent;
+			}
 			InvItem bagItem = p.Inv[bagSlot];
 			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0)
 			{
@@ -289,26 +298,19 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return;
 			}
-			int placed = p.Inv.AddItem(invItem, bagSlot, true);
+			// Auto-place (at = 0) so server placement matches client 23,6 auto-placement without slot desync
+			int placed = p.Inv.AddItem(invItem, 0, true);
 			if (placed < b)
 			{
-				int rem = b - placed;
-				InvItem remItem = new InvItem();
-				remItem.CopyFrom(invItem);
-				remItem.Ammt = (byte)rem;
-				int placed2 = p.Inv.AddItem(remItem, 0, true);
-				int left = rem - placed2;
-				if (left > 0)
+				byte left = (byte)(b - placed);
+				invItem.Ammt = left;
+				if (p.Storage[storSlot].ItemID == 0)
 				{
-					remItem.Ammt = (byte)left;
-					if (p.Storage[storSlot].ItemID == 0)
-					{
-						p.Storage[storSlot].CopyFrom(remItem);
-					}
-					else
-					{
-						AddToStorage(p, remItem, (byte)left);
-					}
+					p.Storage[storSlot].CopyFrom(invItem);
+				}
+				else
+				{
+					AddToStorage(p, invItem, left);
 				}
 			}
 		}
@@ -390,6 +392,19 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private static void SendStorageUnlock(Player p)
+		{
+			if (p == null) return;
+			try
+			{
+				p.Send(Tools.FromFormat("bb", 30, 6));
+				p.Send(Tools.FromFormat("bb", 30, 7));
+			}
+			catch
+			{
+			}
+		}
+
 		public static void SendStorageSnapshot(Player p)
 		{
 			try
@@ -420,6 +435,12 @@ namespace Wonderland_Private_Server.ActionCodes
 						sendPacket.Pack8(p.Storage[b].Ammt);
 						sendPacket.Pack8(p.Storage[b].Damage);
 						byte[] nVal = new byte[26];
+						nVal[8] = (byte)(p.Storage[b].SocketID & 0xFF);
+						nVal[9] = (byte)(p.Storage[b].SocketID >> 8);
+						nVal[18] = p.Storage[b].Forge;
+						nVal[19] = p.Storage[b].BombID;
+						nVal[20] = (byte)(p.Storage[b].SewID & 0xFF);
+						nVal[21] = (byte)(p.Storage[b].SewID >> 8);
 						sendPacket.PackArray(nVal);
 					}
 				}

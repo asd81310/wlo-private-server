@@ -43,17 +43,28 @@ namespace Server
 			}
 		}
 
-		private static void SendToParty(PartyGroup grp, SendPacket pkt)
+		private static void SendToMembers(uint[] memberIds, SendPacket pkt)
 		{
-			if (grp == null || pkt == null) return;
-			for (int i = 0; i < grp.Members.Count; i++)
+			if (memberIds == null || pkt == null) return;
+			for (int i = 0; i < memberIds.Length; i++)
 			{
-				Player m = GetOnline(grp.Members[i]);
+				Player m = GetOnline(memberIds[i]);
 				if (m != null)
 				{
 					m.Send(pkt);
 				}
 			}
+		}
+
+		private static void SendToParty(PartyGroup grp, SendPacket pkt)
+		{
+			if (grp == null || pkt == null) return;
+			uint[] members;
+			lock (_sync)
+			{
+				members = grp.Members.ToArray();
+			}
+			SendToMembers(members, pkt);
 		}
 
 		public static PartyGroup GetParty(uint charId)
@@ -148,7 +159,8 @@ namespace Server
 				msg = "玩家無效";
 				return false;
 			}
-			PartyGroup grpSnapshot = null;
+			uint[] memberSnapshot = null;
+			uint leaderSnapshot = 0;
 			uint resolvedLeader = leaderId;
 			lock (_sync)
 			{
@@ -171,6 +183,11 @@ namespace Server
 					msg = "你已經在隊伍中";
 					return false;
 				}
+				if (GetOnline(resolvedLeader) == null)
+				{
+					msg = "隊長已離線";
+					return false;
+				}
 
 				PartyGroup grp;
 				if (!_byMember.TryGetValue(resolvedLeader, out grp) || grp == null)
@@ -180,6 +197,11 @@ namespace Server
 					grp.Members.Add(resolvedLeader);
 					_byMember[resolvedLeader] = grp;
 				}
+				else if (grp.LeaderId != resolvedLeader)
+				{
+					msg = "對方已不再是隊長";
+					return false;
+				}
 				if (grp.Members.Count >= 4)
 				{
 					msg = "隊伍人數已滿";
@@ -187,19 +209,20 @@ namespace Server
 				}
 				grp.Members.Add(target.CharID);
 				_byMember[target.CharID] = grp;
-				grpSnapshot = grp;
+				memberSnapshot = grp.Members.ToArray();
+				leaderSnapshot = grp.LeaderId;
 			}
 
-			for (int i = 0; i < grpSnapshot.Members.Count; i++)
+			for (int i = 0; i < memberSnapshot.Length; i++)
 			{
-				uint mId = grpSnapshot.Members[i];
-				if (mId == grpSnapshot.LeaderId) continue;
+				uint mId = memberSnapshot[i];
+				if (mId == leaderSnapshot) continue;
 				SendPacket joinPkt = new SendPacket(17652);
 				joinPkt.Pack8(13);
 				joinPkt.Pack8(5);
-				joinPkt.Pack32(grpSnapshot.LeaderId);
+				joinPkt.Pack32(leaderSnapshot);
 				joinPkt.Pack32(mId);
-				SendToParty(grpSnapshot, joinPkt);
+				SendToMembers(memberSnapshot, joinPkt);
 			}
 			msg = "已加入隊伍";
 			return true;
@@ -253,7 +276,7 @@ namespace Server
 		public static bool TransferLeader(Player leader, uint newLeaderId)
 		{
 			if (leader == null || newLeaderId == 0 || leader.CharID == newLeaderId) return false;
-			PartyGroup grpSnapshot = null;
+			uint[] memberSnapshot = null;
 			lock (_sync)
 			{
 				PartyGroup grp;
@@ -266,13 +289,13 @@ namespace Server
 					return false;
 				}
 				grp.LeaderId = newLeaderId;
-				grpSnapshot = grp;
+				memberSnapshot = grp.Members.ToArray();
 			}
 			SendPacket pkt = new SendPacket(17652);
 			pkt.Pack8(13);
 			pkt.Pack8(12);
 			pkt.Pack32(newLeaderId);
-			SendToParty(grpSnapshot, pkt);
+			SendToMembers(memberSnapshot, pkt);
 			return true;
 		}
 
@@ -282,6 +305,18 @@ namespace Server
 			lock (_sync)
 			{
 				_pendingInvites.Remove(charId);
+				List<uint> staleTargets = new List<uint>();
+				foreach (KeyValuePair<uint, uint> kv in _pendingInvites)
+				{
+					if (kv.Value == charId)
+					{
+						staleTargets.Add(kv.Key);
+					}
+				}
+				for (int i = 0; i < staleTargets.Count; i++)
+				{
+					_pendingInvites.Remove(staleTargets[i]);
+				}
 			}
 			RemoveMemberInternal(charId);
 		}

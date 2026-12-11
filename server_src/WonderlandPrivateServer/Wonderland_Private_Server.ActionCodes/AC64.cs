@@ -58,7 +58,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			return total;
 		}
 
-		private static void ConsumeInvItem(Player p, ushort itemId, int qty)
+		private static void ConsumeInvItem(Player p, ushort itemId, int qty, List<InvItem> removedOut)
 		{
 			if (p == null || p.Inv == null || itemId == 0 || qty <= 0) return;
 			int rem = qty;
@@ -68,8 +68,16 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (item != null && item.ItemID == itemId && item.Ammt > 0)
 				{
 					byte take = (byte)Math.Min(rem, (int)item.Ammt);
-					p.Inv.RemoveItem(slot, take, true);
-					rem -= take;
+					InvItem removed = p.Inv.RemoveItem(slot, take, true);
+					if (removed != null && removed.ItemID > 0)
+					{
+						if (removedOut != null) removedOut.Add(removed);
+						rem -= removed.Ammt;
+					}
+					else
+					{
+						rem -= take;
+					}
 				}
 			}
 		}
@@ -191,9 +199,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 			}
 
-			List<TentItem> tentSnap = (tent != null && tentFurnSlots.Count > 0) ? tent.GetItemsSnapshot() : null;
+			bool isOwner = (tent != null && tent.Owner == r);
+			List<TentItem> tentSnap = (isOwner && tentFurnSlots.Count > 0) ? tent.GetItemsSnapshot() : null;
 			Dictionary<ushort, int> tentCounts = new Dictionary<ushort, int>();
-			if (tentSnap != null)
+			if (isOwner && tentSnap != null)
 			{
 				HashSet<ushort> usedFurn = new HashSet<ushort>();
 				for (int i = 0; i < tentFurnSlots.Count; i++)
@@ -204,6 +213,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 						if (tentSnap[s] != null && tentSnap[s].index == fIdx && tentSnap[s].ItemID > 0)
 						{
+							if (tent.HasChildren(tentSnap[s].index)) break;
 							int cur;
 							tentCounts.TryGetValue(tentSnap[s].ItemID, out cur);
 							tentCounts[tentSnap[s].ItemID] = cur + 1;
@@ -239,6 +249,9 @@ namespace Wonderland_Private_Server.ActionCodes
 
 			// Consume materials from inventory first, then any remaining from tentFurnSlots
 			HashSet<ushort> consumedFurn = new HashSet<ushort>();
+			List<InvItem> consumedInv = new List<InvItem>();
+			List<TentItem> removedFurn = new List<TentItem>();
+			bool consumeShort = false;
 			for (int i = 0; i < rec.Materials.Count; i++)
 			{
 				CraftMaterialReq req = rec.Materials[i];
@@ -247,10 +260,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				int takeInv = Math.Min(need, inInv);
 				if (takeInv > 0)
 				{
-					ConsumeInvItem(r, req.ItemID, takeInv);
+					ConsumeInvItem(r, req.ItemID, takeInv, consumedInv);
 					need -= takeInv;
 				}
-				if (need > 0 && tent != null && tentSnap != null)
+				if (need > 0 && isOwner && tent != null && tentSnap != null)
 				{
 					for (int j = 0; j < tentFurnSlots.Count && need > 0; j++)
 					{
@@ -260,9 +273,11 @@ namespace Wonderland_Private_Server.ActionCodes
 						{
 							if (tentSnap[s] != null && tentSnap[s].index == fIdx && tentSnap[s].ItemID == req.ItemID)
 							{
+								if (tent.HasChildren(tentSnap[s].index)) break;
 								if (tent.RemoveFurniture((byte)fIdx))
 								{
 									consumedFurn.Add(fIdx);
+									removedFurn.Add(tentSnap[s]);
 									need--;
 									SendPacket remPkt = new SendPacket(17652);
 									remPkt.Pack8(62);
@@ -275,21 +290,50 @@ namespace Wonderland_Private_Server.ActionCodes
 						}
 					}
 				}
+				if (need > 0)
+				{
+					consumeShort = true;
+					break;
+				}
 			}
 
-			int totalOut = rec.OutputQty * batchQty;
+			int expectedOut = rec.OutputQty * batchQty;
+			int totalOut = expectedOut;
 			int added = 0;
-			while (totalOut > 0)
+			if (!consumeShort)
 			{
-				byte chunk = (byte)Math.Min(255, totalOut);
-				int a = r.Inv.AddItem(rec.OutputItemID, chunk);
-				if (a <= 0) break;
-				added += a;
-				totalOut -= a;
+				while (totalOut > 0)
+				{
+					byte chunk = (byte)Math.Min(255, totalOut);
+					int a = r.Inv.AddItem(rec.OutputItemID, chunk);
+					if (a <= 0) break;
+					added += a;
+					totalOut -= a;
+				}
 			}
-			if (added <= 0)
+			if (consumeShort || added < expectedOut)
 			{
-				SendNotice(r, "[工作台] 背包空間不足，無法放入成品");
+				if (added > 0)
+				{
+					ConsumeInvItem(r, rec.OutputItemID, added, null);
+				}
+				for (int i = 0; i < consumedInv.Count; i++)
+				{
+					r.Inv.AddItem(consumedInv[i], 0, true);
+				}
+				if (tent != null)
+				{
+					for (int i = 0; i < removedFurn.Count; i++)
+					{
+						TentItem ti = removedFurn[i];
+						TentItem readded;
+						if (tent.AddFurnitureDirect(ti.ItemID, ti.tentX, ti.tentY, ti.tentZ, ti.rotate, ti.floor, out readded) && readded != null)
+						{
+							tent.Broadcast(tent.BuildFurnitureAddPacket(readded));
+						}
+					}
+				}
+				SendNotice(r, consumeShort ? "[工作台] 材料不足，製作已取消" : "[工作台] 背包空間不足，無法放入成品");
 				SendUnlock(r);
 				return;
 			}

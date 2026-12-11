@@ -125,6 +125,12 @@ namespace Server
 		};
 		private static readonly Random _rng = new Random();
 		private static readonly object _rngLock = new object();
+		private static readonly object _startLock = new object();
+
+		public static bool IsSafeMap(ushort mapId)
+		{
+			return _safeMaps.Contains(mapId);
+		}
 
 		private static int NextRand(int min, int max)
 		{
@@ -169,9 +175,23 @@ namespace Server
 				lock (session.Sync)
 				{
 					BattleParticipant part = FindParticipant(session, charId);
-					if (part != null)
+					if (part != null && !part.Fled)
 					{
 						part.Fled = true;
+						BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.GridX, part.GridY));
+						if (part.Pet != null)
+						{
+							BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.PetGridX, part.PetGridY));
+						}
+					}
+					if (!AnyParticipantAlive(session))
+					{
+						FinishBattle(session, false, true);
+					}
+					else if (session.WaitingForAction && AllParticipantsReady(session))
+					{
+						session.WaitingForAction = false;
+						ResolveRoundFromPending(session);
 					}
 				}
 			}
@@ -416,90 +436,94 @@ namespace Server
 			{
 				return false;
 			}
-			if (IsInBattle(p.CharID))
+			BattleSession session;
+			lock (_startLock)
 			{
-				return false;
-			}
-
-			BattleSession session = new BattleSession();
-			session.Player = p;
-			session.Background = background;
-			session.OnBattleFinished = onFinished;
-
-			// Gather party members on the same map (max 4 participants)
-			List<Player> partyPlayers = new List<Player>();
-			partyPlayers.Add(p);
-			List<uint> partyIds = PartyManager.GetPartyMembers(p.CharID);
-			if (partyIds != null && partyIds.Count > 1 && cGlobal.gCharacterDataBase != null)
-			{
-				for (int i = 0; i < partyIds.Count && partyPlayers.Count < 4; i++)
+				if (IsInBattle(p.CharID))
 				{
-					uint mId = partyIds[i];
-					if (mId == p.CharID) continue;
-					Player mate = cGlobal.gCharacterDataBase.GetOnlinePlayer(mId);
-					if (mate == null || mate.isDisconnected() || IsInBattle(mate.CharID)) continue;
-					if (p.CurMap != null && mate.CurMap != null && p.CurMap.MapID != mate.CurMap.MapID) continue;
-					partyPlayers.Add(mate);
+					return false;
 				}
-			}
 
-			byte[] allyYs = new byte[] { 2, 3, 1, 4 };
-			for (int i = 0; i < partyPlayers.Count; i++)
-			{
-				Player ally = partyPlayers[i];
-				if (ally.CurHP <= 0)
+				session = new BattleSession();
+				session.Player = p;
+				session.Background = background;
+				session.OnBattleFinished = onFinished;
+
+				// Gather party members on the same map (max 4 participants)
+				List<Player> partyPlayers = new List<Player>();
+				partyPlayers.Add(p);
+				List<uint> partyIds = PartyManager.GetPartyMembers(p.CharID);
+				if (partyIds != null && partyIds.Count > 1 && cGlobal.gCharacterDataBase != null)
 				{
-					ally.CurHP = Math.Max(1, ally.FullHP / 4);
+					for (int i = 0; i < partyIds.Count && partyPlayers.Count < 4; i++)
+					{
+						uint mId = partyIds[i];
+						if (mId == p.CharID) continue;
+						Player mate = cGlobal.gCharacterDataBase.GetOnlinePlayer(mId);
+						if (mate == null || mate.isDisconnected() || IsInBattle(mate.CharID)) continue;
+						if (p.CurMap != null && mate.CurMap != null && p.CurMap.MapID != mate.CurMap.MapID) continue;
+						partyPlayers.Add(mate);
+					}
 				}
-				BattleParticipant part = new BattleParticipant();
-				part.Index = i;
-				part.Player = ally;
-				part.GridX = 4;
-				part.GridY = allyYs[i];
-				PetData activePet = ally.GetActivePet();
-				if (activePet != null && activePet.CurHP > 0)
+
+				byte[] allyYs = new byte[] { 2, 3, 1, 4 };
+				for (int i = 0; i < partyPlayers.Count; i++)
 				{
-					PetHelper.HydrateLoadedPets(ally);
-					part.Pet = activePet;
-					part.PetGridX = 3;
-					part.PetGridY = allyYs[i];
+					Player ally = partyPlayers[i];
+					if (ally.CurHP <= 0)
+					{
+						ally.CurHP = Math.Max(1, ally.FullHP / 4);
+					}
+					BattleParticipant part = new BattleParticipant();
+					part.Index = i;
+					part.Player = ally;
+					part.GridX = 4;
+					part.GridY = allyYs[i];
+					PetData activePet = ally.GetActivePet();
+					if (activePet != null && activePet.CurHP > 0)
+					{
+						PetHelper.HydrateLoadedPets(ally);
+						part.Pet = activePet;
+						part.PetGridX = 3;
+						part.PetGridY = allyYs[i];
+					}
+					session.Participants.Add(part);
 				}
-				session.Participants.Add(part);
-			}
-			session.Pet = session.Participants[0].Pet;
-			session.PlayerGridX = session.Participants[0].GridX;
-			session.PlayerGridY = session.Participants[0].GridY;
-			session.PetGridX = session.Participants[0].PetGridX;
-			session.PetGridY = session.Participants[0].PetGridY;
+				session.Pet = session.Participants[0].Pet;
+				session.PlayerGridX = session.Participants[0].GridX;
+				session.PlayerGridY = session.Participants[0].GridY;
+				session.PetGridX = session.Participants[0].PetGridX;
+				session.PetGridY = session.Participants[0].PetGridY;
 
-			// Place mobs in enemy front column (GridX = 1, GridY = 2, 3, 1, 4, 0)
-			byte[] mobYs = new byte[] { 2, 3, 1, 4, 0 };
-			for (int i = 0; i < mobInfos.Count && i < mobYs.Length; i++)
-			{
-				NpcInfo info = mobInfos[i];
-				MobFighter mob = new MobFighter(
-					info.NpcID,
-					info.Name,
-					info.Level,
-					(int)info.HP,
-					(int)info.SP,
-					info.STR,
-					info.CON,
-					info.INT,
-					info.WIS,
-					info.AGI,
-					info.Element
-				);
-				mob.SkillIDs = (info.SkillIDs != null) ? info.SkillIDs : new ushort[0];
-				mob.DropItems = (info.DropItems != null) ? info.DropItems : new ushort[0];
-				mob.GridX = 1;
-				mob.GridY = mobYs[i];
-				session.Mobs.Add(mob);
-			}
+				// Place mobs in enemy front column (GridX = 1, GridY = 2, 3, 1, 4, 0)
+				byte[] mobYs = new byte[] { 2, 3, 1, 4, 0 };
+				for (int i = 0; i < mobInfos.Count && i < mobYs.Length; i++)
+				{
+					NpcInfo info = mobInfos[i];
+					MobFighter mob = new MobFighter(
+						info.NpcID,
+						info.Name,
+						info.Level,
+						(int)info.HP,
+						(int)info.SP,
+						info.STR,
+						info.CON,
+						info.INT,
+						info.WIS,
+						info.AGI,
+						info.Element
+					);
+					mob.SkillIDs = (info.SkillIDs != null) ? info.SkillIDs : new ushort[0];
+					mob.DropItems = (info.DropItems != null) ? info.DropItems : new ushort[0];
+					mob.GridX = 1;
+					mob.GridY = mobYs[i];
+					session.Mobs.Add(mob);
+				}
 
-			for (int i = 0; i < session.Participants.Count; i++)
-			{
-				_sessions[session.Participants[i].Player.CharID] = session;
+				for (int i = 0; i < session.Participants.Count; i++)
+				{
+					_sessions[session.Participants[i].Player.CharID] = session;
+				}
 			}
 
 			Log(string.Format("StartWildBattle char={0} party={1} map={2} mobs=[{3}]",
@@ -520,7 +544,7 @@ namespace Server
 					mapIcon.Pack8(2);
 					mapIcon.Pack32(ally.CharID);
 					mapIcon.Pack16(0);
-					mapIcon.Pack8(0);
+					mapIcon.Pack8((byte)eBattleType.normal);
 					ally.CurMap.Broadcast(mapIcon, "Ex", ally.CharID);
 				}
 			}
@@ -769,6 +793,37 @@ namespace Server
 			p.Send(pkt);
 		}
 
+		private static bool IsBuiltInBattleSkill(ushort skillId)
+		{
+			return skillId == 0 || skillId == 10001 || skillId == 10002 ||
+				skillId == 10008 || skillId == 10024 ||
+				skillId == 18001 || skillId == 60041 ||
+				skillId == 60021 || skillId == 60029 || skillId == 17001 || skillId == 17003;
+		}
+
+		private static bool PetHasSkill(PetData pet, ushort skillId)
+		{
+			if (pet == null || pet.SkillIDs == null || skillId == 0) return false;
+			for (int i = 0; i < pet.SkillIDs.Length; i++)
+			{
+				if (pet.SkillIDs[i] == skillId) return true;
+			}
+			return false;
+		}
+
+		private static int GetPetSkillLevel(PetData pet, ushort skillId)
+		{
+			if (pet == null || pet.SkillIDs == null || pet.SkillLvs == null || skillId == 0) return 1;
+			for (int i = 0; i < pet.SkillIDs.Length && i < pet.SkillLvs.Length; i++)
+			{
+				if (pet.SkillIDs[i] == skillId)
+				{
+					return Math.Max(1, (int)pet.SkillLvs[i]);
+				}
+			}
+			return 1;
+		}
+
 		public static void OnPlayerAction(Player p, byte srcX, byte srcY, byte dstX, byte dstY, ushort skillId)
 		{
 			BattleSession session;
@@ -789,7 +844,34 @@ namespace Server
 					return;
 				}
 
-				bool isPetCmd = (part.Pet != null && part.Pet.CurHP > 0 && srcX == part.PetGridX && srcY == part.PetGridY);
+				bool isPlayerCmd = (srcX == part.GridX && srcY == part.GridY);
+				bool isPetCmd = (part.Pet != null && srcX == part.PetGridX && srcY == part.PetGridY);
+				if (!isPlayerCmd && !isPetCmd)
+				{
+					return;
+				}
+				if (isPetCmd)
+				{
+					if (part.Pet == null || part.Pet.CurHP <= 0)
+					{
+						return;
+					}
+					if (!IsBuiltInBattleSkill(skillId) && !PetHasSkill(part.Pet, skillId))
+					{
+						skillId = 10001;
+					}
+				}
+				else
+				{
+					if (part.Player == null || part.Player.CurHP <= 0)
+					{
+						return;
+					}
+					if (!IsBuiltInBattleSkill(skillId) && !part.Player.HasSkill(skillId))
+					{
+						skillId = 10001;
+					}
+				}
 				Log(string.Format("Action char={0} pet={1} src=({2},{3}) dst=({4},{5}) skill={6}",
 					p.CharID, isPetCmd, srcX, srcY, dstX, dstY, skillId));
 
@@ -841,7 +923,26 @@ namespace Server
 					return;
 				}
 
-				bool isPetCmd = (part.Pet != null && part.Pet.CurHP > 0 && srcX == part.PetGridX && srcY == part.PetGridY);
+				bool isPlayerCmd = (srcX == part.GridX && srcY == part.GridY);
+				bool isPetCmd = (part.Pet != null && srcX == part.PetGridX && srcY == part.PetGridY);
+				if (!isPlayerCmd && !isPetCmd)
+				{
+					return;
+				}
+				if (isPetCmd)
+				{
+					if (part.Pet == null || part.Pet.CurHP <= 0)
+					{
+						return;
+					}
+				}
+				else
+				{
+					if (part.Player == null || part.Player.CurHP <= 0)
+					{
+						return;
+					}
+				}
 				Log(string.Format("UseItem char={0} pet={1} src=({2},{3}) dst=({4},{5}) item={6} slot={7}",
 					p.CharID, isPetCmd, srcX, srcY, dstX, dstY, itemId, invSlot));
 
@@ -888,6 +989,10 @@ namespace Server
 			{
 				BattleParticipant part = FindParticipant(session, p.CharID);
 				if (part == null || part.Fled)
+				{
+					return false;
+				}
+				if (!session.WaitingForAction || part.Player == null || part.Player.CurHP <= 0 || (newPet != null && part.Pet == newPet))
 				{
 					return false;
 				}
@@ -1058,7 +1163,7 @@ namespace Server
 			{
 				return true;
 			}
-			if (sk.EffectType == 6 || sk.EffectType == 7 || sk.EffectType == 12 ||
+			if (sk.IsAllyTarget || sk.EffectType == 6 || sk.EffectType == 7 || sk.EffectType == 12 ||
 				sk.EffectType == 13 || sk.EffectType == 19 || sk.TargetCount >= 8)
 			{
 				return false;
@@ -1303,6 +1408,11 @@ namespace Server
 								part.Fled = true;
 								BattleSession dummy;
 								_sessions.TryRemove(p.CharID, out dummy);
+								BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.GridX, part.GridY));
+								if (part.Pet != null)
+								{
+									BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.PetGridX, part.PetGridY));
+								}
 								SendParticipantExit(session, part, false);
 							}
 						}
@@ -1348,7 +1458,7 @@ namespace Server
 					BattleParticipant part = (turn.ParticipantIndex >= 0 && turn.ParticipantIndex < session.Participants.Count)
 						? session.Participants[turn.ParticipantIndex]
 						: null;
-					if (part == null || part.Fled || part.Pet == null || part.Pet.CurHP <= 0)
+					if (part == null || part.Fled || part.Player == null || part.Player.isDisconnected() || part.Pet == null || part.Pet.CurHP <= 0)
 					{
 						continue;
 					}
@@ -1549,9 +1659,10 @@ namespace Server
 				}
 				AwardPetSkillExp(p, pet, skillId);
 				ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+				int petSkillLv = GetPetSkillLevel(pet, skillId);
 				return BuildOffensiveAttackBlock(
 					session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
-					pet.FullAtk, pet.FullMatk, pet.Element, sk, 1, comboMult, lockedPrimary, "Pet " + pet.NpcID);
+					pet.FullAtk, pet.FullMatk, pet.Element, sk, petSkillLv, comboMult, lockedPrimary, "Pet " + pet.NpcID);
 			}
 			return null;
 		}
@@ -1725,6 +1836,7 @@ namespace Server
 				goldGain += m.Level * 5 + 3;
 			}
 
+			bool dropsAwarded = false;
 			for (int i = 0; i < session.Participants.Count; i++)
 			{
 				BattleParticipant part = session.Participants[i];
@@ -1744,13 +1856,15 @@ namespace Server
 						p.FillHP();
 						p.FillSP();
 					}
+					if (p.CurHP <= 0) p.CurHP = Math.Max(1, p.FullHP / 4);
 					if (p.CurHP > p.FullHP) p.CurHP = p.FullHP;
 					p.AddGold(goldGain);
 					p.SendGold();
 
 					int dropCount = 0;
-					if (i == 0)
+					if (!dropsAwarded)
 					{
+						dropsAwarded = true;
 						foreach (MobFighter m in session.Mobs)
 						{
 							if (m.DropItems != null && m.DropItems.Length > 0 && NextRand(0, 100) < 45)
@@ -1835,9 +1949,11 @@ namespace Server
 
 			if (session.OnBattleFinished != null && session.Player != null && !session.Player.isDisconnected())
 			{
+				BattleParticipant initiator = FindParticipant(session, session.Player.CharID);
+				bool initiatorWon = won && !fled && (initiator == null || !initiator.Fled);
 				try
 				{
-					session.OnBattleFinished(session.Player, won && !fled);
+					session.OnBattleFinished(session.Player, initiatorWon);
 				}
 				catch (Exception cbEx)
 				{
@@ -2296,9 +2412,10 @@ namespace Server
 
 			AwardPetSkillExp(p, pet, skillId);
 			ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+			int petSkillLv = GetPetSkillLevel(pet, skillId);
 			ComboActionBlock block = BuildOffensiveAttackBlock(
 				session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
-				pet.FullAtk, pet.FullMatk, pet.Element, sk, 1, 1.0, null, "Pet " + pet.NpcID);
+				pet.FullAtk, pet.FullMatk, pet.Element, sk, petSkillLv, 1.0, null, "Pet " + pet.NpcID);
 			if (block != null)
 			{
 				BroadcastMultiAction(session, block.SrcX, block.SrcY, block.SkillId, block.Targets);
@@ -2465,14 +2582,13 @@ namespace Server
 			{
 				BattleSession session = kv.Value;
 				if (!seen.Add(session)) continue;
-				if (!AnyParticipantAlive(session) && !session.PendingEnd && !session.WaitingForAnim)
-				{
-					BattleSession dummy;
-					_sessions.TryRemove(kv.Key, out dummy);
-					continue;
-				}
 				lock (session.Sync)
 				{
+					if (!AnyParticipantAlive(session) && !session.PendingEnd && !session.WaitingForAnim)
+					{
+						FinishBattle(session, false, false);
+						continue;
+					}
 					if (session.WaitingForAnim && now >= session.AnimDeadline)
 					{
 						AdvanceAfterAnim(session);

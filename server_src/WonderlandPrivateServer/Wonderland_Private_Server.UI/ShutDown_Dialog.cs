@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Game;
 
 namespace Wonderland_Private_Server.UI
 {
@@ -44,6 +46,17 @@ namespace Wonderland_Private_Server.UI
 				dispMsg = "Stopping Tcp Listener";
 				cGlobal.gLoginServer.Kill();
 				dispMsg = "Disconnecting and saving Player info Remaining..";
+				if (cGlobal.gCharacterDataBase != null)
+				{
+					List<Player> onlinePlayers = cGlobal.gCharacterDataBase.GetAllOnlinePlayers();
+					for (int i = 0; i < onlinePlayers.Count; i++)
+					{
+						Player pl = onlinePlayers[i];
+						if (pl == null) continue;
+						try { cGlobal.gCharacterDataBase.OnCharacterLeave(pl); } catch { }
+						try { pl.Disconnect(); } catch { }
+					}
+				}
 				dispMsg = "Shutting Down Server";
 				cGlobal.gWorld.Kill();
 				perct += 10;

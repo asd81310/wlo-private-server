@@ -59,6 +59,7 @@ namespace Network.ActionCodes
 				{
 				}
 			}
+			try { Server.QuestEventEngine.ClearPlayerState(p.CharID); } catch { }
 			try
 			{
 				Server.BattleManager.ForceClear(p.CharID);
@@ -66,6 +67,10 @@ namespace Network.ActionCodes
 			catch
 			{
 			}
+			try { Server.PartyManager.OnPlayerDisconnect(p.CharID); } catch { }
+			try { Server.TradeManager.OnPlayerDisconnect(p.CharID); } catch { }
+			try { if (p.Tent != null) p.Tent.Close(); } catch { }
+			try { Wonderland_Private_Server.ActionCodes.AC14.NotifyOnlineStatus(p, false); } catch { }
 			try
 			{
 				GameMap gm = p.CurMap as GameMap;
@@ -91,6 +96,7 @@ namespace Network.ActionCodes
 				{
 				}
 			}
+			try { p.Clear(); } catch { }
 			p.Slot = 0;
 			p.UserAcc.UserName = "";
 			p.UserAcc.DataBaseID = 0u;

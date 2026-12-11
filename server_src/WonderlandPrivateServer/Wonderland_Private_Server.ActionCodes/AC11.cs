@@ -9,6 +9,9 @@ namespace Wonderland_Private_Server.ActionCodes
 {
 	public class AC11 : AC
 	{
+		private static readonly Random _rng = new Random();
+		private static readonly object _rngLock = new object();
+
 		public override int ID
 		{
 			get { return 11; }
@@ -37,17 +40,74 @@ namespace Wonderland_Private_Server.ActionCodes
 				else if (sub == 2)
 				{
 					// Client attack/PK click on map monster: sub=2, kind(1B), npcId(4B), clickId(2B)
+					if (p == null || p.CurMap == null || BattleManager.IsInBattle(p.CharID))
+					{
+						return;
+					}
+					if (r.GetPtr() + 7 > r.Count)
+					{
+						return;
+					}
+					ushort mapId = (ushort)p.CurMap.MapID;
+					if (p.CurMap.Type == MapType.Tent || BattleManager.IsSafeMap(mapId))
+					{
+						return;
+					}
 					byte kind = r.Unpack8();
 					uint targetId = r.Unpack32();
+					ushort clickId = r.Unpack16();
 					if (kind == 3 && targetId > 0 && targetId <= 65535)
 					{
-						DataFiles.NpcInfo mob = DataFiles.NpcDatLoader.Get((ushort)targetId);
-						if (mob != null)
+						ushort mobNpcId = (ushort)targetId;
+						DataFiles.NpcInfo mob = DataFiles.NpcDatLoader.Get(mobNpcId);
+						if (mob != null && mob.Type != 6 && mob.Type != 8 && mob.Type != 9 && mob.Type != 10)
 						{
-							System.Collections.Generic.List<DataFiles.NpcInfo> mobs = new System.Collections.Generic.List<DataFiles.NpcInfo>();
-							int cnt = new Random().Next(1, 4);
-							for (int i = 0; i < cnt; i++) mobs.Add(mob);
-							BattleManager.StartWildBattle(p, mobs, 140);
+							bool mobOnMap = false;
+							EvMap evMap = EveEventLoader.GetMap(mapId);
+							if (evMap != null)
+							{
+								if (clickId > 0)
+								{
+									EvNpc clicked = EveEventLoader.GetNpc(mapId, clickId);
+									if (clicked != null && clicked.npcId == mobNpcId)
+									{
+										mobOnMap = true;
+									}
+								}
+								if (!mobOnMap && evMap.npcs != null)
+								{
+									foreach (EvNpc npc in evMap.npcs.Values)
+									{
+										if (npc != null && npc.npcId == mobNpcId)
+										{
+											mobOnMap = true;
+											break;
+										}
+									}
+								}
+								if (!mobOnMap && evMap.battleGroups != null)
+								{
+									foreach (EvBattleGroup bg in evMap.battleGroups.Values)
+									{
+										if (bg != null && bg.mobNpcIds != null && bg.mobNpcIds.Contains(mobNpcId))
+										{
+											mobOnMap = true;
+											break;
+										}
+									}
+								}
+							}
+							if (mobOnMap)
+							{
+								System.Collections.Generic.List<DataFiles.NpcInfo> mobs = new System.Collections.Generic.List<DataFiles.NpcInfo>();
+								int cnt;
+								lock (_rngLock)
+								{
+									cnt = _rng.Next(1, 4);
+								}
+								for (int i = 0; i < cnt; i++) mobs.Add(mob);
+								BattleManager.StartWildBattle(p, mobs, 140);
+							}
 						}
 					}
 				}

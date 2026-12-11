@@ -392,6 +392,9 @@ namespace DataBase
 								case "NN":
 									text3 += "NOT NULL ";
 									break;
+								case "AI":
+									text3 += "AUTO_INCREMENT ";
+									break;
 								case "PK":
 									text = "PRIMARY KEY (" + item4.Key + ")";
 									break;
@@ -480,6 +483,9 @@ namespace DataBase
 									break;
 								case "NN":
 									text3 += "NOT NULL ";
+									break;
+								case "AI":
+									text3 += "AUTO_INCREMENT ";
 									break;
 								case "PK":
 									text = "PRIMARY KEY (" + item5.Key + ")";
@@ -570,6 +576,9 @@ namespace DataBase
 								case "NN":
 									text3 += "NOT NULL ";
 									break;
+								case "AI":
+									text3 += "AUTO_INCREMENT ";
+									break;
 								case "PK":
 									text = "PRIMARY KEY (" + item6.Key + ")";
 									break;
@@ -657,6 +666,9 @@ namespace DataBase
 									break;
 								case "NN":
 									text3 += "NOT NULL ";
+									break;
+								case "AI":
+									text3 += "AUTO_INCREMENT ";
 									break;
 								case "PK":
 									text = "PRIMARY KEY (" + item7.Key + ")";

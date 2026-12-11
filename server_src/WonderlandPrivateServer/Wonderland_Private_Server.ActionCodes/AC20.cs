@@ -115,7 +115,14 @@ namespace Wonderland_Private_Server.ActionCodes
 				p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
 				AC23._lastTeleport[p.CharID] = DateTime.Now;
 			}
-			else if (!p.CurMap.Teleport(TeleportType.Regular, p, (byte)num))
+			else if (num <= 255 && p.CurMap is GameMap && ((GameMap)p.CurMap).HasPortal((byte)num))
+			{
+				if (p.CurMap.Teleport(TeleportType.Regular, p, (byte)num))
+				{
+					AC23._lastTeleport[p.CharID] = DateTime.Now;
+				}
+			}
+			else
 			{
 				ushort curMapId = (ushort)p.CurMap.MapID;
 				EvNpc door = EveEventLoader.GetDoor(curMapId, num);
@@ -128,10 +135,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					p.Send(Tools.FromFormat("bb", 20, 8));
 				}
-			}
-			else
-			{
-				AC23._lastTeleport[p.CharID] = DateTime.Now;
 			}
 		}
 
@@ -148,6 +151,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (p.CurMap == null)
 			{
+				p.Send(Tools.FromFormat("bb", 20, 8));
 				return;
 			}
 			ushort num2 = (ushort)p.CurMap.MapID;

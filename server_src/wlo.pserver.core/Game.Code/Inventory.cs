@@ -462,8 +462,26 @@ namespace Game.Code
 					int w = Math.Max(1, tmp.Width);
 					int h = Math.Max(1, tmp.Height);
 					int remaining = entry.Value;
+					// Pass 1: stack onto existing matching partial stacks when stackable
+					if (stackable)
+					{
+						for (byte b = 1; b < 51 && remaining > 0; b++)
+						{
+							if (simId[b] == entry.Key && simAmt[b] < 50)
+							{
+								int add = Math.Min(remaining, 50 - simAmt[b]);
+								simAmt[b] += (byte)add;
+								remaining -= add;
+							}
+						}
+					}
+					// Pass 2: place remaining into free w x h regions
 					for (byte b = 1; b < 51 && remaining > 0; b++)
 					{
+						if (simId[b] != 0 || simParent[b] != 0)
+						{
+							continue;
+						}
 						byte[] rc = NumbertoMatrix(b);
 						int sr = rc[0];
 						int sc = rc[1];
@@ -471,44 +489,34 @@ namespace Game.Code
 						{
 							continue;
 						}
-						if (simId[b] == entry.Key && stackable && simAmt[b] < 50)
+						bool clear = true;
+						for (int rr = 0; rr < h && clear; rr++)
 						{
-							int add = Math.Min(remaining, 50 - simAmt[b]);
-							simAmt[b] += (byte)add;
-							remaining -= add;
+							for (int cc = 0; cc < w; cc++)
+							{
+								byte k = (byte)MatrixtoNumber(sr + rr, sc + cc);
+								if (simId[k] != 0 || simParent[k] != 0)
+								{
+									clear = false;
+									break;
+								}
+							}
+						}
+						if (!clear)
+						{
 							continue;
 						}
-						if (simId[b] == 0 && simParent[b] == 0)
+						simId[b] = entry.Key;
+						int add = stackable ? Math.Min(remaining, 50) : 1;
+						simAmt[b] = (byte)add;
+						remaining -= add;
+						for (int rr = 0; rr < h; rr++)
 						{
-							bool clear = true;
-							for (int rr = 0; rr < h && clear; rr++)
+							for (int cc = 0; cc < w; cc++)
 							{
-								for (int cc = 0; cc < w; cc++)
-								{
-									byte k = (byte)MatrixtoNumber(sr + rr, sc + cc);
-									if (simId[k] != 0 || simParent[k] != 0)
-									{
-										clear = false;
-										break;
-									}
-								}
-							}
-							if (!clear)
-							{
-								continue;
-							}
-							simId[b] = entry.Key;
-							int add = stackable ? Math.Min(remaining, 50) : 1;
-							simAmt[b] = (byte)add;
-							remaining -= add;
-							for (int rr = 0; rr < h; rr++)
-							{
-								for (int cc = 0; cc < w; cc++)
-								{
-									if (rr == 0 && cc == 0) continue;
-									byte k = (byte)MatrixtoNumber(sr + rr, sc + cc);
-									simParent[k] = b;
-								}
+								if (rr == 0 && cc == 0) continue;
+								byte k = (byte)MatrixtoNumber(sr + rr, sc + cc);
+								simParent[k] = b;
 							}
 						}
 					}
@@ -528,6 +536,14 @@ namespace Game.Code
 				if (from < 1 || from > 50 || to < 1 || to > 50 || from == to || ammt == 0)
 				{
 					return;
+				}
+				if (this[from].ItemID == 0 && this[from].Parent >= 1 && this[from].Parent <= 50)
+				{
+					from = this[from].Parent;
+					if (from == to)
+					{
+						return;
+					}
 				}
 				if (this[from].ItemID == 0 || this[from].Ammt == 0)
 				{

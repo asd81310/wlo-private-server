@@ -132,6 +132,7 @@ namespace Server
 				VehicleHelper.OnVehicleBroken(pl, slot, vid);
 			};
 			Game.Player.ResolveVehicleMaxFuelTicks = VehicleHelper.ResolveMaxFuelTicks;
+			Game.Player.ResolveVehicleIdFunc = TrafficDatLoader.ResolveVehicleId;
 			Game.GameMap.OnLeaderWarped = PartyManager.OnLeaderWarped;
 			Game.Player.OnSkillSaved = delegate(uint cid, ushort sid, byte lv)
 			{
