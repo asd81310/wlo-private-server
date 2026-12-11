@@ -37,6 +37,28 @@ namespace Game.Code
 
 		private RebornJob job;
 
+		protected int SaddleMaxHP;
+		protected int SaddleAtk;
+		protected int SaddleDef;
+		protected int SaddleMatk;
+		protected int SaddleMdef;
+		protected int SaddleSpd;
+		public bool HasComfortSaddle;
+
+		protected void SetSaddleBonuses(int hp, int atk, int def, int matk, int mdef, int spd, bool comfort)
+		{
+			lock (m_Lock)
+			{
+				SaddleMaxHP = hp;
+				SaddleAtk = atk;
+				SaddleDef = def;
+				SaddleMatk = matk;
+				SaddleMdef = mdef;
+				SaddleSpd = spd;
+				HasComfortSaddle = comfort;
+			}
+		}
+
 		private Action<IPacket> Send;
 
 		public Func<byte, Item> onWearEquip;
@@ -758,7 +780,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(1, (int)MaxHp + EquippedMaxHP);
+					return Math.Max(1, (int)MaxHp + EquippedMaxHP + SaddleMaxHP);
 				}
 			}
 		}
@@ -780,7 +802,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, Atk + EquippedATK);
+					return Math.Max(0, Atk + EquippedATK + SaddleAtk);
 				}
 			}
 		}
@@ -791,7 +813,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, Def + EquippedDEF);
+					return Math.Max(0, Def + EquippedDEF + SaddleDef);
 				}
 			}
 		}
@@ -802,7 +824,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, Matk + EquippedMAT);
+					return Math.Max(0, Matk + EquippedMAT + SaddleMatk);
 				}
 			}
 		}
@@ -813,7 +835,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, Mdef + EquippedMDF);
+					return Math.Max(0, Mdef + EquippedMDF + SaddleMdef);
 				}
 			}
 		}
@@ -824,7 +846,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, Spd + EquippedSPD);
+					return Math.Max(1, Spd + EquippedSPD + SaddleSpd);
 				}
 			}
 		}
@@ -1006,7 +1028,13 @@ namespace Game.Code
 							{
 								packetBuilder.Add(this[b].ItemID);
 								packetBuilder.Add(this[b].Damage);
-								byte[] obj = new byte[16];
+								byte[] obj = new byte[17];
+								obj[2] = (byte)(this[b].SocketID & 0xFF);
+								obj[3] = (byte)(this[b].SocketID >> 8);
+								obj[12] = this[b].Forge;
+								obj[13] = this[b].BombID;
+								obj[14] = (byte)(this[b].SewID & 0xFF);
+								obj[15] = (byte)(this[b].SewID >> 8);
 								packetBuilder.Add(obj);
 							}
 						}
@@ -1068,10 +1096,10 @@ namespace Game.Code
 							this[b].Damage,
 							this[b].Ammt,
 							(uint)this[b].Wear_At,
-							0u,
-							0u,
-							0u,
-							0u
+							this[b].SocketID,
+							this[b].BombID,
+							this[b].SewID,
+							this[b].Forge
 						});
 					}
 					return dictionary;
@@ -1130,6 +1158,7 @@ namespace Game.Code
 					if (equippedItems[clothesSlot - 1].ItemID > 0)
 					{
 						Item result = new Item(equippedItems[clothesSlot - 1]);
+						if (result.Ammt == 0) result.Ammt = 1;
 						equippedItems[clothesSlot - 1].Clear();
 						return result;
 					}
@@ -1313,7 +1342,24 @@ namespace Game.Code
 				Item item = unWear(b4);
 				if (item != null && item.ItemID > 0)
 				{
-					if (!onEquip_Remove(item, b5, false))
+					byte dstSlot = b5;
+					bool placed = onEquip_Remove(item, dstSlot, false);
+					if (!placed && src != null && src.Inv != null)
+					{
+						for (byte s = 1; s <= 50; s++)
+						{
+							if (src.Inv[s].ItemID == 0 && src.Inv[s].Parent == 0)
+							{
+								placed = onEquip_Remove(item, s, false);
+								if (placed)
+								{
+									dstSlot = s;
+									break;
+								}
+							}
+						}
+					}
+					if (!placed)
 					{
 						Wear(b4, item);
 						break;
@@ -1323,7 +1369,7 @@ namespace Game.Code
 					ackPkt.Pack8(23);
 					ackPkt.Pack8(16);
 					ackPkt.Pack8(b4);
-					ackPkt.Pack8(b5);
+					ackPkt.Pack8(dstSlot);
 					if (Send != null) Send(ackPkt);
 					if (src != null && src.CurMap != null)
 					{
@@ -1351,6 +1397,7 @@ namespace Game.Code
 				if (Send == null) return;
 				Send(Tools.FromFormat("bbbbl", 8, 1, 36, 1, TotalExp));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 38, 1, SkillPoints, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 62, 1, (uint)Potential, 0));
 				if (levelup)
 				{
 					Send(Tools.FromFormat("bbbbdd", 8, 1, 35, 1, Level, 0));
@@ -1358,24 +1405,24 @@ namespace Game.Code
 					CurHP = FullHP;
 					CurSP = FullSP;
 				}
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 207, 1, EquippedMaxHP, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 207, 1, EquippedMaxHP + SaddleMaxHP, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 25, 1, (CurHP > FullHP) ? FullHP : CurHP, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 208, 1, EquippedMaxSP, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 26, 1, (CurSP > FullSP) ? FullSP : CurSP, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 210, 1, EquippedATK, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 210, 1, EquippedATK + SaddleAtk, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 41, 1, FullAtk, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 28, 1, Str, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 211, 1, EquippedDEF, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 211, 1, EquippedDEF + SaddleDef, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 42, 1, FullDef, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 205, 1, FullHP, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 29, 1, Con, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 214, 1, EquippedSPD, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 214, 1, EquippedSPD + SaddleSpd, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 45, 1, FullSpd, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 30, 1, Agi, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 215, 1, EquippedMAT, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 215, 1, EquippedMAT + SaddleMatk, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 43, 1, FullMatk, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 27, 1, Int, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 216, 1, EquippedMDF, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 216, 1, EquippedMDF + SaddleMdef, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 44, 1, FullMdef, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 206, 1, FullSP, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 33, 1, Wis, 0));
@@ -1548,7 +1595,7 @@ namespace Game.Code
 			gold = g;
 		}
 
-		private int CalcMaxExp(byte rebirth, int Level)
+		public int CalcMaxExp(byte rebirth, int Level)
 		{
 			if (rebirth == 0)
 			{

@@ -1,0 +1,135 @@
+################################################################
+## ac 75 0
+################################################################
+AC 75 (0x4b): RECV(S->C)=0x006e2215  SEND(C->S)=0x006ce8e2
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC75 @ 0x006e2215 (ceiling 0x006e2338, inside (no function)) -> PseudoDisassembler ===== */
+  006e2215: MOV EAX,dword ptr [EBP + -0x8]
+  006e2218: XOR EBX,EBX
+  006e221a: MOV BL,byte ptr [EAX]
+  006e221c: CMP EBX,0xb
+  006e221f: JA 0x006e3362
+  006e2225: JMP dword ptr [EBX*0x4 + 0x6e222c]
+  006e222c: BOUND ESI,dword ptr [EBX]
+  006e222e: OUTSB DX,ESI
+  006e222f: ADD byte ptr [EDX + 0x6e],BL
+  006e2233: ADD byte ptr [EAX + 0x22],DH
+  006e2236: OUTSB DX,ESI
+  006e2237: ADD byte ptr [EDX + 0x2298006e],AL
+  006e223e: OUTSB DX,ESI
+  006e223f: ADD byte ptr [EDX + 0x22c0006e],CH
+  006e2246: OUTSB DX,ESI
+  006e2247: ADD AH,DL
+  006e2249: AND CH,byte ptr [ESI]
+  006e224c: CALL 0xfc6e9073
+  006e2251: AND CH,byte ptr [ESI]
+  006e2254: ADC byte ptr [EBX],AH
+  006e2256: OUTSB DX,ESI
+  006e2257: ADD byte ptr [EBX],AH
+  006e225a: OUTSB DX,ESI
+  006e225b: ADD byte ptr [ECX + 0x8b544c],AH
+  006e2261: MOV EAX,dword ptr [EAX]
+  006e2263: MOV EDX,dword ptr [EBP + -0x8]
+  006e2266: CALL 0x0063128c
+  006e226b: JMP 0x006e3362
+
+/* --- Local jump table @ 0x006e222c --- */
+  [0] -> 0x006e3362
+      006e3362: XOR EAX,EAX
+      006e3364: POP EDX
+      006e3365: POP ECX
+      006e3366: POP ECX
+      006e3367: MOV dword ptr FS:[EAX],EDX
+      006e336a: PUSH 0x6e34ed
+      006e336f: LEA EAX,[EBP + 0xfffff3c8]
+      006e3375: MOV EDX,0x5a
+      006e337a: CALL 0x00403ec8
+      006e337f: LEA EAX,[EBP + 0xfffff538]
+      006e3385: MOV EDX,0x8
+      006e338a: CALL 0x00403ec8
+      006e338f: LEA EAX,[EBP + 0xfffff578]
+      006e3395: MOV EDX,0x2
+      006e339a: CALL 0x00403ec8
+      006e339f: LEA EAX,[EBP + 0xfffff580]
+  [1] -> 0x006e225c
+      006e225c: MOV EAX,[0x008b544c]
+      006e2261: MOV EAX,dword ptr [EAX]
+      006e2263: MOV EDX,dword ptr [EBP + -0x8]
+      006e2266: CALL 0x0063128c
+      006e226b: JMP 0x006e3362
+  [2] -> 0x006e2270
+      006e2270: MOV EAX,[0x008b544c]
+      006e2275: MOV EAX,dword ptr [EAX]
+      006e2277: MOV EDX,dword ptr [EBP + -0x8]
+      006e227a: CALL 0x00632a38
+      006e227f: JMP 0x006e3362
+  [3] -> 0x006e2284
+      006e2284: MOV EAX,[0x008b544c]
+      006e2289: MOV EAX,dword ptr [EAX]
+      006e228b: MOV EDX,dword ptr [EBP + -0x8]
+      006e228e: CALL 0x006322e0
+      006e2293: JMP 0x006e3362
+  [4] -> 0x006e2298
+      006e2298: MOV EAX,[0x008b544c]
+      006e229d: MOV EAX,dword ptr [EAX]
+      006e229f: MOV EDX,dword ptr [EBP + -0x8]
+      006e22a2: CALL 0x00631fe4
+      006e22a7: JMP 0x006e3362
+  [5] -> 0x006e22ac
+      006e22ac: MOV EAX,[0x008b544c]
+      006e22b1: MOV EAX,dword ptr [EAX]
+      006e22b3: MOV EDX,dword ptr [EBP + -0x8]
+      006e22b6: CALL 0x00632948
+      006e22bb: JMP 0x006e3362
+  [6] -> 0x006e22c0
+      006e22c0: MOV EAX,[0x008b53b8]
+      006e22c5: MOV EAX,dword ptr [EAX]
+      006e22c7: MOV EDX,dword ptr [EBP + -0x8]
+      006e22ca: CALL 0x0063f2e8
+      006e22cf: JMP 0x006e3362
+  [7] -> 0x006e22d4
+      006e22d4: MOV EAX,[0x008b53b8]
+      006e22d9: MOV EAX,dword ptr [EAX]
+      006e22db: MOV EDX,dword ptr [EBP + -0x8]
+      006e22de: CALL 0x0063da48
+      006e22e3: JMP 0x006e3362
+  [8] -> 0x006e22e8
+      006e22e8: MOV EAX,[0x008b544c]
+      006e22ed: MOV EAX,dword ptr [EAX]
+      006e22ef: MOV EDX,dword ptr [EBP + -0x8]
+      006e22f2: CALL 0x00633b34
+      006e22f7: JMP 0x006e3362
+  [9] -> 0x006e22fc
+      006e22fc: MOV EAX,[0x008b544c]
+      006e2301: MOV EAX,dword ptr [EAX]
+      006e2303: MOV EDX,dword ptr [EBP + -0x8]
+      006e2306: CALL 0x00632610
+      006e230b: JMP 0x006e3362
+  [10] -> 0x006e2310
+      006e2310: MOV EAX,[0x008b544c]
+      006e2315: MOV EAX,dword ptr [EAX]
+      006e2317: MOV EDX,dword ptr [EBP + -0x8]
+      006e231a: CALL 0x0063130c
+      006e231f: JMP 0x006e3362
+  [11] -> 0x006e2324
+      006e2324: MOV EAX,[0x008b544c]
+      006e2329: MOV EAX,dword ptr [EAX]
+      006e232b: MOV EDX,dword ptr [EBP + -0x8]
+      006e232e: CALL 0x00632f98
+      006e2333: JMP 0x006e3362
+
+/* --- Standalone callees from RECV AC75 --- */
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC75 @ 0x006ce8e2 (ceiling 0x006ceb51, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006ce8e2: MOV AL,byte ptr [EBP + -0x6]
+  006ce8e5: DEC AL
+  006ce8e7: JZ 0x006ce906
+  006ce8e9: SUB AL,0x2
+  006ce8eb: JZ 0x006ce989
+  006ce8f1: DEC AL
+  006ce8f3: JZ 0x006cea31
+  006ce8f9: DEC AL
+  006ce8fb: JZ 0x006ceace
+  006ce901: JMP 0x006d15cd

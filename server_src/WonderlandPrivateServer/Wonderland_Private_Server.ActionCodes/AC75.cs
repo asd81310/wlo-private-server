@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using DataFiles;
 using Game;
+using Game.Code;
 using Network;
 using Network.ActionCodes;
 
@@ -24,7 +25,7 @@ namespace Wonderland_Private_Server.ActionCodes
 		// Official permanent catalog from https://wl.chinesegamer.net/mall_p1.asp (cla=1..4, 9, 10) + 遊樂代幣 (34007)
 		// Verified against client/data/Item.Dat and aLogin.exe FUN_00631378.
 		// Categories: 1=裝備屋, 2=武器屋, 3=道具屋, 5=傢俱屋; Tag: 1=推薦(cla=9), 2=最新(cla=10)
-		private static readonly MallItem[] MallItems = new MallItem[46]
+		private static readonly MallItem[] DefaultMallItems = new MallItem[46]
 		{
 			// Cat 1: 裝備屋 (cla=1)
 			new MallItem { ItemID = 26018, Count = 1, Cost = 240, Discount = 0, Tag = 0, Category = 1, Order = 101 }, // 功夫裝禮盒
@@ -81,6 +82,78 @@ namespace Wonderland_Private_Server.ActionCodes
 			new MallItem { ItemID = 39122, Count = 1,   Cost = 95,  Discount = 0, Tag = 1, Category = 5, Order = 504 }  // 大型瓦斯儲存槽
 		};
 
+		private static MallItem[] MallItems = DefaultMallItems;
+
+		public static int CatalogCount
+		{
+			get
+			{
+				return MallItems.Length;
+			}
+		}
+
+		public static IEnumerable<ushort> GetCatalogItemIds()
+		{
+			MallItem[] cur = MallItems;
+			for (int i = 0; i < cur.Length; i++)
+			{
+				yield return cur[i].ItemID;
+			}
+		}
+
+		public static int LoadCatalog(string csvPath)
+		{
+			if (string.IsNullOrEmpty(csvPath) || !File.Exists(csvPath))
+			{
+				MallItems = DefaultMallItems;
+				return MallItems.Length;
+			}
+			try
+			{
+				string[] lines = File.ReadAllLines(csvPath, global::System.Text.Encoding.UTF8);
+				List<MallItem> loaded = new List<MallItem>();
+				for (int i = 0; i < lines.Length; i++)
+				{
+					string line = (lines[i] != null) ? lines[i].Trim() : "";
+					if (line.Length == 0 || line.StartsWith("#")) continue;
+					string[] parts = line.Split(',');
+					if (parts.Length < 7) continue;
+					ushort itemId, cost, order;
+					byte count, discount, tag, cat;
+					if (!ushort.TryParse(parts[0].Trim(), out itemId) || itemId == 0) continue;
+					if (!byte.TryParse(parts[1].Trim(), out count) || count == 0) count = 1;
+					if (!ushort.TryParse(parts[2].Trim(), out cost)) continue;
+					if (!byte.TryParse(parts[3].Trim(), out discount)) discount = 0;
+					if (!byte.TryParse(parts[4].Trim(), out tag)) tag = 0;
+					if (!byte.TryParse(parts[5].Trim(), out cat)) cat = 3;
+					if (!ushort.TryParse(parts[6].Trim(), out order) || order == 0) order = (ushort)(loaded.Count + 1);
+					loaded.Add(new MallItem
+					{
+						ItemID = itemId,
+						Count = count,
+						Cost = cost,
+						Discount = discount,
+						Tag = tag,
+						Category = cat,
+						Order = order
+					});
+				}
+				if (loaded.Count > 0)
+				{
+					MallItems = loaded.ToArray();
+				}
+				else
+				{
+					MallItems = DefaultMallItems;
+				}
+			}
+			catch
+			{
+				MallItems = DefaultMallItems;
+			}
+			return MallItems.Length;
+		}
+
 		public override int ID
 		{
 			get
@@ -110,7 +183,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendCatalogAndBalance(r);
 				return;
 			case 3:
-				SendBalance(r);
+				MallUpgrade(r, p);
 				return;
 			default:
 				PacketTrace.Unhandled(r, p, "AC75 switch has no case for this sub");
@@ -247,6 +320,106 @@ namespace Wonderland_Private_Server.ActionCodes
 			return true;
 		}
 
+		private void MallUpgrade(Player r, RecievePacket p)
+		{
+			if (r == null || r.Inv == null)
+			{
+				return;
+			}
+			if (p == null || p.GetPtr() >= p.Count)
+			{
+				SendBalance(r);
+				return;
+			}
+			byte slot = p.Unpack8();
+			if (slot < 1 || slot > 50)
+			{
+				r.Send(Tools.FromFormat("bbb", 75, 6, 7));
+				return;
+			}
+			InvItem eq = r.Inv[slot];
+			if (eq == null || eq.ItemID == 0 || eq.Ammt == 0 || eq.Wear_At == 0)
+			{
+				r.Send(Tools.FromFormat("bbb", 75, 6, 7));
+				return;
+			}
+
+			ItemPriceInfo info = ItemDatLoader.Get(eq.ItemID);
+			string name = (info != null && !string.IsNullOrEmpty(info.Name)) ? info.Name.Trim() : "";
+			int curTier = 0;
+			string baseName = name;
+			int plusIdx = name.LastIndexOf('+');
+			if (plusIdx > 0 && plusIdx < name.Length - 1)
+			{
+				int parsed;
+				if (int.TryParse(name.Substring(plusIdx + 1), out parsed) && parsed > 0)
+				{
+					curTier = parsed;
+					baseName = name.Substring(0, plusIdx);
+				}
+			}
+
+			ushort nextId = !string.IsNullOrEmpty(baseName)
+				? ItemDatLoader.FindByName(baseName + "+" + (curTier + 1))
+				: (ushort)0;
+
+			// Case A: Mall +N upgrade chain using 30101 (強化卷)
+			if (nextId != 0)
+			{
+				byte scrollSlot = 0;
+				for (byte s = 1; s <= 50; s++)
+				{
+					if (r.Inv[s] != null && r.Inv[s].ItemID == 30101 && r.Inv[s].Ammt > 0)
+					{
+						scrollSlot = s;
+						break;
+					}
+				}
+				if (scrollSlot == 0)
+				{
+					r.Send(Tools.FromFormat("bbb", 75, 6, 5)); // 擁有強化卷不足,無法進行強化
+					return;
+				}
+				r.Inv.RemoveItem(scrollSlot, 1, true);
+				r.Inv.RemoveItem(slot, 1, true);
+				r.Inv.AddItem(nextId, 1);
+				r.Send(Tools.FromFormat("bbb", 75, 6, 6)); // 強化成功
+				if (Player.OnPlayerDirty != null && r.CharID > 0)
+				{
+					Player.OnPlayerDirty(r.CharID, r);
+				}
+				return;
+			}
+
+			// Case B: Already at max Mall +N tier
+			if (curTier > 0)
+			{
+				r.Send(Tools.FromFormat("bbb", 75, 6, 7)); // 強化失敗
+				return;
+			}
+
+			// Case C: Normal equipment Mall Forge with IM points (10 IM)
+			const int ForgeCostIM = 10;
+			const byte MaxForge = 200;
+			if (eq.Forge >= MaxForge)
+			{
+				SendMallNotice(r, "[鍛造] 該裝備已達最高鍛造等級 (+200)");
+				r.Send(Tools.FromFormat("bbb", 75, 6, 2)); // 鍛造失敗
+				return;
+			}
+			if (r.UserAcc == null || r.UserAcc.IM < ForgeCostIM || !DeductIM(r, ForgeCostIM))
+			{
+				r.Send(Tools.FromFormat("bbb", 75, 6, 4)); // 擁有點數不足,鍛造失敗
+				return;
+			}
+			eq.Forge++;
+			r.Send(Tools.FromFormat("bbbbbb", 75, 6, 1, slot, eq.Forge, eq.BombID)); // 鍛造成功
+			if (Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Player.OnPlayerDirty(r.CharID, r);
+			}
+		}
+
 		private void Buy(Player r, RecievePacket p)
 		{
 			if (r == null || r.UserAcc == null || r.Inv == null)
@@ -317,6 +490,14 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (num4 < num || num > int.MaxValue)
 			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy reject insufficient im={1} need={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), num4, num));
+				}
+				catch
+				{
+				}
+				SendMallNotice(r, string.Format("[商城] 點數不足（需要 {0} 點，目前 {1} 點）！", num, num4));
 				Receipt(r, list, false);
 				SendBalance(r);
 				return;
@@ -357,6 +538,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				catch
 				{
 				}
+				SendMallNotice(r, "[商城] 背包空間不足，無法購買！");
 				Receipt(r, list, false);
 				SendBalance(r);
 				return;
@@ -408,6 +590,23 @@ namespace Wonderland_Private_Server.ActionCodes
 				sendPacket.Pack16(item.Item1.Order);
 				sendPacket.Pack8(nVal);
 				r.Send(sendPacket);
+			}
+		}
+
+		private static void SendMallNotice(Player p, string msg)
+		{
+			if (p == null || string.IsNullOrEmpty(msg)) return;
+			try
+			{
+				SendPacket sp = new SendPacket();
+				sp.Pack8(2);
+				sp.Pack8(2);
+				sp.Pack32(0);
+				sp.PackString(msg);
+				p.Send(sp);
+			}
+			catch
+			{
 			}
 		}
 	}

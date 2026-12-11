@@ -21,6 +21,8 @@ namespace DataFiles
 
 		private static Dictionary<ushort, ItemPriceInfo> _items = new Dictionary<ushort, ItemPriceInfo>();
 
+		private static Dictionary<string, ushort> _byName = new Dictionary<string, ushort>();
+
 		private static readonly int[] ByteOffsets = new int[23]
 		{
 			15, 34, 35, 44, 45, 46, 47, 112, 113, 122,
@@ -59,6 +61,7 @@ namespace DataFiles
 				return false;
 			}
 			Dictionary<ushort, ItemPriceInfo> dictionary = new Dictionary<ushort, ItemPriceInfo>();
+			Dictionary<string, ushort> byName = new Dictionary<string, ushort>();
 			try
 			{
 				byte[] array = File.ReadAllBytes(filename);
@@ -98,6 +101,15 @@ namespace DataFiles
 						{
 							dictionary[num2] = itemPriceInfo;
 						}
+						string trimmedName = (itemPriceInfo.Name != null) ? itemPriceInfo.Name.Trim() : "";
+						if (trimmedName.Length > 0)
+						{
+							ushort existingId;
+							if (!byName.TryGetValue(trimmedName, out existingId) || (itemPriceInfo.WearAt != 0 && dictionary[existingId].WearAt == 0))
+							{
+								byName[trimmedName] = num2;
+							}
+						}
 					}
 				}
 			}
@@ -106,8 +118,16 @@ namespace DataFiles
 				return false;
 			}
 			_items = dictionary;
+			_byName = byName;
 			Loaded = true;
 			return true;
+		}
+
+		public static ushort FindByName(string name)
+		{
+			if (string.IsNullOrEmpty(name)) return 0;
+			ushort id;
+			return _byName.TryGetValue(name.Trim(), out id) ? id : (ushort)0;
 		}
 
 		private static byte[] Decrypt(byte[] data, int offset)

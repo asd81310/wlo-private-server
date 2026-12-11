@@ -20,6 +20,8 @@ namespace Game
 		public byte Amity;
 		public bool Reborn;
 		public byte Job;
+		public byte Potential;
+		public ushort SkillPoints;
 		public ushort[] SkillIDs = new ushort[3];
 		public byte[] SkillLvs = new byte[3] { 1, 1, 1 };
 		public uint[] SkillExps = new uint[3] { 0, 0, 0 };
@@ -41,39 +43,74 @@ namespace Game
 			Name = "";
 		}
 
+		public int RawHP
+		{
+			get { return Math.Max(20, Con * 12 + Level * 18 + 30); }
+		}
+
+		public int RawSP
+		{
+			get { return Math.Max(10, Wis * 6 + Level * 8 + 20); }
+		}
+
+		public int RawAtk
+		{
+			get { return Math.Max(5, Str * 2 + Level * 2 + 5); }
+		}
+
+		public int RawDef
+		{
+			get { return Math.Max(3, Con * 2 + Level + 3); }
+		}
+
+		public int RawMatk
+		{
+			get { return Math.Max(5, Int * 2 + Level * 2 + 5); }
+		}
+
+		public int RawMdef
+		{
+			get { return Math.Max(3, Wis * 2 + Level + 3); }
+		}
+
+		public int RawSpd
+		{
+			get { return Math.Max(2, Agi * 2 + Level + 2); }
+		}
+
 		public int FullHP
 		{
-			get { return Math.Max(20, Con * 12 + Level * 18 + 30 + EquipMaxHP); }
+			get { return Math.Max(20, RawHP + EquipMaxHP); }
 		}
 
 		public int FullSP
 		{
-			get { return Math.Max(10, Wis * 6 + Level * 8 + 20 + EquipMaxSP); }
+			get { return Math.Max(10, RawSP + EquipMaxSP); }
 		}
 
 		public int FullAtk
 		{
-			get { return Math.Max(5, Str * 2 + Level * 2 + 5 + EquipAtk); }
+			get { return Math.Max(5, RawAtk + EquipAtk); }
 		}
 
 		public int FullDef
 		{
-			get { return Math.Max(3, Con * 2 + Level + 3 + EquipDef); }
+			get { return Math.Max(3, RawDef + EquipDef); }
 		}
 
 		public int FullMatk
 		{
-			get { return Math.Max(5, Int * 2 + Level * 2 + 5 + EquipMatk); }
+			get { return Math.Max(5, RawMatk + EquipMatk); }
 		}
 
 		public int FullMdef
 		{
-			get { return Math.Max(3, Wis * 2 + Level + 3 + EquipMdef); }
+			get { return Math.Max(3, RawMdef + EquipMdef); }
 		}
 
 		public int FullSpd
 		{
-			get { return Math.Max(2, Agi * 2 + Level + 2 + EquipSpd); }
+			get { return Math.Max(2, RawSpd + EquipSpd); }
 		}
 
 		public string SerializeEquips()

@@ -1,0 +1,30 @@
+################################################################
+## ac 32 0
+################################################################
+AC 32 (0x20): RECV(S->C)=0x006de117  SEND(C->S)=0x006c4edb
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC32 @ 0x006de117 (ceiling 0x006de1b0, inside (no function)) -> PseudoDisassembler ===== */
+  006de117: MOV EAX,dword ptr [EBP + -0x8]
+  006de11a: XOR EBX,EBX
+  006de11c: MOV BL,byte ptr [EAX]
+  006de11e: DEC EBX
+  006de11f: JZ 0x006de12c
+  006de121: DEC EBX
+  006de122: JZ 0x006de164
+  006de124: DEC EBX
+  006de125: JZ 0x006de178
+  006de127: JMP 0x006e3362
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC32 @ 0x006c4edb (ceiling 0x006c519f, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006c4edb: MOV AL,byte ptr [EBP + -0x6]
+  006c4ede: DEC AL
+  006c4ee0: JZ 0x006c4eff
+  006c4ee2: DEC AL
+  006c4ee4: JZ 0x006c4fa7
+  006c4eea: DEC AL
+  006c4eec: JZ 0x006c504f
+  006c4ef2: DEC AL
+  006c4ef4: JZ 0x006c50b9
+  006c4efa: JMP 0x006d15cd

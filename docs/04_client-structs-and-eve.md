@@ -26,6 +26,7 @@
 | `entry` (`0x00898eb3`, file `0x004982b3`) | 啟動時 `TForm3.ShowModal()`（遊戲使用合約書，點同意時 `FUN_0051bc78` 會切 16-bit 色深）；已改 patch 為 `E8 C0 2D C8 FF`（直接 `CALL 0x0051bc78` 執行 16-bit 初始化）+ `8x NOP`，略過視窗且保留色深初始化（備份 `aLogin.exe.bak_eula`） |
 | `FUN_00695228` (`0x00695228`) | `RECV AC 13, 1`（組隊邀請彈窗）：先呼叫 `FUN_00802038(mapMgr, leaderCharId)` 查詢同地圖玩家索引，僅在 `!= 0` 時才呼叫 `FUN_00761010` 彈出確認框（因此雙方進圖必送雙向 `AC 3` 與 `AC 5, 8`） |
 | 交易 Lv25／上線時間限制 patch（備份 `aLogin.exe.bak_trade25`） | 自身等級檢查 `83 F8 19 -> 83 F8 00`（file `0x29588d`/`0x295b4d`/`0x295e0d`，VA `0x0069648d`/`0x0069674d`/`0x00696a0d`）；自身上線時間旗標檢查 `75 20 -> EB 20`（file `0x2958bb`/`0x295b7b`/`0x295e3b`，VA `0x006964bb`/`0x0069677b`/`0x00696a3b`）；目標等級檢查 `83 F8 19 -> 83 F8 00`（file `0x3b99f1`/`0x3ba93c`/`0x3bb368`，VA `0x007ba5f1`/`0x007bb53c`/`0x007bbf68`） |
+| 補血罐／接著劑堆疊 patch（備份 `aLogin.exe.bak_stackable`） | `FUN_007e5758` 略過 `rec[47]==0x82` 修復道具檢查（file `0x3e4c85` / VA `0x007e5885`：`75 0D -> EB 0D`）與 `FUN_007e88d4` 補血／補魔罐檢查（file `0x3e4d77` / VA `0x007e5977`：`74 0A -> EB 0A`），使其可堆疊至 50 |
 
 ---
 
@@ -60,7 +61,21 @@
 - `+0x60`：`ushort` 物件切換 `0 -> 1` 時播放的音效 ID
 
 ### `Item.dat` 紀錄（每筆 451 bytes = `0x1c3`，解碼見 `ItemDatLoader.cs`）
+- `+46`（記憶體 `+0x32`）：`WearAt`（`1..6` 為裝備欄、`9` 為裝備相關、`10` 為載具/特殊）。
+- `+47`（記憶體 `+0x33`）：特殊子類標記（`130`=`0x82` 為修復道具 `34104`/`34105`；`151`=`0x97` 為補血/補魔罐與填充瓶 `34298`/`34299`/`34335..34340`）。
 - `+413`（`0x19d`，解碼後 `ushort`）：`ExclusiveNpcID` — 人寵／夥伴專屬道具綁定之 `NpcID`（`0` 為通用裝備，非 `0` 為指定夥伴專用／初始裝備）。
+- `+421`（記憶體 `+0x1a9`）：時效標記（`WearAt == 7` 且 `+421 != 0` 如 `37242..37245` 釣具不可堆疊）。
+- **客戶端堆疊判斷 `FUN_007e5758` (`IsStackable`) 與上限 `FUN_007c5f88` (`MaxStack = 50`)**（對應 `PhxItemDat.ComputeClientStackable`）：
+  - 以下條件任一成立即**不可堆疊**（回傳 `false`），其餘皆可堆疊（最多 50）：
+    1. `ItemID == 0`
+    2. `WearAt == 10 || (WearAt >= 1 && WearAt <= 6) || WearAt == 9`
+    3. `Type == 39`
+    4. `cellWidth != 1 || cellHeight != 1`
+    5. `ItemID` 為 `39074`/`39097`/`39548`（沙漏）或 `34106`（超級手提包(未)）
+    6. `WearAt == 7 && word[+421] != 0`
+    7. ~~`byte[+47] == 130`（`34104 修復扳手`、`34105 萬用接著劑`）~~（已由 `aLogin.exe.bak_stackable` patch 為可堆疊）
+    8. `ItemID` 為 `34152`/`34155`/`34022`/`34017`/`34160`/`34163`/`34164`/`34168`/`34180`
+    9. ~~`byte[+47] == 151 && (StatusType0 == 25 || StatusType0 == 26 || ItemID == 34298 || ItemID == 34299)`（各類補血/補魔罐與填充瓶）~~（已由 `aLogin.exe.bak_stackable` patch 為可堆疊）
 
 ### `Mark.dat` 紀錄（每筆 553 bytes = `0x229`，解碼見 `MarkDatLoader.cs`）
 - `+0`：`byte titleLen`；`+1..+254`（254B 反序 Big5）：任務標題。
@@ -120,3 +135,12 @@
 - `sec[0]` 漫遊欄位：`moveType`（`npcId` 4B 後第 2 個 byte：`1`=靜止、`2`=定線巡邏、`4/5`=區域漫遊）與 `walkRangeX` / `walkRangeY`（`n4*12` + 2B 後之兩組 `uint32` 漫遊半徑）；`GenericMap.IsRoamingWildMob` 僅對 `bType == 5 && (moveType == 4 || moveType == 5) && (walkRangeX > 0 || walkRangeY > 0)` 且含 `dp == 4` 戰鬥事件之野外怪執行 `TickMobWandering`，避免靜止任務物件／劇情 NPC（如 `12007` 卷軸、小小變色龍、`12002` 強盜）亂跑。
 - `sec[9]`（檔尾索引表 `+36`，`前置事件`）與 `sec[4]` 同結構（1,107 張地圖全數吻合），於 `GenericMap.SendMapInfo` 呼叫 `QuestEventEngine.ApplyPreEvents` 依玩家旗標/夥伴條件批次套用 `AC 22, 10/11` 顯隱與 `AC 22, 1` 物件影格狀態（如 `12007` 山洞三樓捲軸／變色龍／蘿卡、`12003` 占卜婆婆、`12002` 小蘭家強盜）。
 - `sec[8]`（檔尾索引表 `+32`，**戰鬥群組表 `TAIL[8]`**，1,107/1,107 張地圖全數吻合）：開頭 `u16 groupCount`，每筆依序為 `u16 groupId`、`20B name`、`12B unk`、`4B flags`、`u8 mobCount` + `mobCount * (u16 npcId, u8 gridPos)`、`u8 allyCount` + `allyCount * (u16 npcId, u8 gridPos)`、`u8 trailing`。事件 `dp == 4` 的 `d2` 即對應此表 `groupId`（例如地圖 `12007` 群組 `2` 為 `17175 大變色龍`，而非觸發事件的 `Type=9` 道具 `19051 小小變色龍`）。
+
+---
+
+## 4. 背包／裝備道具實例欄位（AC 23, 5/6/11，已逆向 FUN_007cac78 / FUN_007ca060 / FUN_007f659c / FUN_0082a388）
+
+- 客戶端道具實例：Forge（鍛造 +N）位於背包物件 +0x30（裝備欄 +0x18、UI 欄 +0xf8），BombID 緊接其後 +0x31，SewID(2B) 位於 +0x32。即 **Forge/BombID 緊鄰 SewID 之前**，不是緊接在 Damage 之後。
+- 伺服端封包偏移：AC 23,6 extra[26]：Socket=[10..11]、Forge=[20]、BombID=[21]、SewID=[22..23]；AC 23,5 每筆 26B：Socket=[8..9]、Forge=[18]、BombID=[19]、SewID=[20..21]；AC 23,11 每件 id(2)+dmg(1)+17B：Socket=[2..3]、Forge=[12]、BombID=[13]、SewID=[14..15]。
+- 舊版錯放於前段（extra[2] / 
+Val[0] / obj[0]）會導致重新登入或換格刷新後客戶端不顯示 +N（伺服端能力值仍正常）。

@@ -60,8 +60,16 @@ namespace DataBase
 							byte.TryParse(dataTable.Rows[i]["qty"].ToString(), out qtyVal);
 							byte dmgVal = 0;
 							byte.TryParse(dataTable.Rows[i]["dmg"].ToString(), out dmgVal);
+							ushort sockVal = 0; ushort.TryParse(dataTable.Rows[i]["socketID"].ToString(), out sockVal);
+							byte bombVal = 0; byte.TryParse(dataTable.Rows[i]["bombID"].ToString(), out bombVal);
+							ushort sewVal = 0; ushort.TryParse(dataTable.Rows[i]["sewID"].ToString(), out sewVal);
+							byte forgeVal = 0; byte.TryParse(dataTable.Rows[i]["forge"].ToString(), out forgeVal);
 							invItem.Ammt = qtyVal;
 							invItem.Damage = dmgVal;
+							invItem.SocketID = sockVal;
+							invItem.BombID = bombVal;
+							invItem.SewID = sewVal;
+							invItem.Forge = forgeVal;
 							c.Inv[slotPos].CopyFrom(invItem);
 						}
 						catch (Exception ex)
@@ -84,8 +92,16 @@ namespace DataBase
 							byte.TryParse(dataTable.Rows[i]["qty"].ToString(), out qtyVal);
 							byte dmgVal = 0;
 							byte.TryParse(dataTable.Rows[i]["dmg"].ToString(), out dmgVal);
+							ushort sockVal = 0; ushort.TryParse(dataTable.Rows[i]["socketID"].ToString(), out sockVal);
+							byte bombVal = 0; byte.TryParse(dataTable.Rows[i]["bombID"].ToString(), out bombVal);
+							ushort sewVal = 0; ushort.TryParse(dataTable.Rows[i]["sewID"].ToString(), out sewVal);
+							byte forgeVal = 0; byte.TryParse(dataTable.Rows[i]["forge"].ToString(), out forgeVal);
 							invItem.Ammt = qtyVal;
 							invItem.Damage = dmgVal;
+							invItem.SocketID = sockVal;
+							invItem.BombID = bombVal;
+							invItem.SewID = sewVal;
+							invItem.Forge = forgeVal;
 							c.Storage[slotPos].CopyFrom(invItem);
 						}
 						catch (Exception ex)
@@ -177,7 +193,7 @@ namespace DataBase
 					c.LoadSkills(skMap);
 					c.LoadSkillExps(skExpMap);
 				}
-				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", c.CharID));
+				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips, potential, skillPoints FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", c.CharID));
 				if (pdt != null && pdt.Rows.Count > 0)
 				{
 					List<PetData> petList = new List<PetData>(pdt.Rows.Count);
@@ -206,6 +222,14 @@ namespace DataBase
 						if (pdt.Columns.Contains("equips") && pdt.Rows[i]["equips"] != DBNull.Value)
 						{
 							pet.DeserializeEquips(pdt.Rows[i]["equips"].ToString());
+						}
+						if (pdt.Columns.Contains("potential") && pdt.Rows[i]["potential"] != DBNull.Value)
+						{
+							byte.TryParse(pdt.Rows[i]["potential"].ToString(), out pet.Potential);
+						}
+						if (pdt.Columns.Contains("skillPoints") && pdt.Rows[i]["skillPoints"] != DBNull.Value)
+						{
+							ushort.TryParse(pdt.Rows[i]["skillPoints"].ToString(), out pet.SkillPoints);
 						}
 						if (pet.NpcID > 0)
 						{

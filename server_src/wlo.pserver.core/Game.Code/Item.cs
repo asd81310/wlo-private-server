@@ -19,6 +19,18 @@ namespace Game.Code
 
 		private bool locked;
 
+		private ushort socketId;
+
+		private byte bombId;
+
+		private ushort sewId;
+
+		private byte forge;
+
+		public static Func<ushort, PhxItemInfo> ItemResolver;
+
+		public static Func<ushort, bool?> StackableResolver;
+
 		public byte Ammt
 		{
 			get
@@ -65,6 +77,30 @@ namespace Game.Code
 			{
 				SetField(ref locked, value, "isLocked");
 			}
+		}
+
+		public ushort SocketID
+		{
+			get { return socketId; }
+			set { SetField(ref socketId, value, "SocketID"); }
+		}
+
+		public byte BombID
+		{
+			get { return bombId; }
+			set { SetField(ref bombId, value, "BombID"); }
+		}
+
+		public ushort SewID
+		{
+			get { return sewId; }
+			set { SetField(ref sewId, value, "SewID"); }
+		}
+
+		public byte Forge
+		{
+			get { return forge; }
+			set { SetField(ref forge, value, "Forge"); }
 		}
 
 		public eItemType Type
@@ -217,35 +253,28 @@ namespace Game.Code
 		{
 			get
 			{
-				switch ((byte)Type)
+				if (data == null || data.ItemID == 0)
 				{
-				case 10:
-				case 17:
-				case 20:
-				case 21:
-				case 23:
-				case 24:
-				case 25:
-				case 26:
-				case 28:
-				case 30:
-				case 31:
-				case 32:
-				case 33:
-				case 34:
-				case 35:
-				case 36:
-				case 37:
-				case 38:
-				case 40:
-				case 41:
-				case 51:
-				case 52:
-				case 54:
-					return true;
-				default:
 					return false;
 				}
+				if (StackableResolver != null)
+				{
+					bool? resolved = StackableResolver(data.ItemID);
+					if (resolved.HasValue)
+					{
+						return resolved.Value;
+					}
+				}
+				ushort st0 = (data.StatusType != null && data.StatusType.Length > 0) ? data.StatusType[0] : (ushort)0;
+				return PhxItemDat.ComputeClientStackable(
+					data.ItemID,
+					data.ItemType,
+					(byte)data.Equippos,
+					0,
+					data.cellwidth,
+					data.cellheight,
+					st0,
+					0);
 			}
 		}
 
@@ -297,6 +326,10 @@ namespace Game.Code
 			damage = 0;
 			parentSlot = 0;
 			locked = false;
+			socketId = 0;
+			bombId = 0;
+			sewId = 0;
+			forge = 0;
 		}
 
 		public void CopyFrom(Item i)
@@ -308,6 +341,10 @@ namespace Game.Code
 				damage = i.Damage;
 				parentSlot = i.Parent;
 				locked = i.isLocked;
+				socketId = i.SocketID;
+				bombId = i.BombID;
+				sewId = i.SewID;
+				forge = i.Forge;
 			}
 			else
 			{
@@ -327,6 +364,10 @@ namespace Game.Code
 			damage = 0;
 			parentSlot = 0;
 			locked = false;
+			socketId = 0;
+			bombId = 0;
+			sewId = 0;
+			forge = 0;
 		}
 	}
 }

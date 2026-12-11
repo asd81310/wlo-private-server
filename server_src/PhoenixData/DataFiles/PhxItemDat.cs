@@ -15,6 +15,8 @@ namespace DataFiles
 
 		private Dictionary<ushort, PhxItemInfo> m_ById = new Dictionary<ushort, PhxItemInfo>();
 
+		private Dictionary<ushort, bool> m_Stackable = new Dictionary<ushort, bool>();
+
 		private readonly object m_Lock = new object();
 
 		private long m_nSize;
@@ -241,6 +243,7 @@ namespace DataFiles
 				}
 				List<PhxItemInfo> list = new List<PhxItemInfo>(raw.Length / ItemDatRecordBytes);
 				Dictionary<ushort, PhxItemInfo> byId = new Dictionary<ushort, PhxItemInfo>(raw.Length / ItemDatRecordBytes);
+				Dictionary<ushort, bool> stackable = new Dictionary<ushort, bool>(raw.Length / ItemDatRecordBytes);
 				byte[] rec = new byte[ItemDatRecordBytes];
 				for (int off = ItemDatRecordBytes; off < raw.Length; off += ItemDatRecordBytes)
 				{
@@ -295,6 +298,15 @@ namespace DataFiles
 
 					list.Add(info);
 					byId[itemId] = info;
+					stackable[itemId] = ComputeClientStackable(
+						itemId,
+						rec[15],
+						rec[46],
+						rec[47],
+						rec[406],
+						rec[407],
+						U16(rec, 30),
+						U16(rec, 421));
 				}
 
 				lock (m_Lock)
@@ -302,6 +314,7 @@ namespace DataFiles
 					m_nSize = raw.Length;
 					m_List = list;
 					m_ById = byId;
+					m_Stackable = stackable;
 				}
 				if (onDebug != null)
 				{
@@ -355,12 +368,47 @@ namespace DataFiles
 			return true;
 		}
 
+		public static bool ComputeClientStackable(
+			ushort itemId,
+			byte itemType,
+			byte wearAt,
+			byte special47,
+			byte cellW,
+			byte cellH,
+			ushort statusType0,
+			ushort unknownWord421)
+		{
+			if (itemId == 0) return false;
+			if (wearAt == 10 || (wearAt >= 1 && wearAt <= 6) || wearAt == 9) return false;
+			if (itemType == 39) return false;
+			if (cellW != 1 || cellH != 1) return false;
+			if (itemId == 39074 || itemId == 39097 || itemId == 39548 || itemId == 34106) return false;
+			if (wearAt == 7 && unknownWord421 != 0) return false;
+			// Patched in aLogin.exe (0x3e4c85: 75->EB, 0x3e4d77: 74->EB) to allow
+			// repair tools (special47 == 130) and HP/SP canisters/refills (special47 == 151) to stack up to 50.
+			if (itemId == 34152 || itemId == 34155 || itemId == 34022 || itemId == 34017 ||
+				itemId == 34160 || itemId == 34163 || itemId == 34164 || itemId == 34168 || itemId == 34180)
+			{
+				return false;
+			}
+			return true;
+		}
+
+		public bool TryGetStackable(ushort itemId, out bool stackable)
+		{
+			lock (m_Lock)
+			{
+				return m_Stackable.TryGetValue(itemId, out stackable);
+			}
+		}
+
 		public void UnloadItems()
 		{
 			lock (m_Lock)
 			{
 				m_List.Clear();
 				m_ById.Clear();
+				m_Stackable.Clear();
 			}
 		}
 	}

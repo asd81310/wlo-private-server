@@ -757,6 +757,14 @@ namespace DataBase
 				{
 					SchemaMigrator.RunStep(this, isMy, "004_charpets_equips");
 				}
+				if (!existing.Columns.Contains("potential"))
+				{
+					SchemaMigrator.RunStep(this, isMy, "006_charpets_potential");
+				}
+				if (!existing.Columns.Contains("skillPoints"))
+				{
+					SchemaMigrator.RunStep(this, isMy, "007_charpets_skillpoints");
+				}
 				return;
 			}
 			DebugSystem.Write("Setuping up charpets table");

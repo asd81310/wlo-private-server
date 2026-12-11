@@ -1,0 +1,26 @@
+################################################################
+## ac 8 0
+################################################################
+AC 8 (0x08): RECV(S->C)=0x006d50c6  SEND(C->S)=0x006b7441
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC8 @ 0x006d50c6 (ceiling 0x006d547c, inside (no function)) -> PseudoDisassembler ===== */
+  006d50c6: MOV EAX,dword ptr [EBP + -0x8]
+  006d50c9: XOR EBX,EBX
+  006d50cb: MOV BL,byte ptr [EAX]
+  006d50cd: DEC EBX
+  006d50ce: JZ 0x006d50e3
+  006d50d0: DEC EBX
+  006d50d1: JZ 0x006d5292
+  006d50d7: DEC EBX
+  006d50d8: JZ 0x006d5468
+  006d50de: JMP 0x006e3362
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC8 @ 0x006b7441 (ceiling 0x006b755b, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006b7441: MOV AL,byte ptr [EBP + -0x6]
+  006b7444: DEC AL
+  006b7446: JZ 0x006b7455
+  006b7448: DEC AL
+  006b744a: JZ 0x006b74d8
+  006b7450: JMP 0x006d15cd

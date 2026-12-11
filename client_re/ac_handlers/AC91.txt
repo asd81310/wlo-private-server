@@ -1,0 +1,65 @@
+################################################################
+## ac 91 0
+################################################################
+AC 91 (0x5b): RECV(S->C)=0x006e3153  SEND(C->S)=0x006d088e
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC91 @ 0x006e3153 (ceiling 0x006e3167, inside (no function)) -> PseudoDisassembler ===== */
+  006e3153: MOV EAX,[0x008b507c]
+  006e3158: MOV EAX,dword ptr [EAX]
+  006e315a: MOV EDX,dword ptr [EBP + -0x8]
+  006e315d: CALL 0x005846f8
+  006e3162: JMP 0x006e3362
+
+/* --- Standalone callees from RECV AC91 --- */
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC91 @ 0x006d088e (ceiling 0x006d095e, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006d088e: MOV AL,byte ptr [EBP + -0x6]
+  006d0891: DEC AL
+  006d0893: JNZ 0x006d15cd
+  006d0899: LEA EAX,[EBP + 0xfffffed0]
+  006d089f: MOV DL,byte ptr [EBP + -0x5]
+  006d08a2: MOV byte ptr [EAX + 0x1],DL
+  006d08a5: MOV byte ptr [EAX],0x1
+  006d08a8: LEA EDX,[EBP + 0xfffffed0]
+  006d08ae: LEA EAX,[EBP + 0xfffffecc]
+  006d08b4: CALL 0x00402bd0
+  006d08b9: LEA EAX,[EBP + 0xfffffec8]
+  006d08bf: MOV DL,byte ptr [EBP + -0x6]
+  006d08c2: MOV byte ptr [EAX + 0x1],DL
+  006d08c5: MOV byte ptr [EAX],0x1
+  006d08c8: LEA EDX,[EBP + 0xfffffec8]
+  006d08ce: LEA EAX,[EBP + 0xfffffecc]
+  006d08d4: MOV CL,0x2
+  006d08d6: CALL 0x00402ba0
+  006d08db: LEA EDX,[EBP + 0xfffffecc]
+  006d08e1: LEA EAX,[EBP + 0xffffef40]
+  006d08e7: CALL 0x004040c8
+  006d08ec: PUSH dword ptr [EBP + 0xffffef40]
+  006d08f2: MOV EAX,[0x008b507c]
+  006d08f7: MOV EAX,dword ptr [EAX]
+  006d08f9: CALL 0x00584af8
+  006d08fe: MOV EDX,EAX
+  006d0900: LEA ECX,[EBP + 0xffffef3c]
+  006d0906: MOV EAX,[0x008b45c0]
+  006d090b: MOV EAX,dword ptr [EAX]
+  006d090d: CALL 0x005049a4
+  006d0912: PUSH dword ptr [EBP + 0xffffef3c]
+  006d0918: MOV EAX,[0x008b507c]
+  006d091d: MOV EAX,dword ptr [EAX]
+  006d091f: CALL 0x00584b00
+  006d0924: MOV EDX,EAX
+  006d0926: LEA EAX,[EBP + 0xffffef38]
+  006d092c: CALL 0x0040404c
+  006d0931: PUSH dword ptr [EBP + 0xffffef38]
+  006d0937: LEA EAX,[EBP + 0xffffef44]
+  006d093d: MOV EDX,0x3
+  006d0942: CALL 0x004041e4
+  006d0947: MOV EDX,dword ptr [EBP + 0xffffef44]
+  006d094d: MOV EAX,[0x008b5464]
+  006d0952: MOV EAX,dword ptr [EAX]
+  006d0954: CALL 0x0088f6a8
+  006d0959: JMP 0x006d15cd
+
+/* --- Standalone callees from SEND AC91 --- */

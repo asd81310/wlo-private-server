@@ -53,6 +53,12 @@ namespace Server
 				itemDat.Load(ResolveDataFile(dataDir, "itemDat.wpdat")).Wait();
 			}
 			global::System.cGlobal.ItemDatManager = itemDat;
+			Game.Code.Item.ItemResolver = delegate(ushort id) { return itemDat.GetItemByID(id); };
+			Game.Code.Item.StackableResolver = delegate(ushort id)
+			{
+				bool val;
+				return itemDat.TryGetStackable(id, out val) ? (bool?)val : null;
+			};
 
 			string evePath = ResolveDataFile(dataDir, "eve.Emg");
 			EveWarpLoader.Load(evePath);
@@ -81,6 +87,9 @@ namespace Server
 
 			MarkDatLoader.Load(ResolveDataFile(dataDir, "Mark.dat"));
 			if (log != null) log("[Init] - Mark.dat loaded: " + MarkDatLoader.Count + " marks");
+
+			int mallCount = Wonderland_Private_Server.ActionCodes.AC75.LoadCatalog(ResolveDataFile(dataDir, "mall.csv"));
+			if (log != null) log("[Init] - Mall catalog loaded: " + mallCount + " items");
 
 			return itemDat;
 		}
@@ -117,6 +126,7 @@ namespace Server
 			{
 				VehicleHelper.UseVehicleItem(pl, slot, iid);
 			};
+			Game.Player.OnSpecialItemUsed = MallBoxHelper.TryOpenBox;
 			Game.Player.OnVehicleBroken = delegate(Game.Player pl, byte slot, ushort vid)
 			{
 				VehicleHelper.OnVehicleBroken(pl, slot, vid);

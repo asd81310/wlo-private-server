@@ -1,0 +1,24 @@
+################################################################
+## ac 9 0
+################################################################
+AC 9 (0x09): RECV(S->C)=0x006d547c  SEND(C->S)=0x006b755b
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC9 @ 0x006d547c (ceiling 0x006d554f, inside (no function)) -> PseudoDisassembler ===== */
+  006d547c: MOV EAX,dword ptr [EBP + -0x8]
+  006d547f: XOR EBX,EBX
+  006d5481: MOV BL,byte ptr [EAX]
+  006d5483: SUB EBX,0x3
+  006d5486: JZ 0x006d548d
+  006d5488: JMP 0x006e3362
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC9 @ 0x006b755b (ceiling 0x006b79b9, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006b755b: MOV AL,byte ptr [EBP + -0x6]
+  006b755e: DEC AL
+  006b7560: JZ 0x006b7577
+  006b7562: DEC AL
+  006b7564: JZ 0x006b7891
+  006b756a: SUB AL,0x2
+  006b756c: JZ 0x006b7925
+  006b7572: JMP 0x006d15cd

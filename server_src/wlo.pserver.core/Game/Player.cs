@@ -73,6 +73,7 @@ namespace Game
 		public static Action<uint, List<PetData>> OnPetsSaved;
 		public static Action<uint, Player> OnPlayerDirty;
 		public static Action<Player, byte, ushort> OnVehicleItemUsed;
+		public static Func<Player, byte, ushort, bool> OnSpecialItemUsed;
 
 		public static Action<Player, byte, ushort> OnVehicleBroken;
 		public static Action<uint, Player> OnFriendsDirty;
@@ -90,6 +91,18 @@ namespace Game
 		private int _vehicleMoveAccum;
 
 		public uint VehicleFuelTicks { get; private set; }
+
+		public double ExpBoostMultiplier { get; set; }
+		public DateTime ExpBoostUntil { get; set; }
+
+		public double GetActiveExpMultiplier()
+		{
+			if (ExpBoostMultiplier > 1.0 && DateTime.Now < ExpBoostUntil)
+			{
+				return ExpBoostMultiplier;
+			}
+			return 1.0;
+		}
 
 		public TimeSpan TimeIdle
 		{
@@ -791,23 +804,12 @@ namespace Game
 				_activePetSlot = 0;
 				_mountedPetSlot = 0;
 				if (pets == null) return;
+				byte nextSlot = 1;
 				foreach (PetData pet in pets)
 				{
 					if (pet == null || pet.NpcID == 0) continue;
-					byte s = pet.Slot;
-					if (s < 1 || s > 4 || _pets[s - 1] != null)
-					{
-						s = 0;
-						for (int i = 0; i < _pets.Length; i++)
-						{
-							if (_pets[i] == null)
-							{
-								s = (byte)(i + 1);
-								break;
-							}
-						}
-					}
-					if (s == 0) break;
+					if (nextSlot > 4) break;
+					byte s = nextSlot++;
 					pet.Slot = s;
 					if (pet.Level == 0) pet.Level = 1;
 					if (pet.CurHP <= 0) pet.CurHP = Math.Max(1, pet.FullHP / 4);
@@ -863,19 +865,39 @@ namespace Game
 			lock (_petLock)
 			{
 				if (_pets[slot - 1] == null) return false;
-				_pets[slot - 1] = null;
+				for (int i = slot - 1; i < _pets.Length - 1; i++)
+				{
+					_pets[i] = _pets[i + 1];
+					if (_pets[i] != null)
+					{
+						_pets[i].Slot = (byte)(i + 1);
+					}
+				}
+				_pets[_pets.Length - 1] = null;
 				if (_activePetSlot == slot)
 				{
 					_activePetSlot = 0;
 					wasActive = true;
+				}
+				else if (_activePetSlot > slot)
+				{
+					_activePetSlot--;
 				}
 				if (_mountedPetSlot == slot)
 				{
 					_mountedPetSlot = 0;
 					wasMounted = true;
 				}
+				else if (_mountedPetSlot > slot)
+				{
+					_mountedPetSlot--;
+				}
 			}
 			SavePetsNow();
+			if (wasMounted)
+			{
+				RecalcMountedSaddleBonuses(notifyClient);
+			}
 			if (notifyClient)
 			{
 				if (wasMounted)
@@ -1018,6 +1040,8 @@ namespace Game
 			}
 			else
 			{
+				if (pet.Potential > 0) SendPetStat(pet.Slot, 62, pet.Potential, 0);
+				if (pet.SkillPoints > 0) SendPetStat(pet.Slot, 38, pet.SkillPoints, 0);
 				if (pet.CurHP != pet.FullHP)
 				{
 					SendPetStat(pet.Slot, 25, pet.CurHP, 0);
@@ -1070,6 +1094,8 @@ namespace Game
 			SendPetStat(pet.Slot, 44, pet.FullMdef, 0);
 			SendPetStat(pet.Slot, 214, pet.EquipSpd, 0);
 			SendPetStat(pet.Slot, 45, pet.FullSpd, 0);
+			SendPetStat(pet.Slot, 62, pet.Potential, 0);
+			SendPetStat(pet.Slot, 38, pet.SkillPoints, 0);
 		}
 
 		public SendPacket BuildPetEquipLoginPacket(byte petSlot, ushort itemId, byte damage)
@@ -1104,7 +1130,46 @@ namespace Game
 
 		public void SendMountPet(byte slot, uint npcId)
 		{
-			Send(Tools.FromFormat("bbbdd", 15, 16, slot, CharID, npcId));
+			PetData pet = GetPet(slot);
+			SendPacket sp = new SendPacket(17652);
+			sp.Pack8(15);
+			sp.Pack8(16);
+			sp.Pack8(slot);
+			sp.Pack32(CharID);
+			sp.Pack32(npcId);
+			sp.Pack16(0);
+			for (int i = 0; i < 6; i++)
+			{
+				ushort eqId = (pet != null && pet.EquipIds != null && i < pet.EquipIds.Length) ? pet.EquipIds[i] : (ushort)0;
+				sp.Pack16(eqId);
+				sp.Pack16(0);
+			}
+			Send(sp);
+		}
+
+		public void RecalcMountedSaddleBonuses(bool sendStats = true)
+		{
+			int hp = 0, atk = 0, def = 0, matk = 0, mdef = 0, spd = 0;
+			bool comfort = false;
+			PetData pet = (_mountedPetSlot >= 1 && _mountedPetSlot <= 4) ? GetPet(_mountedPetSlot) : null;
+			ushort saddleId = (pet != null && pet.EquipIds != null && pet.EquipIds.Length >= 6) ? pet.EquipIds[5] : (ushort)0;
+			if (pet != null && saddleId > 0)
+			{
+				switch (saddleId)
+				{
+					case 25535: atk = pet.RawAtk / 3; break;    // 猛擊馬鞍 (+33.3% ATK)
+					case 25536: matk = pet.RawMatk / 3; break;  // 睿智馬鞍 (+33.3% MATK)
+					case 25208: spd = pet.RawSpd / 3; break;    // 敏捷馬鞍 (+33.3% SPD)
+					case 25641: hp = pet.RawHP / 3; break;      // 體力馬鞍 (+33.3% MaxHP)
+					case 25539: def = pet.RawDef / 5; break;    // 防禦馬鞍 (+20% DEF)
+					case 25625: mdef = pet.RawMdef / 5; break;  // 魔防馬鞍 (+20% MDEF)
+					case 25540: spd = -(pet.RawSpd / 3); break; // 降敏馬鞍 (-33.3% SPD)
+					case 25214: comfort = true; break;          // 舒適馬鞍
+				}
+			}
+			SetSaddleBonuses(hp, atk, def, matk, mdef, spd, comfort);
+			if (CurHP > FullHP) CurHP = FullHP;
+			if (sendStats) Send8_1(false);
 		}
 
 		public void SendDismountPet()
@@ -1130,6 +1195,7 @@ namespace Game
 			{
 				SendMountPet(slot, npcId);
 			}
+			RecalcMountedSaddleBonuses(notifyClient);
 			return true;
 		}
 
@@ -1143,6 +1209,7 @@ namespace Game
 			{
 				SendDismountPet();
 			}
+			RecalcMountedSaddleBonuses(notifyClient);
 		}
 
 		public void SendAllPetsOnLogin()

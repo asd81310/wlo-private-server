@@ -64,10 +64,10 @@ namespace Game.Code
 							this[b].Damage,
 							this[b].Ammt,
 							b,
-							0u,
-							0u,
-							0u,
-							0u
+							this[b].SocketID,
+							this[b].BombID,
+							this[b].SewID,
+							this[b].Forge
 						});
 					}
 					return dictionary;
@@ -326,7 +326,29 @@ namespace Game.Code
 				int totalPlaced = 0;
 				int h = Math.Max(1, item.Height);
 				int w = Math.Max(1, item.Width);
-				for (byte b = 1; b < 51; b++)
+
+				// Two-pass stacking when at == 0 && item.Stackable (matches client FUN_00822b00):
+				// Pass 1: stack onto existing matching slots first across 1..50
+				if (at == 0 && item.Stackable)
+				{
+					for (byte b = 1; b < 51 && remaining > 0; b++)
+					{
+						if (this[b].ItemID == item.ItemID && this[b].SpaceLeft > 0)
+						{
+							byte add = (byte)Math.Min(remaining, this[b].SpaceLeft);
+							this[b].Ammt += add;
+							remaining -= add;
+							totalPlaced += add;
+							if (sendData && owner != null)
+							{
+								SendAddItemPacket(item, add);
+							}
+						}
+					}
+				}
+
+				// Pass 2 (or single-slot placement when at != 0 / non-stackable)
+				for (byte b = 1; b < 51 && remaining > 0; b++)
 				{
 					if (at != 0)
 					{
@@ -375,13 +397,7 @@ namespace Game.Code
 					remaining -= placedHere;
 					if (placedHere > 0 && sendData && owner != null)
 					{
-						SendPacket sendPacket = new SendPacket(17652);
-						sendPacket.Pack8(23);
-						sendPacket.Pack8(6);
-						sendPacket.Pack16(item.ItemID);
-						sendPacket.Pack8(placedHere);
-						sendPacket.PackArray(new byte[26]);
-						owner.Send(sendPacket);
+						SendAddItemPacket(item, placedHere);
 					}
 					if (remaining <= 0 || at != 0)
 					{
@@ -390,6 +406,27 @@ namespace Game.Code
 				}
 				return totalPlaced;
 			}
+		}
+
+		private void SendAddItemPacket(Item item, byte qty)
+		{
+			if (owner == null || item == null || qty == 0) return;
+			SendPacket sendPacket = new SendPacket(17652);
+			sendPacket.Pack8(23);
+			sendPacket.Pack8(6);
+			sendPacket.Pack16(item.ItemID);
+			sendPacket.Pack8(qty);
+			byte[] extra = new byte[26];
+			extra[0] = 0;
+			extra[1] = item.Damage;
+			extra[10] = (byte)(item.SocketID & 0xFF);
+			extra[11] = (byte)(item.SocketID >> 8);
+			extra[20] = item.Forge;
+			extra[21] = item.BombID;
+			extra[22] = (byte)(item.SewID & 0xFF);
+			extra[23] = (byte)(item.SewID >> 8);
+			sendPacket.PackArray(extra);
+			owner.Send(sendPacket);
 		}
 
 		public bool CanAddBatch(IEnumerable<KeyValuePair<ushort, int>> entries)
@@ -655,11 +692,40 @@ namespace Game.Code
 							sendPacket.Pack8(this[b].Ammt);
 							sendPacket.Pack8(this[b].Damage);
 							byte[] nVal = new byte[26];
+							nVal[8] = (byte)(this[b].SocketID & 0xFF);
+							nVal[9] = (byte)(this[b].SocketID >> 8);
+							nVal[18] = this[b].Forge;
+							nVal[19] = this[b].BombID;
+							nVal[20] = (byte)(this[b].SewID & 0xFF);
+							nVal[21] = (byte)(this[b].SewID >> 8);
 							sendPacket.PackArray(nVal);
 						}
 					}
 				}
 				return sendPacket.Buffer;
+			}
+		}
+
+		public byte SendSlotRefresh(byte slot)
+		{
+			if (slot < 1 || slot > 50) return slot;
+			lock (mylock)
+			{
+				InvItem item = this[slot];
+				if (item == null || item.ItemID == 0 || item.Ammt == 0) return slot;
+				InvItem removed = RemoveItem(slot, item.Ammt, true);
+				if (removed == null || removed.ItemID == 0) return slot;
+				byte targetSlot = slot;
+				for (byte b = 1; b < 51; b++)
+				{
+					if (CanPlace(b, removed))
+					{
+						targetSlot = b;
+						break;
+					}
+				}
+				AddItem(removed, 0, true);
+				return targetSlot;
 			}
 		}
 
@@ -671,6 +737,7 @@ namespace Game.Code
 			}
 			if (ammt == 0) ammt = 1;
 			InvItem src;
+			ushort trySpecialId = 0;
 			lock (mylock)
 			{
 				src = this[slot];
@@ -718,8 +785,10 @@ namespace Game.Code
 					 src.Type == eItemType.Pet_Fruit);
 				if (!isConsumable)
 				{
-					return;
+					trySpecialId = src.ItemID;
 				}
+				else
+				{
 				if (tgrt >= 1 && tgrt <= 4)
 				{
 					PetData pet = owner.GetPet(tgrt);
@@ -787,6 +856,15 @@ namespace Game.Code
 				{
 					owner.CurSP = Math.Min(owner.FullSP, owner.CurSP + spPer * used.Ammt);
 				}
+				}
+			}
+			if (trySpecialId != 0)
+			{
+				if (Player.OnSpecialItemUsed != null)
+				{
+					Player.OnSpecialItemUsed(owner, slot, trySpecialId);
+				}
+				return;
 			}
 			owner.Send8_1(false);
 			owner.Send(Tools.FromFormat("bb", 23, 15));

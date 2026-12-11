@@ -1,0 +1,487 @@
+################################################################
+## ac 71 0
+################################################################
+AC 71 (0x47): RECV(S->C)=0x006e1ad8  SEND(C->S)=0x006cdc35
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC71 @ 0x006e1ad8 (ceiling 0x006e21b0, inside (no function)) -> PseudoDisassembler ===== */
+  006e1ad8: MOV EAX,dword ptr [EBP + -0x8]
+  006e1adb: XOR EBX,EBX
+  006e1add: MOV BL,byte ptr [EAX]
+  006e1adf: ADD EBX,-0x6
+  006e1ae2: CMP EBX,0x10
+  006e1ae5: JA 0x006e3362
+  006e1aeb: JMP dword ptr [EBX*0x4 + 0x6e1af2]
+  006e1af2: SBB EBP,dword ptr SS:[ESI]
+  006e1af6: ADD BL,byte ptr [ESI + EBP*0x2]
+  006e1af9: ADD byte ptr [EBX + 0x1c],AH
+  006e1afc: OUTSB DX,ESI
+  006e1afd: ADD BH,CH
+  006e1aff: SBB EAX,0x1ce7006e
+  006e1b04: OUTSB DX,ESI
+  006e1b05: ADD byte ptr [EAX + 0x1e],CH
+  006e1b08: OUTSB DX,ESI
+  006e1b09: ADD byte ptr [EDI],DL
+  006e1b0b: POP DS
+  006e1b0c: OUTSB DX,ESI
+  006e1b0d: ADD byte ptr [EDX + 0x33],AH
+  006e1b10: OUTSB DX,ESI
+  006e1b11: ADD DH,AL
+  006e1b13: POP DS
+  006e1b14: OUTSB DX,ESI
+  006e1b15: ADD byte ptr [EDX + 0x33],AH
+  006e1b18: OUTSB DX,ESI
+  006e1b19: ADD byte ptr [EBP + 0x20],DH
+  006e1b1c: OUTSB DX,ESI
+  006e1b1d: ADD byte ptr [EDX + 0x33],AH
+  006e1b20: OUTSB DX,ESI
+  006e1b21: ADD byte ptr [EDX + 0x33],AH
+  006e1b24: OUTSB DX,ESI
+  006e1b25: ADD byte ptr [EBX + 0x1d],CH
+  006e1b28: OUTSB DX,ESI
+  006e1b29: ADD DH,CH
+  006e1b2b: AND byte ptr [ESI],CH
+  006e1b2e: AND dword ptr [BP + 0x0],EBP
+  006e1b32: PUSHFD
+  006e1b33: SBB EBP,dword ptr [ESI]
+  006e1b36: MOV EAX,[0x008b4be0]
+  006e1b3b: CMP dword ptr [EAX],0x0
+  006e1b3e: JZ 0x006e3362
+  006e1b44: MOV EAX,dword ptr [EBP + -0x8]
+  006e1b47: MOV AL,byte ptr [EAX + 0x1]
+  006e1b4a: DEC AL
+  006e1b4c: JZ 0x006e1b57
+  006e1b4e: DEC AL
+  006e1b50: JZ 0x006e1b7f
+  006e1b52: JMP 0x006e3362
+
+/* --- Local jump table @ 0x006e1af2 --- */
+  [0] -> 0x006e1b36
+      006e1b36: MOV EAX,[0x008b4be0]
+      006e1b3b: CMP dword ptr [EAX],0x0
+      006e1b3e: JZ 0x006e3362
+      006e1b44: MOV EAX,dword ptr [EBP + -0x8]
+      006e1b47: MOV AL,byte ptr [EAX + 0x1]
+      006e1b4a: DEC AL
+      006e1b4c: JZ 0x006e1b57
+      006e1b4e: DEC AL
+      006e1b50: JZ 0x006e1b7f
+      006e1b52: JMP 0x006e3362
+  [1] -> 0x006e1c02
+      006e1c02: MOV EAX,[0x008b53c4]
+      006e1c07: CMP dword ptr [EAX],0x0
+      006e1c0a: JZ 0x006e3362
+      006e1c10: MOV EAX,dword ptr [EBP + -0x8]
+      006e1c13: MOV AL,byte ptr [EAX + 0x1]
+      006e1c16: DEC AL
+      006e1c18: JZ 0x006e1c27
+      006e1c1a: DEC AL
+      006e1c1c: JZ 0x006e1c3b
+      006e1c1e: DEC AL
+      006e1c20: JZ 0x006e1c4f
+      006e1c22: JMP 0x006e3362
+  [2] -> 0x006e1c63
+      006e1c63: MOV EAX,[0x008b4b18]
+      006e1c68: CMP dword ptr [EAX],0x0
+      006e1c6b: JZ 0x006e3362
+      006e1c71: MOV EAX,dword ptr [EBP + -0x8]
+      006e1c74: MOV AL,byte ptr [EAX + 0x1]
+      006e1c77: DEC AL
+      006e1c79: JZ 0x006e1c84
+      006e1c7b: DEC AL
+      006e1c7d: JZ 0x006e1cc4
+      006e1c7f: JMP 0x006e3362
+  [3] -> 0x006e1def
+      006e1def: MOV EAX,[0x008b4504]
+      006e1df4: CMP dword ptr [EAX],0x0
+      006e1df7: JZ 0x006e3362
+      006e1dfd: MOV EAX,dword ptr [EBP + -0x8]
+      006e1e00: MOV AL,byte ptr [EAX + 0x1]
+      006e1e03: DEC AL
+      006e1e05: JZ 0x006e1e18
+      006e1e07: DEC AL
+      006e1e09: JZ 0x006e1e2c
+      006e1e0b: DEC AL
+      006e1e0d: JZ 0x006e1e40
+      006e1e0f: DEC AL
+      006e1e11: JZ 0x006e1e54
+      006e1e13: JMP 0x006e3362
+  [4] -> 0x006e1ce7
+      006e1ce7: MOV EAX,[0x008b4768]
+      006e1cec: CMP dword ptr [EAX],0x0
+      006e1cef: JZ 0x006e3362
+      006e1cf5: MOV EAX,dword ptr [EBP + -0x8]
+      006e1cf8: MOV AL,byte ptr [EAX + 0x1]
+      006e1cfb: DEC AL
+      006e1cfd: JZ 0x006e1d08
+      006e1cff: DEC AL
+      006e1d01: JZ 0x006e1d48
+      006e1d03: JMP 0x006e3362
+  [5] -> 0x006e1e68
+      006e1e68: MOV EAX,[0x008b4e7c]
+      006e1e6d: CMP dword ptr [EAX],0x0
+      006e1e70: JZ 0x006e3362
+      006e1e76: MOV EAX,dword ptr [EBP + -0x8]
+      006e1e79: MOVZX EAX,byte ptr [EAX + 0x1]
+      006e1e7d: CMP EAX,0x5
+      006e1e80: JA 0x006e3362
+      006e1e86: JMP dword ptr [EAX*0x4 + 0x6e1e8d]
+  [6] -> 0x006e1f17
+      006e1f17: MOV EAX,[0x008b4900]
+      006e1f1c: CMP dword ptr [EAX],0x0
+      006e1f1f: JZ 0x006e3362
+      006e1f25: MOV EAX,dword ptr [EBP + -0x8]
+      006e1f28: MOVZX EAX,byte ptr [EAX + 0x1]
+      006e1f2c: CMP EAX,0x5
+      006e1f2f: JA 0x006e3362
+      006e1f35: JMP dword ptr [EAX*0x4 + 0x6e1f3c]
+  [7] -> 0x006e3362
+      006e3362: XOR EAX,EAX
+      006e3364: POP EDX
+      006e3365: POP ECX
+      006e3366: POP ECX
+      006e3367: MOV dword ptr FS:[EAX],EDX
+      006e336a: PUSH 0x6e34ed
+      006e336f: LEA EAX,[EBP + 0xfffff3c8]
+      006e3375: MOV EDX,0x5a
+      006e337a: CALL 0x00403ec8
+      006e337f: LEA EAX,[EBP + 0xfffff538]
+      006e3385: MOV EDX,0x8
+      006e338a: CALL 0x00403ec8
+      006e338f: LEA EAX,[EBP + 0xfffff578]
+      006e3395: MOV EDX,0x2
+      006e339a: CALL 0x00403ec8
+      006e339f: LEA EAX,[EBP + 0xfffff580]
+  [8] -> 0x006e1fc6
+      006e1fc6: MOV EAX,[0x008b52fc]
+      006e1fcb: CMP dword ptr [EAX],0x0
+      006e1fce: JZ 0x006e3362
+      006e1fd4: MOV EAX,dword ptr [EBP + -0x8]
+      006e1fd7: MOVZX EAX,byte ptr [EAX + 0x1]
+      006e1fdb: CMP EAX,0x5
+      006e1fde: JA 0x006e3362
+      006e1fe4: JMP dword ptr [EAX*0x4 + 0x6e1feb]
+  [9] -> 0x006e3362
+  [10] -> 0x006e2075
+      006e2075: MOV EAX,[0x008b4f9c]
+      006e207a: CMP dword ptr [EAX],0x0
+      006e207d: JZ 0x006e3362
+      006e2083: MOV EAX,dword ptr [EBP + -0x8]
+      006e2086: MOV AL,byte ptr [EAX + 0x1]
+      006e2089: DEC AL
+      006e208b: JZ 0x006e209e
+      006e208d: DEC AL
+      006e208f: JZ 0x006e20b2
+      006e2091: DEC AL
+      006e2093: JZ 0x006e20c6
+      006e2095: DEC AL
+      006e2097: JZ 0x006e20da
+      006e2099: JMP 0x006e3362
+  [11] -> 0x006e3362
+  [12] -> 0x006e3362
+  [13] -> 0x006e1d6b
+      006e1d6b: MOV EAX,[0x008b5410]
+      006e1d70: CMP dword ptr [EAX],0x0
+      006e1d73: JZ 0x006e3362
+      006e1d79: MOV EAX,dword ptr [EBP + -0x8]
+      006e1d7c: MOV AL,byte ptr [EAX + 0x1]
+      006e1d7f: DEC AL
+      006e1d81: JZ 0x006e1d8c
+      006e1d83: DEC AL
+      006e1d85: JZ 0x006e1dcc
+      006e1d87: JMP 0x006e3362
+  [14] -> 0x006e20ee
+      006e20ee: MOV EAX,[0x008b4434]
+      006e20f3: CMP dword ptr [EAX],0x0
+      006e20f6: JZ 0x006e3362
+      006e20fc: MOV EAX,dword ptr [EBP + -0x8]
+      006e20ff: MOV AL,byte ptr [EAX + 0x1]
+      006e2102: DEC AL
+      006e2104: JZ 0x006e2117
+      006e2106: DEC AL
+      006e2108: JZ 0x006e212b
+      006e210a: DEC AL
+      006e210c: JZ 0x006e213f
+      006e210e: DEC AL
+      006e2110: JZ 0x006e2153
+      006e2112: JMP 0x006e3362
+  [15] -> 0x006e2167
+      006e2167: MOV EAX,[0x008b4cf8]
+      006e216c: CMP dword ptr [EAX],0x0
+      006e216f: JZ 0x006e3362
+      006e2175: MOV EAX,dword ptr [EBP + -0x8]
+      006e2178: MOV AL,byte ptr [EAX + 0x1]
+      006e217b: SUB AL,0x2
+      006e217d: JZ 0x006e2188
+      006e217f: DEC AL
+      006e2181: JZ 0x006e219c
+      006e2183: JMP 0x006e3362
+  [16] -> 0x006e1b9c
+      006e1b9c: MOV EAX,[0x008b4be0]
+      006e1ba1: CMP dword ptr [EAX],0x0
+      006e1ba4: JZ 0x006e3362
+      006e1baa: MOV EAX,dword ptr [EBP + -0x8]
+      006e1bad: MOV AL,byte ptr [EAX + 0x1]
+      006e1bb0: DEC AL
+      006e1bb2: JZ 0x006e1bbd
+      006e1bb4: DEC AL
+      006e1bb6: JZ 0x006e1be5
+      006e1bb8: JMP 0x006e3362
+
+/* --- Standalone callees from RECV AC71 --- */
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC71 @ 0x006cdc35 (ceiling 0x006ce5c3, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006cdc35: XOR EAX,EAX
+  006cdc37: MOV AL,byte ptr [EBP + -0x6]
+  006cdc3a: ADD EAX,-0x6
+  006cdc3d: CMP EAX,0x10
+  006cdc40: JA 0x006d15cd
+  006cdc46: JMP dword ptr [EAX*0x4 + 0x6cdc4d]
+  006cdc4d: XCHG EAX,ECX
+  006cdc4e: FSUBR double ptr [EAX + EAX*0x1 + -0x25]
+
+/* --- Local jump table @ 0x006cdc4d --- */
+  [0] -> 0x006cdc91
+      006cdc91: LEA EAX,[EBP + 0xfffffed0]
+      006cdc97: MOV DL,byte ptr [EBP + -0x5]
+      006cdc9a: MOV byte ptr [EAX + 0x1],DL
+      006cdc9d: MOV byte ptr [EAX],0x1
+      006cdca0: LEA EDX,[EBP + 0xfffffed0]
+      006cdca6: LEA EAX,[EBP + 0xfffffecc]
+      006cdcac: CALL 0x00402bd0
+      006cdcb1: LEA EAX,[EBP + 0xfffffec8]
+      006cdcb7: MOV DL,byte ptr [EBP + -0x6]
+      006cdcba: MOV byte ptr [EAX + 0x1],DL
+      006cdcbd: MOV byte ptr [EAX],0x1
+      006cdcc0: LEA EDX,[EBP + 0xfffffec8]
+      006cdcc6: LEA EAX,[EBP + 0xfffffecc]
+      006cdccc: MOV CL,0x2
+      006cdcce: CALL 0x00402ba0
+      006cdcd3: LEA EDX,[EBP + 0xfffffecc]
+  [1] -> 0x006cdddb
+      006cdddb: LEA EAX,[EBP + 0xfffffed0]
+      006cdde1: MOV DL,byte ptr [EBP + -0x5]
+      006cdde4: MOV byte ptr [EAX + 0x1],DL
+      006cdde7: MOV byte ptr [EAX],0x1
+      006cddea: LEA EDX,[EBP + 0xfffffed0]
+      006cddf0: LEA EAX,[EBP + 0xfffffecc]
+      006cddf6: CALL 0x00402bd0
+      006cddfb: MOV EDX,0x6d19f0
+      006cde00: LEA EAX,[EBP + 0xfffffecc]
+      006cde06: MOV CL,0x2
+      006cde08: CALL 0x00402ba0
+      006cde0d: LEA EDX,[EBP + 0xfffffecc]
+      006cde13: LEA EAX,[EBP + 0xfffffe78]
+      006cde19: CALL 0x00402bd0
+      006cde1e: LEA EAX,[EBP + 0xfffffec8]
+      006cde24: MOV EDX,dword ptr [0x008b53c4]
+  [2] -> 0x006cdf7e
+      006cdf7e: LEA EAX,[EBP + 0xfffffed0]
+      006cdf84: MOV DL,byte ptr [EBP + -0x5]
+      006cdf87: MOV byte ptr [EAX + 0x1],DL
+      006cdf8a: MOV byte ptr [EAX],0x1
+      006cdf8d: LEA EDX,[EBP + 0xfffffed0]
+      006cdf93: LEA EAX,[EBP + 0xfffffecc]
+      006cdf99: CALL 0x00402bd0
+      006cdf9e: LEA EAX,[EBP + 0xfffffec8]
+      006cdfa4: MOV DL,byte ptr [EBP + -0x6]
+      006cdfa7: MOV byte ptr [EAX + 0x1],DL
+      006cdfaa: MOV byte ptr [EAX],0x1
+      006cdfad: LEA EDX,[EBP + 0xfffffec8]
+      006cdfb3: LEA EAX,[EBP + 0xfffffecc]
+      006cdfb9: MOV CL,0x2
+      006cdfbb: CALL 0x00402ba0
+      006cdfc0: LEA EDX,[EBP + 0xfffffecc]
+  [3] -> 0x006cdeae
+      006cdeae: LEA EAX,[EBP + 0xfffffed0]
+      006cdeb4: MOV DL,byte ptr [EBP + -0x5]
+      006cdeb7: MOV byte ptr [EAX + 0x1],DL
+      006cdeba: MOV byte ptr [EAX],0x1
+      006cdebd: LEA EDX,[EBP + 0xfffffed0]
+      006cdec3: LEA EAX,[EBP + 0xfffffecc]
+      006cdec9: CALL 0x00402bd0
+      006cdece: MOV EDX,0x6d1a10
+      006cded3: LEA EAX,[EBP + 0xfffffecc]
+      006cded9: MOV CL,0x2
+      006cdedb: CALL 0x00402ba0
+      006cdee0: LEA EDX,[EBP + 0xfffffecc]
+      006cdee6: LEA EAX,[EBP + 0xfffffe78]
+      006cdeec: CALL 0x00402bd0
+      006cdef1: LEA EAX,[EBP + 0xfffffec8]
+      006cdef7: MOV EDX,dword ptr [0x008b4504]
+  [4] -> 0x006ce061
+      006ce061: LEA EAX,[EBP + 0xfffffed0]
+      006ce067: MOV DL,byte ptr [EBP + -0x5]
+      006ce06a: MOV byte ptr [EAX + 0x1],DL
+      006ce06d: MOV byte ptr [EAX],0x1
+      006ce070: LEA EDX,[EBP + 0xfffffed0]
+      006ce076: LEA EAX,[EBP + 0xfffffecc]
+      006ce07c: CALL 0x00402bd0
+      006ce081: LEA EAX,[EBP + 0xfffffec8]
+      006ce087: MOV DL,byte ptr [EBP + -0x6]
+      006ce08a: MOV byte ptr [EAX + 0x1],DL
+      006ce08d: MOV byte ptr [EAX],0x1
+      006ce090: LEA EDX,[EBP + 0xfffffec8]
+      006ce096: LEA EAX,[EBP + 0xfffffecc]
+      006ce09c: MOV CL,0x2
+      006ce09e: CALL 0x00402ba0
+      006ce0a3: LEA EDX,[EBP + 0xfffffecc]
+  [5] -> 0x006ce1ec
+      006ce1ec: LEA EAX,[EBP + 0xfffffed0]
+      006ce1f2: MOV DL,byte ptr [EBP + -0x5]
+      006ce1f5: MOV byte ptr [EAX + 0x1],DL
+      006ce1f8: MOV byte ptr [EAX],0x1
+      006ce1fb: LEA EDX,[EBP + 0xfffffed0]
+      006ce201: LEA EAX,[EBP + 0xfffffecc]
+      006ce207: CALL 0x00402bd0
+      006ce20c: LEA EAX,[EBP + 0xfffffec8]
+      006ce212: MOV DL,byte ptr [EBP + -0x6]
+      006ce215: MOV byte ptr [EAX + 0x1],DL
+      006ce218: MOV byte ptr [EAX],0x1
+      006ce21b: LEA EDX,[EBP + 0xfffffec8]
+      006ce221: LEA EAX,[EBP + 0xfffffecc]
+      006ce227: MOV CL,0x2
+      006ce229: CALL 0x00402ba0
+      006ce22e: LEA EDX,[EBP + 0xfffffecc]
+  [6] -> 0x006ce256
+      006ce256: LEA EAX,[EBP + 0xfffffed0]
+      006ce25c: MOV DL,byte ptr [EBP + -0x5]
+      006ce25f: MOV byte ptr [EAX + 0x1],DL
+      006ce262: MOV byte ptr [EAX],0x1
+      006ce265: LEA EDX,[EBP + 0xfffffed0]
+      006ce26b: LEA EAX,[EBP + 0xfffffecc]
+      006ce271: CALL 0x00402bd0
+      006ce276: LEA EAX,[EBP + 0xfffffec8]
+      006ce27c: MOV DL,byte ptr [EBP + -0x6]
+      006ce27f: MOV byte ptr [EAX + 0x1],DL
+      006ce282: MOV byte ptr [EAX],0x1
+      006ce285: LEA EDX,[EBP + 0xfffffec8]
+      006ce28b: LEA EAX,[EBP + 0xfffffecc]
+      006ce291: MOV CL,0x2
+      006ce293: CALL 0x00402ba0
+      006ce298: LEA EDX,[EBP + 0xfffffecc]
+  [7] -> 0x006d15cd
+      006d15cd: XOR EAX,EAX
+      006d15cf: POP EDX
+      006d15d0: POP ECX
+      006d15d1: POP ECX
+      006d15d2: MOV dword ptr FS:[EAX],EDX
+      006d15d5: PUSH 0x6d18f3
+      006d15da: LEA EAX,[EBP + 0xffffee88]
+      006d15e0: CALL 0x00403ea4
+      006d15e5: LEA EAX,[EBP + 0xffffee8c]
+      006d15eb: MOV EDX,0x3
+      006d15f0: CALL 0x00403ec8
+      006d15f5: LEA EAX,[EBP + 0xffffee98]
+      006d15fb: CALL 0x00403ea4
+      006d1600: LEA EAX,[EBP + 0xffffee9c]
+      006d1606: MOV EDX,0x5f
+      006d160b: CALL 0x00403ec8
+  [8] -> 0x006ce2fe
+      006ce2fe: LEA EAX,[EBP + 0xfffffed0]
+      006ce304: MOV DL,byte ptr [EBP + -0x5]
+      006ce307: MOV byte ptr [EAX + 0x1],DL
+      006ce30a: MOV byte ptr [EAX],0x1
+      006ce30d: LEA EDX,[EBP + 0xfffffed0]
+      006ce313: LEA EAX,[EBP + 0xfffffecc]
+      006ce319: CALL 0x00402bd0
+      006ce31e: LEA EAX,[EBP + 0xfffffec8]
+      006ce324: MOV DL,byte ptr [EBP + -0x6]
+      006ce327: MOV byte ptr [EAX + 0x1],DL
+      006ce32a: MOV byte ptr [EAX],0x1
+      006ce32d: LEA EDX,[EBP + 0xfffffec8]
+      006ce333: LEA EAX,[EBP + 0xfffffecc]
+      006ce339: MOV CL,0x2
+      006ce33b: CALL 0x00402ba0
+      006ce340: LEA EDX,[EBP + 0xfffffecc]
+  [9] -> 0x006d15cd
+  [10] -> 0x006ce3a6
+      006ce3a6: LEA EAX,[EBP + 0xfffffed0]
+      006ce3ac: MOV DL,byte ptr [EBP + -0x5]
+      006ce3af: MOV byte ptr [EAX + 0x1],DL
+      006ce3b2: MOV byte ptr [EAX],0x1
+      006ce3b5: LEA EDX,[EBP + 0xfffffed0]
+      006ce3bb: LEA EAX,[EBP + 0xfffffecc]
+      006ce3c1: CALL 0x00402bd0
+      006ce3c6: LEA EAX,[EBP + 0xfffffec8]
+      006ce3cc: MOV DL,byte ptr [EBP + -0x6]
+      006ce3cf: MOV byte ptr [EAX + 0x1],DL
+      006ce3d2: MOV byte ptr [EAX],0x1
+      006ce3d5: LEA EDX,[EBP + 0xfffffec8]
+      006ce3db: LEA EAX,[EBP + 0xfffffecc]
+      006ce3e1: MOV CL,0x2
+      006ce3e3: CALL 0x00402ba0
+      006ce3e8: LEA EDX,[EBP + 0xfffffecc]
+  [11] -> 0x006d15cd
+  [12] -> 0x006d15cd
+  [13] -> 0x006ce109
+      006ce109: LEA EAX,[EBP + 0xfffffed0]
+      006ce10f: MOV DL,byte ptr [EBP + -0x5]
+      006ce112: MOV byte ptr [EAX + 0x1],DL
+      006ce115: MOV byte ptr [EAX],0x1
+      006ce118: LEA EDX,[EBP + 0xfffffed0]
+      006ce11e: LEA EAX,[EBP + 0xfffffecc]
+      006ce124: CALL 0x00402bd0
+      006ce129: LEA EAX,[EBP + 0xfffffec8]
+      006ce12f: MOV DL,byte ptr [EBP + -0x6]
+      006ce132: MOV byte ptr [EAX + 0x1],DL
+      006ce135: MOV byte ptr [EAX],0x1
+      006ce138: LEA EDX,[EBP + 0xfffffec8]
+      006ce13e: LEA EAX,[EBP + 0xfffffecc]
+      006ce144: MOV CL,0x2
+      006ce146: CALL 0x00402ba0
+      006ce14b: LEA EDX,[EBP + 0xfffffecc]
+  [14] -> 0x006ce44b
+      006ce44b: LEA EAX,[EBP + 0xfffffed0]
+      006ce451: MOV DL,byte ptr [EBP + -0x5]
+      006ce454: MOV byte ptr [EAX + 0x1],DL
+      006ce457: MOV byte ptr [EAX],0x1
+      006ce45a: LEA EDX,[EBP + 0xfffffed0]
+      006ce460: LEA EAX,[EBP + 0xfffffecc]
+      006ce466: CALL 0x00402bd0
+      006ce46b: MOV EDX,0x6d1a14
+      006ce470: LEA EAX,[EBP + 0xfffffecc]
+      006ce476: MOV CL,0x2
+      006ce478: CALL 0x00402ba0
+      006ce47d: LEA EDX,[EBP + 0xfffffecc]
+      006ce483: LEA EAX,[EBP + 0xfffffe78]
+      006ce489: CALL 0x00402bd0
+      006ce48e: LEA EAX,[EBP + 0xfffffec8]
+      006ce494: MOV EDX,dword ptr [0x008b4434]
+  [15] -> 0x006ce51b
+      006ce51b: LEA EAX,[EBP + 0xfffffed0]
+      006ce521: MOV DL,byte ptr [EBP + -0x5]
+      006ce524: MOV byte ptr [EAX + 0x1],DL
+      006ce527: MOV byte ptr [EAX],0x1
+      006ce52a: LEA EDX,[EBP + 0xfffffed0]
+      006ce530: LEA EAX,[EBP + 0xfffffecc]
+      006ce536: CALL 0x00402bd0
+      006ce53b: LEA EAX,[EBP + 0xfffffec8]
+      006ce541: MOV DL,byte ptr [EBP + -0x6]
+      006ce544: MOV byte ptr [EAX + 0x1],DL
+      006ce547: MOV byte ptr [EAX],0x1
+      006ce54a: LEA EDX,[EBP + 0xfffffec8]
+      006ce550: LEA EAX,[EBP + 0xfffffecc]
+      006ce556: MOV CL,0x2
+      006ce558: CALL 0x00402ba0
+      006ce55d: LEA EDX,[EBP + 0xfffffecc]
+  [16] -> 0x006cdd36
+      006cdd36: LEA EAX,[EBP + 0xfffffed0]
+      006cdd3c: MOV DL,byte ptr [EBP + -0x5]
+      006cdd3f: MOV byte ptr [EAX + 0x1],DL
+      006cdd42: MOV byte ptr [EAX],0x1
+      006cdd45: LEA EDX,[EBP + 0xfffffed0]
+      006cdd4b: LEA EAX,[EBP + 0xfffffecc]
+      006cdd51: CALL 0x00402bd0
+      006cdd56: LEA EAX,[EBP + 0xfffffec8]
+      006cdd5c: MOV DL,byte ptr [EBP + -0x6]
+      006cdd5f: MOV byte ptr [EAX + 0x1],DL
+      006cdd62: MOV byte ptr [EAX],0x1
+      006cdd65: LEA EDX,[EBP + 0xfffffec8]
+      006cdd6b: LEA EAX,[EBP + 0xfffffecc]
+      006cdd71: MOV CL,0x2
+      006cdd73: CALL 0x00402ba0
+      006cdd78: LEA EDX,[EBP + 0xfffffecc]
+
+/* --- Standalone callees from SEND AC71 --- */

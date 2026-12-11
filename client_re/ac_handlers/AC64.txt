@@ -1,0 +1,27 @@
+################################################################
+## ac 64 0
+################################################################
+AC 64 (0x40): RECV(S->C)=0x006e140b  SEND(C->S)=0x006cce7b
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC64 @ 0x006e140b (ceiling 0x006e141f, inside (no function)) -> PseudoDisassembler ===== */
+  006e140b: MOV EAX,[0x008b5688]
+  006e1410: MOV EAX,dword ptr [EAX]
+  006e1412: MOV EDX,dword ptr [EBP + -0x8]
+  006e1415: CALL 0x007d5c08
+  006e141a: JMP 0x006e3362
+
+/* --- Standalone callees from RECV AC64 --- */
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC64 @ 0x006cce7b (ceiling 0x006cd1e4, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006cce7b: MOV AL,byte ptr [EBP + -0x6]
+  006cce7e: DEC AL
+  006cce80: JZ 0x006cce9f
+  006cce82: DEC AL
+  006cce84: JZ 0x006ccf51
+  006cce8a: DEC AL
+  006cce8c: JZ 0x006cd094
+  006cce92: DEC AL
+  006cce94: JZ 0x006cd13c
+  006cce9a: JMP 0x006d15cd

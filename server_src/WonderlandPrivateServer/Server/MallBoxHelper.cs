@@ -1,0 +1,1183 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using DataFiles;
+using Game;
+using Game.Code;
+using Game.Maps;
+using Network;
+using Wonderland_Private_Server.ActionCodes;
+
+namespace Server
+{
+	public static class MallBoxHelper
+	{
+		public struct BoxReward
+		{
+			public ushort ItemID;
+			public byte Qty;
+
+			public BoxReward(ushort itemId, byte qty)
+			{
+				ItemID = itemId;
+				Qty = qty;
+			}
+		}
+
+		public struct WeightedReward
+		{
+			public ushort ItemID;
+			public byte Qty;
+			public int Weight;
+
+			public WeightedReward(ushort itemId, byte qty, int weight)
+			{
+				ItemID = itemId;
+				Qty = qty;
+				Weight = weight;
+			}
+		}
+
+		private static readonly object _rngLock = new object();
+		private static readonly Random _rng = new Random();
+
+		// Fixed-content Mall gift boxes (type=17) and combo packs (type=26)
+		private static readonly Dictionary<ushort, BoxReward[]> _fixedBoxes = new Dictionary<ushort, BoxReward[]>
+		{
+			{ 26001, new BoxReward[] { new BoxReward(11101, 1) } }, // 天空之刃禮盒 -> 天空之刃
+			{ 26002, new BoxReward[] { new BoxReward(11102, 1) } }, // 法王劍禮盒 -> 法王劍
+			{ 26003, new BoxReward[] { new BoxReward(12072, 1) } }, // 獸魔叉禮盒 -> 獸魔叉
+			{ 26004, new BoxReward[] { new BoxReward(12073, 1) } }, // 靈魔叉禮盒 -> 靈魔叉
+			{ 26005, new BoxReward[] { new BoxReward(14076, 1) } }, // 閃耀之杖禮盒 -> 閃耀之杖
+			{ 26006, new BoxReward[] { new BoxReward(14078, 1) } }, // 光芒之杖禮盒 -> 光芒之杖
+			{ 26007, new BoxReward[] { new BoxReward(18063, 1) } }, // 通浦禮盒 -> 通浦
+			{ 26008, new BoxReward[] { new BoxReward(22135, 1) } }, // 能量光環禮盒 -> 能量光環
+			{ 26009, new BoxReward[] { new BoxReward(22157, 1) } }, // 黃金貓耳禮盒 -> 黃金貓耳
+			{ 26010, new BoxReward[] { new BoxReward(22158, 1) } }, // 黃金立耳禮盒 -> 黃金立耳
+			{ 26011, new BoxReward[] { new BoxReward(22159, 1) } }, // 玉兔耳禮盒 -> 玉兔耳
+			{ 26012, new BoxReward[] { new BoxReward(25191, 1) } }, // 闇惡魔翅膀禮盒 -> 闇惡魔翅膀
+			{ 26013, new BoxReward[] { new BoxReward(25192, 1) } }, // 權天使羽翼禮盒 -> 權天使羽翼
+			{ 26014, new BoxReward[] { new BoxReward(25215, 1) } }, // 大天使羽翼禮盒 -> 大天使羽翼
+			{ 26015, new BoxReward[] { new BoxReward(13061, 1) } }, // 月牙長弓禮盒 -> 月牙長弓
+			{ 26016, new BoxReward[] { new BoxReward(15050, 1) } }, // 黃金雙環禮盒 -> 黃金雙環
+			{ 26017, new BoxReward[] { new BoxReward(21174, 1) } }, // 紫翼服禮盒 -> 紫翼服
+			{ 26018, new BoxReward[] { new BoxReward(21213, 1) } }, // 功夫裝禮盒 -> 功夫裝
+			{ 26019, new BoxReward[] { new BoxReward(12101, 1) } }, // 雷鳴槍禮盒 -> 雷鳴槍
+			// 35100 練功組合包 -> 練功島招待卷 + 金菩薩卷 + 聖水福袋
+			{ 35100, new BoxReward[] { new BoxReward(34181, 1), new BoxReward(34101, 1), new BoxReward(34193, 1) } },
+			// 35103 女僕組合包 -> 機器女僕 + 智慧晶片
+			{ 35103, new BoxReward[] { new BoxReward(39066, 1), new BoxReward(37090, 1) } },
+			// 35105 寵物組合包 -> 七彩寵物蛋 + 遺忘寵卷
+			{ 35105, new BoxReward[] { new BoxReward(34172, 1), new BoxReward(34137, 1) } },
+			// 35106 果凍寵物包 -> 點頭果凍 + 遺忘寵卷
+			{ 35106, new BoxReward[] { new BoxReward(34119, 1), new BoxReward(34137, 1) } },
+			// 35107 女僕衣著包 -> 小貓女僕裝 + 兔子女僕裝 + 季節女僕裝
+			{ 35107, new BoxReward[] { new BoxReward(34177, 1), new BoxReward(34176, 1), new BoxReward(34175, 1) } },
+			// 35108 傢俱組合包 -> 屏風 + 虎皮地毯
+			{ 35108, new BoxReward[] { new BoxReward(39091, 1), new BoxReward(39083, 1) } },
+			// 35109 戰力滿滿包 -> 制式手榴彈 + 韓國辣年糕 + 豚骨味噌拉麵
+			{ 35109, new BoxReward[] { new BoxReward(33052, 1), new BoxReward(33053, 1), new BoxReward(32174, 1) } },
+			// 35110 衛星定位組合包 -> 衛星定位器 + 記憶晶片
+			{ 35110, new BoxReward[] { new BoxReward(34006, 1), new BoxReward(37257, 1) } }
+		};
+
+		// Weighted-random Mall lucky bags / eggs / pouches (type=25), weights in basis points (10000 = 100.00%)
+		// Probabilities sourced from https://wl.chinesegamer.net/mall_p2.asp
+		private static readonly Dictionary<ushort, WeightedReward[]> _randomBags = new Dictionary<ushort, WeightedReward[]>
+		{
+			// 34015 琉璃石袋
+			{ 34015, new WeightedReward[]
+				{
+					new WeightedReward(33040, 1, 2500), // 地琉璃
+					new WeightedReward(33041, 1, 2500), // 水琉璃
+					new WeightedReward(33042, 1, 2500), // 火琉璃
+					new WeightedReward(33043, 1, 2500)  // 風琉璃
+				}
+			},
+			// 34193 聖水福袋
+			{ 34193, new WeightedReward[]
+				{
+					new WeightedReward(34146, 1, 1600), // 2倍經驗聖水
+					new WeightedReward(34147, 1, 1300), // 2.5倍經驗聖水
+					new WeightedReward(34131, 1, 1100), // 3倍經驗聖水
+					new WeightedReward(34185, 1, 1000), // 3.5倍經驗聖水
+					new WeightedReward(34143, 1, 850),  // 4倍經驗聖水
+					new WeightedReward(34186, 1, 750),  // 4.5倍經驗聖水
+					new WeightedReward(34144, 1, 650),  // 5倍經驗聖水
+					new WeightedReward(34187, 1, 550),  // 5.5倍經驗聖水
+					new WeightedReward(34188, 1, 500),  // 6倍經驗聖水
+					new WeightedReward(34189, 1, 400),  // 8倍經驗聖水
+					new WeightedReward(34190, 1, 300),  // 10倍經驗聖水
+					new WeightedReward(34101, 1, 300),  // 金菩薩卷 x1
+					new WeightedReward(34101, 2, 250),  // 金菩薩卷 x2
+					new WeightedReward(34101, 3, 200),  // 金菩薩卷 x3
+					new WeightedReward(34101, 4, 150),  // 金菩薩卷 x4
+					new WeightedReward(34101, 5, 40),   // 金菩薩卷 x5
+					new WeightedReward(34136, 1, 30),   // 1%經驗膠囊
+					new WeightedReward(34145, 1, 20),   // 2%經驗膠囊
+					new WeightedReward(34086, 1, 10)    // 3%經驗膠囊
+				}
+			},
+			// 34199 夥伴強化福袋
+			{ 34199, new WeightedReward[]
+				{
+					new WeightedReward(27000, 1, 1000), // 無敵香蕉船
+					new WeightedReward(27007, 1, 1000), // 訓獸丸
+					new WeightedReward(27005, 1, 1000), // 大麥精力丸
+					new WeightedReward(27008, 1, 800),  // 妖精蜜糖
+					new WeightedReward(27001, 1, 800),  // 蘭花糖
+					new WeightedReward(27002, 1, 700),  // 絲絲糖漿
+					new WeightedReward(27004, 1, 700),  // 海賊釀酒
+					new WeightedReward(27017, 1, 500),  // 陳年威斯忌
+					new WeightedReward(27006, 1, 400),  // 艾琳牌機油
+					new WeightedReward(27003, 1, 400),  // 蘿卡香水
+					new WeightedReward(27009, 1, 300),  // 月神仙豆
+					new WeightedReward(27019, 1, 300),  // 草莓大福
+					new WeightedReward(27010, 1, 300),  // 惡魔禁果
+					new WeightedReward(27011, 1, 300),  // 莎莎棉花糖
+					new WeightedReward(27018, 1, 300),  // 鯛魚燒
+					new WeightedReward(27012, 1, 300),  // 狼族仙豆
+					new WeightedReward(27013, 1, 200),  // 山葵飯糰
+					new WeightedReward(27014, 1, 200),  // 補中益氣湯
+					new WeightedReward(27015, 1, 180),  // 天使羽毛
+					new WeightedReward(27016, 1, 180),  // 神力魔豆
+					new WeightedReward(27020, 1, 30),   // 愛情之水
+					new WeightedReward(27021, 1, 30),   // 智慧之水
+					new WeightedReward(27022, 1, 30),   // 法式紅茶
+					new WeightedReward(34139, 3, 50)    // 回點寵卷 x3
+				}
+			},
+			// 34171 禮物福袋
+			{ 34171, new WeightedReward[]
+				{
+					new WeightedReward(34105, 1, 1600), // 萬用接著劑
+					new WeightedReward(34137, 1, 1300), // 遺忘寵卷
+					new WeightedReward(34022, 1, 1100), // 帳篷調色盤
+					new WeightedReward(34120, 1, 900),  // 搖擺果凍
+					new WeightedReward(34167, 1, 800),  // 針線包
+					new WeightedReward(30101, 1, 700),  // 強化卷
+					new WeightedReward(34133, 1, 600),  // 空間契約
+					new WeightedReward(34121, 1, 400),  // 超滿足果凍
+					new WeightedReward(34160, 1, 300),  // 造型黏土
+					new WeightedReward(34122, 1, 200),  // 遺忘之卷
+					new WeightedReward(34141, 1, 100),  // 大神秘蛋
+					new WeightedReward(25144, 1, 100),  // 堅固腰帶
+					new WeightedReward(25033, 1, 100),  // 精神勳章
+					new WeightedReward(25032, 1, 100),  // 榮譽勳章
+					new WeightedReward(25031, 1, 100),  // 攻擊勳章
+					new WeightedReward(25030, 1, 100),  // 防禦勳章
+					new WeightedReward(25029, 1, 100),  // 反射項鍊
+					new WeightedReward(25027, 1, 100),  // 邪靈項鍊
+					new WeightedReward(25006, 1, 100),  // 邪鬼戒指
+					new WeightedReward(25034, 1, 100),  // 神聖徽章
+					new WeightedReward(25026, 1, 100),  // 誘惑項鍊
+					new WeightedReward(25019, 1, 100),  // 黑蛇耳環
+					new WeightedReward(25010, 1, 100),  // 青魅戒指
+					new WeightedReward(25041, 1, 100),  // 黑戒
+					new WeightedReward(21093, 1, 100),  // 白金皮甲
+					new WeightedReward(24119, 1, 100),  // 俠盜草鞋
+					new WeightedReward(21163, 1, 100),  // 天空武鬥服
+					new WeightedReward(24142, 1, 90),   // 白鈴腳環
+					new WeightedReward(24168, 1, 80),   // 休閒鞋
+					new WeightedReward(21198, 1, 60),   // 大日神主服
+					new WeightedReward(24167, 1, 50),   // 白皮長靴
+					new WeightedReward(21222, 1, 40),   // 軍服
+					new WeightedReward(34104, 1, 30),   // 修復扳手
+					new WeightedReward(34155, 1, 20),   // 拆卸小鉗子
+					new WeightedReward(21238, 1, 30)    // 翠綠羽翼服
+				}
+			},
+			// 34192 野戰福袋
+			{ 34192, new WeightedReward[]
+				{
+					new WeightedReward(30101, 1, 2000), // 強化卷
+					new WeightedReward(33054, 1, 1500), // 好孩子棒棒糖
+					new WeightedReward(33052, 1, 1300), // 制式手榴彈
+					new WeightedReward(33055, 1, 1200), // 強力保齡球
+					new WeightedReward(33053, 1, 900),  // 韓國辣年糕
+					new WeightedReward(34121, 1, 700),  // 超滿足果凍
+					new WeightedReward(33030, 1, 600),  // 燙手山芋
+					new WeightedReward(33029, 1, 500),  // 燙手年糕
+					new WeightedReward(34163, 1, 400),  // 神行卷軸
+					new WeightedReward(25228, 1, 300),  // 秤錘200t
+					new WeightedReward(34104, 1, 200),  // 修復扳手
+					new WeightedReward(34155, 1, 100),  // 拆卸小鉗子
+					new WeightedReward(24175, 1, 140),  // 野戰短靴
+					new WeightedReward(25194, 1, 100),  // 固定樁腳
+					new WeightedReward(34152, 1, 50),   // 拆卸鉗子
+					new WeightedReward(34165, 1, 10)    // 勝利金牌
+				}
+			},
+			// 34172 七彩寵物蛋
+			{ 34172, new WeightedReward[]
+				{
+					new WeightedReward(30240, 1, 40),   // 佐野兌換卷
+					new WeightedReward(30241, 1, 50),   // 霧丸兌換卷
+					new WeightedReward(30242, 1, 50),   // 后羿兌換卷
+					new WeightedReward(30243, 1, 60),   // 楊家將兌換卷
+					new WeightedReward(30193, 1, 400),  // 烏龜兌換卷
+					new WeightedReward(30194, 1, 400),  // 仙鶴兌換卷
+					new WeightedReward(30195, 1, 1000), // 犀牛兌換卷
+					new WeightedReward(30196, 1, 400),  // 斑馬兌換卷
+					new WeightedReward(30197, 1, 300),  // 藍馬兌換卷
+					new WeightedReward(30198, 1, 1200), // 獅子兌換卷
+					new WeightedReward(30199, 1, 100),  // 蛇魔女兌換卷
+					new WeightedReward(30200, 1, 200),  // 霸王花兌換卷
+					new WeightedReward(30201, 1, 200),  // 人參精兌換卷
+					new WeightedReward(30202, 1, 1100), // 蝴蝶兌換卷
+					new WeightedReward(30203, 1, 1100), // 水牛兌換卷
+					new WeightedReward(30204, 1, 100),  // 大腳兌換卷
+					new WeightedReward(30232, 1, 1000), // 河豚兌換卷
+					new WeightedReward(30233, 1, 1000), // 駱駝兌換卷
+					new WeightedReward(30234, 1, 400),  // 翼手龍兌換卷
+					new WeightedReward(30235, 1, 400),  // 小章魚兌換卷
+					new WeightedReward(30236, 1, 170),  // 海獅兌換卷
+					new WeightedReward(30237, 1, 140),  // 骷髏兵兌換卷
+					new WeightedReward(30244, 1, 20),   // 水怪兌換卷
+					new WeightedReward(30238, 1, 120),  // 金獅鳩兌換卷
+					new WeightedReward(30239, 1, 30),   // 獨角馬兌換卷
+					new WeightedReward(30296, 1, 20)    // 飛馬兌換卷
+				}
+			},
+			// 34248 卷軸福袋
+			{ 34248, new WeightedReward[]
+				{
+					new WeightedReward(34137, 1, 2500), // 遺忘寵卷
+					new WeightedReward(34181, 1, 2500), // 練功島招待卷
+					new WeightedReward(30101, 1, 1500), // 強化卷
+					new WeightedReward(34122, 1, 1200), // 遺忘之卷
+					new WeightedReward(34133, 1, 1200), // 空間契約
+					new WeightedReward(34163, 1, 900),  // 神行卷軸
+					new WeightedReward(34247, 1, 50),   // 小惡魔鍛造卷
+					new WeightedReward(34246, 1, 40),   // 權天使鍛造卷
+					new WeightedReward(34245, 1, 40),   // 力天使鍛造卷
+					new WeightedReward(34244, 1, 30),   // 座天使鍛造卷
+					new WeightedReward(34243, 1, 30),   // 智天使鍛造卷
+					new WeightedReward(34238, 1, 10)    // 熾天使鍛造卷
+				}
+			},
+			// 34201 變身福袋
+			{ 34201, new WeightedReward[]
+				{
+					new WeightedReward(34219, 1, 500), // 果凍怪飯糰
+					new WeightedReward(34204, 1, 500), // 小雞飯糰
+					new WeightedReward(34211, 1, 500), // 柴犬飯糰
+					new WeightedReward(34215, 1, 500), // 小猴子飯糰
+					new WeightedReward(34205, 1, 500), // 山怪飯糰
+					new WeightedReward(34210, 1, 500), // 摩艾飯糰
+					new WeightedReward(34203, 1, 500), // 幽靈飯糰
+					new WeightedReward(34202, 1, 500), // 聖靈飯糰
+					new WeightedReward(34206, 1, 500), // 木乃伊飯糰
+					new WeightedReward(34216, 1, 500), // 河童飯糰
+					new WeightedReward(34213, 1, 500), // 火星人飯糰
+					new WeightedReward(34218, 1, 500), // 幽谷蝶飯糰
+					new WeightedReward(34224, 1, 500), // 海獅飯糰
+					new WeightedReward(34217, 1, 500), // 南瓜怪飯糰
+					new WeightedReward(34226, 1, 400), // 忍者飯糰
+					new WeightedReward(34212, 1, 400), // 小青龍飯糰
+					new WeightedReward(34220, 1, 400), // 人參精飯糰
+					new WeightedReward(34209, 1, 400), // 大梵飯糰
+					new WeightedReward(34227, 1, 300), // 魯賓遜飯糰
+					new WeightedReward(34225, 1, 300), // 德古拉飯糰
+					new WeightedReward(34214, 1, 200), // 妮絲飯糰
+					new WeightedReward(34208, 1, 150), // 蘿卡飯糰
+					new WeightedReward(34223, 1, 150), // 夏綠蒂飯糰
+					new WeightedReward(34221, 1, 100), // 依娃飯糰
+					new WeightedReward(34207, 1, 100), // 弗雷德飯糰
+					new WeightedReward(34222, 1, 100)  // 安琪拉飯糰
+				}
+			},
+			// 34229 夥伴裝備福袋
+			{ 34229, new WeightedReward[]
+				{
+					new WeightedReward(22232, 1, 1200), // 龍牙護具
+					new WeightedReward(22231, 1, 1100), // 旅行者之帽
+					new WeightedReward(22234, 1, 1000), // 海賊眼罩
+					new WeightedReward(22230, 1, 900),  // 香蕉皮帽
+					new WeightedReward(23164, 1, 900),  // 祖母的翡翠手環
+					new WeightedReward(22233, 1, 900),  // 雷鳴髮夾
+					new WeightedReward(22235, 1, 600),  // 鬥神頭巾
+					new WeightedReward(24179, 1, 500),  // 牛仔馬刺靴
+					new WeightedReward(23165, 1, 500),  // 等離子穩定器
+					new WeightedReward(23166, 1, 400),  // 惡魔鈴鐺
+					new WeightedReward(22236, 1, 400),  // 精靈桂冠
+					new WeightedReward(21233, 1, 350),  // 月神披肩
+					new WeightedReward(21234, 1, 300),  // 日式棉襖
+					new WeightedReward(23167, 1, 250),  // 瑪雅鬥球手套
+					new WeightedReward(21235, 1, 200),  // 深紅肚兜
+					new WeightedReward(24180, 1, 150),  // 強獸人之靴
+					new WeightedReward(24181, 1, 100),  // 天使的繩鞋
+					new WeightedReward(24182, 1, 50),   // 炎雷法靴
+					new WeightedReward(25637, 1, 100),  // 聖女項鍊
+					new WeightedReward(22512, 1, 50),   // 戰神法冠
+					new WeightedReward(22513, 1, 50)    // 愛神法冠
+				}
+			},
+			// 34141 大神秘蛋 (bonus drop from 禮物福袋)
+			{ 34141, new WeightedReward[]
+				{
+					new WeightedReward(30101, 1, 2000), // 強化卷
+					new WeightedReward(34105, 1, 2000), // 萬用接著劑
+					new WeightedReward(34137, 1, 1500), // 遺忘寵卷
+					new WeightedReward(34122, 1, 1500), // 遺忘之卷
+					new WeightedReward(34131, 1, 1500), // 3倍經驗聖水
+					new WeightedReward(34101, 1, 1000), // 金菩薩卷
+					new WeightedReward(34155, 1, 500)   // 拆卸小鉗子
+				}
+			},
+			// 34367 古錐猴福袋
+			{ 34367, new WeightedReward[]
+				{
+					new WeightedReward(34337, 1, 2500), // 高級補血罐
+					new WeightedReward(34338, 1, 2500), // 高級補魔罐
+					new WeightedReward(34022, 1, 1000), // 帳篷調色盤
+					new WeightedReward(33054, 1, 1000), // 好孩子棒棒糖
+					new WeightedReward(34181, 1, 1000), // 練功島招待卷
+					new WeightedReward(34143, 1, 700),  // 4倍經驗聖水
+					new WeightedReward(34133, 1, 500),  // 空間契約
+					new WeightedReward(34163, 1, 400),  // 神行卷軸
+					new WeightedReward(30101, 1, 150),  // 強化卷
+					new WeightedReward(34351, 1, 130),  // 潛能還原丸
+					new WeightedReward(34238, 1, 60),   // 熾天使鍛造卷
+					new WeightedReward(30382, 1, 60)    // 古錐猴兌換卷
+				}
+			},
+			// 34346 俏皮海豚福袋
+			{ 34346, new WeightedReward[]
+				{
+					new WeightedReward(34337, 1, 2500), // 高級補血罐
+					new WeightedReward(34338, 1, 2500), // 高級補魔罐
+					new WeightedReward(34022, 1, 1000), // 帳篷調色盤
+					new WeightedReward(34270, 1, 900),  // 空間膠囊
+					new WeightedReward(34181, 1, 900),  // 練功島招待卷
+					new WeightedReward(34143, 1, 700),  // 4倍經驗聖水
+					new WeightedReward(34133, 1, 500),  // 空間契約
+					new WeightedReward(34163, 1, 500),  // 神行卷軸
+					new WeightedReward(30101, 1, 200),  // 強化卷
+					new WeightedReward(34238, 1, 180),  // 熾天使鍛造卷
+					new WeightedReward(61062, 1, 60),   // 混沌結晶
+					new WeightedReward(30370, 1, 60)    // 俏皮海豚兌換卷
+				}
+			},
+			// 34297 幽冥戰馬福袋
+			{ 34297, new WeightedReward[]
+				{
+					new WeightedReward(34337, 1, 2500), // 高級補血罐
+					new WeightedReward(34340, 1, 2500), // 強效補魔罐
+					new WeightedReward(34105, 1, 1000), // 萬用接著劑
+					new WeightedReward(34270, 1, 1000), // 空間膠囊
+					new WeightedReward(34181, 1, 1000), // 練功島招待卷
+					new WeightedReward(34143, 1, 800),  // 4倍經驗聖水
+					new WeightedReward(34133, 1, 400),  // 空間契約
+					new WeightedReward(34163, 1, 400),  // 神行卷軸
+					new WeightedReward(34269, 1, 200),  // 潛能激發丸
+					new WeightedReward(30101, 1, 80),   // 強化卷
+					new WeightedReward(34238, 1, 60),   // 熾天使鍛造卷
+					new WeightedReward(30350, 1, 60)    // 幽冥戰馬兌換卷
+				}
+			},
+			// 34296 一元福袋
+			{ 34296, new WeightedReward[]
+				{
+					new WeightedReward(34169, 1, 1500), // 竹蜻蜓
+					new WeightedReward(30334, 1, 1300), // 紫金寶箱鑰匙
+					new WeightedReward(32051, 50, 800), // 水果蛋糕 x50
+					new WeightedReward(32164, 50, 800), // 三色聖代 x50
+					new WeightedReward(32173, 10, 800), // 豚骨拉麵 x10
+					new WeightedReward(32174, 5, 800),  // 豚骨味噌拉麵 x5
+					new WeightedReward(34108, 1, 700),  // 2倍經驗藥水
+					new WeightedReward(33031, 2, 700),  // 鳳凰血 x2
+					new WeightedReward(33019, 3, 600),  // 痊癒藥水 x3
+					new WeightedReward(34335, 1, 500),  // 補血罐
+					new WeightedReward(34336, 1, 400),  // 補魔罐
+					new WeightedReward(34133, 1, 300),  // 空間契約
+					new WeightedReward(34167, 1, 200),  // 針線包
+					new WeightedReward(34170, 1, 200),  // 武器鑄模
+					new WeightedReward(34122, 1, 150),  // 遺忘之卷
+					new WeightedReward(34137, 1, 150),  // 遺忘寵卷
+					new WeightedReward(34269, 1, 60),   // 潛能激發丸
+					new WeightedReward(30101, 1, 40)    // 強化卷
+				}
+			},
+			// 56479 雪女福袋
+			{ 56479, new WeightedReward[]
+				{
+					new WeightedReward(34337, 1, 2500), // 高級補血罐
+					new WeightedReward(34338, 1, 2500), // 高級補魔罐
+					new WeightedReward(34143, 1, 1000), // 4倍經驗聖水
+					new WeightedReward(34181, 1, 1000), // 練功島招待卷
+					new WeightedReward(34133, 1, 1000), // 空間契約
+					new WeightedReward(34163, 1, 1000), // 神行卷軸
+					new WeightedReward(30101, 1, 300),  // 強化卷
+					new WeightedReward(27025, 1, 300),  // 冰雪花
+					new WeightedReward(34238, 1, 100),  // 熾天使鍛造卷
+					new WeightedReward(34500, 1, 150),  // 雪女轉生丹
+					new WeightedReward(30521, 1, 150)   // 雪女兌換卷
+				}
+			}
+		};
+
+		public static bool IsBoxItem(ushort itemId)
+		{
+			return _fixedBoxes.ContainsKey(itemId) || _randomBags.ContainsKey(itemId);
+		}
+
+		public static List<KeyValuePair<ushort, byte>> GetPreviewRewards(ushort bagItemId)
+		{
+			List<KeyValuePair<ushort, byte>> list = new List<KeyValuePair<ushort, byte>>();
+			BoxReward[] fixedList;
+			WeightedReward[] weightedList;
+			if (_fixedBoxes.TryGetValue(bagItemId, out fixedList))
+			{
+				for (int i = 0; i < fixedList.Length; i++)
+				{
+					list.Add(new KeyValuePair<ushort, byte>(fixedList[i].ItemID, fixedList[i].Qty));
+				}
+			}
+			else if (_randomBags.TryGetValue(bagItemId, out weightedList))
+			{
+				for (int i = 0; i < weightedList.Length; i++)
+				{
+					list.Add(new KeyValuePair<ushort, byte>(weightedList[i].ItemID, weightedList[i].Qty));
+				}
+			}
+			return list;
+		}
+
+		public static IEnumerable<ushort> GetAllRewardItemIds()
+		{
+			HashSet<ushort> seen = new HashSet<ushort>();
+			foreach (KeyValuePair<ushort, BoxReward[]> kv in _fixedBoxes)
+			{
+				foreach (BoxReward r in kv.Value)
+				{
+					if (seen.Add(r.ItemID)) yield return r.ItemID;
+				}
+			}
+			foreach (KeyValuePair<ushort, WeightedReward[]> kv in _randomBags)
+			{
+				foreach (WeightedReward r in kv.Value)
+				{
+					if (seen.Add(r.ItemID)) yield return r.ItemID;
+				}
+			}
+		}
+
+		public static bool TryOpenBox(Player r, byte slot, ushort expectedItemId)
+		{
+			return TryOpenBox(r, slot, expectedItemId, true);
+		}
+
+		public static bool TryOpenBox(Player r, byte slot, ushort expectedItemId, bool allowFallback)
+		{
+			if (r == null || r.Inv == null || slot < 1 || slot > 50)
+			{
+				return false;
+			}
+			InvItem src = r.Inv[slot];
+			if (src == null || src.ItemID == 0 || src.Ammt == 0)
+			{
+				return false;
+			}
+			if (expectedItemId > 0 && src.ItemID != expectedItemId)
+			{
+				return false;
+			}
+
+			ushort boxId = src.ItemID;
+			BoxReward[] rewards;
+			BoxReward[] fixedList;
+			WeightedReward[] weightedList;
+			if (_fixedBoxes.TryGetValue(boxId, out fixedList))
+			{
+				rewards = fixedList;
+			}
+			else if (_randomBags.TryGetValue(boxId, out weightedList))
+			{
+				rewards = new BoxReward[] { RollWeighted(weightedList) };
+			}
+			else
+			{
+				if (!allowFallback)
+				{
+					return false;
+				}
+				if (TryUseExchangeTicket(r, slot, expectedItemId))
+				{
+					return true;
+				}
+				return TryUseFunctionalItem(r, slot, expectedItemId);
+			}
+
+			List<KeyValuePair<ushort, int>> batch = new List<KeyValuePair<ushort, int>>(rewards.Length);
+			for (int i = 0; i < rewards.Length; i++)
+			{
+				batch.Add(new KeyValuePair<ushort, int>(rewards[i].ItemID, rewards[i].Qty));
+			}
+			bool canFit = r.Inv.CanAddBatch(batch);
+			if (!canFit && src.Ammt == 1 && rewards.Length == 1)
+			{
+				ItemPriceInfo rewInfo = ItemDatLoader.Get(rewards[0].ItemID);
+				byte cw = (rewInfo != null && rewInfo.CellWidth > 0) ? rewInfo.CellWidth : (byte)1;
+				byte ch = (rewInfo != null && rewInfo.CellHeight > 0) ? rewInfo.CellHeight : (byte)1;
+				if (cw == 1 && ch == 1)
+				{
+					canFit = true;
+				}
+			}
+			if (!canFit)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[禮包] 背包空間不足，無法開啟！");
+				return true;
+			}
+
+			InvItem removed = r.Inv.RemoveItem(slot, 1, true);
+			if (removed == null || removed.Ammt == 0)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+
+			StringBuilder sb = new StringBuilder();
+			for (int i = 0; i < rewards.Length; i++)
+			{
+				BoxReward rew = rewards[i];
+				int added = r.Inv.AddItem(rew.ItemID, rew.Qty);
+				if (added <= 0 && rewards.Length == 1)
+				{
+					r.Inv.AddItem(boxId, 1);
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[禮包] 背包空間不足，無法開啟！");
+					return true;
+				}
+				if (i > 0) sb.Append("、");
+				sb.Append(ResolveItemName(rew.ItemID));
+				if (rew.Qty > 1)
+				{
+					sb.Append("x");
+					sb.Append(rew.Qty);
+				}
+			}
+
+			r.Send(Tools.FromFormat("bb", 23, 15));
+			SendChatNotice(r, string.Format("[禮包] 開啟 {0}，獲得 {1}！", ResolveItemName(boxId), sb.ToString()));
+
+			if (Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Player.OnPlayerDirty(r.CharID, r);
+			}
+			return true;
+		}
+
+		public static bool TryUseExchangeTicket(Player r, byte slot, ushort expectedItemId)
+		{
+			if (r == null || r.Inv == null || slot < 1 || slot > 50)
+			{
+				return false;
+			}
+			InvItem src = r.Inv[slot];
+			if (src == null || src.ItemID == 0 || src.Ammt == 0)
+			{
+				return false;
+			}
+			if (expectedItemId > 0 && src.ItemID != expectedItemId)
+			{
+				return false;
+			}
+
+			ItemPriceInfo info = ItemDatLoader.Get(src.ItemID);
+			if (info == null)
+			{
+				return false;
+			}
+			string name = !string.IsNullOrEmpty(info.Name) ? info.Name.Trim() : "";
+			bool isTicket = (info.Type == 21) || name.EndsWith("兌換卷", StringComparison.Ordinal) || name.EndsWith("兌換券", StringComparison.Ordinal);
+			if (!isTicket)
+			{
+				return false;
+			}
+
+			// Branch A: Pet Exchange Ticket (ExclusiveNpcID > 0)
+			if (info.ExclusiveNpcID > 0)
+			{
+				ushort npcId = info.ExclusiveNpcID;
+				if (r.FreePetSlots <= 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 寵物欄已滿（最多 4 隻），無法兌換！");
+					return true;
+				}
+				if (r.HasPet(npcId))
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 你已經擁有這個夥伴了！");
+					return true;
+				}
+				PetData pet = PetHelper.CreateByNpcId(npcId);
+				if (pet == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 找不到對應的夥伴資料（NPC #" + npcId + "）！");
+					return true;
+				}
+				InvItem removed = r.Inv.RemoveItem(slot, 1, true);
+				if (removed == null || removed.Ammt == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				if (!r.AddPet(pet, true))
+				{
+					r.Inv.AddItem(src.ItemID, 1);
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 無法加入夥伴，請確認寵物欄狀態！");
+					return true;
+				}
+				if (r.ActivePetSlot == 0)
+				{
+					r.SetActivePet(pet.Slot, true);
+				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[兌換] 使用 {0}，獲得夥伴 {1}！", ResolveItemName(removed.ItemID), pet.Name));
+				if (Player.OnPlayerDirty != null && r.CharID > 0)
+				{
+					Player.OnPlayerDirty(r.CharID, r);
+				}
+				return true;
+			}
+
+			// Branch B: Item / Vehicle Exchange Ticket (ExclusiveNpcID == 0, name ends with 兌換卷/兌換券)
+			string targetName = null;
+			if (name.EndsWith("兌換卷", StringComparison.Ordinal))
+			{
+				targetName = name.Substring(0, name.Length - 3).Trim();
+			}
+			else if (name.EndsWith("兌換券", StringComparison.Ordinal))
+			{
+				targetName = name.Substring(0, name.Length - 3).Trim();
+			}
+			if (string.IsNullOrEmpty(targetName))
+			{
+				return false;
+			}
+			ushort targetId = ItemDatLoader.FindByName(targetName);
+			if (targetId == 0 || targetId == src.ItemID)
+			{
+				return false;
+			}
+			int needed = (src.Ammt == 1) ? 0 : 1;
+			if (r.Inv.unFilledCount < needed)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[兌換] 背包空間不足，無法兌換！");
+				return true;
+			}
+			InvItem removedItem = r.Inv.RemoveItem(slot, 1, true);
+			if (removedItem == null || removedItem.Ammt == 0)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+			r.Inv.AddItem(targetId, 1);
+			r.Send(Tools.FromFormat("bb", 23, 15));
+			SendChatNotice(r, string.Format("[兌換] 使用 {0}，獲得 {1}！", ResolveItemName(info.ItemID), ResolveItemName(targetId)));
+			if (Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Player.OnPlayerDirty(r.CharID, r);
+			}
+			return true;
+		}
+
+		private struct TownDest
+		{
+			public ushort MapID;
+			public ushort X;
+			public ushort Y;
+			public string Name;
+
+			public TownDest(ushort mapId, ushort x, ushort y, string name)
+			{
+				MapID = mapId;
+				X = x;
+				Y = y;
+				Name = name;
+			}
+		}
+
+		private static readonly Dictionary<byte, TownDest> _teleportTowns = new Dictionary<byte, TownDest>
+		{
+			{ 1,  new TownDest(12000, 1634, 1526, "克蘭村") },
+			{ 2,  new TownDest(12050, 1000, 1000, "威靈村") },
+			{ 3,  new TownDest(11003, 1000, 1000, "基督村") },
+			{ 4,  new TownDest(12100, 1000, 1000, "中國漁村") },
+			{ 5,  new TownDest(12150, 1000, 1000, "瑪雅部落") },
+			{ 6,  new TownDest(12200, 1000, 1000, "復活島長耳部落") },
+			{ 7,  new TownDest(12250, 1000, 1000, "京都") },
+			{ 8,  new TownDest(12300, 1000, 1000, "印度加爾喀達") },
+			{ 9,  new TownDest(12350, 1000, 1000, "南極企鵝村") },
+			{ 10, new TownDest(12450, 1000, 1000, "仁川") },
+			{ 11, new TownDest(12500, 1000, 1000, "開羅") },
+			{ 12, new TownDest(12600, 1000, 1000, "曼谷") },
+			{ 13, new TownDest(12650, 1000, 1000, "印加") },
+			{ 14, new TownDest(12850, 1000, 1000, "邪馬台國") },
+			{ 15, new TownDest(12800, 1000, 1000, "雅典城") },
+			{ 16, new TownDest(13150, 1000, 1000, "康沃爾") },
+			{ 17, new TownDest(13250, 1000, 1000, "棟雷米") },
+			{ 18, new TownDest(13100, 1000, 1000, "波斯") },
+			{ 19, new TownDest(13200, 1000, 1000, "羅馬") }
+		};
+
+		public static bool TryUseTeleportScroll(Player r, byte slot, byte destId)
+		{
+			if (r == null || r.Inv == null || slot < 1 || slot > 50)
+			{
+				return false;
+			}
+			InvItem src = r.Inv[slot];
+			if (src == null || (src.ItemID != 34163 && src.ItemID != 34169) || src.Ammt == 0)
+			{
+				return false;
+			}
+			TownDest town;
+			if (!_teleportTowns.TryGetValue(destId, out town))
+			{
+				SendChatNotice(r, "[傳送] 無效的傳送目的地");
+				return true;
+			}
+			ushort itemId = src.ItemID;
+			if (itemId == 34169)
+			{
+				r.Inv.RemoveItem(slot, 1, true);
+			}
+			else
+			{
+				// 34163 神行卷軸 (25次)
+				if (src.Damage + 1 >= 25)
+				{
+					r.Inv.RemoveItem(slot, 1, true);
+				}
+				else
+				{
+					src.Damage++;
+					r.Inv.SendSlotRefresh(slot);
+				}
+			}
+			if (r.CurMap != null)
+			{
+				AC23._lastTeleport[r.CharID] = DateTime.Now;
+				WarpData warpData = new WarpData();
+				warpData.DstMap = town.MapID;
+				warpData.DstX_Axis = town.X;
+				warpData.DstY_Axis = town.Y;
+				try { r.CurMap.Teleport(TeleportType.CmD, r, 0, warpData); } catch { }
+			}
+			r.Send(Tools.FromFormat("bb", 23, 15));
+			SendChatNotice(r, "[傳送] 已傳送至 " + town.Name + "！");
+			if (Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Player.OnPlayerDirty(r.CharID, r);
+			}
+			return true;
+		}
+
+		public static bool TryUseFunctionalItem(Player r, byte slot, ushort expectedItemId)
+		{
+			if (r == null || r.Inv == null || slot < 1 || slot > 50)
+			{
+				return false;
+			}
+			InvItem src = r.Inv[slot];
+			if (src == null || src.ItemID == 0 || src.Ammt == 0)
+			{
+				return false;
+			}
+			if (expectedItemId > 0 && src.ItemID != expectedItemId)
+			{
+				return false;
+			}
+			ushort iid = src.ItemID;
+
+			// 1. EXP Capsules (1% / 2% / 3%)
+			int expPct = 0;
+			if (iid == 34136) expPct = 1;
+			else if (iid == 34145) expPct = 2;
+			else if (iid == 34086) expPct = 3;
+			if (expPct > 0)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				int maxExp = r.CalcMaxExp(BitConverter.GetBytes(r.Reborn)[0], r.Level);
+				int gain = Math.Max(1, maxExp * expPct / 100);
+				r.TotalExp += gain;
+				r.Send8_1(false);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[道具] 使用 {0}，獲得 {1} 經驗值！", ResolveItemName(iid), gain));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 2. EXP Potions & 金菩薩卷
+			double expMult = 0.0;
+			int hours = 2;
+			switch (iid)
+			{
+				case 34146: case 34108: expMult = 2.0; break;
+				case 34147: expMult = 2.5; break;
+				case 34131: expMult = 3.0; break;
+				case 34185: expMult = 3.5; break;
+				case 34143: expMult = 4.0; break;
+				case 34186: expMult = 4.5; break;
+				case 34144: expMult = 5.0; break;
+				case 34187: expMult = 5.5; break;
+				case 34188: expMult = 6.0; break;
+				case 34189: expMult = 8.0; break;
+				case 34190: expMult = 10.0; break;
+				case 34101: expMult = 2.0; hours = 8; break; // 金菩薩卷
+			}
+			if (expMult > 1.0)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				r.ExpBoostMultiplier = expMult;
+				r.ExpBoostUntil = DateTime.Now.AddHours(hours);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[道具] 使用 {0}，{1} 小時內戰鬥經驗值 {2} 倍！", ResolveItemName(iid), hours, expMult));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 3. Pet Amity Jellies (34119 +5, 34120 +10, 34121 +20)
+			int amityDelta = 0;
+			if (iid == 34119) amityDelta = 5;
+			else if (iid == 34120) amityDelta = 10;
+			else if (iid == 34121) amityDelta = 20;
+			if (amityDelta > 0)
+			{
+				PetData pet = (r.ActivePetSlot > 0) ? r.GetPet(r.ActivePetSlot) : null;
+				if (pet == null)
+				{
+					SendChatNotice(r, "[道具] 請先設定出戰夥伴！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				pet.Amity = (byte)Math.Min(100, (int)pet.Amity + amityDelta);
+				r.SendPetAllStats(pet);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[道具] 餵食 {0}，{1} 好感度提升至 {2}！", ResolveItemName(iid), pet.Name, pet.Amity));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 4. Equipment Repair (34105 萬用接著劑, 34104 修復扳手)
+			if (iid == 34105 || iid == 34104)
+			{
+				int repaired = 0;
+				for (byte e = 1; e <= 6; e++)
+				{
+					Equip eq = r[e];
+					if (eq != null && eq.ItemID > 0 && eq.Damage > 0)
+					{
+						eq.Damage = 0;
+						repaired++;
+					}
+				}
+				if (repaired == 0)
+				{
+					SendChatNotice(r, "[道具] 目前身上沒有損壞的裝備需要修復！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				r.Send8_1(false);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復 {1} 件裝備！", ResolveItemName(iid), repaired));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 5. HP/SP Canisters (34335/34337 補血罐, 34336/34338/34340 補魔罐)
+			if (iid == 34335 || iid == 34337)
+			{
+				if (r.CurHP >= r.FullHP)
+				{
+					SendChatNotice(r, "[道具] 生命值已滿！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				r.CurHP = r.FullHP;
+				r.Send8_1(false);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+			if (iid == 34336 || iid == 34338 || iid == 34340)
+			{
+				if (r.CurSP >= r.FullSP)
+				{
+					SendChatNotice(r, "[道具] 魔力值已滿！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				r.CurSP = r.FullSP;
+				r.Send8_1(false);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+
+			// 6. 練功島招待卷 (34181)
+			if (iid == 34181)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				if (r.CurMap != null)
+				{
+					AC23._lastTeleport[r.CharID] = DateTime.Now;
+					WarpData warpData = new WarpData();
+					warpData.DstMap = 13050;
+					warpData.DstX_Axis = 1000;
+					warpData.DstY_Axis = 1000;
+					try { r.CurMap.Teleport(TeleportType.CmD, r, 0, warpData); } catch { }
+				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[傳送] 使用 練功島招待卷，已傳送至 練功中央島！");
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 7. Potential Pills fallback
+			if (TryUsePotentialPill(r, slot, 0))
+			{
+				return true;
+			}
+
+			return false;
+		}
+
+		private static readonly int[] _potentialRates = new int[] { 100, 100, 100, 70, 60, 55, 55, 50, 35, 20, 18, 15 };
+		private static readonly int[] _potentialPointDelta = new int[] { 0, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+
+		public static bool TryUsePotentialPill(Player r, byte slot, byte target)
+		{
+			if (r == null || r.Inv == null || slot < 1 || slot > 50) return false;
+			InvItem src = r.Inv[slot];
+			if (src == null || src.ItemID == 0 || src.Ammt == 0) return false;
+			ushort iid = src.ItemID;
+			if (iid != 34269 && iid != 34289 && iid != 34350 && iid != 34351) return false;
+
+			PetData pet = null;
+			if (target >= 1 && target <= 4)
+			{
+				pet = r.GetPet(target);
+				if (pet == null || pet.NpcID == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[潛能] 找不到指定的夥伴！");
+					return true;
+				}
+			}
+			else if (target != 0)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+
+			const ushort MaxPotential = 12;
+			ushort cur = (pet != null) ? (ushort)pet.Potential : r.Potential;
+			int curPts = (pet != null) ? (int)pet.SkillPoints : (int)r.SkillPoints;
+			string targetLabel = (pet != null) ? pet.Name : "主角";
+			ushort next = cur;
+			int nextPts = curPts;
+
+			if (iid == 34351) // 潛能還原丸
+			{
+				if (cur == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[潛能] {0}目前潛能已為 0，無需還原！", targetLabel));
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				int sumPts = 0;
+				for (int i = 1; i <= cur && i < _potentialPointDelta.Length; i++) sumPts += _potentialPointDelta[i];
+				next = 0;
+				nextPts = Math.Max(0, curPts - sumPts);
+				SendChatNotice(r, string.Format("[潛能] 對 {0} 使用潛能還原丸，潛能已重置為 0！", targetLabel));
+			}
+			else if (iid == 34289) // 潛能祝福丸
+			{
+				if (cur < 10)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[潛能] 潛能祝福丸需潛能 10 以上才可使用！");
+					return true;
+				}
+				if (cur >= MaxPotential)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[潛能] {0}潛能已達上限 12！", targetLabel));
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				int rate = (cur < _potentialRates.Length) ? _potentialRates[cur] : 15;
+				int roll;
+				lock (_rngLock) { roll = _rng.Next(100); }
+				if (roll < rate)
+				{
+					next = (ushort)(cur + 1);
+					int addPts = (next < _potentialPointDelta.Length) ? _potentialPointDelta[next] : 0;
+					nextPts = curPts + addPts;
+					SendChatNotice(r, string.Format("[潛能] {0}潛能激發成功！目前潛能：{1}（獲得 +{2} 能力點）", targetLabel, next, addPts));
+				}
+				else
+				{
+					SendChatNotice(r, string.Format("[潛能] {0}潛能激發失敗（祝福丸保護未倒扣），目前潛能：{1}", targetLabel, next));
+				}
+			}
+			else if (iid == 34350) // 潛能絕對丸
+			{
+				if (cur >= MaxPotential)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[潛能] {0}潛能已達上限 12！", targetLabel));
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				next = (ushort)(cur + 1);
+				int addPts = (next < _potentialPointDelta.Length) ? _potentialPointDelta[next] : 0;
+				nextPts = curPts + addPts;
+				SendChatNotice(r, string.Format("[潛能] {0}潛能絕對激發成功！目前潛能：{1}（獲得 +{2} 能力點）", targetLabel, next, addPts));
+			}
+			else // 34269 潛能激發丸
+			{
+				if (cur >= MaxPotential)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[潛能] {0}潛能已達上限 12！", targetLabel));
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				int rate = (cur < _potentialRates.Length) ? _potentialRates[cur] : 15;
+				int roll;
+				lock (_rngLock) { roll = _rng.Next(100); }
+				if (roll < rate)
+				{
+					next = (ushort)(cur + 1);
+					int addPts = (next < _potentialPointDelta.Length) ? _potentialPointDelta[next] : 0;
+					nextPts = curPts + addPts;
+					SendChatNotice(r, string.Format("[潛能] {0}潛能激發成功！目前潛能：{1}（獲得 +{2} 能力點）", targetLabel, next, addPts));
+				}
+				else
+				{
+					if (cur > 0)
+					{
+						int subPts = (cur < _potentialPointDelta.Length) ? _potentialPointDelta[cur] : 0;
+						next = (ushort)(cur - 1);
+						nextPts = Math.Max(0, curPts - subPts);
+					}
+					SendChatNotice(r, string.Format("[潛能] {0}潛能激發失敗，倒扣至潛能 {1}！", targetLabel, next));
+				}
+			}
+
+			try
+			{
+				global::System.IO.File.AppendAllText(global::System.ServerLog.LogPath("_ac23_debug.log"),
+					string.Format("[{0}] PotentialPill char={1} item={2} target={3} potential {4}->{5} points {6}->{7}\r\n",
+						DateTime.Now.ToString("HH:mm:ss"), r.CharID, iid, target, cur, next, curPts, nextPts));
+			}
+			catch
+			{
+			}
+
+			if (pet != null)
+			{
+				pet.Potential = (byte)next;
+				pet.SkillPoints = (ushort)Math.Max(0, nextPts);
+				r.SendPetStat(pet.Slot, 62, pet.Potential, 0);
+				r.SendPetStat(pet.Slot, 38, pet.SkillPoints, 0);
+				r.SavePetsNow();
+			}
+			else
+			{
+				r.Potential = next;
+				r.SkillPoints = (ushort)Math.Max(0, nextPts);
+				r.Send8_1(false);
+				if (Player.OnPlayerDirty != null && r.CharID > 0)
+				{
+					Player.OnPlayerDirty(r.CharID, r);
+				}
+			}
+			r.Send(Tools.FromFormat("bb", 23, 15));
+			return true;
+		}
+
+		private static BoxReward RollWeighted(WeightedReward[] pool)
+		{
+			int total = 0;
+			for (int i = 0; i < pool.Length; i++)
+			{
+				total += pool[i].Weight;
+			}
+			int roll;
+			lock (_rngLock)
+			{
+				roll = _rng.Next(total);
+			}
+			int acc = 0;
+			for (int i = 0; i < pool.Length; i++)
+			{
+				acc += pool[i].Weight;
+				if (roll < acc)
+				{
+					return new BoxReward(pool[i].ItemID, pool[i].Qty);
+				}
+			}
+			WeightedReward last = pool[pool.Length - 1];
+			return new BoxReward(last.ItemID, last.Qty);
+		}
+
+		private static string ResolveItemName(ushort itemId)
+		{
+			try
+			{
+				ItemPriceInfo info = ItemDatLoader.Get(itemId);
+				if (info != null && !string.IsNullOrEmpty(info.Name))
+				{
+					return info.Name;
+				}
+			}
+			catch
+			{
+			}
+			return "#" + itemId;
+		}
+
+		private static void SendChatNotice(Player p, string msg)
+		{
+			if (p == null || string.IsNullOrEmpty(msg)) return;
+			try
+			{
+				SendPacket sp = new SendPacket();
+				sp.Pack8(2);
+				sp.Pack8(2);
+				sp.Pack32(0);
+				sp.PackString(msg);
+				p.Send(sp);
+			}
+			catch
+			{
+			}
+		}
+	}
+}

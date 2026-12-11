@@ -1,0 +1,20 @@
+################################################################
+## ac 20 0
+################################################################
+AC 20 (0x14): RECV(S->C)=0x006d788a  SEND(C->S)=0x006bba84
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* RECV AC20 case labels:  */
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC20 @ 0x006bba84 (ceiling 0x006bbd4c, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006bba84: MOV AL,byte ptr [EBP + -0x6]
+  006bba87: DEC EAX
+  006bba88: SUB AL,0x3
+  006bba8a: JC 0x006bbaa7
+  006bba8c: JZ 0x006bbb76
+  006bba92: SUB AL,0x2
+  006bba94: JZ 0x006bbc2c
+  006bba9a: SUB AL,0x3
+  006bba9c: JZ 0x006bbca4
+  006bbaa2: JMP 0x006d15cd

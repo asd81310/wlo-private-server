@@ -16,7 +16,7 @@
 | **5** | `0x05` | C↔S | 角色外觀/裝備(`0`)、技能列表(`3`: `Send_5_3`)、S→C `sub 4`(`0x006d477d`, 過圖/進帳篷後解鎖場景移動 `[0x008b45bc]+0x133d0=1`)、顯示(`8`)、快捷(`13`)；C→S `sub 17`: 回重生點(`0x006b70de`, `1`=新手海灘 `11016`、`2`=記錄點/克蘭村 `12000`、`3`=遊樂場 `11094`) | `0x006d4635` | `0x006b6bbb` | `ActionCodes/AC05.cs`、`Player.cs`、`GameMap.cs` |
 | **6** | `0x06` | C↔S | 地圖移動（`sub 1`: 走路座標廣播） | `0x006d4ad5` | `0x006b7186` | `Network.ActionCodes/AC06.cs` |
 | **7** | `0x07` | S→C | 玩家座標同步（`charId, mapId, x, y`） | `0x006d4e64` | `0x006b7394` | `GameMap.cs` |
-| **8** | `0x08` | C↔S | 屬性配點/同步（`sub 1`: 玩家屬性/經驗/技能，`statId=110` 技能等級、`statId=111` 技能熟練度 EXP；`sub 2`: 寵物屬性/技能 `SendPetStat`） | `0x006d50c6` | `0x006b7441` | `ActionCodes/AC08.cs`、`Player.cs` |
+| **8** | `0x08` | C↔S | 屬性配點/同步（`sub 1`: 玩家屬性/經驗/技能，`statId=62` 潛能、`statId=110` 技能等級、`statId=111` 技能熟練度 EXP；`sub 2`: 寵物屬性/技能 `SendPetStat`） | `0x006d50c6` | `0x006b7441` | `ActionCodes/AC08.cs`、`Player.cs` |
 | **9** | `0x09` | C↔S | 角色建立(`1`)、角色刪除與暗碼驗證(`2`) | `0x006d547c` | `0x006b755b` | `Network.ActionCodes/AC09.cs` |
 | **10** | `0x0a` | S→C | 玩家狀態/頭銜/顯示控制（`sub 3`） | `0x006d554f` | `0x006b79b9` | `GameMap.cs` |
 | **11** | `0x0b` | C↔S | 進入戰鬥(`250`: `Send_11_250` 32B/fighter，須將收件者本人排第一位以取得 `slot 1`)、離戰(`0`)、移出戰格(`1`: `11,1,gx,gy`)、戰中增援/召寵(`5`: `battleType`+31B/fighter) | `0x006d5a66` | `0x006b7dfc` | `ActionCodes/AC11.cs`、`BattleManager.cs` |
@@ -43,6 +43,7 @@
 | **65** | `0x41` | C↔S | 帳篷/小屋進出與收起（C→S：`1`進入、`2`收起 `65,2,invSlot`、`3`開啟、`4`關閉、`5`離開、`14`上鎖；S→C：`4`通知收起並清除客戶端狀態 `0x005a75d4`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
 | **71** | `0x47` | C↔S | **遊樂場機台抽獎**（`6`轉蛋1代、`7`夾娃娃機、`8`彩鑽拉霸、`9`拳擊機、`22`轉蛋2代；支援 `payMode=1`點數 / `2`遊樂代幣 `34007`） | `0x006e1ad8` | `0x006cdc35` | `ActionCodes/AC71.cs` |
 | **75** | `0x4b` | C↔S | **點數商城**（C→S：`1/5`購買、`2/4`目錄與餘額、`3`餘額；S→C：`1`目錄 10B/筆、`3/9`餘額、`4`購買回執、`7`開放狀態） | `0x006e2215` | `0x006ce8e2` | `ActionCodes/AC75.cs` |
+| **91** | `0x5b` | C↔S | **福袋內容右鍵預覽**（C→S `1, bagItemId(2), cachedVer(1)`；S→C `2, bagItemId(2), version(1), [itemId(2), qty(1)]*N` → `RE_0058474c`） | `0x006e3153` | `0x006d088e` | `ActionCodes/AC91.cs`、`MallBoxHelper.cs` |
 | **195** | `0xc3` | S→C | 登入驗證初始封包 | - | - | `Network.ActionCodes/AC195.cs` |
 
 ---
@@ -69,11 +70,22 @@
 | S→C | `2` | `0x006dceb5` → `FUN_007ba848` | `"bbb", 25, 2, statusCode` | 關閉交易視窗並顯示結果（`3`=取消交易、`4`=雙方交易完成、`6`=金錢不足、`7`=物品過多、`8`=戰鬥中） |
 | S→C | `3` | `0x006dcec9` → `FUN_007bacc4` | `25, 3, gold(4), [30B item block]...` | 同步對方鎖定內容（每筆道具 30B：`itemId(2), qty(1), damage(1), 26B zeros`；`FUN_007bacc4` 以 `(len-5)/29` 計數但每輪呼叫 `FUN_00504f14` 讀 30B） |
 
-### `AC = 23` 丟棄與地上撿取物品（Client SEND `0x006bc093` / RECV `0x006d960e`）
+### `AC = 23` 丟棄、地上撿取與煉金／鑲嵌／鍛造（Client SEND `0x006bc093` / RECV `0x006d960e`）
 - **C→S `sub = 3`**（`0x006bc497`）：`23, 3, slot(1), qty(1), flag(1)` — 拖出背包丟棄物品（多格道具需先透過 `Inv[slot].Parent` 還原主格）。
+- **C→S `sub = 14`**（煉金／鑲嵌／鍛造）：`23, 14, count(1), slot1(1), slot2(1)...`（無雙重 count）；支援一般對合、裝備＋寶石（`Type=52/54`）鑲嵌、裝備＋鍛造卷強化、`34155 拆卸小鉗子` 拆寶石。
+- **C→S `sub = 15`**（使用物品／商城禮盒／組合包 `type=17/26`）：`23, 15, slot(1), qty(1), target(1), extra(1)` — 由 `Inventory.onItemUsed` 路由，商城禮盒／組合包轉交 `MallBoxHelper.TryOpenBox`；回覆 `23, 9` 扣物 + `23, 6` 給獎 + `23, 15` 音效（`0x006d9a92` 播放 `sound\wav0152.wav`）。
+- **C→S `sub = 75` / `128`**（開啟商城福袋／寵物蛋／琉璃石袋 `type=25/41`）：`23, 75|128, slot(1), extra(1)` — `AC23.RecvOpenLuckyBag` 轉交 `MallBoxHelper.TryOpenBox` 依官網 `mall_p2.asp` 機率抽獎並發送 `23, 9` + `23, 6` + `23, 15`（新版福袋如幽冥戰馬／雪女福袋使用 `sub = 128`）。
+- **C→S `sub = 89`**（`神行卷軸 34163` / `竹蜻蜓 34169` 傳送）：`23, 89, slot(1), destId(1), extra(1)` — `AC23.RecvTeleportScroll` 轉交 `MallBoxHelper.TryUseTeleportScroll` 依 `aLogin.exe` `0x008a192c` 目的地索引 `1..19` 扣次並傳送至對應村莊。
+- **C→S `sub = 96`**（使用寵物／道具兌換卷 `type=21`）：`23, 96, slot(1)` — `AC23.RecvUseExchangeTicket` 轉交 `MallBoxHelper.TryUseExchangeTicket`，依 `Item.Dat` `+413 ExclusiveNpcID` 召喚夥伴或依名稱前綴兌換道具／交通工具（亦相容 `23, 15` 入口）。
+- **C→S `sub = 126`**（潛能藥丸 `34269/34289/34350/34351`）：`23, 126, slot(1), target(1)` — `AC23.RecvUsePotentialPill` 轉交 `MallBoxHelper.TryUsePotentialPill`，更新主角 `Potential`（上限 12）並回覆 `AC 8, 1 (statId=62)` 與 `AC 23, 15`。
 - **S→C `sub = 2`**（`0x006d99a0` → `FUN_007ca9d4`）：`"bbWb", 23, 2, clickId(2), 1` — 隱藏／移除地圖上的地上撿取物 `clickId`（注意是 `clickId` 而非 `itemId`）。
 - **S→C `sub = 3`**（`0x006d99b4` → `FUN_007ca6b0`）：`23, 3, clickId(2), x(2), y(2), itemId(4)` — 重生／顯示地圖上的地上撿取物。
+- **S→C `sub = 5` / `6` / `11`（道具延伸欄位）**：
+  - `23, 5`（31B/格，`FUN_007cac78`）：`+5 Forge(1), +6 BombID(1), +13..+14 SocketID(2), +25..+26 SewID(2)`。
+  - `23, 6`（29B，`FUN_007ca060`）：`+4 Damage(1), +5 Forge(1), +6 BombID(1), +13..+14 SocketID(2), +25..+26 SewID(2)`。
+  - `23, 11`（20B/件，`FUN_007f659c`）：`ItemID(2), Damage(1), Forge(1), BombID(1), SocketID(2), ..., SewID(2)`。
 - **S→C `sub = 9`**（`0x006d9a2e` → `FUN_007c82f0`）：`"bbbb", 23, 9, slot, qty` — 自客戶端背包扣除指定格數量。
+- **S→C `sub = 13`**（`0x006d9a7e` → `FUN_0060d9c8`）：`23, 13, itemId(2), qty(1), invSlot(1)`（失敗只送 `23, 13`）。
 - **S→C `sub = 26`**（`0x006d9e94` → `FUN_007cb17c`）：`"bbWb", 23, 26, itemId, 1` — 顯示丟棄提示訊息（末位為 `1` 才顯示）。
 
 ### `RECV AC = 22`（`0x006d91a0` 跳表 `0x006d91b7`，地圖物件/NPC 控制）
@@ -124,6 +136,7 @@
 - **S→C `75, 1`（商品目錄，`FUN_00631378`）**：`75, 1, count(2)` 接 `count * 10B`：`ItemID(2), Count(1), Cost(2), Discount(1), Tag(1), Category(1), Order(2)`（`Order` 須 `>= 1`）。
 - **S→C `75, 3` / `75, 9`**：點數餘額 `75, sub, points(4), 0(4), 0(2), 0(1)`。
 - **C→S `75, 1` / `75, 5`（購買）**：`rows(1)` 接 `rows * 6B`：`ItemID(2), Category(1), Qty(1), Order(2)`；S→C `75, 4` 回執 `ItemID(2), Category(1), Qty(1), Order(2), success(1)`。
+- **C→S `75, 3`（商城強化／鍛造，`0x006ce989`）**：`75, 3, slot(1)` — 若無 `slot` 位元組則為查詢點數餘額；有 `slot` 時對 `+N` 商城裝備消耗 `30101 強化卷` 升級（`75, 6, 6` 成功 / `5` 缺強化卷 / `7` 失敗），對一般裝備扣 10 IM 進行鍛造（`75, 6, 1, slot, forge, bomb` 成功 / `2` 鍛造失敗 / `4` 點數不足）。
 
 ### `AC = 57` & `AC = 71` 遊樂場機台（Map `11094`，`eve.Emg` `dp=9`）
 - **開啟/關閉機台 (`AC 57`)**：`eve.Emg` `dp=9, d1=6..22` → Server 發 `S→C 57, 1, type(1), param(2), flag(1)`；關閉時 Client 發 `C→S 57, 1, 0`（或 `57, 2`）→ Server 回 `S→C 57, 2` 與 `S→C 20, 8`。

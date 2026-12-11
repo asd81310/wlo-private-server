@@ -1,0 +1,507 @@
+################################################################
+## ac 11 0
+################################################################
+AC 11 (0x0b): RECV(S->C)=0x006d5a66  SEND(C->S)=0x006b7dfc
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC11 @ 0x006d5a66 (ceiling 0x006d5cd8, inside (no function)) -> PseudoDisassembler ===== */
+  006d5a66: MOV EAX,dword ptr [EBP + -0x8]
+  006d5a69: XOR EBX,EBX
+  006d5a6b: MOV BL,byte ptr [EAX]
+  006d5a6d: CMP EBX,0x9
+  006d5a70: JG 0x006d5aa8
+  006d5a72: JZ 0x006d5bbe
+  006d5a78: CMP EBX,0x7
+  006d5a7b: JA 0x006e3362
+  006d5a81: JMP dword ptr [EBX*0x4 + 0x6d5a88]
+  006d5a88: OUT 0x5a,EAX
+  006d5a8a: INSD ES:EDI,DX
+  006d5a8b: ADD BL,BH
+  006d5a8d: POP EDX
+  006d5a8e: INSD ES:EDI,DX
+  006d5a8f: ADD byte ptr [EDX + 0x33],AH
+  006d5a92: OUTSB DX,ESI
+  006d5a93: ADD byte ptr [EDI],CL
+  006d5a95: POP EBX
+  006d5a96: INSD ES:EDI,DX
+  006d5a97: ADD byte ptr [EBX],AH
+  006d5a99: POP EBX
+  006d5a9a: INSD ES:EDI,DX
+  006d5a9b: ADD byte ptr [EDI],DH
+  006d5a9d: POP EBX
+  006d5a9e: INSD ES:EDI,DX
+  006d5a9f: ADD byte ptr [EBX + 0x5b],CL
+  006d5aa2: INSD ES:EDI,DX
+  006d5aa3: ADD byte ptr [EDI + 0x5b],BL
+  006d5aa6: INSD ES:EDI,DX
+  006d5aa7: ADD byte ptr [EBX + 0x227f0dfb],AL
+  006d5aad: JZ 0x006d5c78
+  006d5ab3: SUB EBX,0xa
+  006d5ab6: JZ 0x006d5c3c
+  006d5abc: DEC EBX
+  006d5abd: JZ 0x006d5c50
+  006d5ac3: DEC EBX
+  006d5ac4: JZ 0x006d5c64
+  006d5aca: JMP 0x006e3362
+
+/* --- Local jump table @ 0x006d5a88 --- */
+  [0] -> 0x006d5ae7
+      006d5ae7: MOV EAX,[0x008b455c]
+      006d5aec: MOV EAX,dword ptr [EAX]
+      006d5aee: MOV EDX,dword ptr [EBP + -0x8]
+      006d5af1: CALL 0x00780fa0
+      006d5af6: JMP 0x006e3362
+  [1] -> 0x006d5afb
+      006d5afb: MOV EAX,[0x008b455c]
+      006d5b00: MOV EAX,dword ptr [EAX]
+      006d5b02: MOV EDX,dword ptr [EBP + -0x8]
+      006d5b05: CALL 0x00786fc8
+      006d5b0a: JMP 0x006e3362
+  [2] -> 0x006e3362
+      006e3362: XOR EAX,EAX
+      006e3364: POP EDX
+      006e3365: POP ECX
+      006e3366: POP ECX
+      006e3367: MOV dword ptr FS:[EAX],EDX
+      006e336a: PUSH 0x6e34ed
+      006e336f: LEA EAX,[EBP + 0xfffff3c8]
+      006e3375: MOV EDX,0x5a
+      006e337a: CALL 0x00403ec8
+      006e337f: LEA EAX,[EBP + 0xfffff538]
+      006e3385: MOV EDX,0x8
+      006e338a: CALL 0x00403ec8
+      006e338f: LEA EAX,[EBP + 0xfffff578]
+      006e3395: MOV EDX,0x2
+      006e339a: CALL 0x00403ec8
+      006e339f: LEA EAX,[EBP + 0xfffff580]
+  [3] -> 0x006d5b0f
+      006d5b0f: MOV EAX,[0x008b455c]
+      006d5b14: MOV EAX,dword ptr [EAX]
+      006d5b16: MOV EDX,dword ptr [EBP + -0x8]
+      006d5b19: CALL 0x00784694
+      006d5b1e: JMP 0x006e3362
+  [4] -> 0x006d5b23
+      006d5b23: MOV EAX,[0x008b455c]
+      006d5b28: MOV EAX,dword ptr [EAX]
+      006d5b2a: MOV EDX,dword ptr [EBP + -0x8]
+      006d5b2d: CALL 0x0078122c
+      006d5b32: JMP 0x006e3362
+  [5] -> 0x006d5b37
+      006d5b37: MOV EAX,[0x008b455c]
+      006d5b3c: MOV EAX,dword ptr [EAX]
+      006d5b3e: MOV EDX,dword ptr [EBP + -0x8]
+      006d5b41: CALL 0x00783a14
+      006d5b46: JMP 0x006e3362
+  [6] -> 0x006d5b4b
+      006d5b4b: MOV EAX,[0x008b45bc]
+      006d5b50: MOV EAX,dword ptr [EAX]
+      006d5b52: MOV EDX,dword ptr [EBP + -0x8]
+      006d5b55: CALL 0x00824194
+      006d5b5a: JMP 0x006e3362
+  [7] -> 0x006d5b5f
+      006d5b5f: MOV EAX,[0x008b5244]
+      006d5b64: CMP dword ptr [EAX],0x0
+      006d5b67: JZ 0x006d5b77
+      006d5b69: MOV EAX,[0x008b5244]
+      006d5b6e: MOV EAX,dword ptr [EAX]
+      006d5b70: MOV byte ptr [EAX + 0xd44],0x1
+      006d5b77: MOV EAX,dword ptr [EBP + -0x8]
+      006d5b7a: MOV CL,byte ptr [EAX + 0x2]
+      006d5b7d: MOV EAX,dword ptr [EBP + -0x8]
+      006d5b80: MOV DL,byte ptr [EAX + 0x1]
+      006d5b83: MOV EAX,[0x008b56a0]
+      006d5b88: MOV EAX,dword ptr [EAX]
+      006d5b8a: CALL 0x0082e34c
+      006d5b8f: MOV EAX,[0x008b5244]
+      006d5b94: CMP dword ptr [EAX],0x0
+      006d5b97: JZ 0x006e3362
+
+/* --- Standalone callees from RECV AC11 --- */
+/* ===== RECV AC11 callee FUN_00780fa0 @ 00780fa0 ===== */
+
+void FUN_00780fa0(undefined4 param_1,undefined4 param_2)
+
+{
+  undefined1 *puVar1;
+  short sVar2;
+  int iVar3;
+  int iVar4;
+  uint uVar5;
+  undefined4 *in_FS_OFFSET;
+  undefined4 uStack_24;
+  undefined1 *puStack_20;
+  undefined1 *puStack_1c;
+  undefined4 local_c;
+  undefined4 local_8;
+  
+  puStack_1c = (undefined1 *)((int)register0x00000010 + -4);
+  local_8 = 0;
+  local_c = 0;
+  puStack_20 = &LAB_0078121b;
+  uStack_24 = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_24;
+  FUN_0040432c(param_2,2,4,&local_8);
+  iVar3 = FUN_00504b78(*(undefined4 *)PTR_DAT_008b45c0,local_8);
+  FUN_0040432c(param_2,6,2,&local_c);
+  sVar2 = FUN_005049c4(*(undefined4 *)PTR_DAT_008b45c0,local_c);
+  if (sVar2 == 0) {
+    if (iVar3 == *(int *)(*(int *)PTR_DAT_008b56a0 + 4)) {
+      FUN_0058210c(*(undefined4 *)PTR_DAT_008b4598,0);
+      if (*(char *)(*(int *)PTR_DAT_008b56a0 + 0x1f16) != '\0') {
+        if (*(char *)(*(int *)PTR_DAT_008b56a0 + 0x1f16) != '\x04') {
+          FUN_006447fc(*(undefined4 *)PTR_DAT_008b5278,0);
+        }
+        FUN_0064c044(*(undefined4 *)PTR_DAT_008b4d24,0);
+        if (*(char *)(*(int *)PTR_DAT_008b56a0 + 0x1f16) == '\x04') {
+          *(undefined1 *)(*(int *)PTR_DAT_008b4f94 + 0xc) = 3;
+          *(undefined1 *)(*(int *)PTR_DAT_008b56a0 + 0x1f16) = 0;
+          FUN_0088699c(*(undefined4 *)PTR_DAT_008b5464,2);
+          iVar3 = *(int *)PTR_DAT_008b5464;
+          *(undefined4 *)(iVar3 + 0x56c) = param_1;
+          *(code **)(iVar3 + 0x568) = FUN_00784310;
+        }
+        (**(code **)(**(int **)PTR_DAT_008b46bc + 0x24))();
+        (**(code **)(**(int **)PTR_DAT_008b4e24 + 0x24))();
+        (**(code **)(**(int **)PTR_DAT_008b46e4 + 0x24))();
+        if ((byte)(*(char *)(*(int *)PTR_DAT_008b56a0 + 0x1f16) - 0x15U) < 2) {
+          FUN_0054783c(*(undefined4 *)PTR_DAT_008b44d4,1);
+        }
+        FUN_007ec038(*(undefined4 *)PTR_DAT_008b441c,
+                     *(undefined4 *)(*(int *)PTR_DAT_008b56a0 + 0x20),
+                     *(undefined4 *)(*(int *)PTR_DAT_008b56a0 + 0x24));
+      }
+    }
+    else {
+      iVar4 = FUN_00802038(*(undefined4 *)PTR_DAT_008b45bc,iVar3);
+      if (iVar4 == 0) {
+        iVar4 = FUN_0081b9e0(*(undefined4 *)PTR_DAT_008b4458,iVar3);
+        if (iVar4 != 0) {
+          uVar5 = FUN_007839ac(DAT_00b156b8,iVar3,2,0);
+          uVar5 = uVar5 & 0xff;
+          if (uVar5 != 0) {
+            FUN_0076cd80(*(undefined4 *)(DAT_00b156b8 + 0x1e4 + uVar5 * 4),0x27,uVar5,0);
+            FUN_0067c840(*(undefined4 *)PTR_DAT_008b44b0,uVar5);
+          }
+        }
+      }
+      else {
+        *(undefined1 *)(*(int *)(PTR_DAT_008b4ed4 + iVar4 * 4) + 0x1f16) = 0;
+        if (*(char *)(*(int *)PTR_DAT_008b56a0 + 0x1f16) != '\0') {
+          uVar5 = FUN_007839ac(DAT_00b156b8,iVar3,2,0);
+          uVar5 = uVar5 & 0xff;
+          if (uVar5 != 0) {
+            FUN_0076cd80(*(undefined4 *)(DAT_00b156b8 + 0x1e4 + uVar5 * 4),0x27,uVar5,0);
+            FUN_0067c840(*(undefined4 *)PTR_DAT_008b44b0,uVar5);
+          }
+        }
+      }
+    }
+  }
+  puVar1 = puStack_1c;
+  *in_FS_OFFSET = uStack_24;
+  puStack_1c = &LAB_00781222;
+  puStack_20 = (undefined1 *)0x78121a;
+  FUN_00403ec8(&local_c,2,puVar1);
+  return;
+}
+
+
+/* ===== RECV AC11 callee FUN_00786fc8 @ 00786fc8 ===== */
+
+void FUN_00786fc8(undefined4 param_1,int param_2)
+
+{
+  byte bVar1;
+  int iVar2;
+  undefined1 *puVar3;
+  uint uVar4;
+  undefined4 *in_FS_OFFSET;
+  undefined4 uStack_1c;
+  undefined1 *puStack_18;
+  undefined1 *puStack_14;
+  undefined4 local_8;
+  
+  puStack_14 = (undefined1 *)0x786fd9;
+  local_8 = param_2;
+  FUN_004042d8(param_2);
+  puStack_18 = &LAB_00787141;
+  uStack_1c = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_1c;
+  puStack_14 = (undefined1 *)((int)register0x00000010 + -4);
+  if ((DAT_00b156b8 != 0) &&
+     (puStack_14 = (undefined1 *)((int)register0x00000010 + -4),
+     *(int *)(DAT_00b156b8 + (uint)*(byte *)(local_8 + 1) * 0x46 + 0x48 +
+             (uint)*(byte *)(local_8 + 2) * 0xe) != 0)) {
+    bVar1 = *(byte *)(DAT_00b156b8 + (uint)*(byte *)(local_8 + 1) * 0x46 + 0x4c +
+                     (uint)*(byte *)(local_8 + 2) * 0xe);
+    iVar2 = *(int *)(DAT_00b156b8 + 0x1a0 + (uint)bVar1 * 4);
+    puStack_14 = (undefined1 *)((int)register0x00000010 + -4);
+    if (*(char *)(iVar2 + 0x221c) == '\0') {
+      if ((byte)(*(char *)(iVar2 + 0x1f2d) - 7U) < 2) {
+        puStack_14 = (undefined1 *)((int)register0x00000010 + -4);
+        FUN_0078fc30(iVar2,bVar1,DAT_00b156b8);
+      }
+      else if (*(byte *)(DAT_00b156b8 + 0x228) < 0x10) {
+        uVar4 = (uint)bVar1;
+        iVar2 = *(int *)(DAT_00b156b8 + 0x1a0 + uVar4 * 4);
+        if ((*(char *)(iVar2 + 0xb1) == '\x02') && (*(int *)(iVar2 + 0x21dc) != 0)) {
+          puStack_14 = (undefined1 *)((int)register0x00000010 + -4);
+          FUN_0078fc30(iVar2,bVar1,DAT_00b156b8);
+        }
+        else {
+          puStack_14 = (undefined1 *)((int)register0x00000010 + -4);
+          FUN_0076cd80(*(undefined4 *)(DAT_00b156b8 + 0x1e4 + uVar4 * 4),0x27,uVar4,0);
+        }
+      }
+      else {
+        puStack_14 = (undefined1 *)((int)register0x00000010 + -4);
+        FUN_0078fc30(iVar2,bVar1,DAT_00b156b8);
+      }
+      FUN_00798038(*(undefined4 *)(DAT_00b156b8 + 0x1a0 + (uint)bVar1 * 4));
+      *(undefined1 *)(*(int *)PTR_DAT_008b56a0 + 0x5638) = 0;
+      *(undefined1 *)(*(int *)PTR_DAT_008b56a0 + 0x5649) = 0;
+    }
+  }
+  puVar3 = puStack_14;
+  *in_FS_OFFSET = uStack_1c;
+  puStack_14 = &LAB_00787148;
+  puStack_18 = (undefined1 *)0x787140;
+  FUN_00403ea4(&local_8,uStack_1c,puVar3);
+  return;
+}
+
+
+/* ===== RECV AC11 callee FUN_00784694 @ 00784694 ===== */
+
+void FUN_00784694(undefined4 param_1,int param_2)
+
+{
+  char cVar1;
+  undefined1 *puVar2;
+  undefined4 *in_FS_OFFSET;
+  undefined4 uStack_18;
+  undefined1 *puStack_14;
+  undefined1 *puStack_10;
+  undefined4 local_8;
+  
+  puStack_10 = (undefined1 *)0x7846a4;
+  local_8 = param_2;
+  FUN_004042d8(param_2);
+  puStack_14 = &LAB_0078475a;
+  uStack_18 = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_18;
+  cVar1 = *(char *)(local_8 + 1);
+  if (cVar1 == '\x01') {
+    puStack_10 = (undefined1 *)((int)register0x00000010 + -4);
+    (**(code **)(**(int **)PTR_DAT_008b4afc + 0x9c))
+              (*(int **)PTR_DAT_008b4afc,&DAT_00784770,1000,0,0);
+  }
+  else if (cVar1 == '\x02') {
+    puStack_10 = (undefined1 *)((int)register0x00000010 + -4);
+    (**(code **)(**(int **)PTR_DAT_008b4afc + 0x9c))
+              (*(int **)PTR_DAT_008b4afc,&DAT_0078478c,1000,0,0);
+  }
+  else if (cVar1 == '\x03') {
+    puStack_10 = (undefined1 *)((int)register0x00000010 + -4);
+    (**(code **)(**(int **)PTR_DAT_008b4afc + 0x9c))
+              (*(int **)PTR_DAT_008b4afc,&DAT_007847b4,1000,0,0);
+  }
+  else {
+    puStack_10 = (undefined1 *)((int)register0x00000010 + -4);
+    if (cVar1 == '\x04') {
+      puStack_10 = (undefined1 *)((int)register0x00000010 + -4);
+      (**(code **)(**(int **)PTR_DAT_008b4afc + 0x9c))
+                (*(int **)PTR_DAT_008b4afc,&DAT_007847cc,1000,0,0);
+    }
+  }
+  puVar2 = puStack_10;
+  *in_FS_OFFSET = uStack_18;
+  puStack_10 = &LAB_00784761;
+  puStack_14 = (undefined1 *)0x784759;
+  FUN_00403ea4(&local_8,uStack_18,puVar2);
+  return;
+}
+
+
+/* ===== RECV AC11 callee FUN_0078122c @ 0078122c ===== */
+
+void FUN_0078122c(undefined4 param_1,int param_2)
+
+{
+  char cVar1;
+  undefined1 *puVar2;
+  int iVar3;
+  int iVar4;
+  undefined4 *in_FS_OFFSET;
+  undefined4 uStack_34;
+  undefined1 *puStack_30;
+  undefined1 *puStack_2c;
+  undefined4 local_1c;
+  undefined4 local_18;
+  int local_14;
+  undefined1 local_d;
+  undefined4 local_c;
+  undefined4 local_8;
+  
+  local_1c = 0;
+  local_18 = 0;
+  puStack_2c = (undefined1 *)0x781248;
+  local_8 = param_2;
+  FUN_004042d8(param_2);
+  puStack_30 = &LAB_00781336;
+  uStack_34 = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_34;
+  puStack_2c = (undefined1 *)((int)register0x00000010 + -4);
+  iVar3 = FUN_00404124(local_8);
+  iVar4 = iVar3 + -1;
+  if (iVar4 < 0) {
+    iVar4 = iVar3 + 6;
+  }
+  iVar4 = iVar4 >> 3;
+  if (-1 < iVar4 + -1) {
+    local_14 = 0;
+    do {
+      iVar3 = local_14 * 8;
+      cVar1 = *(char *)(local_8 + -1 + iVar3 + 2);
+      FUN_0040432c(local_8,iVar3 + 3,4,&local_18);
+      local_c = FUN_00504b78(*(undefined4 *)PTR_DAT_008b45c0,local_18);
+      FUN_0040432c(local_8,iVar3 + 7,2,&local_1c);
+      FUN_005049c4(*(undefined4 *)PTR_DAT_008b45c0,local_1c);
+      local_d = *(undefined1 *)(local_8 + 6 + iVar3 + 2);
+      if (cVar1 == '\x02') {
+        iVar3 = FUN_00802038(*(undefined4 *)PTR_DAT_008b45bc,local_c);
+        if (iVar3 != 0) {
+          *(undefined1 *)(*(int *)(PTR_DAT_008b4ed4 + iVar3 * 4) + 0x1f16) = local_d;
+        }
+      }
+      local_14 = local_14 + 1;
+      iVar4 = iVar4 + -1;
+    } while (iVar4 != 0);
+  }
+  puVar2 = puStack_2c;
+  *in_FS_OFFSET = uStack_34;
+  puStack_2c = &LAB_0078133d;
+  puStack_30 = (undefined1 *)0x78132d;
+  FUN_00403ec8(&local_1c,2,puVar2);
+  puStack_30 = (undefined1 *)0x781335;
+  FUN_00403ea4(&local_8);
+  return;
+}
+
+
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC11 @ 0x006b7dfc (ceiling 0x006b854e, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006b7dfc: XOR EAX,EAX
+  006b7dfe: MOV AL,byte ptr [EBP + -0x6]
+  006b7e01: CMP EAX,0x6
+  006b7e04: JG 0x006b7e30
+  006b7e06: JZ 0x006b8231
+  006b7e0c: CMP EAX,0x4
+  006b7e0f: JA 0x006d15cd
+  006b7e15: JMP dword ptr [EAX*0x4 + 0x6b7e1c]
+  006b7e1c: PUSH EDI
+  006b7e1d: JLE 0x006b7e8a
+  006b7e1f: ADD BH,BH
+  006b7e21: JLE 0x006b7e8e
+  006b7e23: ADD byte ptr [EDI + 0xa7006b7f],AH
+  006b7e29: SUB byte ptr [EBX],0x6c
+  006b7e2d: SUB dword ptr [EBX],0xf07e883
+  006b7e34: TEST byte ptr [EDX + 0x4],AH
+  006b7e37: ADD byte ptr [EAX],AL
+  006b7e39: DEC EAX
+  006b7e3a: JZ 0x006b8381
+  006b7e40: DEC EAX
+  006b7e41: JZ 0x006b847a
+  006b7e47: SUB EAX,0xf1
+  006b7e4c: JZ 0x006b84e4
+  006b7e52: JMP 0x006d15cd
+
+/* --- Local jump table @ 0x006b7e1c --- */
+  [0] -> 0x006b7e57
+      006b7e57: LEA EAX,[EBP + 0xfffffed0]
+      006b7e5d: MOV DL,byte ptr [EBP + -0x5]
+      006b7e60: MOV byte ptr [EAX + 0x1],DL
+      006b7e63: MOV byte ptr [EAX],0x1
+      006b7e66: LEA EDX,[EBP + 0xfffffed0]
+      006b7e6c: LEA EAX,[EBP + 0xfffffecc]
+      006b7e72: CALL 0x00402bd0
+      006b7e77: LEA EAX,[EBP + 0xfffffec8]
+      006b7e7d: MOV DL,byte ptr [EBP + -0x6]
+      006b7e80: MOV byte ptr [EAX + 0x1],DL
+      006b7e83: MOV byte ptr [EAX],0x1
+      006b7e86: LEA EDX,[EBP + 0xfffffec8]
+      006b7e8c: LEA EAX,[EBP + 0xfffffecc]
+      006b7e92: MOV CL,0x2
+      006b7e94: CALL 0x00402ba0
+      006b7e99: LEA EDX,[EBP + 0xfffffecc]
+  [1] -> 0x006b7eff
+      006b7eff: LEA EAX,[EBP + 0xfffffed0]
+      006b7f05: MOV DL,byte ptr [EBP + -0x5]
+      006b7f08: MOV byte ptr [EAX + 0x1],DL
+      006b7f0b: MOV byte ptr [EAX],0x1
+      006b7f0e: LEA EDX,[EBP + 0xfffffed0]
+      006b7f14: LEA EAX,[EBP + 0xfffffecc]
+      006b7f1a: CALL 0x00402bd0
+      006b7f1f: LEA EAX,[EBP + 0xfffffec8]
+      006b7f25: MOV DL,byte ptr [EBP + -0x6]
+      006b7f28: MOV byte ptr [EAX + 0x1],DL
+      006b7f2b: MOV byte ptr [EAX],0x1
+      006b7f2e: LEA EDX,[EBP + 0xfffffec8]
+      006b7f34: LEA EAX,[EBP + 0xfffffecc]
+      006b7f3a: MOV CL,0x2
+      006b7f3c: CALL 0x00402ba0
+      006b7f41: LEA EDX,[EBP + 0xfffffecc]
+  [2] -> 0x006b7fa7
+      006b7fa7: LEA EAX,[EBP + 0xfffffed0]
+      006b7fad: MOV DL,byte ptr [EBP + -0x5]
+      006b7fb0: MOV byte ptr [EAX + 0x1],DL
+      006b7fb3: MOV byte ptr [EAX],0x1
+      006b7fb6: LEA EDX,[EBP + 0xfffffed0]
+      006b7fbc: LEA EAX,[EBP + 0xfffffecc]
+      006b7fc2: CALL 0x00402bd0
+      006b7fc7: LEA EAX,[EBP + 0xfffffec8]
+      006b7fcd: MOV DL,byte ptr [EBP + -0x6]
+      006b7fd0: MOV byte ptr [EAX + 0x1],DL
+      006b7fd3: MOV byte ptr [EAX],0x1
+      006b7fd6: LEA EDX,[EBP + 0xfffffec8]
+      006b7fdc: LEA EAX,[EBP + 0xfffffecc]
+      006b7fe2: MOV CL,0x2
+      006b7fe4: CALL 0x00402ba0
+      006b7fe9: LEA EDX,[EBP + 0xfffffecc]
+  [3] -> 0x006b80a7
+      006b80a7: LEA EAX,[EBP + 0xfffffed0]
+      006b80ad: MOV DL,byte ptr [EBP + -0x5]
+      006b80b0: MOV byte ptr [EAX + 0x1],DL
+      006b80b3: MOV byte ptr [EAX],0x1
+      006b80b6: LEA EDX,[EBP + 0xfffffed0]
+      006b80bc: LEA EAX,[EBP + 0xfffffecc]
+      006b80c2: CALL 0x00402bd0
+      006b80c7: LEA EAX,[EBP + 0xfffffec8]
+      006b80cd: MOV DL,byte ptr [EBP + -0x6]
+      006b80d0: MOV byte ptr [EAX + 0x1],DL
+      006b80d3: MOV byte ptr [EAX],0x1
+      006b80d6: LEA EDX,[EBP + 0xfffffec8]
+      006b80dc: LEA EAX,[EBP + 0xfffffecc]
+      006b80e2: MOV CL,0x2
+      006b80e4: CALL 0x00402ba0
+      006b80e9: LEA EDX,[EBP + 0xfffffecc]
+  [4] -> 0x006b816c
+      006b816c: LEA EAX,[EBP + 0xfffffed0]
+      006b8172: MOV DL,byte ptr [EBP + -0x5]
+      006b8175: MOV byte ptr [EAX + 0x1],DL
+      006b8178: MOV byte ptr [EAX],0x1
+      006b817b: LEA EDX,[EBP + 0xfffffed0]
+      006b8181: LEA EAX,[EBP + 0xfffffecc]
+      006b8187: CALL 0x00402bd0
+      006b818c: LEA EAX,[EBP + 0xfffffec8]
+      006b8192: MOV DL,byte ptr [EBP + -0x6]
+      006b8195: MOV byte ptr [EAX + 0x1],DL
+      006b8198: MOV byte ptr [EAX],0x1
+      006b819b: LEA EDX,[EBP + 0xfffffec8]
+      006b81a1: LEA EAX,[EBP + 0xfffffecc]
+      006b81a7: MOV CL,0x2
+      006b81a9: CALL 0x00402ba0
+      006b81ae: LEA EDX,[EBP + 0xfffffecc]
+
+/* --- Standalone callees from SEND AC11 --- */

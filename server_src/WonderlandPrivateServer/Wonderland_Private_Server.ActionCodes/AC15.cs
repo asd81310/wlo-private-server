@@ -111,9 +111,26 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					// Client mount pet (send15[11]: AC=15, sub=11, slot, npcId)
 					byte slot = r.Unpack8();
-					if (!BattleManager.IsInBattle(p.CharID) && slot >= 1 && slot <= 4)
+					uint npcId = (r.GetPtr() + 4 <= r.Count) ? r.Unpack32() : 0u;
+					if (!BattleManager.IsInBattle(p.CharID))
 					{
-						p.MountPet(slot, true);
+						PetData bySlot = (slot >= 1 && slot <= 4) ? p.GetPet(slot) : null;
+						if (npcId > 0 && (bySlot == null || bySlot.NpcID != npcId))
+						{
+							for (byte s = 1; s <= 4; s++)
+							{
+								PetData cand = p.GetPet(s);
+								if (cand != null && cand.NpcID == npcId)
+								{
+									slot = s;
+									break;
+								}
+							}
+						}
+						if (slot >= 1 && slot <= 4)
+						{
+							p.MountPet(slot, true);
+						}
 					}
 				}
 				else if (sub == 12)

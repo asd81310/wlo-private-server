@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using DataBase;
+using DataFiles;
 using Game;
 using Game.Code;
 using Network;
@@ -45,8 +46,8 @@ static partial class Phase4Tests
 			byte[] catBuf = catPkt.Buffer;
 			Assert(catBuf.Length >= 8 && catBuf[4] == 75 && catBuf[5] == 1, "AC75.CatalogPacket header == 75,1");
 			ushort catCount = BitConverter.ToUInt16(catBuf, 6);
-			Assert(catCount == 46 && catBuf.Length == 8 + catCount * 10,
-				"AC75.CatalogPacket exact 10B/item stride (count=" + catCount + ", len=" + catBuf.Length + ")");
+			Assert(catCount >= 90 && catCount == AC75.CatalogCount && catBuf.Length == 8 + catCount * 10,
+				"AC75.CatalogPacket exact 10B/item stride from mall.csv (count=" + catCount + ", len=" + catBuf.Length + ")");
 			for (int idx = 0; idx < catCount; idx++)
 			{
 				ushort iid = BitConverter.ToUInt16(catBuf, 8 + idx * 10);
@@ -196,5 +197,730 @@ static partial class Phase4Tests
 		{
 			fiUdb.SetValue(null, prevUdb);
 		}
+	}
+
+	public static void T35_World_MallBoxesAndLuckyBags(Phase4Ctx c)
+	{
+		// 1. Every reward ItemID in MallBoxHelper must exist in Item.Dat
+		foreach (ushort rid in MallBoxHelper.GetAllRewardItemIds())
+		{
+			PhxItemInfo info = c.ItemDat.GetItemByID(rid);
+			Assert(info != null && info.ItemID == rid, "Item.Dat has MallBox reward item " + rid);
+		}
+
+		Player p1 = c.P1;
+		ClearBag(p1);
+
+		// 2. Open 26018 (功夫裝禮盒) via C->S AC 23, 15 -> consumes 26018, grants 21213 (功夫裝)
+		p1.Inv.AddItem(26018, 1);
+		byte slot26018 = FindSlot(p1, 26018);
+		Assert(slot26018 > 0, "26018 added to inventory");
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(slot26018, 0, 1);
+		Assert(CountItem(p1, 26018) == 0, "26018 consumed after onItemUsed");
+		Assert(CountItem(p1, 21213) == 1, "21213 (功夫裝) granted from 26018");
+		List<byte[]> out1 = DrainOutgoingPackets(p1);
+		bool saw23_15 = false;
+		for (int i = 0; i < out1.Count; i++)
+		{
+			byte[] b = out1[i];
+			if (b.Length >= 6 && b[4] == 23 && b[5] == 15) saw23_15 = true;
+		}
+		Assert(saw23_15, "AC 23,15 sound ack emitted on box open");
+
+		// 3. Open 35100 (練功組合包) via AC 23, 15 -> grants 34181, 34101, 34193
+		p1.Inv.AddItem(35100, 1);
+		byte slot35100 = FindSlot(p1, 35100);
+		Assert(slot35100 > 0, "35100 added to inventory");
+		p1.Inv.onItemUsed(slot35100, 0, 1);
+		Assert(CountItem(p1, 35100) == 0, "35100 consumed");
+		Assert(CountItem(p1, 34181) >= 1 && CountItem(p1, 34101) >= 1 && CountItem(p1, 34193) >= 1,
+			"35100 granted 34181 + 34101 + 34193");
+
+		// 4. Open 34172 (七彩寵物蛋) via C->S AC 23, 75 -> consumes 34172, grants valid pet ticket
+		ClearBag(p1);
+		p1.Inv.AddItem(34172, 1);
+		byte slotEgg = FindSlot(p1, 34172);
+		Assert(slotEgg > 0, "34172 added to inventory");
+		AC23 ac23 = new AC23();
+		RecievePacket pktEgg = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 75, slotEgg, 0 });
+		pktEgg.Unpack8();
+		ac23.ProcessPkt(p1, pktEgg);
+		Assert(CountItem(p1, 34172) == 0, "34172 consumed via AC 23,75");
+		bool gotTicket = false;
+		for (byte s = 1; s <= 50; s++)
+		{
+			ushort iid = p1.Inv[s].ItemID;
+			if (iid >= 30193 && iid <= 30296) { gotTicket = true; break; }
+		}
+		Assert(gotTicket, "34172 granted a valid pet exchange ticket");
+
+		// 5. Open 34015 (琉璃石袋) via AC 23, 75 -> grants one of 33040..33043
+		ClearBag(p1);
+		p1.Inv.AddItem(34015, 1);
+		byte slotPouch = FindSlot(p1, 34015);
+		RecievePacket pktPouch = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 75, slotPouch, 0 });
+		pktPouch.Unpack8();
+		ac23.ProcessPkt(p1, pktPouch);
+		Assert(CountItem(p1, 34015) == 0, "34015 consumed via AC 23,75");
+		int stoneTotal = CountItem(p1, 33040) + CountItem(p1, 33041) + CountItem(p1, 33042) + CountItem(p1, 33043);
+		Assert(stoneTotal == 1, "34015 granted one 琉璃 (33040..33043)");
+
+		// 6. Verify ALL Mall boxes/bags/packs + 34141 + 4 featured lucky bags + 56479 雪女福袋 open cleanly
+		ushort[] allBags = new ushort[]
+		{
+			26001, 26002, 26008, 26012, 26016, 26017, 26018, 26019,
+			35100, 35103, 35105, 35106, 35107, 35108, 35109, 35110,
+			34015, 34171, 34172, 34192, 34193, 34199, 34201, 34229, 34248, 34141,
+			34297, 34346, 34367, 34296, 56479
+		};
+		for (int bi = 0; bi < allBags.Length; bi++)
+		{
+			ushort bagId = allBags[bi];
+			ClearBag(p1);
+			p1.Inv.AddItem(bagId, 1);
+			byte bs = FindSlot(p1, bagId);
+			Assert(bs > 0, "Added bag " + bagId);
+			if (bagId < 27000 || (bagId >= 35000 && bagId < 40000))
+			{
+				p1.Inv.onItemUsed(bs, 0, 1);
+			}
+			else if (bagId == 34297 || bagId == 34346 || bagId == 34367 || bagId == 34296 || bagId == 56479)
+			{
+				RecievePacket bp = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 128, bs, 0 });
+				bp.Unpack8();
+				ac23.ProcessPkt(p1, bp);
+			}
+			else
+			{
+				RecievePacket bp = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 75, bs, 0 });
+				bp.Unpack8();
+				ac23.ProcessPkt(p1, bp);
+			}
+			Assert(CountItem(p1, bagId) == 0, "Bag " + bagId + " consumed on open");
+			Assert(p1.Inv.unFilledCount < 50, "Bag " + bagId + " granted reward item");
+		}
+
+		// 7. Full-bag rejection: 35100 needs 2 extra slots; with only 1 empty slot it must not consume
+		ClearBag(p1);
+		p1.Inv.AddItem(35100, 1);
+		for (int k = 0; k < 48; k++) p1.Inv.AddItem((ushort)(10001 + k), 1);
+		Assert(p1.Inv.unFilledCount == 1, "Setup 1 empty slot left, got " + p1.Inv.unFilledCount);
+		byte fullPackSlot = FindSlot(p1, 35100);
+		p1.Inv.onItemUsed(fullPackSlot, 0, 1);
+		Assert(CountItem(p1, 35100) == 1, "35100 not consumed when bag space insufficient");
+
+		// 8. Two-pass stacking sync: 34172 (qty=5) at slot 15 with empty slots 1..14 -> AddItem stacks onto slot 15
+		ClearBag(p1);
+		InvItem eggStack = new InvItem();
+		eggStack.CopyFrom(c.ItemDat.GetItemByID(34172));
+		eggStack.Ammt = 5;
+		p1.Inv.AddItem(eggStack, 15, false);
+		p1.Inv.AddItem(34172, 10);
+		Assert(p1.Inv[15].ItemID == 34172 && p1.Inv[15].Ammt == 15 && p1.Inv[1].ItemID == 0,
+			"Two-pass AddItem stacked 34172 onto slot 15 (slot15=" + p1.Inv[15].Ammt + ", slot1=" + p1.Inv[1].ItemID + ")");
+
+		// 9. AC 23,75 must NOT fall through to TryUseExchangeTicket on 30203 (水牛兌換卷)
+		ClearBag(p1);
+		p1.Inv.AddItem(30203, 1);
+		RecievePacket pNoFall = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 75, 1, 0 });
+		pNoFall.Unpack8();
+		ac23.ProcessPkt(p1, pNoFall);
+		Assert(CountItem(p1, 30203) == 1 && !p1.HasPet(17224),
+			"AC 23,75 did not redeem 30203 水牛兌換卷");
+	}
+
+	public static void T36_World_MallUpgrade(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 36] Mall Equipment Upgrade & Forge (AC 75,3 -> 75,6)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		fiUdb.SetValue(null, udb);
+		try
+		{
+			uint testUid = 0u;
+			string[] udOut = null;
+			udb.GetUserData("phase4_mall_test", "pw", out testUid, out udOut);
+			udb.UpdateUser(testUid, null, 100);
+			if (p1.UserAcc == null)
+			{
+				FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+				fiUa.SetValue(p1, new User());
+			}
+			p1.UserAcc.DataBaseID = testUid;
+			p1.UserAcc.UserName = "phase4_mall_test";
+			p1.UserAcc.IM = 100;
+
+			AC75 ac75 = new AC75();
+
+			// 1. Upgrade 21213 (功夫裝) without 30101 -> emits 75,6,5
+			p1.Inv.AddItem((ushort)21213, 1);
+			byte eqSlot = FindSlot(p1, 21213);
+			DrainOutgoingPackets(p1);
+			RecievePacket upFailPkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 75, 3, eqSlot });
+			upFailPkt.Unpack8();
+			ac75.ProcessPkt(p1, upFailPkt);
+			List<byte[]> failOut = DrainOutgoingPackets(p1);
+			bool saw75_6_5 = false;
+			for (int i = 0; i < failOut.Count; i++)
+			{
+				byte[] b = failOut[i];
+				if (b.Length >= 7 && b[4] == 75 && b[5] == 6 && b[6] == 5) saw75_6_5 = true;
+			}
+			Assert(saw75_6_5 && CountItem(p1, 21213) == 1, "AC 75,3 without 30101 emitted 75,6,5 and kept 21213");
+
+			// 2. Upgrade 21213 with 30101 -> consumes both, grants 21214 (功夫裝+1), emits 75,6,6
+			p1.Inv.AddItem((ushort)30101, 1);
+			DrainOutgoingPackets(p1);
+			RecievePacket upOkPkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 75, 3, eqSlot });
+			upOkPkt.Unpack8();
+			ac75.ProcessPkt(p1, upOkPkt);
+			List<byte[]> okOut = DrainOutgoingPackets(p1);
+			bool saw75_6_6 = false;
+			for (int i = 0; i < okOut.Count; i++)
+			{
+				byte[] b = okOut[i];
+				if (b.Length >= 7 && b[4] == 75 && b[5] == 6 && b[6] == 6) saw75_6_6 = true;
+			}
+			Assert(saw75_6_6 && CountItem(p1, 21213) == 0 && CountItem(p1, 30101) == 0 && CountItem(p1, 21214) == 1,
+				"AC 75,3 with 30101 upgraded 21213 -> 21214 and emitted 75,6,6");
+
+			// 3. Normal equipment Mall Forge: 22166 (雪白貓耳) deducts 10 IM, Forge=1, emits 75,6,1,slot,1,0
+			p1.Inv.AddItem((ushort)22166, 1);
+			byte catSlot = FindSlot(p1, 22166);
+			DrainOutgoingPackets(p1);
+			RecievePacket forgePkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 75, 3, catSlot });
+			forgePkt.Unpack8();
+			ac75.ProcessPkt(p1, forgePkt);
+			List<byte[]> forgeOut = DrainOutgoingPackets(p1);
+			bool saw75_6_1 = false;
+			for (int i = 0; i < forgeOut.Count; i++)
+			{
+				byte[] b = forgeOut[i];
+				if (b.Length >= 10 && b[4] == 75 && b[5] == 6 && b[6] == 1 && b[7] == catSlot && b[8] == 1)
+					saw75_6_1 = true;
+			}
+			Assert(saw75_6_1 && p1.Inv[catSlot].Forge == 1 && p1.UserAcc.IM == 90,
+				"AC 75,3 forged 22166 to Forge=1, IM=90, emitted 75,6,1");
+
+			// 4. Mall Forge past +10: Forge=10 -> Forge=11
+			p1.Inv[catSlot].Forge = 10;
+			DrainOutgoingPackets(p1);
+			RecievePacket forge11 = new RecievePacket(new byte[] { 244, 68, 3, 0, 75, 3, catSlot });
+			forge11.Unpack8();
+			ac75.ProcessPkt(p1, forge11);
+			Assert(p1.Inv[catSlot].Forge == 11 && p1.UserAcc.IM == 80,
+				"AC 75,3 forged 22166 past +10 to Forge=11, IM=80");
+		}
+		finally
+		{
+			fiUdb.SetValue(null, prevUdb);
+		}
+	}
+
+	public static void T37_World_ExchangeTickets(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 37] Pet & Item Exchange Tickets (AC 23,96)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		AC23 ac23 = new AC23();
+
+		// 1. Verify all 26 Rainbow Pet Egg tickets resolve ExclusiveNpcID > 0 and PetHelper.CreateByNpcId != null
+		ushort[] eggTickets = new ushort[]
+		{
+			30240, 30241, 30242, 30243, 30193, 30194, 30195, 30196, 30197, 30198,
+			30199, 30200, 30201, 30202, 30203, 30204, 30232, 30233, 30234, 30235,
+			30236, 30237, 30244, 30238, 30239, 30296
+		};
+		for (int i = 0; i < eggTickets.Length; i++)
+		{
+			ItemPriceInfo ti = ItemDatLoader.Get(eggTickets[i]);
+			Assert(ti != null && ti.ExclusiveNpcID > 0, "Ticket " + eggTickets[i] + " has ExclusiveNpcID > 0");
+			PetData pd = PetHelper.CreateByNpcId(ti.ExclusiveNpcID);
+			Assert(pd != null, "PetHelper.CreateByNpcId(" + ti.ExclusiveNpcID + ") succeeded for ticket " + eggTickets[i]);
+		}
+
+		// Clear any existing pets on p1
+		for (int slotIdx = 1; slotIdx <= 4; slotIdx++)
+		{
+			PetData existing = p1.GetPet((byte)slotIdx);
+			if (existing != null) p1.RemovePetByNpcId(existing.NpcID, false);
+		}
+
+		// 2. Use 30198 (獅子兌換卷, ExclusiveNpcID=17219) via C->S AC 23, 96 -> consumes ticket & adds pet 17219
+		p1.Inv.AddItem((ushort)30198, 1);
+		byte s30198 = FindSlot(p1, 30198);
+		Assert(s30198 > 0, "30198 added to bag");
+		RecievePacket pLion = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, s30198 });
+		pLion.Unpack8();
+		ac23.ProcessPkt(p1, pLion);
+		Assert(CountItem(p1, 30198) == 0 && p1.HasPet(17219),
+			"AC 23,96 consumed 30198 and recruited pet 17219");
+
+		// 3. Duplicate pet protection: second 30198 must NOT be consumed
+		p1.Inv.AddItem((ushort)30198, 1);
+		byte sDup = FindSlot(p1, 30198);
+		RecievePacket pDup = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sDup });
+		pDup.Unpack8();
+		ac23.ProcessPkt(p1, pDup);
+		Assert(CountItem(p1, 30198) == 1, "Duplicate pet ticket 30198 not consumed");
+		ClearBag(p1);
+
+		// 4. Full pet slots protection: fill slots 2..4, then try 30196 (斑馬兌換卷, 17217)
+		p1.AddPet(PetHelper.CreateByNpcId(17214), false);
+		p1.AddPet(PetHelper.CreateByNpcId(17215), false);
+		p1.AddPet(PetHelper.CreateByNpcId(17216), false);
+		Assert(p1.FreePetSlots == 0, "All 4 pet slots full");
+		p1.Inv.AddItem((ushort)30196, 1);
+		byte sZebra = FindSlot(p1, 30196);
+		RecievePacket pZebra = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sZebra });
+		pZebra.Unpack8();
+		ac23.ProcessPkt(p1, pZebra);
+		Assert(CountItem(p1, 30196) == 1 && !p1.HasPet(17217), "Full pet slots rejected 30196 without consuming");
+
+		// 5. Vehicle/Item exchange ticket: 30045 (獨木舟兌換卷) -> consumes 30045 and adds 48003 (獨木舟)
+		ClearBag(p1);
+		p1.Inv.AddItem((ushort)30045, 1);
+		byte sCanoe = FindSlot(p1, 30045);
+		RecievePacket pCanoe = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sCanoe });
+		pCanoe.Unpack8();
+		ac23.ProcessPkt(p1, pCanoe);
+		Assert(CountItem(p1, 30045) == 0 && CountItem(p1, 48003) == 1,
+			"AC 23,96 exchanged 30045 -> 48003 (獨木舟)");
+
+		// 6. Verify 雪女兌換卷 (30521, excl=31148) creates 雪女 via PetHelper
+		ItemPriceInfo snowInfo = ItemDatLoader.Get(30521);
+		Assert(snowInfo != null && snowInfo.ExclusiveNpcID == 31148, "30521 雪女兌換卷 has ExclusiveNpcID=31148");
+		PetData snowPet = PetHelper.CreateByNpcId(31148);
+		Assert(snowPet != null, "PetHelper.CreateByNpcId(31148) created 雪女");
+	}
+
+	public static void T38_World_MallFunctionalItems(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 38] Mall Functional Items (AC 23,89 Teleport, EXP, Amity, Repair, Canisters)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		AC23 ac23 = new AC23();
+
+		// 1. 神行卷軸 (34163) via AC 23, 89, slot, 16, 1 -> Damage 0->1
+		p1.Inv.AddItem((ushort)34163, 1);
+		byte sScroll = FindSlot(p1, 34163);
+		RecievePacket tp1 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 89, sScroll, 16, 1 });
+		tp1.Unpack8();
+		ac23.ProcessPkt(p1, tp1);
+		Assert(p1.Inv[sScroll].ItemID == 34163 && p1.Inv[sScroll].Damage == 1,
+			"AC 23,89 consumed 1 charge of 34163 神行卷軸 (Damage=" + p1.Inv[sScroll].Damage + ")");
+
+		// 2. 竹蜻蜓 (34169) via AC 23, 89, slot, 2, 1 -> consumed
+		p1.Inv.AddItem((ushort)34169, 1);
+		byte sCop = FindSlot(p1, 34169);
+		RecievePacket tp2 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 89, sCop, 2, 1 });
+		tp2.Unpack8();
+		ac23.ProcessPkt(p1, tp2);
+		Assert(CountItem(p1, 34169) == 0, "AC 23,89 consumed 34169 竹蜻蜓");
+
+		// 3. 2倍經驗聖水 (34146) -> GetActiveExpMultiplier() == 2.0
+		p1.Inv.AddItem((ushort)34146, 1);
+		byte sPot = FindSlot(p1, 34146);
+		p1.Inv.onItemUsed(sPot, 0, 1);
+		Assert(CountItem(p1, 34146) == 0 && p1.GetActiveExpMultiplier() == 2.0,
+			"34146 activated 2.0x EXP boost");
+
+		// 4. 1%經驗膠囊 (34136) -> TotalExp increases
+		long oldExp = p1.TotalExp;
+		p1.Inv.AddItem((ushort)34136, 1);
+		byte sCap = FindSlot(p1, 34136);
+		p1.Inv.onItemUsed(sCap, 0, 1);
+		Assert(CountItem(p1, 34136) == 0 && p1.TotalExp > oldExp,
+			"34136 granted EXP (" + oldExp + " -> " + p1.TotalExp + ")");
+
+		// 5. 超滿足果凍 (34121) -> active pet Amity increases
+		PetData pet = PetHelper.CreateByNpcId(17219);
+		p1.AddPet(pet, false);
+		p1.SetActivePet(pet.Slot, false);
+		pet.Amity = 50;
+		p1.Inv.AddItem((ushort)34121, 1);
+		byte sJelly = FindSlot(p1, 34121);
+		p1.Inv.onItemUsed(sJelly, 0, 1);
+		Assert(CountItem(p1, 34121) == 0 && pet.Amity == 70,
+			"34121 increased active pet Amity 50 -> " + pet.Amity);
+
+		// 6. 萬用接著劑 (34105) -> repairs equipped Damage=5 -> 0
+		p1[1].CopyFrom(c.ItemDat.GetItemByID(22166));
+		p1[1].Damage = 5;
+		p1.Inv.AddItem((ushort)34105, 1);
+		byte sGlue = FindSlot(p1, 34105);
+		p1.Inv.onItemUsed(sGlue, 0, 1);
+		Assert(CountItem(p1, 34105) == 0 && p1[1].Damage == 0,
+			"34105 repaired equipped item Damage 5 -> 0");
+
+		// 7. 高級補血罐 (34337) -> restores HP to FullHP
+		p1.CurHP = 10;
+		p1.Inv.AddItem((ushort)34337, 1);
+		byte sCan = FindSlot(p1, 34337);
+		p1.Inv.onItemUsed(sCan, 0, 1);
+		Assert(CountItem(p1, 34337) == 0 && p1.CurHP == p1.FullHP,
+			"34337 restored HP to FullHP (" + p1.FullHP + ")");
+	}
+
+	public static void T39_World_ClientStackableSync(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 39] Client IsStackable Sync & Slot 50 Exchange/Move");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		for (int slotIdx = 1; slotIdx <= 4; slotIdx++)
+		{
+			PetData existing = p1.GetPet((byte)slotIdx);
+			if (existing != null) p1.RemovePetByNpcId(existing.NpcID, false);
+		}
+
+		// 1. Verify non-stackable items matching patched aLogin.exe FUN_007e5758
+		ushort[] nonStackable = new ushort[]
+		{
+			34160, 34163, 34164, 34168, 34180,
+			34017, 34022, 34106, 34152, 34155, 39074, 37242
+		};
+		for (int i = 0; i < nonStackable.Length; i++)
+		{
+			Item it = new Item(c.ItemDat.GetItemByID(nonStackable[i]));
+			Assert(!it.Stackable, "Item " + nonStackable[i] + " must be non-stackable");
+		}
+
+		// 2. Verify stackable items (including patched repair tools & HP/SP canisters)
+		ushort[] stackable = new ushort[]
+		{
+			30241, 34172, 34297, 34133,
+			34104, 34105, 34335, 34336, 34337, 34338, 34340, 34298, 34299
+		};
+		for (int i = 0; i < stackable.Length; i++)
+		{
+			Item it = new Item(c.ItemDat.GetItemByID(stackable[i]));
+			Assert(it.Stackable, "Item " + stackable[i] + " must be stackable");
+		}
+
+		// 3. Adding two 34337 (高級補血罐) or 34105 (萬用接著劑) stacks into 1 slot; two 34163 occupy 2 slots
+		p1.Inv.AddItem((ushort)34337, 1);
+		p1.Inv.AddItem((ushort)34337, 1);
+		Assert(p1.Inv[1].ItemID == 34337 && p1.Inv[1].Ammt == 2 && p1.Inv[2].ItemID == 0,
+			"Two 34337 canisters stack into slot 1 (Ammt=2)");
+		p1.Inv.AddItem((ushort)34105, 1);
+		p1.Inv.AddItem((ushort)34105, 1);
+		Assert(p1.Inv[2].ItemID == 34105 && p1.Inv[2].Ammt == 2 && p1.Inv[3].ItemID == 0,
+			"Two 34105 repair glues stack into slot 2 (Ammt=2)");
+		p1.Inv.AddItem((ushort)34163, 1);
+		p1.Inv.AddItem((ushort)34163, 1);
+		Assert(p1.Inv[3].ItemID == 34163 && p1.Inv[4].ItemID == 34163 && p1.Inv[3].Ammt == 1 && p1.Inv[4].Ammt == 1,
+			"Two 34163 teleport scrolls occupy 2 separate slots (no stack)");
+
+		// 4. Put 30241 (霧丸兌換卷) in slot 50 -> move 50 -> 40 -> 50 -> use via AC 23, 96
+		ClearBag(p1);
+		InvItem kirisame = new InvItem();
+		kirisame.CopyFrom(c.ItemDat.GetItemByID(30241));
+		kirisame.Ammt = 1;
+		p1.Inv.AddItem(kirisame, 50, false);
+		Assert(p1.Inv[50].ItemID == 30241, "30241 placed in slot 50");
+
+		AC23 ac23 = new AC23();
+		RecievePacket mv1 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 10, 50, 1, 40 });
+		p1.Inv.ProcessSocket(mv1);
+		Assert(p1.Inv[50].ItemID == 0 && p1.Inv[40].ItemID == 30241, "Moved 30241 from slot 50 to slot 40");
+
+		RecievePacket mv2 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 10, 40, 1, 50 });
+		p1.Inv.ProcessSocket(mv2);
+		Assert(p1.Inv[40].ItemID == 0 && p1.Inv[50].ItemID == 30241, "Moved 30241 back from slot 40 to slot 50");
+
+		RecievePacket use50 = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, 50 });
+		use50.Unpack8();
+		ac23.ProcessPkt(p1, use50);
+		Assert(p1.Inv[50].ItemID == 0 && p1.HasPet(12141),
+			"AC 23,96 on slot 50 consumed 30241 and recruited 霧丸 (12141)");
+	}
+
+	public static void T40_World_PetSaddleUnequip(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 40] Pet Saddle Unequip (multi-cell Parent slot fallback)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		for (int slotIdx = 1; slotIdx <= 4; slotIdx++)
+		{
+			PetData existing = p1.GetPet((byte)slotIdx);
+			if (existing != null) p1.RemovePetByNpcId(existing.NpcID, false);
+		}
+
+		PetData rhino = PetHelper.CreateByNpcId(17216);
+		rhino.EquipIds[5] = 25535; // 猛擊馬鞍 in eqSlot=6
+		p1.AddPet(rhino, false);
+
+		// Place 1x2 item (39074) at slot 28 -> slot 33 has ItemID==0 && Parent==28
+		InvItem hg = new InvItem();
+		hg.CopyFrom(c.ItemDat.GetItemByID(39074));
+		hg.Ammt = 1;
+		p1.Inv.AddItem(hg, 28, false);
+		Assert(p1.Inv[28].ItemID == 39074 && p1.Inv[33].ItemID == 0 && p1.Inv[33].Parent == 28,
+			"Slot 33 is occupied as child cell of 1x2 item at slot 28");
+
+		bool ok = AC23.ProcessPetUnequip(p1, rhino.Slot, 6, 33);
+		Assert(ok && rhino.EquipIds[5] == 0 && p1.Inv[33].ItemID == 0 && CountItem(p1, 25535) == 1,
+			"Unequipped 25535 saddle from rhino into free slot without touching child slot 33");
+	}
+
+	public static void T41_World_PotentialPillAndBagFullSafety(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 41] Potential Pills (AC 23,126) & Bag-Full AC 23,15 Unlock Safety");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		p1.Potential = 0;
+		AC23 ac23 = new AC23();
+
+		// 1. 34269 潛能激發丸 at Potential=0 -> 100% succeeds (Potential=1, SkillPoints=+1), emits AC 8,1 stat=62 and AC 23,15
+		ushort basePts = p1.SkillPoints;
+		p1.Inv.AddItem((ushort)34269, 1);
+		byte s1 = FindSlot(p1, 34269);
+		DrainOutgoingPackets(p1);
+		RecievePacket pStim = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 126, s1, 0 });
+		pStim.Unpack8();
+		ac23.ProcessPkt(p1, pStim);
+		Assert(p1.Potential == 1 && p1.SkillPoints == (ushort)(basePts + 1) && CountItem(p1, 34269) == 0,
+			"34269 increased Potential 0 -> 1 and granted +1 POINT");
+		List<byte[]> pkts1 = DrainOutgoingPackets(p1);
+		bool sawStat62 = false, sawUnlock15 = false;
+		for (int i = 0; i < pkts1.Count; i++)
+		{
+			byte[] d = pkts1[i];
+			if (d.Length >= 8 && d[4] == 8 && d[5] == 1 && d[6] == 62) sawStat62 = true;
+			if (d.Length >= 6 && d[4] == 23 && d[5] == 15) sawUnlock15 = true;
+		}
+		Assert(sawStat62 && sawUnlock15, "AC 23,126 emitted AC 8,1 statId=62 and AC 23,15 unlock");
+
+		// 2. 34350 潛能絕對丸 -> Potential 1 -> 2, SkillPoints +1
+		p1.Inv.AddItem((ushort)34350, 1);
+		byte sAbs = FindSlot(p1, 34350);
+		RecievePacket pAbs = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 126, sAbs, 0 });
+		pAbs.Unpack8();
+		ac23.ProcessPkt(p1, pAbs);
+		Assert(p1.Potential == 2 && p1.SkillPoints == (ushort)(basePts + 2) && CountItem(p1, 34350) == 0,
+			"34350 increased Potential 1 -> 2 and granted +1 POINT");
+
+		// 3. 34351 潛能還原丸 -> Potential 2 -> 0, SkillPoints back to basePts
+		p1.Inv.AddItem((ushort)34351, 1);
+		byte sRes = FindSlot(p1, 34351);
+		RecievePacket pRes = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 126, sRes, 0 });
+		pRes.Unpack8();
+		ac23.ProcessPkt(p1, pRes);
+		Assert(p1.Potential == 0 && p1.SkillPoints == basePts && CountItem(p1, 34351) == 0,
+			"34351 reset Potential 2 -> 0 and reverted POINT");
+
+		// 3b. Pet Potential Pill (target=1) + Pet Stat Allocation via AC08
+		for (int slotIdx = 1; slotIdx <= 4; slotIdx++)
+		{
+			PetData existing = p1.GetPet((byte)slotIdx);
+			if (existing != null) p1.RemovePetByNpcId(existing.NpcID, false);
+		}
+		PetData pet = PetHelper.CreateByNpcId(17216);
+		p1.AddPet(pet, false);
+		ushort petBaseStr = pet.Str;
+		p1.Inv.AddItem((ushort)34269, 1);
+		byte sPetPill = FindSlot(p1, 34269);
+		RecievePacket pPetPill = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 126, sPetPill, pet.Slot });
+		pPetPill.Unpack8();
+		ac23.ProcessPkt(p1, pPetPill);
+		Assert(pet.Potential == 1 && pet.SkillPoints == 1 && CountItem(p1, 34269) == 0,
+			"Pet 34269 increased pet Potential 0 -> 1 and granted +1 POINT");
+
+		AC08 ac08 = new AC08();
+		RecievePacket pAllocPet = new RecievePacket(new byte[] { 244, 68, 10, 0, 8, 1, pet.Slot, 1, 28, 1, 0, 0, 0 });
+		pAllocPet.Unpack8();
+		ac08.ProcessPkt(p1, pAllocPet);
+		Assert(pet.Str == (ushort)(petBaseStr + 1) && pet.SkillPoints == 0,
+			"AC 8,1 allocated 1 POINT into pet.Str");
+
+		// 4. 34289 潛能祝福丸 at Potential=0 -> rejected without consuming, still emits AC 23,15
+		p1.Inv.AddItem((ushort)34289, 1);
+		byte sBless = FindSlot(p1, 34289);
+		DrainOutgoingPackets(p1);
+		RecievePacket pBless = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 126, sBless, 0 });
+		pBless.Unpack8();
+		ac23.ProcessPkt(p1, pBless);
+		Assert(CountItem(p1, 34289) == 1 && p1.Potential == 0, "34289 rejected at Potential=0 without consuming");
+		List<byte[]> pkts2 = DrainOutgoingPackets(p1);
+		bool blessUnlock = false;
+		for (int i = 0; i < pkts2.Count; i++)
+			if (pkts2[i].Length >= 6 && pkts2[i][4] == 23 && pkts2[i][5] == 15) blessUnlock = true;
+		Assert(blessUnlock, "Rejected 34289 still emitted AC 23,15 unlock");
+
+		// 5. Bag full (50/50 non-stackable fillers + 34297x2 in slot 50) -> opening 34297 must reject safely & emit AC 23,15
+		ClearBag(p1);
+		for (byte slot = 1; slot <= 49; slot++)
+		{
+			p1.Inv.AddItem((ushort)34163, 1);
+		}
+		InvItem bag2 = new InvItem();
+		bag2.CopyFrom(c.ItemDat.GetItemByID(34297));
+		bag2.Ammt = 2;
+		p1.Inv.AddItem(bag2, 50, false);
+		Assert(p1.Inv.unFilledCount == 0 && p1.Inv[50].Ammt == 2, "Bag is 50/50 full with 34297x2 at slot 50");
+
+		DrainOutgoingPackets(p1);
+		RecievePacket pBag = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 128, 50, 0 });
+		pBag.Unpack8();
+		ac23.ProcessPkt(p1, pBag);
+		Assert(p1.Inv[50].ItemID == 34297 && p1.Inv[50].Ammt == 2, "Full bag did not consume 34297");
+		List<byte[]> pkts3 = DrainOutgoingPackets(p1);
+		bool bagUnlock = false;
+		for (int i = 0; i < pkts3.Count; i++)
+			if (pkts3[i].Length >= 6 && pkts3[i][4] == 23 && pkts3[i][5] == 15) bagUnlock = true;
+		Assert(bagUnlock, "Full-bag 34297 still emitted AC 23,15 unlock");
+	}
+
+	public static void T42_World_PetSaddleRidingBonuses(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 42] Pet Saddle Riding Bonuses & Live Equip/Unequip Sync");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		for (int slotIdx = 1; slotIdx <= 4; slotIdx++)
+		{
+			PetData existing = p1.GetPet((byte)slotIdx);
+			if (existing != null) p1.RemovePetByNpcId(existing.NpcID, false);
+		}
+
+		PetData rhino = PetHelper.CreateByNpcId(17216);
+		rhino.Level = 50;
+		rhino.Str = 60;
+		rhino.Con = 50;
+		rhino.Int = 40;
+		rhino.Wis = 30;
+		rhino.Agi = 45;
+		p1.AddPet(rhino, false);
+
+		int baseAtk = p1.FullAtk;
+		int baseMatk = p1.FullMatk;
+		int baseSpd = p1.FullSpd;
+		int baseHp = p1.FullHP;
+		int baseDef = p1.FullDef;
+		int baseMdef = p1.FullMdef;
+
+		// 1. 25535 猛擊馬鞍 -> +RawAtk / 3
+		p1.Inv.AddItem((ushort)25535, 1);
+		Assert(AC23.ProcessPetEquip(p1, rhino.Slot, FindSlot(p1, 25535)), "Equipped 25535");
+		Assert(p1.FullAtk == baseAtk, "Unmounted player gets no saddle bonus");
+		p1.MountPet(rhino.Slot, true);
+		Assert(p1.FullAtk == baseAtk + rhino.RawAtk / 3, "Mounted 25535 adds RawAtk/3 (" + (rhino.RawAtk / 3) + ")");
+		p1.DismountPet(true);
+		Assert(p1.FullAtk == baseAtk, "Dismounted clears 25535 bonus");
+
+		// 2. Test remaining saddles while mounted, and live unequip sync
+		ushort[] saddleIds = new ushort[] { 25208, 25536, 25641, 25539, 25625, 25540 };
+		p1.MountPet(rhino.Slot, true);
+		for (int i = 0; i < saddleIds.Length; i++)
+		{
+			ushort sid = saddleIds[i];
+			p1.Inv.AddItem(sid, 1);
+			byte bs = FindSlot(p1, sid);
+			Assert(AC23.ProcessPetEquip(p1, rhino.Slot, bs), "Equipped saddle " + sid + " while mounted");
+			if (sid == 25208) Assert(p1.FullSpd == baseSpd + rhino.RawSpd / 3, "25208 敏捷馬鞍 +RawSpd/3");
+			if (sid == 25536) Assert(p1.FullMatk == baseMatk + rhino.RawMatk / 3, "25536 睿智馬鞍 +RawMatk/3");
+			if (sid == 25641) Assert(p1.FullHP == baseHp + rhino.RawHP / 3, "25641 體力馬鞍 +RawHP/3");
+			if (sid == 25539) Assert(p1.FullDef == baseDef + rhino.RawDef / 5, "25539 防禦馬鞍 +RawDef/5");
+			if (sid == 25625) Assert(p1.FullMdef == baseMdef + rhino.RawMdef / 5, "25625 魔防馬鞍 +RawMdef/5");
+			if (sid == 25540) Assert(p1.FullSpd == Math.Max(1, baseSpd - rhino.RawSpd / 3), "25540 降敏馬鞍 -RawSpd/3");
+		}
+		Assert(AC23.ProcessPetUnequip(p1, rhino.Slot, 6, 49), "Unequipped saddle while mounted");
+		Assert(p1.FullSpd == baseSpd && p1.FullAtk == baseAtk, "Live unequip while mounted cleared saddle bonuses");
+		p1.DismountPet(true);
+	}
+
+	public static void T43_World_LuckyBagPreviewAndPotentialMall(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 43] Lucky Bag Right-Click Preview (AC 91) & Potential Pills in Mall");
+		Player p1 = c.P1;
+
+		// 1. Verify Mall catalog has 34269, 34289, 34350, 34351
+		string mallText = System.IO.File.ReadAllText(System.IO.Path.Combine(TestEnv.SrvDir, "data\\mall.csv"));
+		Assert(mallText.IndexOf("34269,", StringComparison.Ordinal) >= 0 &&
+			mallText.IndexOf("34289,", StringComparison.Ordinal) >= 0 &&
+			mallText.IndexOf("34350,", StringComparison.Ordinal) >= 0 &&
+			mallText.IndexOf("34351,", StringComparison.Ordinal) >= 0,
+			"mall.csv includes all 4 Potential Pills");
+
+		// 2. Verify MallBoxHelper.GetPreviewRewards(56479 雪女福袋) has 11 items including 30521
+		List<KeyValuePair<ushort, byte>> rewards = MallBoxHelper.GetPreviewRewards(56479);
+		Assert(rewards.Count == 11, "56479 雪女福袋 has 11 preview rewards");
+
+		// 3. Send C->S AC 91, 1, 56479, 0 -> verify S->C AC 91, 2 payload (len = 4 + 5 + 3*11 = 42)
+		DrainOutgoingPackets(p1);
+		AC91 ac91 = new AC91();
+		RecievePacket req = new RecievePacket(new byte[] { 244, 68, 5, 0, 91, 1, 0x9F, 0xDC, 0 });
+		req.Unpack8();
+		ac91.ProcessPkt(p1, req);
+		List<byte[]> pkts = DrainOutgoingPackets(p1);
+		Assert(pkts.Count == 1 && pkts[0].Length == 42 && pkts[0][4] == 91 && pkts[0][5] == 2 && pkts[0][8] == 1,
+			"AC 91,1 emitted valid AC 91,2 preview packet (len=42)");
+		ushort respBagId = (ushort)(pkts[0][6] | (pkts[0][7] << 8));
+		Assert(respBagId == 56479, "AC 91,2 response bagItemId == 56479");
+	}
+
+	public static void T44_World_PetSlotCompactionOnRemoveAndLoad(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 44] Pet Slot Compaction on RemovePet & LoadPets");
+		Player p1 = c.P1;
+		for (int slotIdx = 1; slotIdx <= 4; slotIdx++)
+		{
+			PetData existing = p1.GetPet((byte)slotIdx);
+			if (existing != null) p1.RemovePetByNpcId(existing.NpcID, false);
+		}
+
+		PetData pMonkey = PetHelper.CreateByNpcId(17162);
+		PetData pLoka = PetHelper.CreateByNpcId(14162);
+		PetData pGryphon = PetHelper.CreateByNpcId(30105);
+		PetData pWarhorse = PetHelper.CreateByNpcId(17287);
+		p1.AddPet(pMonkey, false);
+		p1.AddPet(pLoka, false);
+		p1.AddPet(pGryphon, false);
+		p1.AddPet(pWarhorse, false);
+		p1.SetActivePet(2, false);
+		p1.MountPet(4, false);
+
+		// Remove slot 1 -> remaining pets compact to 1..3, active=1, mounted=3
+		Assert(p1.RemovePet(1, false), "Removed pet in slot 1");
+		Assert(p1.GetPet(1) == pLoka && pLoka.Slot == 1, "Loka shifted to slot 1");
+		Assert(p1.GetPet(2) == pGryphon && pGryphon.Slot == 2, "Gryphon shifted to slot 2");
+		Assert(p1.GetPet(3) == pWarhorse && pWarhorse.Slot == 3, "Warhorse shifted to slot 3");
+		Assert(p1.GetPet(4) == null, "Slot 4 is now null");
+		Assert(p1.ActivePetSlot == 1 && p1.MountedPetSlot == 3,
+			"ActivePetSlot shifted 2->1 and MountedPetSlot shifted 4->3");
+
+		// LoadPets with sparse DB slots (2, 3, 4) -> compacted to (1, 2, 3)
+		PetData s2 = PetHelper.CreateByNpcId(14162); s2.Slot = 2; s2.IsActive = true;
+		PetData s3 = PetHelper.CreateByNpcId(30105); s3.Slot = 3;
+		PetData s4 = PetHelper.CreateByNpcId(17287); s4.Slot = 4;
+		p1.LoadPets(new PetData[] { s2, s3, s4 });
+		Assert(p1.GetPet(1) == s2 && s2.Slot == 1 && p1.ActivePetSlot == 1, "Sparse LoadPets compacted slot 2->1");
+		Assert(p1.GetPet(2) == s3 && s3.Slot == 2 && p1.GetPet(3) == s4 && s4.Slot == 3, "Sparse LoadPets compacted slots 3->2, 4->3");
+	}
+
+	private static void ClearBag(Player p)
+	{
+		for (byte s = 1; s <= 50; s++) p.Inv[s].Clear();
+	}
+
+	private static byte FindSlot(Player p, ushort itemId)
+	{
+		for (byte s = 1; s <= 50; s++)
+			if (p.Inv[s].ItemID == itemId) return s;
+		return 0;
+	}
+
+	private static int CountItem(Player p, ushort itemId)
+	{
+		int total = 0;
+		for (byte s = 1; s <= 50; s++)
+			if (p.Inv[s].ItemID == itemId) total += p.Inv[s].Ammt;
+		return total;
 	}
 }

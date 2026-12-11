@@ -41,7 +41,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				byte target = r.Unpack8();
 				byte count = r.Unpack8();
-				if (target != 0 || count < 1 || count > 5)
+				if (target > 4 || count < 1 || count > 5)
 				{
 					return;
 				}
@@ -60,6 +60,39 @@ namespace Wonderland_Private_Server.ActionCodes
 						return;
 					}
 					deltas.Add(statId, (ushort)addPts);
+				}
+				if (target >= 1 && target <= 4)
+				{
+					PetData pet = p.GetPet(target);
+					int totalAdd = 0;
+					foreach (KeyValuePair<byte, ushort> kv in deltas) totalAdd += kv.Value;
+					if (pet == null || totalAdd <= 0 || totalAdd > pet.SkillPoints)
+					{
+						Log(string.Format("[{0}] Recv1 pet char={1} slot={2} rejected, curPts={3}",
+							DateTime.Now.ToString("HH:mm:ss"), p.CharID, target, (pet != null) ? pet.SkillPoints : 0));
+						return;
+					}
+					pet.SkillPoints = (ushort)(pet.SkillPoints - totalAdd);
+					foreach (KeyValuePair<byte, ushort> kv in deltas)
+					{
+						switch (kv.Key)
+						{
+							case 28: pet.Str = (ushort)(pet.Str + kv.Value); break;
+							case 29: pet.Con = (ushort)(pet.Con + kv.Value); break;
+							case 27: pet.Int = (ushort)(pet.Int + kv.Value); break;
+							case 33: pet.Wis = (ushort)(pet.Wis + kv.Value); break;
+							case 30: pet.Agi = (ushort)(pet.Agi + kv.Value); break;
+						}
+					}
+					p.SendPetAllStats(pet);
+					p.SavePetsNow();
+					if (p.MountedPetSlot == target)
+					{
+						p.RecalcMountedSaddleBonuses(true);
+					}
+					Log(string.Format("[{0}] Recv1 pet char={1} slot={2} alloc ok, remPts={3}",
+						DateTime.Now.ToString("HH:mm:ss"), p.CharID, target, pet.SkillPoints));
+					return;
 				}
 				if (p.AllocateStatPoints(deltas))
 				{

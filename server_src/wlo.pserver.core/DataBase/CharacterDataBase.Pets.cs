@@ -21,7 +21,7 @@ namespace DataBase
 						PetData pet = pets[i];
 						if (pet == null || pet.NpcID == 0) continue;
 						ExecuteNonQuery(
-							"INSERT INTO charpets (charID, slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips) VALUES(@cid,@slot,@nid,@nm,@lv,@exp,@hp,@sp,@str,@con,@int,@wis,@agi,@elem,@am,@act,@eq);",
+							"INSERT INTO charpets (charID, slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips, potential, skillPoints) VALUES(@cid,@slot,@nid,@nm,@lv,@exp,@hp,@sp,@str,@con,@int,@wis,@agi,@elem,@am,@act,@eq,@pot,@sp2);",
 							new DbParam("@cid", charID),
 							new DbParam("@slot", pet.Slot),
 							new DbParam("@nid", pet.NpcID),
@@ -38,7 +38,9 @@ namespace DataBase
 							new DbParam("@elem", (byte)pet.Element),
 							new DbParam("@am", pet.Amity),
 							new DbParam("@act", pet.IsActive ? 1 : 0),
-							new DbParam("@eq", pet.SerializeEquips()));
+							new DbParam("@eq", pet.SerializeEquips()),
+							new DbParam("@pot", pet.Potential),
+							new DbParam("@sp2", pet.SkillPoints));
 					}
 				}
 				return true;
@@ -55,7 +57,7 @@ namespace DataBase
 			if (charID == 0) return result;
 			try
 			{
-				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", charID));
+				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips, potential, skillPoints FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", charID));
 				if (pdt != null && pdt.Rows.Count > 0)
 				{
 					for (int i = 0; i < pdt.Rows.Count; i++)
@@ -83,6 +85,14 @@ namespace DataBase
 						if (pdt.Columns.Contains("equips") && pdt.Rows[i]["equips"] != DBNull.Value)
 						{
 							pet.DeserializeEquips(pdt.Rows[i]["equips"].ToString());
+						}
+						if (pdt.Columns.Contains("potential") && pdt.Rows[i]["potential"] != DBNull.Value)
+						{
+							byte.TryParse(pdt.Rows[i]["potential"].ToString(), out pet.Potential);
+						}
+						if (pdt.Columns.Contains("skillPoints") && pdt.Rows[i]["skillPoints"] != DBNull.Value)
+						{
+							ushort.TryParse(pdt.Rows[i]["skillPoints"].ToString(), out pet.SkillPoints);
 						}
 						if (pet.NpcID > 0)
 						{

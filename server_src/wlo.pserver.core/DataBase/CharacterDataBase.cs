@@ -206,9 +206,17 @@ namespace DataBase
 							if (eqInfo != null && eqInfo.ItemID != 0)
 							{
 								byte dmgVal = 0; byte.TryParse(erow["dmg"].ToString(), out dmgVal);
+								ushort sockVal = 0; ushort.TryParse(erow["socketID"].ToString(), out sockVal);
+								byte bombVal = 0; byte.TryParse(erow["bombID"].ToString(), out bombVal);
+								ushort sewVal = 0; ushort.TryParse(erow["sewID"].ToString(), out sewVal);
+								byte forgeVal = 0; byte.TryParse(erow["forge"].ToString(), out forgeVal);
 								character[pos].CopyFrom(eqInfo);
 								character[pos].Ammt = 1;
 								character[pos].Damage = dmgVal;
+								character[pos].SocketID = sockVal;
+								character[pos].BombID = bombVal;
+								character[pos].SewID = sewVal;
+								character[pos].Forge = forgeVal;
 							}
 						}
 					}
@@ -311,9 +319,17 @@ namespace DataBase
 							if (eqInfo != null && eqInfo.ItemID != 0)
 							{
 								byte dmgVal = 0; byte.TryParse(erow["dmg"].ToString(), out dmgVal);
+								ushort sockVal = 0; ushort.TryParse(erow["socketID"].ToString(), out sockVal);
+								byte bombVal = 0; byte.TryParse(erow["bombID"].ToString(), out bombVal);
+								ushort sewVal = 0; ushort.TryParse(erow["sewID"].ToString(), out sewVal);
+								byte forgeVal = 0; byte.TryParse(erow["forge"].ToString(), out forgeVal);
 								t[pos].CopyFrom(eqInfo);
 								t[pos].Ammt = 1;
 								t[pos].Damage = dmgVal;
+								t[pos].SocketID = sockVal;
+								t[pos].BombID = bombVal;
+								t[pos].SewID = sewVal;
+								t[pos].Forge = forgeVal;
 							}
 						}
 					}

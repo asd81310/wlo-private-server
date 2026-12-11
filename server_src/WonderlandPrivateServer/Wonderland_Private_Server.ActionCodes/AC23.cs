@@ -115,6 +115,19 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 54:
 				Recv36(r, p);
 				break;
+			case 75:
+			case 128:
+				RecvOpenLuckyBag(r, p);
+				break;
+			case 89:
+				RecvTeleportScroll(r, p);
+				break;
+			case 96:
+				RecvUseExchangeTicket(r, p);
+				break;
+			case 126:
+				RecvUsePotentialPill(r, p);
+				break;
 			}
 		}
 
@@ -207,24 +220,14 @@ namespace Wonderland_Private_Server.ActionCodes
 			try
 			{
 				if (p == null || p.Inv == null) return;
-				byte mainCnt = r.Unpack8();
-				byte subCnt = r.Unpack8();
+				byte cnt = r.Unpack8();
 				List<byte> slots = new List<byte>();
-				int guard = 0;
-				while (guard < 16)
+				for (int i = 0; i < cnt && r.GetPtr() < r.Count; i++)
 				{
-					guard++;
-					try
+					byte s = r.Unpack8();
+					if (s >= 1 && s <= 50 && !slots.Contains(s))
 					{
-						byte s = r.Unpack8();
-						if (s >= 1 && s <= 50 && !slots.Contains(s))
-						{
-							slots.Add(s);
-						}
-					}
-					catch
-					{
-						break;
+						slots.Add(s);
 					}
 				}
 				ProcessCompound(p, slots);
@@ -236,10 +239,169 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private static bool IsGemOrDiamond(InvItem it)
+		{
+			if (it == null || it.ItemID == 0) return false;
+			byte t = (byte)it.Type;
+			if (t == 52 || t == 54) return true;
+			return it.ItemID >= 61001 && it.ItemID <= 62999;
+		}
+
+		private static bool IsForgeScroll(InvItem it)
+		{
+			if (it == null || it.ItemID == 0) return false;
+			if (it.ItemID == 34238 || it.ItemID == 34239 || it.ItemID == 34247) return true;
+			string nm = it.Name ?? "";
+			return nm.IndexOf("鍛造卷", StringComparison.Ordinal) >= 0 || nm.IndexOf("鍛造捲", StringComparison.Ordinal) >= 0;
+		}
+
+		private static bool TryHandleSpecialCompoundPair(Player p, byte slotA, byte slotB)
+		{
+			InvItem a = p.Inv[slotA];
+			InvItem b = p.Inv[slotB];
+			if (a == null || b == null || a.ItemID == 0 || b.ItemID == 0) return false;
+
+			// 1. Un-socketing: 34155 (拆卸小鉗子) + Equipment with SocketID != 0
+			if (a.ItemID == 34155 || b.ItemID == 34155)
+			{
+				byte plierSlot = (a.ItemID == 34155) ? slotA : slotB;
+				byte eqSlot = (a.ItemID == 34155) ? slotB : slotA;
+				InvItem eq = p.Inv[eqSlot];
+				if (eq == null || eq.Wear_At == 0 || eq.SocketID == 0)
+				{
+					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendChatNotice(p, "[煉金] 請放入已鑲嵌寶石的裝備與拆卸小鉗子");
+					return true;
+				}
+				List<KeyValuePair<ushort, int>> gemBatch = new List<KeyValuePair<ushort, int>>(1);
+				gemBatch.Add(new KeyValuePair<ushort, int>(eq.SocketID, 1));
+				if (!p.Inv.CanAddBatch(gemBatch))
+				{
+					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendChatNotice(p, "[煉金] 背包空間不足，無法拆下寶石");
+					return true;
+				}
+				ushort removedGem = eq.SocketID;
+				ushort eqItemId = eq.ItemID;
+				eq.SocketID = 0;
+				p.Inv.RemoveItem(plierSlot, 1, true);
+				p.Inv.AddItem(removedGem, 1);
+				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
+				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
+				PersistPlayer(p);
+				ItemPriceInfo gemInfo = ItemDatLoader.Get(removedGem);
+				string gemName = (gemInfo != null && !string.IsNullOrEmpty(gemInfo.Name)) ? gemInfo.Name : removedGem.ToString();
+				SendChatNotice(p, string.Format("[煉金] 成功拆下 {0}！", gemName));
+				Log(string.Format("[{0}] Unsocket OK char={1} eq={2} gem={3} slot={4}->{5}", DateTime.Now.ToString("HH:mm:ss"), p.CharID, eqItemId, removedGem, eqSlot, newEqSlot));
+				return true;
+			}
+
+			// 2. Diamond / Jewel Socketing: Equipment (Wear_At != 0) + Gem (Type 52/54)
+			bool aEq = (a.Wear_At != 0);
+			bool bEq = (b.Wear_At != 0);
+			bool aGem = IsGemOrDiamond(a);
+			bool bGem = IsGemOrDiamond(b);
+			if ((aEq && bGem) || (bEq && aGem))
+			{
+				byte eqSlot = aEq ? slotA : slotB;
+				byte gemSlot = aEq ? slotB : slotA;
+				InvItem eq = p.Inv[eqSlot];
+				InvItem gem = p.Inv[gemSlot];
+				if (eq.SocketID != 0)
+				{
+					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendChatNotice(p, "[煉金] 該裝備已鑲嵌寶石，請先使用拆卸小鉗子拆下");
+					return true;
+				}
+				ushort eqItemId = eq.ItemID;
+				ushort gemId = gem.ItemID;
+				string gemName = !string.IsNullOrEmpty(gem.Name) ? gem.Name : gemId.ToString();
+				string eqName = !string.IsNullOrEmpty(eq.Name) ? eq.Name : eqItemId.ToString();
+				p.Inv.RemoveItem(gemSlot, 1, true);
+				eq.SocketID = gemId;
+				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
+				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
+				PersistPlayer(p);
+				SendChatNotice(p, string.Format("[煉金] 成功將 {0} 鑲嵌至 {1}！", gemName, eqName));
+				Log(string.Format("[{0}] Socket OK char={1} eq={2} gem={3} slot={4}->{5}", DateTime.Now.ToString("HH:mm:ss"), p.CharID, eqItemId, gemId, eqSlot, newEqSlot));
+				return true;
+			}
+
+			// 3. Equipment Forging: Equipment (Wear_At != 0) + Forge Scroll
+			bool aScroll = IsForgeScroll(a);
+			bool bScroll = IsForgeScroll(b);
+			if ((aEq && bScroll) || (bEq && aScroll))
+			{
+				byte eqSlot = aEq ? slotA : slotB;
+				byte scrollSlot = aEq ? slotB : slotA;
+				InvItem eq = p.Inv[eqSlot];
+				InvItem scroll = p.Inv[scrollSlot];
+				if (eq.Forge >= 200)
+				{
+					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendChatNotice(p, "[鍛造] 該裝備已達最高鍛造等級 (+200)");
+					return true;
+				}
+				string scrollName = scroll.Name ?? "";
+				int successPct = 75;
+				int successDelta = 1;
+				int failDelta = 0;
+				if (scroll.ItemID == 34238 || scrollName.IndexOf("熾天使", StringComparison.Ordinal) >= 0)
+				{
+					successPct = 100; successDelta = 1; failDelta = 0;
+				}
+				else if (scrollName.IndexOf("智天使", StringComparison.Ordinal) >= 0)
+				{
+					successPct = 90; successDelta = 1; failDelta = 0;
+				}
+				else if (scrollName.IndexOf("座天使", StringComparison.Ordinal) >= 0)
+				{
+					successPct = 80; successDelta = 1; failDelta = 0;
+				}
+				else if (scrollName.IndexOf("力天使", StringComparison.Ordinal) >= 0)
+				{
+					successPct = 70; successDelta = 1; failDelta = 0;
+				}
+				else if (scroll.ItemID == 34247 || scrollName.IndexOf("小惡魔", StringComparison.Ordinal) >= 0)
+				{
+					successPct = 50; successDelta = 2; failDelta = -1;
+				}
+				else if (scroll.ItemID == 34239 || scrollName.IndexOf("惡魔", StringComparison.Ordinal) >= 0)
+				{
+					successPct = 50; successDelta = 1; failDelta = -1;
+				}
+
+				ushort eqItemId = eq.ItemID;
+				string eqName = !string.IsNullOrEmpty(eq.Name) ? eq.Name : eqItemId.ToString();
+				p.Inv.RemoveItem(scrollSlot, 1, true);
+				bool ok = (_rng.Next(0, 100) < successPct);
+				int nextForge = (int)eq.Forge + (ok ? successDelta : failDelta);
+				if (nextForge < 0) nextForge = 0;
+				if (nextForge > 200) nextForge = 200;
+				byte newForge = (byte)nextForge;
+				eq.Forge = newForge;
+				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
+				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
+				PersistPlayer(p);
+				if (ok)
+				{
+					SendChatNotice(p, string.Format("[鍛造] 成功！{0} 強化至 +{1}", eqName, newForge));
+				}
+				else
+				{
+					SendChatNotice(p, string.Format("[鍛造] 失敗！{0} 目前 +{1}", eqName, newForge));
+				}
+				Log(string.Format("[{0}] Forge {1} char={2} eq={3} +{4}", DateTime.Now.ToString("HH:mm:ss"), ok ? "OK" : "FAIL", p.CharID, eq.ItemID, eq.Forge));
+				return true;
+			}
+
+			return false;
+		}
+
 		public static bool ProcessCompound(Player p, List<byte> slots)
 		{
 			if (p == null || p.Inv == null) return false;
-			if (!CompoundDatLoader.Loaded || slots == null || slots.Count < 2)
+			if (slots == null || slots.Count < 2)
 			{
 				p.Send(Tools.FromFormat("bb", 23, 13));
 				return false;
@@ -257,8 +419,17 @@ namespace Wonderland_Private_Server.ActionCodes
 				inputs.Add(info);
 				validSlots.Add(s);
 			}
+			if (validSlots.Count == 2 && TryHandleSpecialCompoundPair(p, validSlots[0], validSlots[1]))
+			{
+				return true;
+			}
+			if (!CompoundDatLoader.Loaded || inputs.Count < 2)
+			{
+				p.Send(Tools.FromFormat("bb", 23, 13));
+				return false;
+			}
 			ushort resultId;
-			if (inputs.Count < 2 || !CompoundDatLoader.TryCompound(inputs, _rng, out resultId) || resultId == 0)
+			if (!CompoundDatLoader.TryCompound(inputs, _rng, out resultId) || resultId == 0)
 			{
 				p.Send(Tools.FromFormat("bb", 23, 13));
 				SendChatNotice(p, "[煉金] 這組材料無法合成");
@@ -347,6 +518,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			p.SavePetsNow();
 			p.SendPetEquipAck(petSlot, bagSlot);
 			p.SendPetAllStats(pet);
+			if (p.MountedPetSlot == petSlot)
+			{
+				p.RecalcMountedSaddleBonuses(true);
+			}
 			PersistPlayer(p);
 			Log(string.Format("[{0}] PetEquip char={1} petSlot={2} wearAt={3} item={4} bagSlot={5}",
 				DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, wearAt, newId, bagSlot));
@@ -371,15 +546,31 @@ namespace Wonderland_Private_Server.ActionCodes
 		public static bool ProcessPetUnequip(Player p, byte petSlot, byte eqSlot, byte bagSlot)
 		{
 			if (p == null || p.Inv == null) return false;
-			if (petSlot < 1 || petSlot > 4 || eqSlot < 1 || eqSlot > 6 || bagSlot < 1 || bagSlot > 50) return false;
+			if (petSlot < 1 || petSlot > 4 || eqSlot < 1 || eqSlot > 6 || bagSlot < 1 || bagSlot > 50)
+			{
+				Log(string.Format("[{0}] PetUnequip FAIL invalid args char={1} petSlot={2} eqSlot={3} bagSlot={4}",
+					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, eqSlot, bagSlot));
+				return false;
+			}
 			PetData pet = p.GetPet(petSlot);
-			if (pet == null || pet.NpcID == 0 || pet.EquipIds == null) return false;
+			if (pet == null || pet.NpcID == 0 || pet.EquipIds == null)
+			{
+				Log(string.Format("[{0}] PetUnequip FAIL pet null char={1} petSlot={2}",
+					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot));
+				return false;
+			}
 			ushort eqId = pet.EquipIds[eqSlot - 1];
 			byte eqDmg = (pet.EquipDamages != null) ? pet.EquipDamages[eqSlot - 1] : (byte)0;
-			if (eqId == 0) return false;
+			if (eqId == 0)
+			{
+				Log(string.Format("[{0}] PetUnequip FAIL eqId=0 char={1} petSlot={2} eqSlot={3}",
+					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, eqSlot));
+				return false;
+			}
 
+			InvItem eqInv = CreateInvItem(eqId, eqDmg);
 			byte dstSlot = 0;
-			if (p.Inv[bagSlot].ItemID == 0)
+			if (p.Inv[bagSlot].ItemID == 0 && p.Inv[bagSlot].Parent == 0 && p.Inv.CanPlace(bagSlot, eqInv))
 			{
 				dstSlot = bagSlot;
 			}
@@ -387,18 +578,28 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				for (byte s = 1; s <= 50; s++)
 				{
-					if (p.Inv[s].ItemID == 0)
+					if (p.Inv[s].ItemID == 0 && p.Inv[s].Parent == 0 && p.Inv.CanPlace(s, eqInv))
 					{
 						dstSlot = s;
 						break;
 					}
 				}
 			}
-			if (dstSlot == 0) return false;
+			if (dstSlot == 0)
+			{
+				SendChatNotice(p, "[寵物] 背包空間不足，無法卸下裝備");
+				Log(string.Format("[{0}] PetUnequip FAIL bag full char={1} petSlot={2} eqSlot={3} reqSlot={4}",
+					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, eqSlot, bagSlot));
+				return false;
+			}
 
-			InvItem eqInv = CreateInvItem(eqId, eqDmg);
 			int placed = p.Inv.AddItem(eqInv, dstSlot, false);
-			if (placed <= 0) return false;
+			if (placed <= 0)
+			{
+				Log(string.Format("[{0}] PetUnequip FAIL AddItem placed=0 char={1} dstSlot={2} eqId={3}",
+					DateTime.Now.ToString("HH:mm:ss"), p.CharID, dstSlot, eqId));
+				return false;
+			}
 
 			pet.EquipIds[eqSlot - 1] = 0;
 			if (pet.EquipDamages != null) pet.EquipDamages[eqSlot - 1] = 0;
@@ -407,6 +608,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			p.SavePetsNow();
 			p.SendPetUnequipAck(petSlot, eqSlot, dstSlot);
 			p.SendPetAllStats(pet);
+			if (p.MountedPetSlot == petSlot)
+			{
+				p.RecalcMountedSaddleBonuses(true);
+			}
 			PersistPlayer(p);
 			Log(string.Format("[{0}] PetUnequip char={1} petSlot={2} eqSlot={3} item={4} dstSlot={5}",
 				DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, eqSlot, eqId, dstSlot));
@@ -439,6 +644,60 @@ namespace Wonderland_Private_Server.ActionCodes
 				catch
 				{
 				}
+			}
+		}
+
+		private void RecvOpenLuckyBag(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			byte slot = p.Unpack8();
+			if (!MallBoxHelper.TryOpenBox(r, slot, 0, false))
+			{
+				ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
+				byte ammt = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].Ammt : (byte)0;
+				Log(string.Format("[{0}] RecvOpenLuckyBag FAIL char={1} slot={2} item={3} ammt={4}",
+					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, iid, ammt));
+				r.Send(Tools.FromFormat("bb", 23, 15));
+			}
+		}
+
+		private void RecvTeleportScroll(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			byte slot = p.Unpack8();
+			byte destId = (p.GetPtr() < p.Count) ? p.Unpack8() : (byte)0;
+			if (!MallBoxHelper.TryUseTeleportScroll(r, slot, destId))
+			{
+				Log(string.Format("[{0}] RecvTeleportScroll FAIL char={1} slot={2} dest={3}",
+					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, destId));
+				r.Send(Tools.FromFormat("bb", 23, 15));
+			}
+		}
+
+		private void RecvUseExchangeTicket(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			byte slot = p.Unpack8();
+			if (!MallBoxHelper.TryUseExchangeTicket(r, slot, 0))
+			{
+				ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
+				Log(string.Format("[{0}] RecvUseExchangeTicket FAIL char={1} slot={2} item={3}",
+					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, iid));
+				r.Send(Tools.FromFormat("bb", 23, 15));
+			}
+		}
+
+		private void RecvUsePotentialPill(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			byte slot = p.Unpack8();
+			byte target = (p.GetPtr() < p.Count) ? p.Unpack8() : (byte)0;
+			if (!MallBoxHelper.TryUsePotentialPill(r, slot, target))
+			{
+				ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
+				Log(string.Format("[{0}] RecvUsePotentialPill FAIL char={1} slot={2} target={3} item={4}",
+					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, target, iid));
+				r.Send(Tools.FromFormat("bb", 23, 15));
 			}
 		}
 

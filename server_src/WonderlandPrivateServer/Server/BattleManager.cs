@@ -1734,7 +1734,8 @@ namespace Server
 				if (won)
 				{
 					byte oldLv = p.Level;
-					p.TotalExp += expGain;
+					long pExpGain = (long)Math.Round((double)expGain * p.GetActiveExpMultiplier());
+					p.TotalExp += pExpGain;
 					byte newLv = p.Level;
 					bool leveledUp = newLv > oldLv;
 					if (leveledUp)
