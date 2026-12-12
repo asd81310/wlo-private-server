@@ -138,6 +138,11 @@ namespace Wonderland_Private_Server.ActionCodes
 					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
 					if (target != null && target.ItemID == 38055 && invSlot >= 1 && invSlot <= 50 && qty > 0 && r.Inv != null)
 					{
+						InvItem rawSlot = r.Inv[invSlot];
+						if (rawSlot != null && rawSlot.ItemID == 0 && rawSlot.Parent >= 1 && rawSlot.Parent <= 50)
+						{
+							invSlot = rawSlot.Parent;
+						}
 						InvItem removed = r.Inv.RemoveItem(invSlot, qty, true);
 						if (removed != null && removed.ItemID > 0)
 						{
@@ -172,14 +177,14 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 14:
 				{
-					if (tent.Owner != r) return;
+					if (tent.Owner != r || p.GetPtr() + 2 > p.Count) return;
 					ushort color = p.Unpack16();
 					tent.SetFloorColor(color);
 					break;
 				}
 				case 15:
 				{
-					if (tent.Owner != r) return;
+					if (tent.Owner != r || p.GetPtr() + 2 > p.Count) return;
 					ushort color = p.Unpack16();
 					tent.SetWallColor(color);
 					break;

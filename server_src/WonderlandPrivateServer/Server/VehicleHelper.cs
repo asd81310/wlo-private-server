@@ -125,7 +125,8 @@ namespace Server
 				sp.Pack8(2);
 				sp.Pack8(2);
 				sp.Pack32(0);
-				sp.PackString(msg);
+				byte[] bytes = global::System.Text.Encoding.GetEncoding(950).GetBytes(msg);
+				if (bytes.Length > 0) sp.PackArray(bytes);
 				p.Send(sp);
 			}
 			catch

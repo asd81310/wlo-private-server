@@ -27,14 +27,20 @@ namespace DataFiles
 			{
 				try
 				{
-					NpcList.Clear();
+					lock (m_Lock)
+					{
+						NpcList.Clear();
+					}
 					if (onDebug != null)
 					{
 						onDebug("Beginning to Load Npc Dat");
 					}
 					if (File.Exists(file))
 					{
-						onDebug("Loading from " + file);
+						if (onDebug != null)
+						{
+							onDebug("Loading from " + file);
+						}
 						using (FileStream fileStream = new FileStream(file, FileMode.Open, FileAccess.Read))
 						{
 							long num = fileStream.Length;
@@ -46,16 +52,21 @@ namespace DataFiles
 									NpcList.Add(item);
 								}
 								num -= Marshal.SizeOf(typeof(PhoneixNpc));
-								if (this.onLoadProgressChanged != null)
+								if (this.onLoadProgressChanged != null && fileStream.Length > 0)
 								{
-									this.onLoadProgressChanged(this, new ProgressChangedEventArgs((int)Math.Round((decimal)((fileStream.Length - num) / fileStream.Length * 100)), null));
+									this.onLoadProgressChanged(this, new ProgressChangedEventArgs((int)Math.Round((decimal)((fileStream.Length - num) * 100L / fileStream.Length)), null));
 								}
 							}
 							fileStream.Close();
 							fileStream.Dispose();
+							int loadedCount;
+							lock (m_Lock)
+							{
+								loadedCount = NpcList.Count;
+							}
 							if (onDebug != null)
 							{
-								onDebug("Loaded " + NpcList.Count + " Npc");
+								onDebug("Loaded " + loadedCount + " Npc");
 							}
 							if (onDebug != null)
 							{
@@ -92,11 +103,14 @@ namespace DataFiles
 
 		public PhoneixNpc GetNpcbyID(ushort ID)
 		{
-			foreach (PhoneixNpc npc in NpcList)
+			lock (m_Lock)
 			{
-				if (npc.NpcID == ID)
+				foreach (PhoneixNpc npc in NpcList)
 				{
-					return npc;
+					if (npc != null && npc.NpcID == ID)
+					{
+						return npc;
+					}
 				}
 			}
 			return null;
@@ -104,11 +118,24 @@ namespace DataFiles
 
 		public PhoneixNpc GetNpcbyName(string Name)
 		{
-			foreach (PhoneixNpc npc in NpcList)
+			if (string.IsNullOrEmpty(Name))
 			{
-				if (Encoding.ASCII.GetString(npc.NpcName) == Name)
+				return null;
+			}
+			Encoding big5 = Encoding.GetEncoding(950);
+			lock (m_Lock)
+			{
+				foreach (PhoneixNpc npc in NpcList)
 				{
-					return npc;
+					if (npc == null || npc.NpcName == null) continue;
+					int len = (npc.NpcNameLength > 0 && npc.NpcNameLength <= npc.NpcName.Length)
+						? (int)npc.NpcNameLength
+						: npc.NpcName.Length;
+					string decoded = big5.GetString(npc.NpcName, 0, len).TrimEnd('\0');
+					if (string.Compare(decoded, Name, StringComparison.Ordinal) == 0)
+					{
+						return npc;
+					}
 				}
 			}
 			return null;
@@ -173,15 +200,21 @@ namespace DataFiles
 			int num = 0;
 			try
 			{
+				PhoneixNpc[] snapshot;
+				lock (m_Lock)
+				{
+					snapshot = new PhoneixNpc[NpcList.Count];
+					NpcList.CopyTo(snapshot, 0);
+				}
 				using (FileStream fileStream = new FileStream(file, FileMode.Create, FileAccess.Write))
 				{
-					for (int i = 0; i < NpcList.Count; i++)
+					for (int i = 0; i < snapshot.Length; i++)
 					{
-						fileStream.Write(ItemtoBytes(NpcList[i]), 0, Marshal.SizeOf((object)NpcList[i]));
-						num += Marshal.SizeOf((object)NpcList[i]);
-						if (onWritePercentChange != null)
+						fileStream.Write(ItemtoBytes(snapshot[i]), 0, Marshal.SizeOf((object)snapshot[i]));
+						num += Marshal.SizeOf((object)snapshot[i]);
+						if (onWritePercentChange != null && snapshot.Length > 0)
 						{
-							onWritePercentChange(i + 1, NpcList.Count, (i + 1) / NpcList.Count * 100);
+							onWritePercentChange(i + 1, snapshot.Length, (float)(i + 1) / (float)snapshot.Length * 100f);
 						}
 					}
 				}

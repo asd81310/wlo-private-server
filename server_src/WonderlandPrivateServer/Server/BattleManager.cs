@@ -95,6 +95,7 @@ namespace Server
 			public byte PetGridY = 2;
 			public bool WaitingForAction;
 			public bool WaitingForAnim;
+			public bool Ended;
 			public bool PendingEnd;
 			public bool PendingWin;
 			public bool PendingFlee;
@@ -109,6 +110,9 @@ namespace Server
 			public PendingTurn PendingPlayerCmd;
 			public PendingTurn PendingPetCmd;
 			public Action<Player, bool> OnBattleFinished;
+			public Action<Player, bool> PendingFinishCallback;
+			public Player PendingFinishPlayer;
+			public bool PendingFinishWon;
 			public Queue<TurnGroup> TurnQueue = new Queue<TurnGroup>();
 		}
 
@@ -174,25 +178,68 @@ namespace Server
 			{
 				lock (session.Sync)
 				{
-					BattleParticipant part = FindParticipant(session, charId);
-					if (part != null && !part.Fled)
+					if (!session.Ended)
 					{
-						part.Fled = true;
-						BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.GridX, part.GridY));
-						if (part.Pet != null)
+						BattleParticipant part = FindParticipant(session, charId);
+						if (part != null && !part.Fled)
 						{
-							BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.PetGridX, part.PetGridY));
+							part.Fled = true;
+							BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.GridX, part.GridY));
+							if (part.Pet != null)
+							{
+								BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.PetGridX, part.PetGridY));
+							}
+						}
+						if (!AnyParticipantAlive(session))
+						{
+							FinishBattle(session, false, true);
+						}
+						else if (session.WaitingForAction && AllParticipantsReady(session))
+						{
+							session.WaitingForAction = false;
+							ResolveRoundFromPending(session);
 						}
 					}
-					if (!AnyParticipantAlive(session))
-					{
-						FinishBattle(session, false, true);
-					}
-					else if (session.WaitingForAction && AllParticipantsReady(session))
-					{
-						session.WaitingForAction = false;
-						ResolveRoundFromPending(session);
-					}
+				}
+				InvokePendingFinishCallback(session);
+			}
+		}
+
+		public static void CleanupPlayer(uint charId)
+		{
+			if (charId == 0) return;
+			int dummyCounter;
+			_stepCounters.TryRemove(charId, out dummyCounter);
+			int dummyThreshold;
+			_stepThresholds.TryRemove(charId, out dummyThreshold);
+		}
+
+		private static void InvokePendingFinishCallback(BattleSession session)
+		{
+			if (session == null) return;
+			Action<Player, bool> cb = null;
+			Player cbPlayer = null;
+			bool cbWon = false;
+			lock (session.Sync)
+			{
+				if (session.PendingFinishCallback != null)
+				{
+					cb = session.PendingFinishCallback;
+					cbPlayer = session.PendingFinishPlayer;
+					cbWon = session.PendingFinishWon;
+					session.PendingFinishCallback = null;
+					session.PendingFinishPlayer = null;
+				}
+			}
+			if (cb != null && cbPlayer != null && !cbPlayer.isDisconnected())
+			{
+				try
+				{
+					cb(cbPlayer, cbWon);
+				}
+				catch (Exception cbEx)
+				{
+					Log("OnBattleFinished EX: " + cbEx.Message);
 				}
 			}
 		}
@@ -901,6 +948,7 @@ namespace Server
 					ResolveRoundFromPending(session);
 				}
 			}
+			InvokePendingFinishCallback(session);
 		}
 
 		public static void OnPlayerUseItem(Player p, byte srcX, byte srcY, byte dstX, byte dstY, ushort itemId, byte invSlot)
@@ -975,6 +1023,7 @@ namespace Server
 					ResolveRoundFromPending(session);
 				}
 			}
+			InvokePendingFinishCallback(session);
 		}
 
 		public static bool OnPlayerPetSwitch(Player p, PetData newPet)
@@ -1139,6 +1188,7 @@ namespace Server
 				}
 				AdvanceAfterAnim(session);
 			}
+			InvokePendingFinishCallback(session);
 		}
 
 		private static bool IsComboEligible(PendingTurn turn)
@@ -1813,6 +1863,8 @@ namespace Server
 
 		private static void FinishBattle(BattleSession session, bool won, bool fled)
 		{
+			if (session == null || session.Ended) return;
+			session.Ended = true;
 			for (int i = 0; i < session.Participants.Count; i++)
 			{
 				BattleParticipant part = session.Participants[i];
@@ -1951,14 +2003,10 @@ namespace Server
 			{
 				BattleParticipant initiator = FindParticipant(session, session.Player.CharID);
 				bool initiatorWon = won && !fled && (initiator == null || !initiator.Fled);
-				try
-				{
-					session.OnBattleFinished(session.Player, initiatorWon);
-				}
-				catch (Exception cbEx)
-				{
-					Log("OnBattleFinished EX: " + cbEx.Message);
-				}
+				session.PendingFinishCallback = session.OnBattleFinished;
+				session.PendingFinishPlayer = session.Player;
+				session.PendingFinishWon = initiatorWon;
+				session.OnBattleFinished = null;
 			}
 		}
 
@@ -2584,12 +2632,15 @@ namespace Server
 				if (!seen.Add(session)) continue;
 				lock (session.Sync)
 				{
+					if (session.Ended)
+					{
+						continue;
+					}
 					if (!AnyParticipantAlive(session) && !session.PendingEnd && !session.WaitingForAnim)
 					{
 						FinishBattle(session, false, false);
-						continue;
 					}
-					if (session.WaitingForAnim && now >= session.AnimDeadline)
+					else if (session.WaitingForAnim && now >= session.AnimDeadline)
 					{
 						AdvanceAfterAnim(session);
 					}
@@ -2628,6 +2679,7 @@ namespace Server
 						ResolveRoundFromPending(session);
 					}
 				}
+				InvokePendingFinishCallback(session);
 			}
 		}
 	}

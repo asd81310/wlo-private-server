@@ -616,6 +616,10 @@ namespace Game.Code
 				byte qty = p.Unpack8();
 				byte target = p.Unpack8();
 				if (qty == 0) qty = 1;
+				if (slot >= 1 && slot <= 50 && this[slot].ItemID == 0 && this[slot].Parent >= 1 && this[slot].Parent <= 50)
+				{
+					slot = this[slot].Parent;
+				}
 				if (slot >= 1 && slot <= 50 && this[slot].ItemID > 0)
 				{
 					onItemUsed(slot, target, qty);
@@ -754,6 +758,7 @@ namespace Game.Code
 			if (ammt == 0) ammt = 1;
 			InvItem src;
 			ushort trySpecialId = 0;
+			bool toggleTent = false;
 			lock (mylock)
 			{
 				src = this[slot];
@@ -763,12 +768,10 @@ namespace Game.Code
 				}
 				if (src.Type == eItemType.Tent)
 				{
-					if (owner.Tent.IsClosed)
-						owner.Tent.Open();
-					else
-						owner.Tent.Close();
-					return;
+					toggleTent = true;
 				}
+				if (!toggleTent)
+				{
 				if (src.Type == eItemType.Vehicle || Player.OnVehicleItemUsed != null)
 				{
 					if (src.Type == eItemType.Vehicle)
@@ -873,6 +876,18 @@ namespace Game.Code
 					owner.CurSP = Math.Min(owner.FullSP, owner.CurSP + spPer * used.Ammt);
 				}
 				}
+				}
+			}
+			if (toggleTent)
+			{
+				if (owner.Tent != null)
+				{
+					if (owner.Tent.IsClosed)
+						owner.Tent.Open();
+					else
+						owner.Tent.Close();
+				}
+				return;
 			}
 			if (trySpecialId != 0)
 			{

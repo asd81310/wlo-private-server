@@ -34,6 +34,29 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static ConcurrentDictionary<string, DateTime> _lastNpcClick = new ConcurrentDictionary<string, DateTime>();
 
+		public static void CleanupPlayer(uint charId)
+		{
+			if (charId == 0) return;
+			int dClick;
+			_lastClick.TryRemove(charId, out dClick);
+			byte dKind;
+			_lastShopKind.TryRemove(charId, out dKind);
+			ushort dGroup;
+			_lastShopGroupId.TryRemove(charId, out dGroup);
+			DateTime dDt;
+			_lastBuyWindow.TryRemove(charId, out dDt);
+			_lastSellWindow.TryRemove(charId, out dDt);
+			string prefix = charId.ToString() + ":";
+			foreach (KeyValuePair<string, DateTime> kv in _lastNpcClick)
+			{
+				if (kv.Key != null && kv.Key.StartsWith(prefix, StringComparison.Ordinal))
+				{
+					DateTime removed;
+					_lastNpcClick.TryRemove(kv.Key, out removed);
+				}
+			}
+		}
+
 		public override int ID
 		{
 			get
@@ -333,6 +356,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			p.Send(Tools.FromFormat("bb", 20, 8));
 			if (p.Flags.HasFlag(PlayerFlag.Warping))
 			{
+				p.Flags.Remove(PlayerFlag.Warping);
 				p.Flags.Add(PlayerFlag.InMap);
 				p.Send(Tools.FromFormat("bb", 5, 4));
 			}

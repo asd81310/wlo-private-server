@@ -203,42 +203,58 @@ namespace DBConnector
 			case DBType.Sqlite:
 			{
 				SQLiteConnection sQLiteConnection = new SQLiteConnection(Connection_String);
-				sQLiteConnection.Open();
-				SQLiteCommand sQLiteCommand = new SQLiteCommand(sQLiteConnection);
-				sQLiteCommand.CommandText = string.Format("select* from {0} where {1}", Table, where);
-				if (parameters != null)
+				try
 				{
-					KeyValuePair<string, string>[] array = parameters;
-					for (int i = 0; i < array.Length; i++)
+					sQLiteConnection.Open();
+					SQLiteCommand sQLiteCommand = new SQLiteCommand(sQLiteConnection);
+					sQLiteCommand.CommandText = string.Format("select* from {0} where {1}", Table, where);
+					if (parameters != null)
 					{
-						KeyValuePair<string, string> keyValuePair = array[i];
-						sQLiteCommand.Parameters.AddWithValue(keyValuePair.Key, keyValuePair.Value);
+						KeyValuePair<string, string>[] array = parameters;
+						for (int i = 0; i < array.Length; i++)
+						{
+							KeyValuePair<string, string> keyValuePair = array[i];
+							sQLiteCommand.Parameters.AddWithValue(keyValuePair.Key, keyValuePair.Value);
+						}
 					}
+					SQLiteDataReader sQLiteDataReader = sQLiteCommand.ExecuteReader();
+					dataTable.Load(sQLiteDataReader);
+					sQLiteDataReader.Close();
+					sQLiteConnection.Close();
+					return dataTable;
 				}
-				SQLiteDataReader sQLiteDataReader = sQLiteCommand.ExecuteReader();
-				dataTable.Load(sQLiteDataReader);
-				sQLiteDataReader.Close();
-				sQLiteConnection.Close();
+				catch
+				{
+					sQLiteConnection.Close();
+				}
 				break;
 			}
 			case DBType.MySQl:
 			{
 				MySqlConnection mySqlConnection = new MySqlConnection(Connection_String);
-				mySqlConnection.Open();
-				MySqlCommand mySqlCommand = new MySqlCommand(string.Format("select* from {0} where {1}", Table, where), mySqlConnection);
-				if (parameters != null)
+				try
 				{
-					KeyValuePair<string, string>[] array = parameters;
-					for (int i = 0; i < array.Length; i++)
+					mySqlConnection.Open();
+					MySqlCommand mySqlCommand = new MySqlCommand(string.Format("select* from {0} where {1}", Table, where), mySqlConnection);
+					if (parameters != null)
 					{
-						KeyValuePair<string, string> keyValuePair = array[i];
-						mySqlCommand.Parameters.AddWithValue(keyValuePair.Key, keyValuePair.Value);
+						KeyValuePair<string, string>[] array = parameters;
+						for (int i = 0; i < array.Length; i++)
+						{
+							KeyValuePair<string, string> keyValuePair = array[i];
+							mySqlCommand.Parameters.AddWithValue(keyValuePair.Key, keyValuePair.Value);
+						}
 					}
+					MySqlDataReader mySqlDataReader = mySqlCommand.ExecuteReader();
+					dataTable.Load(mySqlDataReader);
+					mySqlDataReader.Close();
+					mySqlConnection.Close();
+					return dataTable;
 				}
-				MySqlDataReader mySqlDataReader = mySqlCommand.ExecuteReader();
-				dataTable.Load(mySqlDataReader);
-				mySqlDataReader.Close();
-				mySqlConnection.Close();
+				catch
+				{
+					mySqlConnection.Close();
+				}
 				break;
 			}
 			}

@@ -6,6 +6,8 @@ namespace Server
 {
 	public class TaskManager
 	{
+		private readonly object _taskLock = new object();
+
 		public BindingList<taskItem> TaskItems;
 
 		public TaskManager()
@@ -15,10 +17,14 @@ namespace Server
 
 		public void CreateTask(taskItem Task)
 		{
+			if (Task == null) return;
 			DebugSystem.Write(DebugItemType.Info_Heavy, "Creating new Task - " + Task.TaskName + " with interval -" + Task.Interval);
-			if (TaskItems.Count((taskItem c) => c.TaskName == Task.TaskName) == 0)
+			lock (_taskLock)
 			{
-				TaskItems.Add(Task);
+				if (TaskItems.Count((taskItem c) => c.TaskName == Task.TaskName) == 0)
+				{
+					TaskItems.Add(Task);
+				}
 			}
 		}
 
@@ -29,32 +35,49 @@ namespace Server
 		public void EndTask(string name)
 		{
 			DebugSystem.Write(DebugItemType.Info_Heavy, "Ending Task - " + name);
-			if (TaskItems.Count((taskItem c) => c.TaskName == name) > 0)
+			lock (_taskLock)
 			{
-				TaskItems.Remove(TaskItems.Single((taskItem c) => c.TaskName == name));
+				for (int i = TaskItems.Count - 1; i >= 0; i--)
+				{
+					if (TaskItems[i].TaskName == name)
+					{
+						TaskItems.RemoveAt(i);
+						break;
+					}
+				}
 			}
 		}
 
 		public void onUpdateTick()
 		{
-			for (int i = 0; i < TaskItems.Count; i++)
+			taskItem[] snapshot;
+			lock (_taskLock)
 			{
-				if (!TaskItems[i].SystemTask && TaskItems[i].EndofLife <= DateTime.Now)
+				for (int i = TaskItems.Count - 1; i >= 0; i--)
 				{
-					EndTask(TaskItems[i].TaskName);
+					if (!TaskItems[i].SystemTask && TaskItems[i].EndofLife <= DateTime.Now)
+					{
+						TaskItems.RemoveAt(i);
+					}
 				}
+				snapshot = TaskItems.ToArray();
 			}
-			foreach (taskItem taskItem in TaskItems)
+			for (int i = 0; i < snapshot.Length; i++)
 			{
-				taskItem.onRefresh();
+				snapshot[i].onRefresh();
 			}
 		}
 
 		public void onUpdateGuiTick()
 		{
-			foreach (taskItem taskItem in TaskItems)
+			taskItem[] snapshot;
+			lock (_taskLock)
 			{
-				taskItem.onRefreshGui();
+				snapshot = TaskItems.ToArray();
+			}
+			for (int i = 0; i < snapshot.Length; i++)
+			{
+				snapshot[i].onRefreshGui();
 			}
 		}
 	}

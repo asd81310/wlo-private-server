@@ -37,6 +37,8 @@ namespace Game.Code
 
 		private RebornJob job;
 
+		private bool m_reborn;
+
 		protected int SaddleMaxHP;
 		protected int SaddleAtk;
 		protected int SaddleDef;
@@ -128,7 +130,14 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Job != RebornJob.none;
+					return m_reborn || Job != RebornJob.none;
+				}
+			}
+			set
+			{
+				lock (m_Lock)
+				{
+					m_reborn = value;
 				}
 			}
 		}
@@ -226,6 +235,38 @@ namespace Game.Code
 			}
 		}
 
+		protected void SyncCurExpFromTotalExp()
+		{
+			lock (m_Lock)
+			{
+				byte reb = BitConverter.GetBytes(Reborn)[0];
+				int i = 1;
+				long num = (m_totalexp > 6L) ? (m_totalexp - 6L) : 0L;
+				while (i < 199)
+				{
+					int req = CalcMaxExp(reb, i);
+					if (req <= 0 || num < (long)req)
+					{
+						break;
+					}
+					num -= req;
+					i++;
+				}
+				if (i >= 199)
+				{
+					m_currexp = 0;
+				}
+				else if (num > int.MaxValue)
+				{
+					m_currexp = int.MaxValue;
+				}
+				else
+				{
+					m_currexp = (int)num;
+				}
+			}
+		}
+
 		public int CurExp
 		{
 			get
@@ -242,11 +283,31 @@ namespace Game.Code
 					long num = value;
 					while (num > 0)
 					{
-						int num2 = CalcMaxExp(BitConverter.GetBytes(Reborn)[0], Level);
+						byte curLv = Level;
+						if (curLv >= 199)
+						{
+							m_currexp = 0;
+							break;
+						}
+						int num2 = CalcMaxExp(BitConverter.GetBytes(Reborn)[0], curLv);
+						if (num2 <= 0)
+						{
+							break;
+						}
+						if (m_currexp < 0)
+						{
+							m_currexp = 0;
+						}
 						int num3 = num2 - m_currexp;
+						if (num3 <= 0)
+						{
+							m_currexp = 0;
+							num3 = num2;
+						}
 						if (m_currexp + num >= num2)
 						{
-							SkillPoints += 5;
+							int nextSp = (int)SkillPoints + 5;
+							SkillPoints = (nextSp > ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
 							m_currexp = 0;
 							TotalExp += num3;
 							num -= num3;
@@ -256,7 +317,7 @@ namespace Game.Code
 						{
 							TotalExp += num;
 							m_currexp += (int)num;
-							num -= num;
+							num = 0;
 							SendExp();
 						}
 					}
@@ -735,7 +796,7 @@ namespace Game.Code
 			{
 				int num = 0;
 				Affinity affinity = Element;
-				num = ((affinity != Affinity.Fire) ? ((ushort)Math.Round((double)(int)Level * 2.0 + (double)(int)Wis * 2.2)) : ((ushort)Math.Round((double)(int)Level * 2.2 + (double)(int)Wis * 2.2)));
+				num = ((affinity != Affinity.Water) ? ((ushort)Math.Round((double)(int)Level * 2.0 + (double)(int)Wis * 2.2)) : ((ushort)Math.Round((double)(int)Level * 2.2 + (double)(int)Wis * 2.2)));
 				if (Job == RebornJob.Priest)
 				{
 					num = (ushort)Math.Round((double)num * 1.1);
@@ -1137,11 +1198,19 @@ namespace Game.Code
 				body = (BodyStyle)0;
 				element = (Affinity)0;
 				job = RebornJob.none;
+				m_reborn = false;
 				baseStr = 0;
 				baseInt = 0;
 				baseWis = 0;
 				baseCon = 0;
 				baseAgi = 0;
+				SaddleMaxHP = 0;
+				SaddleAtk = 0;
+				SaddleDef = 0;
+				SaddleMatk = 0;
+				SaddleMdef = 0;
+				SaddleSpd = 0;
+				HasComfortSaddle = false;
 			}
 		}
 
@@ -1243,8 +1312,12 @@ namespace Game.Code
 							break;
 						}
 					}
-					Potential = (byte)item[2];
+					if (num != 25L && num != 26L && num != 36L && num != 38L && item.Length > 2)
+					{
+						Potential = (byte)item[2];
+					}
 				}
+				SyncCurExpFromTotalExp();
 			}
 		}
 
@@ -1256,12 +1329,13 @@ namespace Game.Code
 			job = (RebornJob)int.Parse(array[2]);
 			element = (Affinity)int.Parse(array[3]);
 			m_skillpoint = int.Parse(array[4]);
+			TotalExp = long.Parse(array[10]);
+			SyncCurExpFromTotalExp();
 			Str = ushort.Parse(array[5]);
 			Int = ushort.Parse(array[6]);
 			Wis = ushort.Parse(array[7]);
 			Con = ushort.Parse(array[8]);
 			Agi = ushort.Parse(array[9]);
-			TotalExp = long.Parse(array[10]);
 			m_potential = int.Parse(array[11]);
 		}
 

@@ -1,4 +1,4 @@
-﻿#pragma warning disable 168
+#pragma warning disable 168
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -473,4 +473,28 @@ static partial class Phase4Tests
 		SchemaMigrator.RunAll(c.Cdb, true);
 		Assert(true, "SchemaMigrator.RunAll is idempotent across repeated runs");
 	}
-}
+
+	public static void T47_World_DropBoundsAndCleanup(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 47] onItemDrop bounds / partial drop + CleanupPlayer");
+		c.Map.onItemDrop(p1, 0, 1);
+		c.Map.onItemDrop(p1, 51, 1);
+		Assert(true, "onItemDrop out-of-range slots do not throw");
+		p1.Inv.AddItem(30241, 3);
+		byte slot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 30241) { slot = s; break; } }
+		Assert(slot > 0, "30241 in bag");
+		byte before = p1.Inv[slot].Ammt;
+		c.Map.onItemDrop(p1, slot, 2);
+		byte after = (p1.Inv[slot].ItemID == 30241) ? p1.Inv[slot].Ammt : (byte)0;
+		Assert(before - after == 2, "Dropping 2 removes exactly 2 from bag (before=" + before + " after=" + after + ")");
+
+		Wonderland_Private_Server.ActionCodes.AC32._lastDialog[c.Cid1] = DateTime.Now;
+		Wonderland_Private_Server.ActionCodes.AC20.CleanupPlayer(c.Cid1);
+		Wonderland_Private_Server.ActionCodes.AC23.CleanupPlayer(c.Cid1);
+		Wonderland_Private_Server.ActionCodes.AC32.CleanupPlayer(c.Cid1);
+		BattleManager.CleanupPlayer(c.Cid1);
+		Assert(true, "AC20/AC23/BattleManager CleanupPlayer do not throw");
+		Assert(!Wonderland_Private_Server.ActionCodes.AC32._lastDialog.ContainsKey(c.Cid1), "AC32 state cleared");
+	}}

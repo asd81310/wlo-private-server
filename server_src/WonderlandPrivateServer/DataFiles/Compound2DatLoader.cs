@@ -187,7 +187,16 @@ namespace DataFiles
 				message = "玩家狀態無效";
 				return false;
 			}
-			if (batchQty <= 0) batchQty = 1;
+			if (batchQty <= 0)
+			{
+				message = "製作數量無效";
+				return false;
+			}
+			if (batchQty > 255)
+			{
+				message = "單次製作數量不可超過 255";
+				return false;
+			}
 			Compound2Recipe rec = GetByOutput(outputItemId);
 			if (rec == null)
 			{
@@ -206,31 +215,69 @@ namespace DataFiles
 					return false;
 				}
 			}
+			long expectedOutLong = (long)rec.OutputQty * (long)batchQty;
+			if (expectedOutLong <= 0L || expectedOutLong > 2500L)
+			{
+				message = "製作數量超出上限";
+				return false;
+			}
+			int expectedOut = (int)expectedOutLong;
+
+			// Aggregate duplicate material ItemID requirements before checking inventory
+			Dictionary<ushort, int> aggregatedMaterials = new Dictionary<ushort, int>();
 			for (int i = 0; i < rec.Materials.Count; i++)
 			{
 				CraftMaterialReq req = rec.Materials[i];
-				int need = req.Qty * batchQty;
-				int have = CountItem(p, req.ItemID);
-				if (have < need)
+				long addNeed = (long)req.Qty * (long)batchQty;
+				int curNeed;
+				aggregatedMaterials.TryGetValue(req.ItemID, out curNeed);
+				long totalNeed = (long)curNeed + addNeed;
+				if (addNeed < 0L || totalNeed > int.MaxValue)
 				{
-					ItemPriceInfo mi = ItemDatLoader.Get(req.ItemID);
-					string mName = (mi != null && !string.IsNullOrEmpty(mi.Name)) ? mi.Name : req.ItemID.ToString();
-					message = string.Format("材料不足: {0}({1}) 需要 {2}，目前 {3}", mName, req.ItemID, need, have);
+					message = "材料需求數量溢出";
+					return false;
+				}
+				aggregatedMaterials[req.ItemID] = (int)totalNeed;
+			}
+			foreach (KeyValuePair<ushort, int> kv in aggregatedMaterials)
+			{
+				int have = CountItem(p, kv.Key);
+				if (have < kv.Value)
+				{
+					ItemPriceInfo mi = ItemDatLoader.Get(kv.Key);
+					string mName = (mi != null && !string.IsNullOrEmpty(mi.Name)) ? mi.Name : kv.Key.ToString();
+					message = string.Format("材料不足: {0}({1}) 需要 {2}，目前 {3}", mName, kv.Key, kv.Value, have);
 					return false;
 				}
 			}
-			if (p.Inv.unFilledCount <= 0)
-			{
-				message = "背包空間不足";
-				return false;
-			}
 
 			List<Game.Code.InvItem> consumed = new List<Game.Code.InvItem>();
-			for (int i = 0; i < rec.Materials.Count; i++)
+			foreach (KeyValuePair<ushort, int> kv in aggregatedMaterials)
 			{
-				ConsumeItem(p, rec.Materials[i].ItemID, rec.Materials[i].Qty * batchQty, consumed);
+				ConsumeItem(p, kv.Key, kv.Value, consumed);
 			}
-			int expectedOut = rec.OutputQty * batchQty;
+			List<KeyValuePair<ushort, int>> outBatch = new List<KeyValuePair<ushort, int>>(1);
+			outBatch.Add(new KeyValuePair<ushort, int>(rec.OutputItemID, expectedOut));
+			if (!p.Inv.CanAddBatch(outBatch))
+			{
+				for (int i = 0; i < consumed.Count; i++)
+				{
+					p.Inv.AddItem(consumed[i], 0, true);
+				}
+				message = "背包空間不足，無法放入成品";
+				return false;
+			}
+			ushort[] beforeId = new ushort[51];
+			byte[] beforeAmt = new byte[51];
+			for (byte s = 1; s <= 50; s++)
+			{
+				Game.Code.InvItem cur = p.Inv[s];
+				if (cur != null)
+				{
+					beforeId[s] = cur.ItemID;
+					beforeAmt[s] = cur.Ammt;
+				}
+			}
 			int totalOut = expectedOut;
 			int added = 0;
 			while (totalOut > 0)
@@ -245,7 +292,19 @@ namespace DataFiles
 			{
 				if (added > 0)
 				{
-					ConsumeItem(p, rec.OutputItemID, added, null);
+					for (byte s = 1; s <= 50; s++)
+					{
+						Game.Code.InvItem cur = p.Inv[s];
+						if (cur == null || cur.ItemID != rec.OutputItemID || cur.Ammt == 0) continue;
+						if (beforeId[s] == 0)
+						{
+							p.Inv.RemoveItem(s, cur.Ammt, true);
+						}
+						else if (beforeId[s] == rec.OutputItemID && cur.Ammt > beforeAmt[s])
+						{
+							p.Inv.RemoveItem(s, (byte)(cur.Ammt - beforeAmt[s]), true);
+						}
+					}
 				}
 				for (int i = 0; i < consumed.Count; i++)
 				{

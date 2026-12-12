@@ -149,6 +149,49 @@ namespace Game
 			}
 		}
 
+		public string SerializeSkills()
+		{
+			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			for (int i = 0; i < 3; i++)
+			{
+				ushort sid = (SkillIDs != null && i < SkillIDs.Length) ? SkillIDs[i] : (ushort)0;
+				byte lv = (SkillLvs != null && i < SkillLvs.Length) ? SkillLvs[i] : (byte)1;
+				uint exp = (SkillExps != null && i < SkillExps.Length) ? SkillExps[i] : 0u;
+				if (sid > 0)
+				{
+					if (sb.Length > 0) sb.Append(',');
+					sb.AppendFormat("{0}:{1}:{2}:{3}", i, sid, lv, exp);
+				}
+			}
+			return sb.ToString();
+		}
+
+		public void DeserializeSkills(string raw)
+		{
+			SkillIDs = new ushort[3];
+			SkillLvs = new byte[3] { 1, 1, 1 };
+			SkillExps = new uint[3] { 0, 0, 0 };
+			if (string.IsNullOrEmpty(raw)) return;
+			string[] parts = raw.Split(',');
+			for (int i = 0; i < parts.Length; i++)
+			{
+				string[] cols = parts[i].Split(':');
+				if (cols.Length < 2) continue;
+				int idx;
+				ushort sid;
+				byte lv = 1;
+				uint exp = 0u;
+				if (!int.TryParse(cols[0], out idx) || idx < 0 || idx >= 3) continue;
+				if (!ushort.TryParse(cols[1], out sid) || sid == 0) continue;
+				if (cols.Length >= 3) byte.TryParse(cols[2], out lv);
+				if (cols.Length >= 4) uint.TryParse(cols[3], out exp);
+				if (lv == 0) lv = 1;
+				SkillIDs[idx] = sid;
+				SkillLvs[idx] = lv;
+				SkillExps[idx] = exp;
+			}
+		}
+
 		public static long ExpForLevel(int lv)
 		{
 			if (lv <= 1) return 0;

@@ -6,9 +6,9 @@ namespace RCLibrary.Core.Networking
 
 		protected bool m_bReady;
 
-		protected ushort m_nExpecting;
+		protected int m_nExpecting;
 
-		protected ushort m_nGotten;
+		protected int m_nGotten;
 
 		public IncomingPacket()
 		{
@@ -33,10 +33,24 @@ namespace RCLibrary.Core.Networking
 					{
 						result = false;
 					}
-					m_nExpecting = Unpack16();
-					m_nExpecting += 4;
-					m_bHeaderReceived = true;
-					Encode(ref m_buffer, xor);
+					ushort payloadLen = Unpack16();
+					if (payloadLen > ushort.MaxValue - 4)
+					{
+						result = false;
+						m_nExpecting = 4;
+					}
+					else
+					{
+						m_nExpecting = payloadLen + 4;
+					}
+					if (result && m_nGotten >= m_nExpecting)
+					{
+						m_bReady = true;
+					}
+					else
+					{
+						Encode(ref m_buffer, xor);
+					}
 				}
 			}
 			else
@@ -68,11 +82,16 @@ namespace RCLibrary.Core.Networking
 
 		public ushort HowMuch()
 		{
-			if (!m_bHeaderReceived)
+			int remaining = (!m_bHeaderReceived) ? (4 - m_nGotten) : (m_nExpecting - m_nGotten);
+			if (remaining <= 0)
 			{
-				return (ushort)(4 - m_nGotten);
+				return 0;
 			}
-			return (ushort)(m_nExpecting - m_nGotten);
+			if (remaining > ushort.MaxValue)
+			{
+				return ushort.MaxValue;
+			}
+			return (ushort)remaining;
 		}
 
 		public void Encode(ref byte[] m_buffer, byte xor = 173)

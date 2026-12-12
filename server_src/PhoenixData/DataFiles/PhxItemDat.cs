@@ -113,12 +113,22 @@ namespace DataFiles
 		public PhxItemInfo GetItemByName(string Name)
 		{
 			PhxItemInfo result = new PhxItemInfo();
+			if (string.IsNullOrEmpty(Name))
+			{
+				return result;
+			}
+			Encoding big5 = Encoding.GetEncoding(950);
 			bool flag = false;
 			lock (m_Lock)
 			{
 				foreach (PhxItemInfo item in m_List)
 				{
-					if (string.Compare(Name, Encoding.ASCII.GetString(item.ItemName)) == 0)
+					if (item == null || item.ItemName == null) continue;
+					int len = (item.ItemNameLength > 0 && item.ItemNameLength <= item.ItemName.Length)
+						? (int)item.ItemNameLength
+						: item.ItemName.Length;
+					string decoded = big5.GetString(item.ItemName, 0, len).TrimEnd('\0');
+					if (string.Compare(Name, decoded, StringComparison.Ordinal) == 0)
 					{
 						result = item;
 						flag = true;
@@ -303,8 +313,8 @@ namespace DataFiles
 						rec[15],
 						rec[46],
 						rec[47],
-						rec[406],
-						rec[407],
+						info.cellwidth,
+						info.cellheight,
 						U16(rec, 30),
 						U16(rec, 421));
 				}

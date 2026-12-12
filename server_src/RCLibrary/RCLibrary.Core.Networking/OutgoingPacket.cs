@@ -19,6 +19,7 @@ namespace RCLibrary.Core.Networking
 		public OutgoingPacket(IPacket pkt, PacketFlags pflag = PacketFlags.None, ushort xor = 173)
 		{
 			CopyToBuffer(pkt.Buffer, pkt.Count);
+			base.Flags = (pflag != PacketFlags.None) ? pflag : pkt.Flags;
 			m_nSent = 0;
 			this.xor = xor;
 		}
@@ -39,8 +40,12 @@ namespace RCLibrary.Core.Networking
 
 		public byte[] GetNextSet()
 		{
+			if (Buffer == null || m_nSent >= Buffer.Length)
+			{
+				return new byte[0];
+			}
 			byte[] result = Buffer.Skip(m_nSent).ToArray();
-			Encode(ref result, 173);
+			Encode(ref result, (byte)this.xor);
 			return result;
 		}
 

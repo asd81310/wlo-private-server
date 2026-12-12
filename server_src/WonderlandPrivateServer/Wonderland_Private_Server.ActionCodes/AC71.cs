@@ -174,7 +174,24 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				return true;
 			}
-			return AC75.DeductIM(r, imCost);
+			if (payMode == 1)
+			{
+				return AC75.DeductIM(r, imCost);
+			}
+			return false;
+		}
+
+		private static void RefundPayment(Player r, byte payMode, int imCost, byte tokenCost)
+		{
+			if (r == null) return;
+			if (payMode == 1 && imCost > 0)
+			{
+				AC75.AddIM(r, imCost);
+			}
+			else if (payMode == 2 && tokenCost > 0 && r.Inv != null)
+			{
+				r.Inv.AddItem(PlaygroundTokenItemId, tokenCost);
+			}
 		}
 
 		private static bool HasSpaceForOne(Player r, ushort itemId)
@@ -229,7 +246,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
-			r.Inv.AddItem(itemId, 1);
+			if (r.Inv.AddItem(itemId, 1) <= 0)
+			{
+				RefundPayment(r, payMode, 15, 1);
+				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
+				return;
+			}
 			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
 			{
 				Game.Player.OnPlayerDirty(r.CharID, r);
@@ -261,7 +283,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 8, 2));
 				return;
 			}
-			r.Inv.AddItem(itemId, 1);
+			if (r.Inv.AddItem(itemId, 1) <= 0)
+			{
+				RefundPayment(r, payMode, 10, 1);
+				r.Send(Tools.FromFormat("bbb", 71, 8, 2));
+				return;
+			}
 			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
 			{
 				Game.Player.OnPlayerDirty(r.CharID, r);
@@ -298,7 +325,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 7, 2));
 				return;
 			}
-			r.Inv.AddItem(itemId, 1);
+			if (r.Inv.AddItem(itemId, 1) <= 0)
+			{
+				RefundPayment(r, payMode, 10, 1);
+				r.Send(Tools.FromFormat("bbb", 71, 7, 2));
+				return;
+			}
 			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
 			{
 				Game.Player.OnPlayerDirty(r.CharID, r);
@@ -316,7 +348,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 9, 2));
 				return;
 			}
-			r.Inv.AddItem(itemId, 1);
+			if (r.Inv.AddItem(itemId, 1) <= 0)
+			{
+				RefundPayment(r, payMode, 10, 1);
+				r.Send(Tools.FromFormat("bbb", 71, 9, 2));
+				return;
+			}
 			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
 			{
 				Game.Player.OnPlayerDirty(r.CharID, r);

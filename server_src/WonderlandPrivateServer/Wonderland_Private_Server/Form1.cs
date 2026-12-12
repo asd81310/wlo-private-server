@@ -387,7 +387,7 @@ namespace Wonderland_Private_Server
 			thread.Name = "Gui Thread";
 			thread.Init();
 			DebugSystem.Write("Checking For Update on Git...");
-			Invoke((Action)delegate
+			MethodInvoker bindUi = delegate
 			{
 				dataGridView1.Columns[0].DataPropertyName = "TaskName";
 				dataGridView1.Columns[1].DataPropertyName = "Interval";
@@ -395,14 +395,22 @@ namespace Wonderland_Private_Server
 				dataGridView1.Columns[3].DataPropertyName = "NextExecution";
 				dataGridView1.Columns[4].DataPropertyName = "Status";
 				dataGridView1.DataSource = cGlobal.ApplicationTasks.TaskItems;
-			});
-			TableName.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "TableName_Ref");
-			Username_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "Username_Ref");
-			Password_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "Password_Ref");
-			UserID_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "UserID_Ref");
-			IM_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "IM_Ref");
-			Char_Delete_Code_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "Char_Delete_Code_Ref");
-			_passVerifi.DataBindings.Add("SelectedIndex", cGlobal.SrvSettings.DB, "PassVerification");
+				TableName.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "TableName_Ref");
+				Username_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "Username_Ref");
+				Password_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "Password_Ref");
+				UserID_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "UserID_Ref");
+				IM_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "IM_Ref");
+				Char_Delete_Code_Ref.DataBindings.Add("Text", cGlobal.SrvSettings.DB, "Char_Delete_Code_Ref");
+				_passVerifi.DataBindings.Add("SelectedIndex", cGlobal.SrvSettings.DB, "PassVerification");
+			};
+			if (base.InvokeRequired)
+			{
+				base.BeginInvoke(bindUi);
+			}
+			else
+			{
+				bindUi();
+			}
 			DebugSystem.Write("Testing Connection to UserDatabase");
 			try
 			{
@@ -445,22 +453,31 @@ namespace Wonderland_Private_Server
 
 		public void ShutDown()
 		{
-			Invoke((Action)delegate
+			MethodInvoker runShutdownUi = delegate
 			{
+				if (base.IsDisposed) return;
 				base.Enabled = false;
-			});
-			ShutDown_Dialog shutDown_Dialog = new ShutDown_Dialog();
-			shutDown_Dialog.Location = base.Location;
-			shutDown_Dialog.Left = base.Left + 100;
-			shutDown_Dialog.Top = base.Top + 250;
-			shutDown_Dialog.ShowDialog();
-			shutDown_Dialog.Dispose();
-			cGlobal.Run = false;
-			blockclose = false;
-			Invoke((Action)delegate
-			{
+				ShutDown_Dialog shutDown_Dialog = new ShutDown_Dialog();
+				shutDown_Dialog.Location = base.Location;
+				shutDown_Dialog.Left = base.Left + 100;
+				shutDown_Dialog.Top = base.Top + 250;
+				shutDown_Dialog.ShowDialog();
+				shutDown_Dialog.Dispose();
+				cGlobal.Run = false;
+				blockclose = false;
 				Close();
-			});
+			};
+			if (!base.IsDisposed)
+			{
+				if (base.InvokeRequired)
+				{
+					base.BeginInvoke(runShutdownUi);
+				}
+				else
+				{
+					runShutdownUi();
+				}
+			}
 		}
 
 		private void GitClient_GitinfoUpdated(object sender, EventArgs e)

@@ -343,6 +343,11 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 75, 6, 7));
 				return;
 			}
+			InvItem rawSlot = r.Inv[slot];
+			if (rawSlot != null && rawSlot.ItemID == 0 && rawSlot.Parent >= 1 && rawSlot.Parent <= 50)
+			{
+				slot = rawSlot.Parent;
+			}
 			InvItem eq = r.Inv[slot];
 			if (eq == null || eq.ItemID == 0 || eq.Ammt == 0 || (byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6)
 			{
@@ -390,8 +395,23 @@ namespace Wonderland_Private_Server.ActionCodes
 				ushort savedSocket = eq.SocketID;
 				byte savedBomb = eq.BombID;
 				ushort savedSew = eq.SewID;
-				r.Inv.RemoveItem(scrollSlot, 1, true);
-				r.Inv.RemoveItem(slot, 1, true);
+				InvItem removedScroll = r.Inv.RemoveItem(scrollSlot, 1, true);
+				if (removedScroll == null || removedScroll.ItemID == 0)
+				{
+					r.Send(Tools.FromFormat("bbb", 75, 6, 5));
+					return;
+				}
+				InvItem removedEq = r.Inv.RemoveItem(slot, 1, true);
+				if (removedEq == null || removedEq.ItemID == 0)
+				{
+					if (r.Inv.AddItem(removedScroll, scrollSlot, true) <= 0)
+					{
+						r.Inv.AddItem(removedScroll, 0, true);
+					}
+					r.Send(Tools.FromFormat("bbb", 75, 6, 7));
+					return;
+				}
+				int added = 0;
 				PhxItemInfo nextInfo = (cGlobal.ItemDatManager != null) ? cGlobal.ItemDatManager.GetItemByID(nextId) : null;
 				if (nextInfo != null && nextInfo.ItemID != 0)
 				{
@@ -402,11 +422,28 @@ namespace Wonderland_Private_Server.ActionCodes
 					upgraded.SocketID = savedSocket;
 					upgraded.BombID = savedBomb;
 					upgraded.SewID = savedSew;
-					r.Inv.AddItem(upgraded, 0, true);
+					added = r.Inv.AddItem(upgraded, 0, true);
 				}
 				else
 				{
-					r.Inv.AddItem(nextId, 1);
+					added = r.Inv.AddItem(nextId, 1);
+				}
+				if (added <= 0)
+				{
+					removedEq.Forge = savedForge;
+					removedEq.SocketID = savedSocket;
+					removedEq.BombID = savedBomb;
+					removedEq.SewID = savedSew;
+					if (r.Inv.AddItem(removedEq, slot, true) <= 0)
+					{
+						r.Inv.AddItem(removedEq, 0, true);
+					}
+					if (r.Inv.AddItem(removedScroll, scrollSlot, true) <= 0)
+					{
+						r.Inv.AddItem(removedScroll, 0, true);
+					}
+					r.Send(Tools.FromFormat("bbb", 75, 6, 7)); // 強化失敗
+					return;
 				}
 				r.Send(Tools.FromFormat("bbb", 75, 6, 6)); // 強化成功
 				if (Player.OnPlayerDirty != null && r.CharID > 0)
@@ -498,10 +535,32 @@ namespace Wonderland_Private_Server.ActionCodes
 					catch
 					{
 					}
-					Receipt(r, list, false);
+					if (list.Count > 0)
+					{
+						Receipt(r, list, false);
+					}
+					else
+					{
+						SendPacket failPkt = new SendPacket(17652);
+						failPkt.Pack8(75);
+						failPkt.Pack8(4);
+						failPkt.Pack16(num2);
+						failPkt.Pack8(b2);
+						failPkt.Pack8(b3);
+						failPkt.Pack16(num3);
+						failPkt.Pack8(0);
+						r.Send(failPkt);
+					}
+					SendBalance(r);
 					return;
 				}
-				num += (long)mallItem.Cost * (long)b3;
+				long unitCost = (long)mallItem.Cost;
+				if (mallItem.Discount > 0 && mallItem.Discount < 100 && unitCost > 0L)
+				{
+					unitCost = (unitCost * (long)mallItem.Discount) / 100L;
+					if (unitCost < 1L) unitCost = 1L;
+				}
+				num += unitCost * (long)b3;
 				list.Add(Tuple.Create(mallItem, b3));
 			}
 			int num4 = 0;
@@ -587,15 +646,54 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch
 			{
 			}
+			ushort[] beforeId = new ushort[51];
+			byte[] beforeAmt = new byte[51];
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem cur = r.Inv[s];
+				if (cur != null)
+				{
+					beforeId[s] = cur.ItemID;
+					beforeAmt[s] = cur.Ammt;
+				}
+			}
+			bool addFailed = false;
 			foreach (KeyValuePair<ushort, int> grant in batch)
 			{
 				int rem = grant.Value;
 				while (rem > 0)
 				{
 					byte chunk = (byte)Math.Min(rem, 255);
-					r.Inv.AddItem(grant.Key, chunk);
-					rem -= chunk;
+					int placed = r.Inv.AddItem(grant.Key, chunk);
+					if (placed < chunk)
+					{
+						addFailed = true;
+						break;
+					}
+					rem -= placed;
 				}
+				if (addFailed) break;
+			}
+			if (addFailed)
+			{
+				for (byte s = 1; s <= 50; s++)
+				{
+					InvItem cur = r.Inv[s];
+					if (cur == null || cur.ItemID == 0 || cur.Ammt == 0) continue;
+					if (beforeId[s] == 0)
+					{
+						r.Inv.RemoveItem(s, cur.Ammt, true);
+					}
+					else if (beforeId[s] == cur.ItemID && cur.Ammt > beforeAmt[s])
+					{
+						r.Inv.RemoveItem(s, (byte)(cur.Ammt - beforeAmt[s]), true);
+					}
+				}
+				AddIM(r, (int)num);
+				SendMallNotice(r, "[商城] 背包空間不足，購買已取消並退還點數！");
+				Receipt(r, list, false);
+				SendBalance(r);
+				return;
 			}
 			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
 			{
@@ -627,11 +725,12 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (p == null || string.IsNullOrEmpty(msg)) return;
 			try
 			{
-				SendPacket sp = new SendPacket();
+				SendPacket sp = new SendPacket(17652);
 				sp.Pack8(2);
 				sp.Pack8(2);
 				sp.Pack32(0);
-				sp.PackString(msg);
+				byte[] bytes = global::System.Text.Encoding.GetEncoding(950).GetBytes(msg);
+				if (bytes.Length > 0) sp.PackArray(bytes);
 				p.Send(sp);
 			}
 			catch

@@ -295,6 +295,10 @@ namespace Server
 			if (p == null) return;
 			try { QuestEventEngine.ClearPlayerState(p.CharID); } catch { }
 			try { BattleManager.ForceClear(p.CharID); } catch { }
+			try { BattleManager.CleanupPlayer(p.CharID); } catch { }
+			try { AC20.CleanupPlayer(p.CharID); } catch { }
+			try { AC23.CleanupPlayer(p.CharID); } catch { }
+			try { AC32.CleanupPlayer(p.CharID); } catch { }
 			try { PartyManager.OnPlayerDisconnect(p.CharID); } catch { }
 			try { TradeManager.OnPlayerDisconnect(p.CharID); } catch { }
 			try { if (p.Tent != null) p.Tent.Close(); } catch { }

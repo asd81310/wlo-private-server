@@ -266,7 +266,7 @@ namespace Game.Code
 		public bool PlaceFurniture(Player p, byte invSlot, ushort x, ushort y, ushort z, byte rotate, byte floor, out TentItem placed)
 		{
 			placed = null;
-			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID)
+			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID || invSlot < 1 || invSlot > 50)
 			{
 				return false;
 			}
@@ -275,28 +275,43 @@ namespace Game.Code
 			{
 				return false;
 			}
+			bool hasSlot;
+			lock (_tentLock)
+			{
+				hasSlot = (NextFreeSlotIndex() != 0);
+			}
+			if (!hasSlot)
+			{
+				return false;
+			}
+			InvItem removed = p.Inv.RemoveItem(invSlot, 1, true);
+			if (removed == null || removed.ItemID == 0)
+			{
+				return false;
+			}
+			bool added = false;
 			lock (_tentLock)
 			{
 				byte idx = NextFreeSlotIndex();
-				if (idx == 0)
+				if (idx != 0)
 				{
-					return false;
+					TentItem ti = new TentItem();
+					ti.CopyFrom(removed);
+					ti.index = idx;
+					ti.tentX = x;
+					ti.tentY = y;
+					ti.tentZ = z;
+					ti.rotate = rotate;
+					ti.floor = floor;
+					_items.Add(ti);
+					placed = ti;
+					added = true;
 				}
-				InvItem removed = p.Inv.RemoveItem(invSlot, 1, true);
-				if (removed == null || removed.ItemID == 0)
-				{
-					return false;
-				}
-				TentItem ti = new TentItem();
-				ti.CopyFrom(removed);
-				ti.index = idx;
-				ti.tentX = x;
-				ti.tentY = y;
-				ti.tentZ = z;
-				ti.rotate = rotate;
-				ti.floor = floor;
-				_items.Add(ti);
-				placed = ti;
+			}
+			if (!added)
+			{
+				p.Inv.AddItem(removed, 0, true);
+				return false;
 			}
 			MarkDirty();
 			return true;
@@ -385,7 +400,7 @@ namespace Game.Code
 		public bool AttachTool(Player p, byte invSlot, byte parentIdx, out TentItem child)
 		{
 			child = null;
-			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID || parentIdx == 0)
+			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID || parentIdx == 0 || invSlot < 1 || invSlot > 50)
 			{
 				return false;
 			}
@@ -394,6 +409,7 @@ namespace Game.Code
 			{
 				return false;
 			}
+			bool canAttach = false;
 			lock (_tentLock)
 			{
 				TentItem parent = null;
@@ -405,28 +421,53 @@ namespace Game.Code
 					if (ti.index == parentIdx) parent = ti;
 					if (ti.parentSlot == parentIdx) childCount++;
 				}
-				if (parent == null || parent.parentSlot != 0 || childCount >= 10)
+				if (parent != null && parent.parentSlot == 0 && childCount < 10 && NextFreeSlotIndex() != 0)
 				{
-					return false;
+					canAttach = true;
+				}
+			}
+			if (!canAttach)
+			{
+				return false;
+			}
+			InvItem removed = p.Inv.RemoveItem(invSlot, 1, true);
+			if (removed == null || removed.ItemID == 0)
+			{
+				return false;
+			}
+			bool attached = false;
+			lock (_tentLock)
+			{
+				TentItem parent = null;
+				int childCount = 0;
+				for (int i = 0; i < _items.Count; i++)
+				{
+					TentItem ti = _items[i];
+					if (ti == null) continue;
+					if (ti.index == parentIdx) parent = ti;
+					if (ti.parentSlot == parentIdx) childCount++;
 				}
 				byte idx = NextFreeSlotIndex();
-				if (idx == 0) return false;
-				InvItem removed = p.Inv.RemoveItem(invSlot, 1, true);
-				if (removed == null || removed.ItemID == 0)
+				if (parent != null && parent.parentSlot == 0 && childCount < 10 && idx != 0)
 				{
-					return false;
+					TentItem c = new TentItem();
+					c.CopyFrom(removed);
+					c.index = idx;
+					c.parentSlot = parentIdx;
+					c.tentX = 0;
+					c.tentY = 0;
+					c.tentZ = 0;
+					c.rotate = 0;
+					c.floor = parent.floor;
+					_items.Add(c);
+					child = c;
+					attached = true;
 				}
-				TentItem c = new TentItem();
-				c.CopyFrom(removed);
-				c.index = idx;
-				c.parentSlot = parentIdx;
-				c.tentX = 0;
-				c.tentY = 0;
-				c.tentZ = 0;
-				c.rotate = 0;
-				c.floor = 0;
-				_items.Add(c);
-				child = c;
+			}
+			if (!attached)
+			{
+				p.Inv.AddItem(removed, 0, true);
+				return false;
 			}
 			MarkDirty();
 			return true;
@@ -447,23 +488,27 @@ namespace Game.Code
 					TentItem ti = _items[i];
 					if (ti != null && ti.index == childIdx && ti.parentSlot > 0 && (parentIdx == 0 || ti.parentSlot == parentIdx))
 					{
-						if (p.Inv.AddItem(ti.ItemID, 1) <= 0)
-						{
-							return false;
-						}
-						itemId = ti.ItemID;
 						removed = ti;
 						_items.RemoveAt(i);
 						break;
 					}
 				}
 			}
-			if (removed != null)
+			if (removed == null)
 			{
-				MarkDirty();
-				return true;
+				return false;
 			}
-			return false;
+			if (p.Inv.AddItem(removed.ItemID, 1) <= 0)
+			{
+				lock (_tentLock)
+				{
+					_items.Add(removed);
+				}
+				return false;
+			}
+			itemId = removed.ItemID;
+			MarkDirty();
+			return true;
 		}
 
 		public bool MoveFurniture(byte idx, ushort x, ushort y, ushort z, byte rotate, byte floor)
@@ -474,13 +519,23 @@ namespace Game.Code
 				for (int i = 0; i < _items.Count; i++)
 				{
 					TentItem ti = _items[i];
-					if (ti != null && ti.index == idx)
+					if (ti != null && ti.index == idx && ti.parentSlot == 0)
 					{
 						ti.tentX = x;
 						ti.tentY = y;
 						ti.tentZ = z;
 						ti.rotate = rotate;
-						if (floor != 255) ti.floor = floor;
+						if (floor != 255)
+						{
+							ti.floor = floor;
+							for (int j = 0; j < _items.Count; j++)
+							{
+								if (_items[j] != null && _items[j].parentSlot == idx)
+								{
+									_items[j].floor = floor;
+								}
+							}
+						}
 						found = true;
 						break;
 					}
@@ -505,24 +560,28 @@ namespace Game.Code
 				}
 				for (int i = 0; i < _items.Count; i++)
 				{
-					if (_items[i] != null && _items[i].index == idx)
+					if (_items[i] != null && _items[i].index == idx && _items[i].parentSlot == 0)
 					{
-						if (p.Inv.AddItem(_items[i].ItemID, 1) <= 0)
-						{
-							return false;
-						}
 						removed = _items[i];
 						_items.RemoveAt(i);
 						break;
 					}
 				}
 			}
-			if (removed != null)
+			if (removed == null)
 			{
-				MarkDirty();
-				return true;
+				return false;
 			}
-			return false;
+			if (p.Inv.AddItem(removed.ItemID, 1) <= 0)
+			{
+				lock (_tentLock)
+				{
+					_items.Add(removed);
+				}
+				return false;
+			}
+			MarkDirty();
+			return true;
 		}
 
 		public bool RemoveFurniture(byte idx)

@@ -576,7 +576,8 @@ namespace Game
 					{
 						exp = baseFloor;
 					}
-					exp += gain;
+					ulong sumExp = (ulong)exp + (ulong)gain;
+					exp = (sumExp > (ulong)uint.MaxValue) ? uint.MaxValue : (uint)sumExp;
 					while (curLv < maxLv)
 					{
 						uint nextReq = (cumulativeExpForLevel != null) ? cumulativeExpForLevel((byte)(curLv + 1)) : (uint)(curLv * 100);
@@ -1161,6 +1162,10 @@ namespace Game
 				sp.Pack16(0);
 			}
 			Send(sp);
+			if (CurMap != null)
+			{
+				CurMap.Broadcast(sp, "Ex", CharID);
+			}
 		}
 
 		public void RecalcMountedSaddleBonuses(bool sendStats = true)
@@ -1190,7 +1195,12 @@ namespace Game
 
 		public void SendDismountPet()
 		{
-			Send(Tools.FromFormat("bbd", 15, 17, CharID));
+			SendPacket sp = Tools.FromFormat("bbd", 15, 17, CharID);
+			Send(sp);
+			if (CurMap != null)
+			{
+				CurMap.Broadcast(sp, "Ex", CharID);
+			}
 		}
 
 		public bool MountPet(byte slot, bool notifyClient = true)
@@ -1742,13 +1752,17 @@ namespace Game
 				return false;
 			}
 			Job = targetJob;
+			Reborn = true;
 			TotalExp = 0L;
-			SkillPoints = (ushort)(SkillPoints + 50);
+			SyncCurExpFromTotalExp();
+			int nextSp = (int)SkillPoints + 50;
+			SkillPoints = (nextSp > ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
 			CurHP = FullHP;
 			CurSP = FullSP;
 			if (m_socket != null)
 			{
 				Send8_1(true);
+				Send_5_3();
 				SendCharacterData();
 			}
 			if (OnPlayerDirty != null && CharID > 0)

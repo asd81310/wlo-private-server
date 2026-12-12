@@ -28,7 +28,9 @@ namespace Wonderland_Private_Server.ActionCodes
 				case 2:
 				case 3:
 				{
+					if (p.GetPtr() + 4 > p.Count) break;
 					uint targetId = p.Unpack32();
+					if (targetId == 0 || targetId == r.CharID) break;
 					if (r.AddFriend(targetId))
 					{
 						SendFriendEntry(r, targetId);
@@ -37,7 +39,9 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 4:
 				{
+					if (p.GetPtr() + 4 > p.Count) break;
 					uint targetId = p.Unpack32();
+					if (targetId == 0 || targetId == r.CharID) break;
 					if (r.RemoveFriend(targetId))
 					{
 						SendPacket del = new SendPacket(17652);
@@ -70,6 +74,11 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public static void SendFriendEntry(Player p, uint friendCharId)
 		{
+			SendFriendEntry(p, friendCharId, -1);
+		}
+
+		public static void SendFriendEntry(Player p, uint friendCharId, int onlineOverride)
+		{
 			if (p == null || friendCharId == 0) return;
 			Player online = (cGlobal.gCharacterDataBase != null) ? cGlobal.gCharacterDataBase.GetOnlinePlayer(friendCharId) : null;
 			string name = (online != null && !string.IsNullOrEmpty(online.CharName)) ? online.CharName : ("ID:" + friendCharId);
@@ -77,7 +86,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			byte elem = (online != null) ? (byte)online.Element : (byte)0;
 			byte body = (online != null) ? (byte)online.Body : (byte)1;
 			byte head = (online != null) ? online.Head : (byte)1;
-			byte isOnline = (byte)((online != null && !online.isDisconnected()) ? 1 : 0);
+			byte isOnline = (onlineOverride >= 0)
+				? (byte)((onlineOverride > 0) ? 1 : 0)
+				: (byte)((online != null && !online.isDisconnected()) ? 1 : 0);
 
 			SendPacket pkt = new SendPacket(17652);
 			pkt.Pack8(14);
@@ -106,7 +117,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (other == null || other.CharID == p.CharID) continue;
 				if (other.HasFriend(p.CharID))
 				{
-					SendFriendEntry(other, p.CharID);
+					SendFriendEntry(other, p.CharID, online ? 1 : 0);
 				}
 			}
 		}

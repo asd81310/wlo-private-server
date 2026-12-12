@@ -71,6 +71,7 @@ namespace Game.Battle
 		public Battle(ushort BG, int BattleID)
 		{
 			Background = BG;
+			battleID = (ushort)BattleID;
 			Side = new Dictionary<byte, BattleScene>();
 			Side.Add(2, new BattleScene(BattleRole.Defending, this));
 			Side.Add(4, new BattleScene(BattleRole.Watching, this));
@@ -95,10 +96,6 @@ namespace Game.Battle
 				if (AllReady && RoundState == eBattleRoundState.ReadyState)
 				{
 					RoundState = eBattleRoundState.EndedState;
-				}
-				else if (RoundState == eBattleRoundState.EndedState)
-				{
-					RoundState = eBattleRoundState.ReadyState;
 				}
 				else if (RoundState == eBattleRoundState.EndedState)
 				{
@@ -191,9 +188,9 @@ namespace Game.Battle
 					num = 1.0;
 				}
 			}
-			if (num < 0.0)
+			if (num < 1.0)
 			{
-				return Def_mdef / 3;
+				return 1.0;
 			}
 			return num;
 		}
@@ -209,9 +206,9 @@ namespace Game.Battle
 			{
 				num = ((double)atk_matk * (1.1 + new Random().NextDouble()) + (double)SkillPower - (double)Def_mdef * 1.3) * (double)elementCorr;
 			}
-			if (num < 0.0)
+			if (num < 1.0)
 			{
-				return Def_mdef / 3;
+				return 1.0;
 			}
 			return num;
 		}
@@ -394,7 +391,7 @@ namespace Game.Battle
 			bool result = false;
 			foreach (Fighter item in agst.Where((Fighter c) => c != chk))
 			{
-				if (item.FullSpd.CompareTo((ushort)(chk.FullSpd - 100)) >= 0 && chk.FullSpd.CompareTo((ushort)(item.FullSpd - 100)) >= 0)
+				if (Math.Abs((int)item.FullSpd - (int)chk.FullSpd) <= 100)
 				{
 					result = true;
 				}

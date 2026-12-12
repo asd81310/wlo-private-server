@@ -13,6 +13,13 @@ namespace Wonderland_Private_Server.ActionCodes
 	{
 		public static ConcurrentDictionary<uint, DateTime> _lastDialog = new ConcurrentDictionary<uint, DateTime>();
 
+		public static void CleanupPlayer(uint charId)
+		{
+			if (charId == 0) return;
+			DateTime dDt;
+			_lastDialog.TryRemove(charId, out dDt);
+		}
+
 		public override int ID
 		{
 			get

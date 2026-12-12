@@ -39,7 +39,7 @@ namespace Server
 		protected override void SendMapInfo(Player t, bool login = false)
 		{
 			base.SendMapInfo(t, login);
-			for (byte b = 1; b < 101; b++)
+			for (byte b = 1; b <= 10; b++)
 			{
 				t.Send(Tools.FromFormat("bbbw", 5, 13, b, 1));
 			}

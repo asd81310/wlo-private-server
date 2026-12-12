@@ -1,9 +1,13 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.Serialization;
+using System.Threading;
 using DataBase;
 using DataFiles;
 using Game;
@@ -69,6 +73,12 @@ public static class TestEnv
 	public static TcpListener _listener;
 	public static List<Socket> _sockets = new List<Socket>();
 
+	private static void SetFieldSafe(Type t, object target, string name, object value, BindingFlags bf)
+	{
+		FieldInfo f = t.GetField(name, bf);
+		if (f != null) f.SetValue(target, value);
+	}
+
 	public static Player CreateTestPlayer(uint charId, string name, PhxItemDat itemDat)
 	{
 		if (_listener == null)
@@ -82,12 +92,33 @@ public static class TestEnv
 		Socket srvSock = _listener.AcceptSocket();
 		_sockets.Add(clientSock);
 		_sockets.Add(srvSock);
-		SocketClient sc = new SocketClient(srvSock);
+
+		// Allocate SocketClient without running Client3's constructor so no live _thrd I/O loop
+		// is spawned to race with DrainOutgoingPackets.
+		SocketClient sc = (SocketClient)FormatterServices.GetUninitializedObject(typeof(SocketClient));
 		Type c3 = typeof(SocketClient).BaseType;
 		BindingFlags cbf = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-		c3.GetField("m_Disconnected", cbf).SetValue(sc, false);
-		c3.GetField("is_recieving", cbf).SetValue(sc, true);
-		c3.GetField("is_sending", cbf).SetValue(sc, true);
+		SetFieldSafe(c3, sc, "m_Lock", new object(), cbf);
+		SetFieldSafe(c3, sc, "m_Socket", srvSock, cbf);
+		SetFieldSafe(c3, sc, "m_ipaddr", srvSock.RemoteEndPoint as IPEndPoint, cbf);
+		SetFieldSafe(c3, sc, "m_cipaddr", srvSock.LocalEndPoint as IPEndPoint, cbf);
+		SetFieldSafe(c3, sc, "m_dcTimer", new Stopwatch(), cbf);
+		SetFieldSafe(c3, sc, "cansend", new ManualResetEvent(false), cbf);
+		SetFieldSafe(c3, sc, "sendblock", new ManualResetEvent(true), cbf);
+		SetFieldSafe(c3, sc, "m_IncomingPackets", new ConcurrentQueue<RCLibrary.Core.Networking.IPacket>(), cbf);
+		FieldInfo outF = c3.GetField("m_OutgoingPackets", cbf);
+		if (outF != null) outF.SetValue(sc, Activator.CreateInstance(outF.FieldType));
+		FieldInfo unfF = c3.GetField("m_UnfinishedPacket", cbf);
+		if (unfF != null) unfF.SetValue(sc, Activator.CreateInstance(unfF.FieldType, true));
+		SetFieldSafe(c3, sc, "xor", (byte)173, cbf);
+		SetFieldSafe(c3, sc, "_reuseSock", false, cbf);
+		SetFieldSafe(c3, sc, "_disconnecting", false, cbf);
+		SetFieldSafe(c3, sc, "m_Disconnected", false, cbf);
+		SetFieldSafe(c3, sc, "is_recieving", true, cbf);
+		SetFieldSafe(c3, sc, "is_sending", true, cbf);
+		SetFieldSafe(c3, sc, "dcevent_sent", false, cbf);
+		SetFieldSafe(c3, sc, "_thrd", null, cbf);
+
 		Player pl = new Player(sc, itemDat);
 		FieldInfo uf = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 		if (uf != null) uf.SetValue(pl, null);

@@ -777,6 +777,18 @@ namespace DataBase
 				{
 					SchemaMigrator.RunStep(this, isMy, "007_charpets_skillpoints");
 				}
+				if (!existing.Columns.Contains("reborn"))
+				{
+					SchemaMigrator.RunStep(this, isMy, "008_charpets_reborn");
+				}
+				if (!existing.Columns.Contains("job"))
+				{
+					SchemaMigrator.RunStep(this, isMy, "009_charpets_job");
+				}
+				if (!existing.Columns.Contains("skills"))
+				{
+					SchemaMigrator.RunStep(this, isMy, "010_charpets_skills");
+				}
 				return;
 			}
 			DebugSystem.Write("Setuping up charpets table");

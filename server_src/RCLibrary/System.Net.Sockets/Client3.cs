@@ -30,15 +30,19 @@ namespace System.Net.Sockets
 
 		private bool _reuseSock = false;
 
-		private bool _disconnecting = false;
+		private volatile bool _disconnecting = false;
 
-		private bool m_Disconnected = true;
+		private volatile bool m_Disconnected = true;
 
-		private bool is_recieving = false;
+		private volatile bool is_recieving = false;
 
-		private bool is_sending = false;
+		private volatile bool is_sending = false;
 
 		private bool dcevent_sent = false;
+
+		private int _disconnectingFlag = 0;
+
+		private int _dcEventSentFlag = 0;
 
 		protected byte xor = 173;
 
@@ -91,10 +95,13 @@ namespace System.Net.Sockets
 			m_dcTimer = new Stopwatch();
 			m_Disconnected = false;
 			_disconnecting = false;
+			_disconnectingFlag = 0;
+			_dcEventSentFlag = 0;
 			if (m_Socket != null)
 			{
 				SetTimer();
 				_thrd = new Thread(RecvProc);
+				_thrd.IsBackground = true;
 				_thrd.Start(null);
 			}
 		}
@@ -113,18 +120,24 @@ namespace System.Net.Sockets
 			m_Socket.Ttl = 42;
 			m_Socket.SendTimeout = 1000;
 			m_Socket.ReceiveTimeout = 1000;
-			m_ipaddr = sock.RemoteEndPoint as IPEndPoint;
-			m_cipaddr = sock.LocalEndPoint as IPEndPoint;
+			if (sock != null)
+			{
+				m_ipaddr = sock.RemoteEndPoint as IPEndPoint;
+				m_cipaddr = sock.LocalEndPoint as IPEndPoint;
+			}
 			m_UnfinishedPacket = new IncomingPacket();
 			m_IncomingPackets = new ConcurrentQueue<IPacket>();
 			m_OutgoingPackets = new ConcurrentQueue<OutgoingPacket>();
 			m_dcTimer = new Stopwatch();
 			m_Disconnected = false;
 			_disconnecting = false;
+			_disconnectingFlag = 0;
+			_dcEventSentFlag = 0;
 			if (m_Socket != null)
 			{
 				SetTimer();
 				_thrd = new Thread(RecvProc);
+				_thrd.IsBackground = true;
 				_thrd.Start(null);
 			}
 		}
@@ -141,22 +154,74 @@ namespace System.Net.Sockets
 			m_ipaddr = null;
 		}
 
-		private async void RecvProc(object src)
+		private void FireConnectionLostOnce()
+		{
+			if (Interlocked.Exchange(ref _dcEventSentFlag, 1) == 0)
+			{
+				dcevent_sent = true;
+				Action handler = onConnectionLost;
+				if (handler != null)
+				{
+					handler();
+				}
+			}
+		}
+
+		private void RecvProc(object src)
+		{
+			is_recieving = (is_sending = true);
+			while (!_disconnecting && !m_Disconnected)
+			{
+				Thread.Sleep(3);
+				if (_disconnecting || m_Disconnected)
+				{
+					break;
+				}
+				if (!RecvOnce())
+				{
+					is_recieving = (is_sending = false);
+					FireConnectionLostOnce();
+					Disconnect();
+					return;
+				}
+				if (_disconnecting || m_Disconnected)
+				{
+					break;
+				}
+				if (!SendOnce())
+				{
+					is_recieving = (is_sending = false);
+					FireConnectionLostOnce();
+					Disconnect();
+					return;
+				}
+			}
+		}
+
+		private bool RecvOnce()
 		{
 			bool bRet = (is_recieving = true);
-			await Task.Delay(3);
+			if (m_Socket == null)
+			{
+				return false;
+			}
 			try
 			{
 				ushort size = m_UnfinishedPacket.HowMuch();
+				if (size == 0)
+				{
+					m_UnfinishedPacket = new IncomingPacket();
+					size = m_UnfinishedPacket.HowMuch();
+				}
 				byte[] buffer = new byte[size];
-				ushort length = (ushort)m_Socket.Receive(buffer, size, SocketFlags.None);
-				if (length == 0)
+				int received = m_Socket.Receive(buffer, size, SocketFlags.None);
+				if (received <= 0)
 				{
 					bRet = false;
 				}
 				else
 				{
-					if (!m_UnfinishedPacket.InData(buffer, length, xor))
+					if (!m_UnfinishedPacket.InData(buffer, (ushort)received, xor))
 					{
 						bRet = false;
 					}
@@ -211,27 +276,16 @@ namespace System.Net.Sockets
 				DebugSystem.Write(new ExceptionData(e, ExceptionSeverity.Error, "RecvProc", "C:\\Users\\Rommel JR\\Dropbox\\Wonderland Online Dev Group\\Pserver Core\\CServer\\RCLibrary\\Networking\\Sockets\\Client3.cs", 183));
 				bRet = false;
 			}
-			if (!(is_recieving = (is_sending = bRet)))
-			{
-				if (!dcevent_sent)
-				{
-					dcevent_sent = true;
-					if (onConnectionLost != null)
-					{
-						onConnectionLost();
-					}
-				}
-				Disconnect();
-			}
-			else
-			{
-				SendProc(null);
-			}
+			return bRet;
 		}
 
-		private void SendProc(object src)
+		private bool SendOnce()
 		{
 			bool flag = (is_sending = true);
+			if (m_Socket == null)
+			{
+				return false;
+			}
 			if (m_OutgoingPackets.Count > 0)
 			{
 				try
@@ -241,12 +295,22 @@ namespace System.Net.Sockets
 					{
 						while (!result.IsDone())
 						{
-							ushort nBytes;
+							byte[] next = result.GetNextSet();
+							if (next == null || next.Length == 0)
+							{
+								break;
+							}
+							int sent;
 							lock (m_Lock)
 							{
-								nBytes = (ushort)m_Socket.Send(result.GetNextSet(), SocketFlags.None);
+								sent = m_Socket.Send(next, SocketFlags.None);
 							}
-							result.ReportBytesSent(nBytes);
+							if (sent <= 0)
+							{
+								flag = false;
+								break;
+							}
+							result.ReportBytesSent((ushort)sent);
 						}
 						if (result.IsDone())
 						{
@@ -279,22 +343,7 @@ namespace System.Net.Sockets
 					DebugSystem.Write(new ExceptionData(ex3, ExceptionSeverity.Error, "SendProc", "C:\\Users\\Rommel JR\\Dropbox\\Wonderland Online Dev Group\\Pserver Core\\CServer\\RCLibrary\\Networking\\Sockets\\Client3.cs", 243));
 				}
 			}
-			if (!(is_recieving = (is_sending = flag)))
-			{
-				if (!dcevent_sent)
-				{
-					dcevent_sent = true;
-					if (onConnectionLost != null)
-					{
-						onConnectionLost();
-					}
-				}
-				Disconnect();
-			}
-			else
-			{
-				RecvProc(null);
-			}
+			return flag;
 		}
 
 		public IPacket GetIncomingPacket()
@@ -354,6 +403,8 @@ namespace System.Net.Sockets
 				{
 					m_Socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
 					dcevent_sent = false;
+					Interlocked.Exchange(ref _dcEventSentFlag, 0);
+					Interlocked.Exchange(ref _disconnectingFlag, 0);
 					_disconnecting = false;
 					m_Disconnected = false;
 					m_Socket.Blocking = true;
@@ -374,6 +425,7 @@ namespace System.Net.Sockets
 						m_cipaddr = m_Socket.LocalEndPoint as IPEndPoint;
 						result = m_Socket.Connected;
 						_thrd = new Thread(RecvProc);
+						_thrd.IsBackground = true;
 						_thrd.Start(null);
 					}
 					else
@@ -394,15 +446,14 @@ namespace System.Net.Sockets
 
 		public void Disconnect()
 		{
-			if (_disconnecting)
+			if (Interlocked.Exchange(ref _disconnectingFlag, 1) != 0)
 			{
 				return;
 			}
-			if (_thrd != null)
-			{
-				_thrd.Join();
-			}
 			_disconnecting = true;
+			m_Disconnected = true;
+			is_recieving = false;
+			is_sending = false;
 			if (m_Socket != null && m_Socket.Connected)
 			{
 				try
@@ -413,17 +464,29 @@ namespace System.Net.Sockets
 					}
 					lock (m_Lock)
 					{
-						m_Socket.BeginDisconnect(_reuseSock, Disconnected, m_Socket).AsyncWaitHandle.WaitOne();
-						return;
+						m_Socket.BeginDisconnect(_reuseSock, Disconnected, m_Socket).AsyncWaitHandle.WaitOne(1000);
 					}
 				}
 				catch
 				{
 					Disconnected(null);
-					return;
 				}
 			}
-			Disconnected(null);
+			else
+			{
+				Disconnected(null);
+			}
+			Thread thrd = _thrd;
+			if (thrd != null && thrd != Thread.CurrentThread && thrd.IsAlive)
+			{
+				try
+				{
+					thrd.Join(2000);
+				}
+				catch
+				{
+				}
+			}
 		}
 
 		private void Disconnected(IAsyncResult src)
@@ -433,7 +496,10 @@ namespace System.Net.Sockets
 			{
 				lock (m_Lock)
 				{
-					m_Socket.Close();
+					if (m_Socket != null)
+					{
+						m_Socket.Close();
+					}
 				}
 			}
 			catch
@@ -442,15 +508,12 @@ namespace System.Net.Sockets
 			m_IncomingPackets = new ConcurrentQueue<IPacket>();
 			m_OutgoingPackets = new ConcurrentQueue<OutgoingPacket>();
 			m_UnfinishedPacket = new IncomingPacket();
-			if (onConnectionLost != null)
-			{
-				onConnectionLost();
-			}
+			FireConnectionLostOnce();
 		}
 
 		public virtual void SendPacket(IPacket p)
 		{
-			m_OutgoingPackets.Enqueue(new OutgoingPacket(p, PacketFlags.None, 173));
+			m_OutgoingPackets.Enqueue(new OutgoingPacket(p, (p != null) ? p.Flags : PacketFlags.None, xor));
 		}
 
 		public virtual void SendPacket(IPacket p, PacketFlags pFlags)

@@ -1,0 +1,49 @@
+---
+trigger: always_on
+description: Gemini Task (cloud agent) vs Antigravity (local agent) division of labor, prompt-first handoff workflow, multi-task prompt generation, and living pitfall/prompt-adjustment log.
+---
+
+# WLO Gemini Task 協作與交辦規則
+
+## 1. Gemini-Task-First 原則（優先輸出 Prompt）
+- 當使用者的需求適合交給 Gemini Task（非本地端、直接讀取 GitHub `asd81310/wlo-private-server` 的雲端 agent）實作或分析時，**優先輸出可直接複製貼上給 Gemini Task 的完整 Prompt**，不要直接在本機代做，除非使用者明確指定由 Antigravity 本機執行，或該任務依賴本機限定資源。
+- 若一次有多個任務（或單一大任務可拆成數個獨立模組／PR），**在同一次回覆中一次輸出多個獨立、可複製的 Prompt**：
+  - 為每個 Prompt 加上清楚的編號與標題。
+  - 明確標註各任務可否**並行執行（Parallel）**，或需依序執行的**合併／執行順序**。
+- 輸出 Prompt 前，先確認是否需要本機前置準備（例如：是否有尚未推上 `origin/main` 的本機修改、或需要先透過 `tools/re.ps1` 匯出缺少的 `client_re/ac_handlers/AC##.txt`）。若有，先處理或明確提醒使用者。
+
+## 2. 分工判斷準則（Gemini Task vs Antigravity 本機）
+
+### 適合交給 Gemini Task（優先出 Prompt）
+- **跨檔案程式碼審計**：併發安全、資源洩漏、邊界條件、DB 持久化與交易一致性掃描。
+- **純 `server_src/` 業務邏輯實作與重構**：如領域封包 Builder、`CharacterDataBase` 拆分、已驗證協定的功能補齊與 Bug 修復。
+- **協定與文件對照**：對照 `client_re/ac_handlers/AC##.txt` 與 `docs/` 核對 C→S / S→C 封包欄位寬度、endianness 與格式一致性。
+- **測試撰寫與擴充**：在 `tests/Phase4/` 依既有 `Phase4Ctx` 模式撰寫或擴充單元／回歸測試。
+- **規格文件與靜態表**：`docs/` 規格書更新、`server_src/data/mall.csv` 批次編修。
+
+### 留在 Antigravity 本機執行
+- **未匯出的逆向與二進位工具鏈**：Ghidra 逆向尚未匯出之 `aLogin.exe` 函式、Frida / x32dbg / ReClass.NET / ImHex、`.dat` / `eve.Emg` 二進位解析。
+- **本機執行環境與實機除錯**：檢視 `D:\Game\WLO\server\Logs\`、執行 `tools/dev.ps1` 編譯並跑 6 套回歸測試、操作本機 MariaDB、實機連線除錯。
+- **審核、套用與同步**：審查 Gemini Task 產出的 patch/PR、套用至 `server_src/` 並跑完回歸測試、同步非版控本機檔案（如 `server/data/mall.csv`）及推送 Git。
+
+## 3. Gemini Task Prompt 必備規範
+產出的每一份 Gemini Task Prompt 必須自我完整（self-contained），並固定包含以下要素：
+1. **任務目標、明確範圍與驗收標準**：具體列出目標檔案／模組與完成條件，避免無邊界修改。
+2. **文件與逆向參考要求**：要求先讀 `docs/01_architecture-map.md`–`docs/05_dev-and-test-playbook.md` 及對應的 `client_re/ac_handlers/AC##.txt`。
+3. **嚴格 C# 5 (`/langversion:5`) 語法限制**：明確禁止在 `server_src/` 使用 C# 6+ 語法（如 `?.`、`$"..."`、expression-bodied `=>`、`nameof`、`out var`、pattern matching 等）。
+4. **修改邊界與環境假設**：只修改版控內檔案（`server_src/`、`tests/`、`docs/`），不修改二進位檔，且不假設雲端環境能執行本機 `csc.exe` 編譯或連線 MariaDB。
+5. **測試同步與交付格式**：要求檢查並同步更新受影響的 `tests/` 測試案例；明確要求交付格式包含 patch/diff、變更摘要、潛在風險點，以及建議在本機執行的驗證指令（如 `tools/dev.ps1`）。
+6. **動態帶入防呆條款**：從下方「第 4 節：Gemini Task 調整紀錄」挑選與該任務相關的條款，直接寫入 Prompt 的注意事項中。
+
+## 4. Gemini Task 調整紀錄（Living Pitfall & Prompt-Adjustment Log）
+每當本機審核、套用或驗證 Gemini Task 的產出時，若發現專案特有盲點、編譯錯誤、測試回歸或漏接線問題，**必須立即將該教訓追加到此清單**，並在後續產出對應 Gemini Task Prompt 時一併帶入限制與提醒：
+
+1. **`Player.CurMap` 型別為 `Game.IMap` 而非 `GameMap`**：呼叫 `GameMap` 專屬方法（如 `HasPortal`）前，必須先檢查並轉型 `p.CurMap is GameMap && ((GameMap)p.CurMap).HasPortal(...)`。
+2. **`User.GMlvl` 尚未從 DB 載入（永遠為 `0`）**：在 `UserDataBase.cs` 實作 DB 讀取之前，禁止把 `AC02.cs` 的測試／GM 指令（`:im`/`:item`/`:warp`/`:pet`/`:tent`）鎖在 `GMlvl > 0` 檢查之後。
+3. **載具膠囊 `ItemID` ≠ `ActiveVehicleId`**：背包內的載具道具是膠囊 ID（如 `48061`），實際騎乘載具 ID 須透過 `Player.ResolveVehicleIdFunc` / `TrafficDatLoader.ResolveVehicleId` 解析（如 `48044`），不可直接比較 `bagItem.ItemID == p.ActiveVehicleId`。
+4. **`QuestEventEngine.EvaluateCondition` 的 `(w0 < 1000 && w1 == 3)` 必須包含 `w0 == 1` 與 `w0 == 2`**：不可改寫為 `w0 >= 3`，否則會破壞 `clickId=1` 的可破壞任務物件（例如地圖 `12002` 瓦罐）。
+5. **改動狀態機或生命週期行為須同步檢查既有回歸測試**：例如 `TradeManager` 改為鎖定後才能確認、`BattleManager.ForceClear` 會觸發 `FinishBattle` 敗北回呼時，必須同步檢查並更新 `tests/Phase3B..3F/` 與 `tests/Phase4/` 中對應的測試假設。
+6. **修改 `server_src/data/mall.csv` 時須標註本機同步提醒**：在交付備註中明確提醒本機端須同步複製更新 `server/data/mall.csv`。
+
+7. **`DbParam.value` 型別為 `string`**：在 C# 5 中 `parameters[i].value ?? DBNull.Value` 會觸發 CS0019，須寫成 `(object)parameters[i].value ?? DBNull.Value`。
+8. **`server/MySql.Data.dll` 8.0.33 缺 `System.Threading.Tasks.Extensions` 4.2.0.1**：`DbConnection.BeginTransaction()` 會在執行期丟 `FileNotFoundException`；MySQL 交易請用同一條連線執行 `START TRANSACTION;` / `COMMIT;` / `ROLLBACK;`（見 `CharacterDataBase.RunInTransaction`）。

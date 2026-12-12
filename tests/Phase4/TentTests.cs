@@ -1,4 +1,4 @@
-﻿#pragma warning disable 168
+#pragma warning disable 168
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -387,4 +387,29 @@ static partial class Phase4Tests
 		bool got65_4_inside = inPkts.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 65 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == p1.CharID; });
 		Assert(got65_4_inside, "Closing tent from inside emitted S->C AC 65,4 to owner");
 	}
-}
+
+	public static void T46_Tent_BoundsAndFloorChildSync(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 46] Tent bounds + floor sync to attached children");
+		Tent t = p1.Tent;
+		TentItem placed;
+		Assert(!t.PlaceFurniture(p1, 0, 100, 100, 0, 0, 1, out placed), "PlaceFurniture invSlot=0 rejected");
+		Assert(!t.PlaceFurniture(p1, 51, 100, 100, 0, 0, 1, out placed), "PlaceFurniture invSlot=51 rejected");
+		TentItem child;
+		Assert(!t.AttachTool(p1, 0, 1, out child), "AttachTool invSlot=0 rejected");
+		Assert(!t.AttachTool(p1, 51, 1, out child), "AttachTool invSlot=51 rejected");
+
+		p1.Inv.AddItem(38049, 1);
+		byte bs = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38049) { bs = s; break; } }
+		Assert(bs > 0, "38049 in bag");
+		Assert(t.PlaceFurniture(p1, bs, 420, 420, 0, 0, 0, out placed) && placed != null, "Placed 38049 on floor 0");
+		p1.Inv.AddItem(38058, 1);
+		byte ks = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38058) { ks = s; break; } }
+		Assert(t.AttachTool(p1, ks, placed.index, out child) && child != null, "Attached 38058 to 38049");
+		Assert(t.MoveFurniture(placed.index, 430, 430, 0, 0, 1), "Moved parent to floor 1");
+		Assert(child.floor == 1, "Child floor synced to parent floor 1");
+		Assert(!t.PickupFurniture(p1, placed.index), "Parent with child cannot be picked up");
+	}}

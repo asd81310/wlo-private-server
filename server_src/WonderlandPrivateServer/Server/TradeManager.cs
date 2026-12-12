@@ -197,6 +197,11 @@ namespace Server
 					byte slot = items[i].InvSlot;
 					byte qty = items[i].Qty;
 					if (slot < 1 || slot > 50 || qty == 0) continue;
+					InvItem rawInv = p.Inv[slot];
+					if (rawInv != null && rawInv.ItemID == 0 && rawInv.Parent >= 1 && rawInv.Parent <= 50)
+					{
+						slot = rawInv.Parent;
+					}
 					if (!seenSlots.Add(slot)) continue;
 					InvItem inv = p.Inv[slot];
 					if (inv == null || inv.ItemID == 0 || inv.Ammt < qty)
@@ -317,6 +322,11 @@ namespace Server
 			{
 				msg = "道具參數無效";
 				return false;
+			}
+			InvItem rawInv = p.Inv[invSlot];
+			if (rawInv != null && rawInv.ItemID == 0 && rawInv.Parent >= 1 && rawInv.Parent <= 50)
+			{
+				invSlot = rawInv.Parent;
 			}
 			InvItem inv = p.Inv[invSlot];
 			if (inv == null || inv.ItemID == 0 || inv.Ammt < qty)
@@ -442,18 +452,36 @@ namespace Server
 			return true;
 		}
 
-		private static void RemoveItemsById(Inventory inv, ushort itemId, int qty)
+		private static void SnapshotInventory(Inventory inv, out ushort[] ids, out byte[] amts)
 		{
-			if (inv == null || itemId == 0 || qty <= 0) return;
-			int rem = qty;
-			for (byte slot = 1; slot <= 50 && rem > 0; slot++)
+			ids = new ushort[51];
+			amts = new byte[51];
+			if (inv == null) return;
+			for (byte slot = 1; slot <= 50; slot++)
 			{
 				InvItem ii = inv[slot];
-				if (ii != null && ii.ItemID == itemId && ii.Ammt > 0)
+				if (ii != null)
 				{
-					byte take = (byte)Math.Min(rem, (int)ii.Ammt);
-					inv.RemoveItem(slot, take, true);
-					rem -= take;
+					ids[slot] = ii.ItemID;
+					amts[slot] = ii.Ammt;
+				}
+			}
+		}
+
+		private static void RollbackAddedSlots(Inventory inv, ushort[] beforeIds, byte[] beforeAmts)
+		{
+			if (inv == null || beforeIds == null || beforeAmts == null) return;
+			for (byte slot = 1; slot <= 50; slot++)
+			{
+				InvItem ii = inv[slot];
+				if (ii == null || ii.ItemID == 0 || ii.Ammt == 0) continue;
+				if (beforeIds[slot] == 0)
+				{
+					inv.RemoveItem(slot, ii.Ammt, true);
+				}
+				else if (beforeIds[slot] == ii.ItemID && ii.Ammt > beforeAmts[slot])
+				{
+					inv.RemoveItem(slot, (byte)(ii.Ammt - beforeAmts[slot]), true);
 				}
 			}
 		}
@@ -544,8 +572,6 @@ namespace Server
 					else
 					{
 						bool itemsValid = true;
-						int bNeedCells = 0;
-						int aFreedCells = 0;
 						for (int i = 0; i < a.Items.Count; i++)
 						{
 							InvItem ii = a.Player.Inv[a.Items[i].InvSlot];
@@ -554,12 +580,7 @@ namespace Server
 								itemsValid = false;
 								break;
 							}
-							int cells = Math.Max(1, ii.Width) * Math.Max(1, ii.Height);
-							bNeedCells += cells;
-							if (ii.Ammt == a.Items[i].Qty) aFreedCells += cells;
 						}
-						int aNeedCells = 0;
-						int bFreedCells = 0;
 						if (itemsValid)
 						{
 							for (int i = 0; i < b.Items.Count; i++)
@@ -570,9 +591,6 @@ namespace Server
 									itemsValid = false;
 									break;
 								}
-								int cells = Math.Max(1, ii.Width) * Math.Max(1, ii.Height);
-								aNeedCells += cells;
-								if (ii.Ammt == b.Items[i].Qty) bFreedCells += cells;
 							}
 						}
 						if (!itemsValid)
@@ -581,13 +599,6 @@ namespace Server
 							_active.Remove(b.Player.CharID);
 							needCancel = true;
 							msg = "交易失敗：物品已異動";
-						}
-						else if (a.Player.Inv.unFilledCount + aFreedCells < aNeedCells || b.Player.Inv.unFilledCount + bFreedCells < bNeedCells)
-						{
-							_active.Remove(a.Player.CharID);
-							_active.Remove(b.Player.CharID);
-							needCancel = true;
-							msg = "交易失敗：背包空間不足";
 						}
 						else
 						{
@@ -637,23 +648,38 @@ namespace Server
 							}
 							else
 							{
-								// Transfer gold
-								a.Player.SetGold((int)aFinalGold);
-								b.Player.SetGold((int)bFinalGold);
-
-								// Transfer items with rollback tracking
-								List<KeyValuePair<ushort, int>> addedToB = new List<KeyValuePair<ushort, int>>();
-								List<KeyValuePair<ushort, int>> addedToA = new List<KeyValuePair<ushort, int>>();
-								bool addFailed = false;
+								// 2D bag placement check after freed slots are cleared
+								List<KeyValuePair<ushort, int>> batchForB = new List<KeyValuePair<ushort, int>>(removedFromA.Count);
 								for (int i = 0; i < removedFromA.Count; i++)
 								{
-									InvItem rem = removedFromA[i];
-									int added = b.Player.Inv.AddItem(rem, 0, true);
-									if (added > 0) addedToB.Add(new KeyValuePair<ushort, int>(rem.ItemID, added));
-									if (added < rem.Ammt)
+									batchForB.Add(new KeyValuePair<ushort, int>(removedFromA[i].ItemID, (int)removedFromA[i].Ammt));
+								}
+								List<KeyValuePair<ushort, int>> batchForA = new List<KeyValuePair<ushort, int>>(removedFromB.Count);
+								for (int i = 0; i < removedFromB.Count; i++)
+								{
+									batchForA.Add(new KeyValuePair<ushort, int>(removedFromB[i].ItemID, (int)removedFromB[i].Ammt));
+								}
+								bool spaceOk = true;
+								if (batchForB.Count > 0 && !b.Player.Inv.CanAddBatch(batchForB)) spaceOk = false;
+								if (spaceOk && batchForA.Count > 0 && !a.Player.Inv.CanAddBatch(batchForA)) spaceOk = false;
+
+								ushort[] beforeBIds, beforeAIds;
+								byte[] beforeBAmts, beforeAAmts;
+								SnapshotInventory(b.Player.Inv, out beforeBIds, out beforeBAmts);
+								SnapshotInventory(a.Player.Inv, out beforeAIds, out beforeAAmts);
+
+								bool addFailed = !spaceOk;
+								if (!addFailed)
+								{
+									for (int i = 0; i < removedFromA.Count; i++)
 									{
-										addFailed = true;
-										break;
+										InvItem rem = removedFromA[i];
+										int added = b.Player.Inv.AddItem(rem, 0, true);
+										if (added < rem.Ammt)
+										{
+											addFailed = true;
+											break;
+										}
 									}
 								}
 								if (!addFailed)
@@ -662,7 +688,6 @@ namespace Server
 									{
 										InvItem rem = removedFromB[i];
 										int added = a.Player.Inv.AddItem(rem, 0, true);
-										if (added > 0) addedToA.Add(new KeyValuePair<ushort, int>(rem.ItemID, added));
 										if (added < rem.Ammt)
 										{
 											addFailed = true;
@@ -673,8 +698,8 @@ namespace Server
 
 								if (addFailed)
 								{
-									for (int i = 0; i < addedToB.Count; i++) RemoveItemsById(b.Player.Inv, addedToB[i].Key, addedToB[i].Value);
-									for (int i = 0; i < addedToA.Count; i++) RemoveItemsById(a.Player.Inv, addedToA[i].Key, addedToA[i].Value);
+									RollbackAddedSlots(b.Player.Inv, beforeBIds, beforeBAmts);
+									RollbackAddedSlots(a.Player.Inv, beforeAIds, beforeAAmts);
 									for (int i = 0; i < removedFromA.Count; i++) a.Player.Inv.AddItem(removedFromA[i], 0, true);
 									for (int i = 0; i < removedFromB.Count; i++) b.Player.Inv.AddItem(removedFromB[i], 0, true);
 									a.Player.SetGold((int)origAGold);
@@ -684,6 +709,8 @@ namespace Server
 								}
 								else
 								{
+									a.Player.SetGold((int)aFinalGold);
+									b.Player.SetGold((int)bFinalGold);
 									a.Player.SendGold();
 									b.Player.SendGold();
 									doneA = a.Player;

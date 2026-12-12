@@ -151,10 +151,11 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void TransferBagToStorage(Player p, byte bagSlot)
 		{
-			if (bagSlot < 1 || bagSlot > 50) return;
-			if (p.Inv[bagSlot].ItemID == 0 && p.Inv[bagSlot].Parent >= 1 && p.Inv[bagSlot].Parent <= 50)
+			if (p == null || p.Inv == null || p.Storage == null || bagSlot < 1 || bagSlot > 50) return;
+			InvItem rawBag = p.Inv[bagSlot];
+			if (rawBag != null && rawBag.ItemID == 0 && rawBag.Parent >= 1 && rawBag.Parent <= 50)
 			{
-				bagSlot = p.Inv[bagSlot].Parent;
+				bagSlot = rawBag.Parent;
 			}
 			InvItem bagItem = p.Inv[bagSlot];
 			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0)
@@ -250,10 +251,11 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void DepositToSlot(Player p, byte storSlot, byte bagSlot)
 		{
-			if (storSlot < 1 || storSlot > 50 || bagSlot < 1 || bagSlot > 50) return;
-			if (p.Inv[bagSlot].ItemID == 0 && p.Inv[bagSlot].Parent >= 1 && p.Inv[bagSlot].Parent <= 50)
+			if (p == null || p.Inv == null || p.Storage == null || storSlot < 1 || storSlot > 50 || bagSlot < 1 || bagSlot > 50) return;
+			InvItem rawBag = p.Inv[bagSlot];
+			if (rawBag != null && rawBag.ItemID == 0 && rawBag.Parent >= 1 && rawBag.Parent <= 50)
 			{
-				bagSlot = p.Inv[bagSlot].Parent;
+				bagSlot = rawBag.Parent;
 			}
 			InvItem bagItem = p.Inv[bagSlot];
 			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0)
@@ -261,6 +263,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			InvItem dst = p.Storage[storSlot];
+			if (dst == null) return;
 			if (dst.ItemID == 0)
 			{
 				byte toMove = bagItem.Ammt;

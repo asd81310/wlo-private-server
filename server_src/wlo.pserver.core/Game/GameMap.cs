@@ -232,31 +232,50 @@ namespace Game
 		public void onItemDrop(Player src, byte loc, byte ammt)
 		{
 			if (src == null || src.Inv == null) return;
-			byte b = ammt;
-			if (src.Inv[loc].ItemID > 0)
+			if (loc < 1 || loc > 50 || ammt == 0) return;
+			InvItem invSlot = src.Inv[loc];
+			if (invSlot == null || invSlot.ItemID == 0 || invSlot.Ammt == 0) return;
+			byte toDrop = Math.Min(ammt, invSlot.Ammt);
+			int freeSlots = 0;
+			lock (mlock)
 			{
-				int num = 0;
-				lock (mlock)
+				for (int i = 0; i < ItemsDropped.Count; i++)
 				{
-					for (int i = 0; i < ItemsDropped.Count; i++)
+					if (ItemsDropped[i].ItemID == 0)
 					{
-						if (num < b && ItemsDropped[i].ItemID == 0)
-						{
-							DroppedItem droppedItem = new DroppedItem();
-							droppedItem.CopyFrom(src.Inv[loc]);
-							droppedItem.Ammt = 1;
-							droppedItem.X = src.CurX;
-							droppedItem.Y = src.CurY;
-							ItemsDropped[i] = droppedItem;
-							num++;
-						}
-						else if (num >= b)
-						{
-							break;
-						}
+						freeSlots++;
+						if (freeSlots >= toDrop) break;
 					}
 				}
-				src.Inv.onItemDropped_fromMap(loc, (byte)num);
+			}
+			if (freeSlots <= 0) return;
+			byte actualReq = (byte)Math.Min((int)toDrop, freeSlots);
+			InvItem removed = src.Inv.RemoveItem(loc, actualReq, true);
+			if (removed == null || removed.ItemID == 0 || removed.Ammt == 0) return;
+			byte removedAmt = removed.Ammt;
+			int spawned = 0;
+			lock (mlock)
+			{
+				for (int i = 0; i < ItemsDropped.Count && spawned < removedAmt; i++)
+				{
+					if (ItemsDropped[i].ItemID == 0)
+					{
+						DroppedItem droppedItem = new DroppedItem();
+						droppedItem.CopyFrom(removed);
+						droppedItem.Ammt = 1;
+						droppedItem.X = src.CurX;
+						droppedItem.Y = src.CurY;
+						ItemsDropped[i] = droppedItem;
+						spawned++;
+					}
+				}
+			}
+			if (spawned < removedAmt)
+			{
+				InvItem refund = new InvItem();
+				refund.CopyFrom(removed);
+				refund.Ammt = (byte)(removedAmt - spawned);
+				src.Inv.AddItem(refund, 0, true);
 			}
 		}
 

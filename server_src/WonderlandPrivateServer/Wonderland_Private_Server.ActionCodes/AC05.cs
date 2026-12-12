@@ -74,7 +74,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			byte choice = 1;
 			try
 			{
-				if (p.Count >= 3) choice = p.Unpack8();
+				if (p.GetPtr() < p.Count) choice = p.Unpack8();
 			}
 			catch
 			{
@@ -84,13 +84,13 @@ namespace Wonderland_Private_Server.ActionCodes
 			WarpData wd = ResolveRespawnTarget(r, choice);
 			if (r.CurMap is Tent)
 			{
-				r.Flags.Remove(PlayerFlag.InTent);
 				GameMap dst = (cGlobal.gWorld != null) ? cGlobal.gWorld.GetMap(wd.DstMap) : null;
 				if (dst == null)
 				{
 					r.Send(Tools.FromFormat("bb", 20, 8));
 					return;
 				}
+				r.Flags.Remove(PlayerFlag.InTent);
 				r.Send(Tools.FromFormat("bb", 20, 7));
 				SendTransition(r, 32);
 				SendTransition(r, 112);
@@ -98,6 +98,13 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Flags.Add(PlayerFlag.Warping);
 				((Tent)r.CurMap).Warp_Out(0, r, wd, false);
 				dst.Warp_In(TeleportType.Regular, r, wd, 0);
+				try
+				{
+					PartyManager.OnLeaderWarped(r, wd.DstMap, wd.DstX_Axis, wd.DstY_Axis);
+				}
+				catch
+				{
+				}
 			}
 			else
 			{

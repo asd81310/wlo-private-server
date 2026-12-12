@@ -120,6 +120,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 					default:
 						PacketTrace.Unhandled(r, p, "AC64 switch has no case for this sub");
+						SendUnlock(r);
 						break;
 				}
 			}
@@ -300,22 +301,50 @@ namespace Wonderland_Private_Server.ActionCodes
 			int expectedOut = rec.OutputQty * batchQty;
 			int totalOut = expectedOut;
 			int added = 0;
+			ushort[] beforeId = new ushort[51];
+			byte[] beforeAmt = new byte[51];
 			if (!consumeShort)
 			{
-				while (totalOut > 0)
+				for (byte s = 1; s <= 50; s++)
 				{
-					byte chunk = (byte)Math.Min(255, totalOut);
-					int a = r.Inv.AddItem(rec.OutputItemID, chunk);
-					if (a <= 0) break;
-					added += a;
-					totalOut -= a;
+					InvItem cur = r.Inv[s];
+					if (cur != null)
+					{
+						beforeId[s] = cur.ItemID;
+						beforeAmt[s] = cur.Ammt;
+					}
+				}
+				List<KeyValuePair<ushort, int>> outBatch = new List<KeyValuePair<ushort, int>>(1);
+				outBatch.Add(new KeyValuePair<ushort, int>(rec.OutputItemID, expectedOut));
+				if (r.Inv.CanAddBatch(outBatch))
+				{
+					while (totalOut > 0)
+					{
+						byte chunk = (byte)Math.Min(255, totalOut);
+						int a = r.Inv.AddItem(rec.OutputItemID, chunk);
+						if (a <= 0) break;
+						added += a;
+						totalOut -= a;
+					}
 				}
 			}
 			if (consumeShort || added < expectedOut)
 			{
 				if (added > 0)
 				{
-					ConsumeInvItem(r, rec.OutputItemID, added, null);
+					for (byte s = 1; s <= 50; s++)
+					{
+						InvItem cur = r.Inv[s];
+						if (cur == null || cur.ItemID != rec.OutputItemID || cur.Ammt == 0) continue;
+						if (beforeId[s] == 0)
+						{
+							r.Inv.RemoveItem(s, cur.Ammt, true);
+						}
+						else if (beforeId[s] == rec.OutputItemID && cur.Ammt > beforeAmt[s])
+						{
+							r.Inv.RemoveItem(s, (byte)(cur.Ammt - beforeAmt[s]), true);
+						}
+					}
 				}
 				for (int i = 0; i < consumedInv.Count; i++)
 				{

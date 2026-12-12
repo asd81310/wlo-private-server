@@ -220,7 +220,7 @@ namespace DataBase
 			}
 			try
 			{
-				DataTable pdt = GetDataTable("SELECT slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips, potential, skillPoints FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", c.CharID));
+				DataTable pdt = GetDataTable("SELECT * FROM charpets WHERE charID = @cid ORDER BY slot ASC", new DbParam("@cid", c.CharID));
 				if (pdt != null && pdt.Rows.Count > 0)
 				{
 					List<PetData> petList = new List<PetData>(pdt.Rows.Count);
@@ -258,6 +258,20 @@ namespace DataBase
 						{
 							ushort.TryParse(pdt.Rows[i]["skillPoints"].ToString(), out pet.SkillPoints);
 						}
+						if (pdt.Columns.Contains("reborn") && pdt.Rows[i]["reborn"] != DBNull.Value)
+						{
+							byte rebByte = 0;
+							byte.TryParse(pdt.Rows[i]["reborn"].ToString(), out rebByte);
+							pet.Reborn = (rebByte != 0);
+						}
+						if (pdt.Columns.Contains("job") && pdt.Rows[i]["job"] != DBNull.Value)
+						{
+							byte.TryParse(pdt.Rows[i]["job"].ToString(), out pet.Job);
+						}
+						if (pdt.Columns.Contains("skills") && pdt.Rows[i]["skills"] != DBNull.Value)
+						{
+							pet.DeserializeSkills(pdt.Rows[i]["skills"].ToString());
+						}
 						if (pet.NpcID > 0)
 						{
 							petList.Add(pet);
@@ -279,7 +293,7 @@ namespace DataBase
 						DataRow tr = tdt.Rows[0];
 						int lk = 0; int.TryParse(tr["locked"].ToString(), out lk); c.Tent.Locked = (lk != 0);
 						int en = 0; int.TryParse(tr["enlarged"].ToString(), out en); c.Tent.Enlarged = (en != 0);
-						ushort tt = 36002; ushort.TryParse(tr["tenttype"].ToString(), out tt); c.Tent.TentType = tt;
+						if (tr["tenttype"] != DBNull.Value) { ushort tt = 0; if (ushort.TryParse(tr["tenttype"].ToString(), out tt) && tt > 0) c.Tent.TentType = tt; }
 						ushort fc1 = 39062; ushort.TryParse(tr["floor1Color"].ToString(), out fc1); if (fc1 > 0) c.Tent.FloorColor = fc1;
 						ushort wc1 = 39064; ushort.TryParse(tr["floor1wallpaper"].ToString(), out wc1); if (wc1 > 0) c.Tent.WallColor = wc1;
 						ushort fc2 = 39062; ushort.TryParse(tr["floor2Color"].ToString(), out fc2); if (fc2 > 0) c.Tent.Floor2Color = fc2;

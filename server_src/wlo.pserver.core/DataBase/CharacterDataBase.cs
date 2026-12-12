@@ -2,6 +2,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
+using System.Data.SQLite;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -42,6 +44,98 @@ namespace DataBase
 			CacheCharacters = new List<CharacterDataRequest>();
 			DebugSystem.Write("[Init] - Configuring restricted Names");
 			Setup();
+		}
+
+		private DbConnection OpenManagedConnection()
+		{
+			if (ServType == DataBaseTypes.Sqlite)
+			{
+				SQLiteConnection conn = new SQLiteConnection(string.Format("Data Source={0};Version=3;", DBFile));
+				conn.Open();
+				return conn;
+			}
+			if (ServType == DataBaseTypes.MySQl)
+			{
+				MySqlConnection conn = new MySqlConnection(string.Format("Server = {0}; Port = {1}; Database = {2}; Uid = {3}; Pwd = {4}", ServerIP, Port, DB, User, Pass));
+				conn.Open();
+				return conn;
+			}
+			return null;
+		}
+
+		private int ExecuteNonQueryInTx(DbConnection conn, DbTransaction tx, string sql, params DbParam[] parameters)
+		{
+			if (conn == null)
+			{
+				return ExecuteNonQuery(sql, parameters);
+			}
+			using (DbCommand cmd = conn.CreateCommand())
+			{
+				if (tx != null)
+				{
+					cmd.Transaction = tx;
+				}
+				cmd.CommandText = sql;
+				if (parameters != null)
+				{
+					for (int i = 0; i < parameters.Length; i++)
+					{
+						DbParameter p = cmd.CreateParameter();
+						p.ParameterName = parameters[i].identifier;
+						p.Value = (object)parameters[i].value ?? DBNull.Value;
+						cmd.Parameters.Add(p);
+					}
+				}
+				return cmd.ExecuteNonQuery();
+			}
+		}
+
+		private void RunInTransaction(Action<DbConnection, DbTransaction> work)
+		{
+			DbConnection conn = OpenManagedConnection();
+			if (conn == null)
+			{
+				work(null, null);
+				return;
+			}
+			try
+			{
+				if (ServType == DataBaseTypes.MySQl)
+				{
+					ExecuteNonQueryInTx(conn, null, "START TRANSACTION;");
+					try
+					{
+						work(conn, null);
+						ExecuteNonQueryInTx(conn, null, "COMMIT;");
+					}
+					catch
+					{
+						try { ExecuteNonQueryInTx(conn, null, "ROLLBACK;"); } catch { }
+						throw;
+					}
+				}
+				else
+				{
+					using (DbTransaction tx = conn.BeginTransaction())
+					{
+						try
+						{
+							work(conn, tx);
+							tx.Commit();
+						}
+						catch
+						{
+							try { tx.Rollback(); } catch { }
+							throw;
+						}
+					}
+				}
+			}
+			finally
+			{
+				try { conn.Close(); } catch { }
+				conn.Dispose();
+			}
 		}
 
 		public bool LockName(uint dbacc, string name)
@@ -149,6 +243,10 @@ namespace DataBase
 				int goldVal = 0; int.TryParse(row0["gold"].ToString(), out goldVal); character.SetGold(goldVal);
 				byte elemVal = 0; byte.TryParse(row0["element"].ToString(), out elemVal); character.Element = (Affinity)elemVal;
 				byte jobVal = 0; byte.TryParse(row0["job"].ToString(), out jobVal); character.Job = (RebornJob)jobVal;
+				if (dataTable.Columns.Contains("rebirth") && row0["rebirth"] != DBNull.Value)
+				{
+					byte rebVal = 0; byte.TryParse(row0["rebirth"].ToString(), out rebVal); character.Reborn = (rebVal != 0);
+				}
 
 				dataTable = GetDataTable("SELECT * FROM stats where charID = @cid", new DbParam("@cid", charID));
 				if (dataTable != null && dataTable.Rows.Count > 0)
@@ -270,6 +368,10 @@ namespace DataBase
 				int goldVal = 0; int.TryParse(row0["gold"].ToString(), out goldVal); t.SetGold(goldVal);
 				byte elemVal = 0; byte.TryParse(row0["element"].ToString(), out elemVal); t.Element = (Affinity)elemVal;
 				byte jobVal = 0; byte.TryParse(row0["job"].ToString(), out jobVal); t.Job = (RebornJob)jobVal;
+				if (dataTable.Columns.Contains("rebirth") && row0["rebirth"] != DBNull.Value)
+				{
+					byte rebVal = 0; byte.TryParse(row0["rebirth"].ToString(), out rebVal); t.Reborn = (rebVal != 0);
+				}
 
 				dataTable = GetDataTable("SELECT * FROM stats where charID = @cid", new DbParam("@cid", charID));
 				if (dataTable != null && dataTable.Rows.Count > 0)
@@ -459,7 +561,7 @@ namespace DataBase
 				}
 				try
 				{
-					Update("stats", dictionary2, "charID = '" + charID + "'AND statID = '" + item[0] + "';");
+					Update("stats", dictionary2, "charID = '" + charID + "' AND statID = '" + item[0] + "';");
 				}
 				catch (MySqlException ex)
 				{
@@ -469,40 +571,41 @@ namespace DataBase
 			}
 			try
 			{
-				ExecuteNonQuery("DELETE FROM inventory where charID ='" + charID + "';");
+				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
+				{
+					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid;", new DbParam("@cid", charID));
+					if (player.Inv != null && player.Inv.InventoryDBData != null)
+					{
+						string text = "";
+						foreach (KeyValuePair<byte, uint[]> inventoryDBDatum in player.Inv.InventoryDBData)
+						{
+							text += string.Format("('{0}','{1}','0','{2}','{3}','{4}','{5}','{6}','{7}','{8}','{9}'),", inventoryDBDatum.Key, charID, inventoryDBDatum.Value[0], inventoryDBDatum.Value[1], inventoryDBDatum.Value[2], inventoryDBDatum.Value[3], inventoryDBDatum.Value[4], inventoryDBDatum.Value[5], inventoryDBDatum.Value[6], inventoryDBDatum.Value[7]);
+						}
+						if (text.Length > 0)
+						{
+							text = text.Substring(0, text.Length - 1) + ";";
+							ExecuteNonQueryInTx(conn, tx, string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
+						}
+					}
+					if (player.EqData != null)
+					{
+						string text = "";
+						foreach (KeyValuePair<byte, uint[]> eqDatum in player.EqData)
+						{
+							text += string.Format("('{0}','{1}','1','{2}','{3}','{4}','{5}','{6}','{7}','{8}','{9}'),", eqDatum.Key, charID, eqDatum.Value[0], eqDatum.Value[1], eqDatum.Value[2], eqDatum.Value[3], eqDatum.Value[4], eqDatum.Value[5], eqDatum.Value[6], eqDatum.Value[7]);
+						}
+						if (text.Length > 0)
+						{
+							text = text.Substring(0, text.Length - 1) + ";";
+							ExecuteNonQueryInTx(conn, tx, string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
+						}
+					}
+				});
 			}
 			catch (MySqlException ex)
 			{
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WriteNewPlayer", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1137));
 				throw;
-			}
-			if (player.Inv.InventoryDBData != null)
-			{
-				string text = "";
-				foreach (KeyValuePair<byte, uint[]> inventoryDBDatum in player.Inv.InventoryDBData)
-				{
-					text += string.Format("('{0}','{1}','0','{2}','{3}','{4}','{5}','{6}','{7}','{8}','{9}'),", inventoryDBDatum.Key, charID, inventoryDBDatum.Value[0], inventoryDBDatum.Value[1], inventoryDBDatum.Value[2], inventoryDBDatum.Value[3], inventoryDBDatum.Value[4], inventoryDBDatum.Value[5], inventoryDBDatum.Value[6], inventoryDBDatum.Value[7]);
-				}
-				if (text.Length > 0)
-				{
-					text = text.Substring(0, text.Length - 1);
-					text += ";";
-					ExecuteNonQuery(string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
-				}
-			}
-			if (player.EqData != null)
-			{
-				string text = "";
-				foreach (KeyValuePair<byte, uint[]> eqDatum in player.EqData)
-				{
-					text += string.Format("('{0}','{1}','1','{2}','{3}','{4}','{5}','{6}','{7}','{8}','{9}'),", eqDatum.Key, charID, eqDatum.Value[0], eqDatum.Value[1], eqDatum.Value[2], eqDatum.Value[3], eqDatum.Value[4], eqDatum.Value[5], eqDatum.Value[6], eqDatum.Value[7]);
-				}
-				if (text.Length > 0)
-				{
-					text = text.Substring(0, text.Length - 1);
-					text += ";";
-					ExecuteNonQuery(string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
-				}
 			}
 			if (Cache.ContainsKey((int)charID))
 			{
@@ -512,6 +615,12 @@ namespace DataBase
 		}
 
 		public bool WritePlayer(uint charID, Player player)
+		{
+			bool isOffline = !Characters_Online.ContainsKey((int)charID);
+			return WritePlayer(charID, player, isOffline);
+		}
+
+		public bool WritePlayer(uint charID, Player player, bool isOffline)
 		{
 			if (charID == 0 || player == null)
 			{
@@ -536,7 +645,7 @@ namespace DataBase
 			}
 			ExecuteNonQuery(
 				"UPDATE characters SET head = @head, body = @body, nickname = @nick, location_map = @map, location_x = @x, location_y = @y, " +
-				"haircolor = @hc, skincolor = @sc, clothingcolor = @cc, eyecolor = @ec, gold = @gold, element = @elem, rebirth = @reb, job = @job, online = 0 " +
+				"haircolor = @hc, skincolor = @sc, clothingcolor = @cc, eyecolor = @ec, gold = @gold, element = @elem, rebirth = @reb, job = @job, online = @online " +
 				"WHERE charID = @cid;",
 				new DbParam("@head", player.Head),
 				new DbParam("@body", (byte)player.Body),
@@ -552,32 +661,37 @@ namespace DataBase
 				new DbParam("@elem", (byte)player.Element),
 				new DbParam("@reb", BitConverter.GetBytes(player.Reborn)[0]),
 				new DbParam("@job", (byte)player.Job),
+				new DbParam("@online", isOffline ? 0 : 1),
 				new DbParam("@cid", charID));
 
 			try
 			{
-				ExecuteNonQuery("DELETE FROM inventory WHERE charID = @cid AND storID = 0;", new DbParam("@cid", charID));
-				if (player.Inv != null && player.Inv.InventoryDBData != null)
+				Dictionary<byte, uint[]> invData = (player.Inv != null) ? player.Inv.InventoryDBData : null;
+				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
-					foreach (KeyValuePair<byte, uint[]> inventoryDBDatum in player.Inv.InventoryDBData)
+					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid AND storID = 0;", new DbParam("@cid", charID));
+					if (invData != null)
 					{
-						if (inventoryDBDatum.Value[0] != 0)
+						foreach (KeyValuePair<byte, uint[]> inventoryDBDatum in invData)
 						{
-							ExecuteNonQuery(
-								"INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,0,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);",
-								new DbParam("@idx", inventoryDBDatum.Key),
-								new DbParam("@cid", charID),
-								new DbParam("@iid", inventoryDBDatum.Value[0]),
-								new DbParam("@dmg", inventoryDBDatum.Value[1]),
-								new DbParam("@qty", inventoryDBDatum.Value[2]),
-								new DbParam("@pos", inventoryDBDatum.Value[3]),
-								new DbParam("@sock", inventoryDBDatum.Value[4]),
-								new DbParam("@bomb", inventoryDBDatum.Value[5]),
-								new DbParam("@sew", inventoryDBDatum.Value[6]),
-								new DbParam("@forge", inventoryDBDatum.Value[7]));
+							if (inventoryDBDatum.Value[0] != 0)
+							{
+								ExecuteNonQueryInTx(conn, tx,
+									"INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,0,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);",
+									new DbParam("@idx", inventoryDBDatum.Key),
+									new DbParam("@cid", charID),
+									new DbParam("@iid", inventoryDBDatum.Value[0]),
+									new DbParam("@dmg", inventoryDBDatum.Value[1]),
+									new DbParam("@qty", inventoryDBDatum.Value[2]),
+									new DbParam("@pos", inventoryDBDatum.Value[3]),
+									new DbParam("@sock", inventoryDBDatum.Value[4]),
+									new DbParam("@bomb", inventoryDBDatum.Value[5]),
+									new DbParam("@sew", inventoryDBDatum.Value[6]),
+									new DbParam("@forge", inventoryDBDatum.Value[7]));
+							}
 						}
 					}
-				}
+				});
 			}
 			catch (Exception ex)
 			{
@@ -607,28 +721,32 @@ namespace DataBase
 
 			try
 			{
-				ExecuteNonQuery("DELETE FROM inventory WHERE charID = @cid AND storID = 1;", new DbParam("@cid", charID));
-				if (player.EqData != null)
+				Dictionary<byte, uint[]> eqData = player.EqData;
+				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
-					foreach (KeyValuePair<byte, uint[]> eqDatum in player.EqData)
+					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid AND storID = 1;", new DbParam("@cid", charID));
+					if (eqData != null)
 					{
-						if (eqDatum.Value[0] != 0)
+						foreach (KeyValuePair<byte, uint[]> eqDatum in eqData)
 						{
-							ExecuteNonQuery(
-								"INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,1,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);",
-								new DbParam("@idx", eqDatum.Key),
-								new DbParam("@cid", charID),
-								new DbParam("@iid", eqDatum.Value[0]),
-								new DbParam("@dmg", eqDatum.Value[1]),
-								new DbParam("@qty", eqDatum.Value[2]),
-								new DbParam("@pos", eqDatum.Value[3]),
-								new DbParam("@sock", eqDatum.Value[4]),
-								new DbParam("@bomb", eqDatum.Value[5]),
-								new DbParam("@sew", eqDatum.Value[6]),
-								new DbParam("@forge", eqDatum.Value[7]));
+							if (eqDatum.Value[0] != 0)
+							{
+								ExecuteNonQueryInTx(conn, tx,
+									"INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,1,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);",
+									new DbParam("@idx", eqDatum.Key),
+									new DbParam("@cid", charID),
+									new DbParam("@iid", eqDatum.Value[0]),
+									new DbParam("@dmg", eqDatum.Value[1]),
+									new DbParam("@qty", eqDatum.Value[2]),
+									new DbParam("@pos", eqDatum.Value[3]),
+									new DbParam("@sock", eqDatum.Value[4]),
+									new DbParam("@bomb", eqDatum.Value[5]),
+									new DbParam("@sew", eqDatum.Value[6]),
+									new DbParam("@forge", eqDatum.Value[7]));
+							}
 						}
 					}
-				}
+				});
 			}
 			catch (Exception ex)
 			{
@@ -643,28 +761,32 @@ namespace DataBase
 
 			try
 			{
-				ExecuteNonQuery("DELETE FROM inventory WHERE charID = @cid AND storID = 2;", new DbParam("@cid", charID));
-				if (player.Storage != null && player.Storage.InventoryDBData != null)
+				Dictionary<byte, uint[]> storData = (player.Storage != null) ? player.Storage.InventoryDBData : null;
+				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
-					foreach (KeyValuePair<byte, uint[]> inventoryDBDatum2 in player.Storage.InventoryDBData)
+					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid AND storID = 2;", new DbParam("@cid", charID));
+					if (storData != null)
 					{
-						if (inventoryDBDatum2.Value[0] != 0)
+						foreach (KeyValuePair<byte, uint[]> inventoryDBDatum2 in storData)
 						{
-							ExecuteNonQuery(
-								"INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,2,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);",
-								new DbParam("@idx", inventoryDBDatum2.Key),
-								new DbParam("@cid", charID),
-								new DbParam("@iid", inventoryDBDatum2.Value[0]),
-								new DbParam("@dmg", inventoryDBDatum2.Value[1]),
-								new DbParam("@qty", inventoryDBDatum2.Value[2]),
-								new DbParam("@pos", inventoryDBDatum2.Value[3]),
-								new DbParam("@sock", inventoryDBDatum2.Value[4]),
-								new DbParam("@bomb", inventoryDBDatum2.Value[5]),
-								new DbParam("@sew", inventoryDBDatum2.Value[6]),
-								new DbParam("@forge", inventoryDBDatum2.Value[7]));
+							if (inventoryDBDatum2.Value[0] != 0)
+							{
+								ExecuteNonQueryInTx(conn, tx,
+									"INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,2,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);",
+									new DbParam("@idx", inventoryDBDatum2.Key),
+									new DbParam("@cid", charID),
+									new DbParam("@iid", inventoryDBDatum2.Value[0]),
+									new DbParam("@dmg", inventoryDBDatum2.Value[1]),
+									new DbParam("@qty", inventoryDBDatum2.Value[2]),
+									new DbParam("@pos", inventoryDBDatum2.Value[3]),
+									new DbParam("@sock", inventoryDBDatum2.Value[4]),
+									new DbParam("@bomb", inventoryDBDatum2.Value[5]),
+									new DbParam("@sew", inventoryDBDatum2.Value[6]),
+									new DbParam("@forge", inventoryDBDatum2.Value[7]));
+							}
 						}
 					}
-				}
+				});
 			}
 			catch (Exception ex)
 			{
@@ -711,19 +833,22 @@ namespace DataBase
 
 			try
 			{
-				ExecuteNonQuery("DELETE FROM charquest WHERE charID = @cid;", new DbParam("@cid", charID));
 				List<KeyValuePair<ushort, int>> qFlags = player.GetQuestFlagsSnapshot();
-				for (int qi = 0; qi < qFlags.Count; qi++)
+				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
-					if (qFlags[qi].Value != 0)
+					ExecuteNonQueryInTx(conn, tx, "DELETE FROM charquest WHERE charID = @cid;", new DbParam("@cid", charID));
+					for (int qi = 0; qi < qFlags.Count; qi++)
 					{
-						ExecuteNonQuery(
-							"INSERT INTO charquest (charID, quest_started, quest_pos) VALUES(@cid, @qid, @qpos);",
-							new DbParam("@cid", charID),
-							new DbParam("@qid", qFlags[qi].Key),
-							new DbParam("@qpos", qFlags[qi].Value));
+						if (qFlags[qi].Value != 0)
+						{
+							ExecuteNonQueryInTx(conn, tx,
+								"INSERT INTO charquest (charID, quest_started, quest_pos) VALUES(@cid, @qid, @qpos);",
+								new DbParam("@cid", charID),
+								new DbParam("@qid", qFlags[qi].Key),
+								new DbParam("@qpos", qFlags[qi].Value));
+						}
 					}
-				}
+				});
 			}
 			catch (Exception ex)
 			{
@@ -738,16 +863,19 @@ namespace DataBase
 
 			try
 			{
-				ExecuteNonQuery("DELETE FROM charunlocks WHERE charID = @cid;", new DbParam("@cid", charID));
 				List<KeyValuePair<ushort, ushort>> unlocks = player.GetUnlocksSnapshot();
-				for (int ui = 0; ui < unlocks.Count; ui++)
+				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
-					ExecuteNonQuery(
-						"INSERT INTO charunlocks (charID, maploc, clickID) VALUES(@cid, @map, @click);",
-						new DbParam("@cid", charID),
-						new DbParam("@map", unlocks[ui].Key),
-						new DbParam("@click", unlocks[ui].Value));
-				}
+					ExecuteNonQueryInTx(conn, tx, "DELETE FROM charunlocks WHERE charID = @cid;", new DbParam("@cid", charID));
+					for (int ui = 0; ui < unlocks.Count; ui++)
+					{
+						ExecuteNonQueryInTx(conn, tx,
+							"INSERT INTO charunlocks (charID, maploc, clickID) VALUES(@cid, @map, @click);",
+							new DbParam("@cid", charID),
+							new DbParam("@map", unlocks[ui].Key),
+							new DbParam("@click", unlocks[ui].Value));
+					}
+				});
 			}
 			catch (Exception ex)
 			{
@@ -762,20 +890,23 @@ namespace DataBase
 
 			try
 			{
-				ExecuteNonQuery("DELETE FROM charskills WHERE charID = @cid;", new DbParam("@cid", charID));
 				Dictionary<ushort, byte> skills = player.GetSkillsSnapshot();
-				foreach (KeyValuePair<ushort, byte> kv in skills)
+				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
-					if (kv.Key != 0 && kv.Value > 0)
+					ExecuteNonQueryInTx(conn, tx, "DELETE FROM charskills WHERE charID = @cid;", new DbParam("@cid", charID));
+					foreach (KeyValuePair<ushort, byte> kv in skills)
 					{
-						ExecuteNonQuery(
-							"INSERT INTO charskills (charID, skillID, level, exp) VALUES(@cid, @sid, @lv, @exp);",
-							new DbParam("@cid", charID),
-							new DbParam("@sid", kv.Key),
-							new DbParam("@lv", kv.Value),
-							new DbParam("@exp", player.GetSkillExp(kv.Key)));
+						if (kv.Key != 0 && kv.Value > 0)
+						{
+							ExecuteNonQueryInTx(conn, tx,
+								"INSERT INTO charskills (charID, skillID, level, exp) VALUES(@cid, @sid, @lv, @exp);",
+								new DbParam("@cid", charID),
+								new DbParam("@sid", kv.Key),
+								new DbParam("@lv", kv.Value),
+								new DbParam("@exp", player.GetSkillExp(kv.Key)));
+						}
 					}
-				}
+				});
 			}
 			catch (Exception ex)
 			{
@@ -959,7 +1090,7 @@ namespace DataBase
 			{
 				try
 				{
-					WritePlayer(existingPlayer.CharID, existingPlayer);
+					WritePlayer(existingPlayer.CharID, existingPlayer, true);
 				}
 				catch (Exception ex)
 				{
@@ -1003,7 +1134,7 @@ namespace DataBase
 			}
 			try
 			{
-				WritePlayer(src.CharID, src);
+				WritePlayer(src.CharID, src, true);
 			}
 			catch (Exception ex)
 			{

@@ -1287,11 +1287,12 @@ namespace Server
 			if (p == null || string.IsNullOrEmpty(msg)) return;
 			try
 			{
-				SendPacket sp = new SendPacket();
+				SendPacket sp = new SendPacket(17652);
 				sp.Pack8(2);
 				sp.Pack8(2);
 				sp.Pack32(0);
-				sp.PackString(msg);
+				byte[] bytes = global::System.Text.Encoding.GetEncoding(950).GetBytes(msg);
+				if (bytes.Length > 0) sp.PackArray(bytes);
 				p.Send(sp);
 			}
 			catch

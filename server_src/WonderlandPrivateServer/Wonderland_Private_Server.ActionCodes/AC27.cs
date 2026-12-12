@@ -203,6 +203,10 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private byte SellSlots(Player p, byte[] slots)
 		{
+			if (p == null || p.Inv == null || slots == null)
+			{
+				return 4;
+			}
 			if (slots.Length > 50)
 			{
 				return 3;
@@ -217,9 +221,10 @@ namespace Wonderland_Private_Server.ActionCodes
 					return 4;
 				}
 				byte b = rawSlot;
-				if (p.Inv[b].ItemID == 0 && p.Inv[b].Parent >= 1 && p.Inv[b].Parent <= 50)
+				InvItem rawInv = p.Inv[b];
+				if (rawInv != null && rawInv.ItemID == 0 && rawInv.Parent >= 1 && rawInv.Parent <= 50)
 				{
-					b = p.Inv[b].Parent;
+					b = rawInv.Parent;
 				}
 				if (array[b])
 				{
@@ -256,7 +261,11 @@ namespace Wonderland_Private_Server.ActionCodes
 			for (int i = 0; i < resolvedSlots.Count; i++)
 			{
 				byte rs = resolvedSlots[i];
-				p.Inv.RemoveItem(rs, p.Inv[rs].Ammt);
+				InvItem toRem = p.Inv[rs];
+				if (toRem != null && toRem.Ammt > 0)
+				{
+					p.Inv.RemoveItem(rs, toRem.Ammt);
+				}
 			}
 			if (Game.Player.OnPlayerDirty != null && p.CharID > 0)
 			{

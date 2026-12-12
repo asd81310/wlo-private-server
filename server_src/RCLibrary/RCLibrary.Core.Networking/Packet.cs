@@ -94,6 +94,22 @@ namespace RCLibrary.Core.Networking
 
 		protected unsafe void CopyBufferTo(byte[] Bytes, int nOffset, int nLength)
 		{
+			if (Bytes == null || m_buffer == null || nOffset < 0 || nLength <= 0 || nOffset >= m_buffer.Length)
+			{
+				return;
+			}
+			if (nLength > Bytes.Length)
+			{
+				nLength = Bytes.Length;
+			}
+			if (nLength > m_buffer.Length - nOffset)
+			{
+				nLength = m_buffer.Length - nOffset;
+			}
+			if (nLength <= 0)
+			{
+				return;
+			}
 			fixed (byte* ptr = Bytes)
 			{
 				fixed (byte* ptr3 = m_buffer)
@@ -113,19 +129,34 @@ namespace RCLibrary.Core.Networking
 
 		protected unsafe void CopyToBuffer(byte[] Bytes, int nLength)
 		{
+			if (Bytes == null || nLength <= 0)
+			{
+				return;
+			}
+			if (nLength > Bytes.Length)
+			{
+				nLength = Bytes.Length;
+			}
+			if (m_buffer == null)
+			{
+				m_buffer = new byte[0];
+			}
 			byte[] array = new byte[m_buffer.Length + nLength];
 			fixed (byte* ptr = array)
 			{
-				fixed (byte* ptr3 = m_buffer)
+				if (m_buffer.Length > 0)
 				{
-					byte* ptr2 = ptr;
-					byte* ptr4 = ptr3;
-					int num = 0;
-					while (num < m_buffer.Length)
+					fixed (byte* ptr3 = m_buffer)
 					{
-						*(ptr2++) = *(ptr4++);
-						int num2 = num + 1;
-						num = num2;
+						byte* ptr2 = ptr;
+						byte* ptr4 = ptr3;
+						int num = 0;
+						while (num < m_buffer.Length)
+						{
+							*(ptr2++) = *(ptr4++);
+							int num2 = num + 1;
+							num = num2;
+						}
 					}
 				}
 				fixed (byte* ptr6 = Bytes)
@@ -218,8 +249,8 @@ namespace RCLibrary.Core.Networking
 			if (m_nUnpackIndex + num <= m_buffer.Length)
 			{
 				result = Encoding.ASCII.GetString(m_buffer, m_nUnpackIndex, num);
+				m_nUnpackIndex += (ushort)num;
 			}
-			m_nUnpackIndex += (ushort)num;
 			return result;
 		}
 
@@ -304,7 +335,13 @@ namespace RCLibrary.Core.Networking
 
 		public new virtual string ToString()
 		{
-			return string.Format("[Packet Header- {0} Size- {1} AC- {2} Data- {3}]", string.Join(",", m_buffer.Take(2)), m_buffer.Length, m_buffer[4] + " " + ((m_buffer.Length > 5) ? m_buffer[5].ToString() : ""), string.Join(",", m_buffer.Skip(4)));
+			if (m_buffer == null)
+			{
+				return "[Packet Header-  Size- 0 AC-  Data- ]";
+			}
+			string ac = (m_buffer.Length > 4) ? (m_buffer[4] + " " + ((m_buffer.Length > 5) ? m_buffer[5].ToString() : "")) : "";
+			string data = (m_buffer.Length > 4) ? string.Join(",", m_buffer.Skip(4)) : "";
+			return string.Format("[Packet Header- {0} Size- {1} AC- {2} Data- {3}]", string.Join(",", m_buffer.Take(2)), m_buffer.Length, ac, data);
 		}
 	}
 }

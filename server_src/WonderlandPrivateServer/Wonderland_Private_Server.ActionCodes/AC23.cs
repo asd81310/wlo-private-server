@@ -15,9 +15,19 @@ namespace Wonderland_Private_Server.ActionCodes
 	{
 		private static readonly Random _rng = new Random();
 
+		private static readonly object _rngLock = new object();
+
 		private static ConcurrentDictionary<uint, DateTime> _lastWarp = new ConcurrentDictionary<uint, DateTime>();
 
 		internal static ConcurrentDictionary<uint, DateTime> _lastTeleport = new ConcurrentDictionary<uint, DateTime>();
+
+		public static void CleanupPlayer(uint charId)
+		{
+			if (charId == 0) return;
+			DateTime dDt;
+			_lastWarp.TryRemove(charId, out dDt);
+			_lastTeleport.TryRemove(charId, out dDt);
+		}
 
 		private static ConcurrentDictionary<string, DateTime> _groundRespawn = new ConcurrentDictionary<string, DateTime>();
 
@@ -374,7 +384,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				ushort eqItemId = eq.ItemID;
 				string eqName = !string.IsNullOrEmpty(eq.Name) ? eq.Name : eqItemId.ToString();
 				p.Inv.RemoveItem(scrollSlot, 1, true);
-				bool ok = (_rng.Next(0, 100) < successPct);
+				int roll;
+				lock (_rngLock)
+				{
+					roll = _rng.Next(0, 100);
+				}
+				bool ok = (roll < successPct);
 				int nextForge = (int)eq.Forge + (ok ? successDelta : failDelta);
 				if (nextForge < 0) nextForge = 0;
 				if (nextForge > 200) nextForge = 200;
@@ -429,7 +444,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				return false;
 			}
 			ushort resultId;
-			if (!CompoundDatLoader.TryCompound(inputs, _rng, out resultId) || resultId == 0)
+			bool compounded;
+			lock (_rngLock)
+			{
+				compounded = CompoundDatLoader.TryCompound(inputs, _rng, out resultId);
+			}
+			if (!compounded || resultId == 0)
 			{
 				p.Send(Tools.FromFormat("bb", 23, 13));
 				SendChatNotice(p, "[煉金] 這組材料無法合成");
@@ -747,11 +767,12 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (p == null || string.IsNullOrEmpty(msg)) return;
 			try
 			{
-				SendPacket sp = new SendPacket();
+				SendPacket sp = new SendPacket(17652);
 				sp.Pack8(2);
 				sp.Pack8(2);
 				sp.Pack32(0);
-				sp.PackString(msg);
+				byte[] bytes = global::System.Text.Encoding.GetEncoding(950).GetBytes(msg);
+				if (bytes.Length > 0) sp.PackArray(bytes);
 				p.Send(sp);
 			}
 			catch
