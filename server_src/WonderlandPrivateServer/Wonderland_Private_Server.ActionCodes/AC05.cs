@@ -55,7 +55,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
-			if (r == null || p == null) return;
+			if (r == null || p == null || p.Buffer == null || p.GetPtr() >= p.Buffer.Length) return;
 			try
 			{
 				byte sub = p.Unpack8();
@@ -73,8 +73,8 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void Recv17(Player r, RecievePacket p)
 		{
-			if (r == null || r.CurMap == null) return;
-			if (BattleManager.IsInBattle(r.CharID))
+			if (r == null || p == null || p.Buffer == null || r.CurMap == null) return;
+			if (BattleManager.IsInBattle(r.CharID) || r.MyBattle != null)
 			{
 				r.Send(Tools.FromFormat("bb", 20, 8));
 				return;
@@ -83,7 +83,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			byte choice = 1;
 			try
 			{
-				if (p.GetPtr() < p.Count) choice = p.Unpack8();
+				if (p.GetPtr() < p.Buffer.Length && p.GetPtr() < p.Count) choice = p.Unpack8();
 			}
 			catch
 			{
@@ -99,12 +99,12 @@ namespace Wonderland_Private_Server.ActionCodes
 					r.Send(Tools.FromFormat("bb", 20, 8));
 					return;
 				}
-				r.Flags.Remove(PlayerFlag.InTent);
+				if (r.Flags != null) r.Flags.Remove(PlayerFlag.InTent);
 				r.Send(Tools.FromFormat("bb", 20, 7));
 				SendTransition(r, 32);
 				SendTransition(r, 112);
 				SendTransition(r, 132);
-				r.Flags.Add(PlayerFlag.Warping);
+				if (r.Flags != null) r.Flags.Add(PlayerFlag.Warping);
 				((Tent)r.CurMap).Warp_Out(0, r, wd, false);
 				dst.Warp_In(TeleportType.Regular, r, wd, 0);
 				try

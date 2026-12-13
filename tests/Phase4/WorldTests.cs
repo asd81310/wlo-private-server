@@ -1601,4 +1601,302 @@ static partial class Phase4Tests
 			PartyManager.OnPlayerDisconnect(cid2);
 		}
 	}
+
+	public static void T75_World_LoginAC63AndMoveAC05AC06BoundsSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1, cid2 = c.Cid2;
+		Console.WriteLine("[Test 75] LoginServer / AC63 & AC05 / AC06 Bounds, Null, Truncated & Broadcast Safety");
+
+		Type cgType = typeof(ServerBootstrap).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = (cgType != null) ? cgType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
+		FieldInfo fiLogin = (cgType != null) ? cgType.GetField("gLoginServer", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
+		UserDataBase origUdb = (fiUdb != null) ? (UserDataBase)fiUdb.GetValue(null) : null;
+		LoginServer origLogin = (fiLogin != null) ? (LoginServer)fiLogin.GetValue(null) : null;
+
+		FieldInfo uf = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		byte origSlot = p1.Slot;
+		IMap origMap1 = p1.CurMap;
+		IMap origMap2 = p2.CurMap;
+		Game.Maps.WarpData origRec = p1.RecordMap;
+		ushort origX = p1.CurX;
+		ushort origY = p1.CurY;
+
+		UserDataBase udb = new UserDataBase();
+		ConfigureDb(udb);
+		udb.PassVerification = VerifyPassType.None;
+		string testAcc = "__t75_ac63";
+
+		Func<ushort, string, string, byte, byte[], RecievePacket> buildAc63Login = delegate(ushort ver, string user, string pass, byte macLen, byte[] macBytes)
+		{
+			System.Text.Encoding enc = System.Text.Encoding.GetEncoding(950);
+			byte[] uBytes = (user != null) ? enc.GetBytes(user) : new byte[0];
+			byte[] pBytes = (pass != null) ? enc.GetBytes(pass) : new byte[0];
+			byte[] mBytes = (macBytes != null) ? macBytes : new byte[0];
+			int bodyLen = 2 + 2 + 1 + uBytes.Length + 1 + pBytes.Length + 2 + mBytes.Length;
+			byte[] buf = new byte[4 + bodyLen];
+			buf[0] = 244;
+			buf[1] = 68;
+			buf[2] = (byte)(bodyLen & 0xFF);
+			buf[3] = (byte)((bodyLen >> 8) & 0xFF);
+			int pos = 4;
+			buf[pos++] = 63;
+			buf[pos++] = 4;
+			buf[pos++] = (byte)(ver & 0xFF);
+			buf[pos++] = (byte)((ver >> 8) & 0xFF);
+			buf[pos++] = (byte)uBytes.Length;
+			if (uBytes.Length > 0) { Buffer.BlockCopy(uBytes, 0, buf, pos, uBytes.Length); pos += uBytes.Length; }
+			buf[pos++] = (byte)pBytes.Length;
+			if (pBytes.Length > 0) { Buffer.BlockCopy(pBytes, 0, buf, pos, pBytes.Length); pos += pBytes.Length; }
+			buf[pos++] = macLen;
+			buf[pos++] = 0x5A;
+			if (mBytes.Length > 0) { Buffer.BlockCopy(mBytes, 0, buf, pos, mBytes.Length); pos += mBytes.Length; }
+			RecievePacket rp = new RecievePacket(buf);
+			rp.Unpack8(); // consume AC=63 like dispatcher
+			return rp;
+		};
+
+		Func<byte, ushort, ushort, RecievePacket> buildAc06Move = delegate(byte dir, ushort x, ushort y)
+		{
+			byte[] buf = new byte[11];
+			buf[0] = 244;
+			buf[1] = 68;
+			buf[2] = 7;
+			buf[3] = 0;
+			buf[4] = 6;
+			buf[5] = 1;
+			buf[6] = dir;
+			buf[7] = (byte)(x & 0xFF);
+			buf[8] = (byte)((x >> 8) & 0xFF);
+			buf[9] = (byte)(y & 0xFF);
+			buf[10] = (byte)((y >> 8) & 0xFF);
+			RecievePacket rp = new RecievePacket(buf);
+			rp.Unpack8(); // consume AC=6 like dispatcher
+			return rp;
+		};
+
+		try
+		{
+			try { udb.ExecuteNonQuery("DELETE FROM user WHERE username = '" + testAcc + "';"); } catch { }
+
+			// 1. LoginServer empty / unauthenticated ID safety
+			LoginServer ls = new LoginServer();
+			Assert(!ls.IsOnline((string)null) && !ls.IsOnline("") && !ls.IsOnline("   "),
+				"LoginServer.IsOnline(string) safely returns false for null/empty/whitespace");
+			Assert(!ls.IsOnline(0u) && !ls.IsOnline(10000u),
+				"LoginServer.IsOnline(uint) safely returns false for 0 and unauthenticated 10000");
+			ls.Disconnect(0u);
+			ls.Disconnect(10000u);
+			Assert(true, "LoginServer.Disconnect(0/10000) completed without throwing");
+
+			// 2. AC63 credential validator & null/Buffer==null/truncated/blank/overlong guards
+			Network.ActionCodes.AC63 ac63 = new Network.ActionCodes.AC63();
+			Assert(ac63.ID == 63, "AC63.ID == 63");
+			Assert(Network.ActionCodes.AC63.IsValidCredential("user1234"), "AC63.IsValidCredential accepts valid credential");
+			Assert(!Network.ActionCodes.AC63.IsValidCredential(null)
+				&& !Network.ActionCodes.AC63.IsValidCredential("")
+				&& !Network.ActionCodes.AC63.IsValidCredential("    ")
+				&& !Network.ActionCodes.AC63.IsValidCredential("abc")
+				&& !Network.ActionCodes.AC63.IsValidCredential("123456789012345")
+				&& !Network.ActionCodes.AC63.IsValidCredential("bad pass")
+				&& !Network.ActionCodes.AC63.IsValidCredential("bad\0pass"),
+				"AC63.IsValidCredential rejects null/empty/whitespace/short/overlong/control credentials");
+
+			// Null player, null packet, default/empty Buffer, truncated AC-only packet
+			ac63.ProcessPkt(null, null);
+			ac63.ProcessPkt(p1, null);
+			ac63.ProcessPkt(p1, new RecievePacket());
+			RecievePacket ac63Only = new RecievePacket(new byte[] { 244, 68, 1, 0, 63 });
+			ac63Only.Unpack8();
+			ac63.ProcessPkt(p1, ac63Only);
+
+			// Recv0 with UserAcc == null must not throw and should send AC 63,3
+			Player logoutP = CreateTestPlayer(9999990u, "LogoutT75", c.ItemDat);
+			DrainOutgoingPackets(logoutP);
+			RecievePacket ac63Sub0 = new RecievePacket(new byte[] { 244, 68, 2, 0, 63, 0 });
+			ac63Sub0.Unpack8();
+			ac63.ProcessPkt(logoutP, ac63Sub0);
+			List<byte[]> logoutOut = DrainOutgoingPackets(logoutP);
+			Assert(logoutOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 63 && b[5] == 3; }),
+				"AC63 Recv0 with UserAcc == null safely emitted AC 63,3 without NRE");
+
+			// Recv2 truncated (no slot byte) & UserAcc == null
+			DrainOutgoingPackets(p1);
+			RecievePacket ac63Sub2Trunc = new RecievePacket(new byte[] { 244, 68, 2, 0, 63, 2 });
+			ac63Sub2Trunc.Unpack8();
+			ac63.ProcessPkt(p1, ac63Sub2Trunc);
+			RecievePacket ac63Sub2NoAcc = new RecievePacket(new byte[] { 244, 68, 3, 0, 63, 2, 1 });
+			ac63Sub2NoAcc.Unpack8();
+			ac63.ProcessPkt(p1, ac63Sub2NoAcc);
+			List<byte[]> sub2Out = DrainOutgoingPackets(p1);
+			Assert(sub2Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 0 && b[5] == 32; }),
+				"AC63 Recv2 safely rejected UserAcc == null with AC 0,32");
+
+			// Recv4 truncated packets (no version, truncated username string, truncated MAC)
+			DrainOutgoingPackets(p1);
+			RecievePacket ac63Sub4Trunc1 = new RecievePacket(new byte[] { 244, 68, 2, 0, 63, 4 });
+			ac63Sub4Trunc1.Unpack8();
+			ac63.ProcessPkt(p1, ac63Sub4Trunc1);
+			RecievePacket ac63Sub4Trunc2 = new RecievePacket(new byte[] { 244, 68, 6, 0, 63, 4, 0x48, 0x04, 10, (byte)'a' });
+			ac63Sub4Trunc2.Unpack8();
+			ac63.ProcessPkt(p1, ac63Sub4Trunc2);
+			List<byte[]> trunc4Out = DrainOutgoingPackets(p1);
+			Assert(trunc4Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 1 && b[5] == 6; }),
+				"AC63 Recv4 truncated packets safely emitted login fail AC 1,6 without throwing");
+
+			// Recv4 whitespace & overlong credentials must be rejected cleanly
+			User testUsr = new User();
+			testUsr.DataBaseID = cid1 - 10000u;
+			testUsr.UserName = "";
+			testUsr.GMlvl = 0;
+			p1.Slot = 1;
+			if (uf != null) uf.SetValue(p1, testUsr);
+			if (fiUdb != null) fiUdb.SetValue(null, udb);
+			if (fiLogin != null) fiLogin.SetValue(null, ls);
+
+			byte[] validMac = new byte[] { 1, 2, 3, 4, 5, 6 };
+			DrainOutgoingPackets(p1);
+			ac63.ProcessPkt(p1, buildAc63Login(1096, "    ", "pass1234", 6, validMac));
+			ac63.ProcessPkt(p1, buildAc63Login(1096, "toolongusername1", "pass1234", 6, validMac));
+			ac63.ProcessPkt(p1, buildAc63Login(1096, testAcc, "    ", 6, validMac));
+			ac63.ProcessPkt(p1, buildAc63Login(1096, testAcc, "1234567890123456", 6, validMac));
+			List<byte[]> badCredOut = DrainOutgoingPackets(p1);
+			int failCount = 0;
+			for (int i = 0; i < badCredOut.Count; i++)
+			{
+				byte[] b = badCredOut[i];
+				if (b.Length >= 6 && b[4] == 1 && b[5] == 6) failCount++;
+			}
+			Assert(failCount == 4, "AC63 Recv4 rejected whitespace/overlong username & password with 4x AC 1,6 (got " + failCount + ")");
+
+			// Recv4 valid auto-register & userData[3] -> UserAcc.GMlvl preservation
+			DrainOutgoingPackets(p1);
+			ac63.ProcessPkt(p1, buildAc63Login(1096, testAcc, "pass1234", 6, validMac));
+			List<byte[]> loginOkOut = DrainOutgoingPackets(p1);
+			bool saw63_2 = loginOkOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 63 && b[5] == 2; });
+			bool saw63_1 = loginOkOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 63 && b[5] == 1; });
+			bool saw35_11 = loginOkOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 35 && b[5] == 11; });
+			Assert(saw63_2 && saw63_1 && saw35_11 && p1.UserAcc.DataBaseID > 0u && p1.UserAcc.UserName == testAcc && p1.UserAcc.GMlvl >= 0,
+				"AC63 Recv4 auto-registered account, populated UserAcc & GMlvl, and sent AC 63,2 / 63,1 / 35,11");
+
+			// Restore testUsr identity for remaining checks
+			testUsr.DataBaseID = cid1 - 10000u;
+			p1.Slot = 1;
+
+			// 3. AC05 null / Buffer==null / truncated / CurMap==null / sub=17 RecordMap & Teleport safety
+			Wonderland_Private_Server.ActionCodes.AC05 ac05 = new Wonderland_Private_Server.ActionCodes.AC05();
+			Assert(ac05.ID == 5, "AC05.ID == 5");
+			ac05.ProcessPkt(null, null);
+			ac05.ProcessPkt(p1, null);
+			ac05.ProcessPkt(p1, new RecievePacket());
+			RecievePacket ac05Only = new RecievePacket(new byte[] { 244, 68, 1, 0, 5 });
+			ac05Only.Unpack8();
+			ac05.ProcessPkt(p1, ac05Only);
+
+			// CurMap == null must return safely without throwing
+			p1.CurMap = null;
+			DrainOutgoingPackets(p1);
+			RecievePacket ac05Sub17NullMap = new RecievePacket(new byte[] { 244, 68, 3, 0, 5, 17, 1 });
+			ac05Sub17NullMap.Unpack8();
+			ac05.ProcessPkt(p1, ac05Sub17NullMap);
+			Assert(DrainOutgoingPackets(p1).Count == 0, "AC05 sub=17 safely ignored CurMap == null");
+
+			// RecordMap resolution compatibility (T56) + normal sub=17 execution on valid map
+			GenericMap moveMap = new GenericMap(12000);
+			moveMap.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+			moveMap.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 520, DstY_Axis = 500 }, 0);
+			p1.RecordMap = new Game.Maps.WarpData { DstMap = 11072, DstX_Axis = 640, DstY_Axis = 480 };
+			Game.Maps.WarpData resRec = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(p1, 2);
+			Assert(resRec.DstMap == 11072 && resRec.DstX_Axis == 640 && resRec.DstY_Axis == 480,
+				"AC05.ResolveRespawnTarget(choice=2) preserved RecordMap 11072 (640, 480)");
+			DrainOutgoingPackets(p1);
+			RecievePacket ac05Sub17Valid = new RecievePacket(new byte[] { 244, 68, 3, 0, 5, 17, 2 });
+			ac05Sub17Valid.Unpack8();
+			ac05.ProcessPkt(p1, ac05Sub17Valid);
+			List<byte[]> ac05Out = DrainOutgoingPackets(p1);
+			Assert(ac05Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && (b[5] == 7 || b[5] == 8); }),
+				"AC05 sub=17 on valid map invoked respawn teleport and emitted AC 20,7/20,8");
+
+			// Re-place p1 cleanly on moveMap for AC06 checks
+			moveMap.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			// 4. AC06 null / Buffer==null / truncated / CurMap==null / coord bounds / in-battle / normal broadcast
+			Network.ActionCodes.AC06 ac06 = new Network.ActionCodes.AC06();
+			Assert(ac06.ID == 6, "AC06.ID == 6");
+			Assert(Network.ActionCodes.AC06.IsValidMoveCoord(612, 734)
+				&& Network.ActionCodes.AC06.IsValidMoveCoord(7453, 8461)
+				&& !Network.ActionCodes.AC06.IsValidMoveCoord(0, 0)
+				&& !Network.ActionCodes.AC06.IsValidMoveCoord(30001, 500)
+				&& !Network.ActionCodes.AC06.IsValidMoveCoord(500, 65535),
+				"AC06.IsValidMoveCoord accepts valid coordinates and rejects (0,0) / > MaxMoveCoord");
+
+			ac06.ProcessPkt(null, null);
+			ac06.ProcessPkt(p1, null);
+			ac06.ProcessPkt(p1, new RecievePacket());
+			RecievePacket ac06Only = new RecievePacket(new byte[] { 244, 68, 1, 0, 6 });
+			ac06Only.Unpack8();
+			ac06.ProcessPkt(p1, ac06Only);
+			RecievePacket ac06Trunc = new RecievePacket(new byte[] { 244, 68, 4, 0, 6, 1, 2, 100 });
+			ac06Trunc.Unpack8();
+			ac06.ProcessPkt(p1, ac06Trunc);
+
+			// CurMap == null must not throw or mutate coords
+			p1.CurMap = null;
+			ac06.ProcessPkt(p1, buildAc06Move(2, 600, 600));
+			Assert(p1.CurX == 500 && p1.CurY == 500, "AC06 safely ignored move when CurMap == null");
+			p1.CurMap = moveMap;
+
+			// Out-of-bounds coordinates (0,0) and (65535,65535) must be ignored with no broadcast
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			ac06.ProcessPkt(p1, buildAc06Move(1, 0, 0));
+			ac06.ProcessPkt(p1, buildAc06Move(1, 65535, 65535));
+			Assert(p1.CurX == 500 && p1.CurY == 500 && DrainOutgoingPackets(p2).Count == 0,
+				"AC06 rejected unreasonable coordinates (0,0) and (65535,65535) without mutating or broadcasting");
+
+			// Normal move updates CurX/CurY and broadcasts AC 6,1 to p2 (excluding sender p1)
+			ac06.ProcessPkt(p1, buildAc06Move(3, 612, 734));
+			Assert(p1.CurX == 612 && p1.CurY == 734, "AC06 normal move updated p1 CurX=612, CurY=734");
+			List<byte[]> p1MoveOut = DrainOutgoingPackets(p1);
+			List<byte[]> p2MoveOut = DrainOutgoingPackets(p2);
+			bool p1GotEcho = p1MoveOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 6 && b[5] == 1; });
+			bool p2GotMove = p2MoveOut.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 15 && b[4] == 6 && b[5] == 1
+					&& BitConverter.ToUInt32(b, 6) == cid1
+					&& b[10] == 3
+					&& BitConverter.ToUInt16(b, 11) == 612
+					&& BitConverter.ToUInt16(b, 13) == 734;
+			});
+			Assert(!p1GotEcho && p2GotMove, "AC06 broadcast AC 6,1 (cid1, dir=3, 612, 734) to p2 without echoing to p1");
+
+			// In-battle guard blocks move update & broadcast
+			NpcInfo guardMob = new NpcInfo { NpcID = 17001, Name = "MoveGuardMob", Level = 1, HP = 500, SP = 10, STR = 1, CON = 1, AGI = 1 };
+			List<NpcInfo> mobList = new List<NpcInfo>();
+			mobList.Add(guardMob);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "Started battle for AC06 in-battle move guard");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			ac06.ProcessPkt(p1, buildAc06Move(4, 700, 800));
+			Assert(p1.CurX == 612 && p1.CurY == 734 && DrainOutgoingPackets(p2).Count == 0,
+				"AC06 blocked move mutation and broadcast while player is in battle");
+			BattleManager.ForceClear(cid1);
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (fiUdb != null) fiUdb.SetValue(null, origUdb);
+			if (fiLogin != null) fiLogin.SetValue(null, origLogin);
+			if (uf != null) uf.SetValue(p1, null);
+			p1.Slot = origSlot;
+			p1.CurMap = origMap1;
+			p2.CurMap = origMap2;
+			p1.RecordMap = origRec;
+			p1.CurX = origX;
+			p1.CurY = origY;
+			try { udb.ExecuteNonQuery("DELETE FROM user WHERE username = '" + testAcc + "';"); } catch { }
+		}
+	}
 }

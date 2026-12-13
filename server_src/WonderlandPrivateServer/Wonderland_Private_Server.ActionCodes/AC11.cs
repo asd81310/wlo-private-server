@@ -17,8 +17,22 @@ namespace Wonderland_Private_Server.ActionCodes
 			get { return 11; }
 		}
 
+		private static bool HasRemaining(RecievePacket r, int needed)
+		{
+			if (r == null || r.Buffer == null || needed < 0)
+			{
+				return false;
+			}
+			int ptr = r.GetPtr();
+			return ptr >= 0 && ptr <= r.Count && (r.Count - ptr) >= needed;
+		}
+
 		public override void ProcessPkt(Player p, RecievePacket r)
 		{
+			if (p == null || r == null || r.Buffer == null || r.GetPtr() < 0 || r.GetPtr() >= r.Count)
+			{
+				return;
+			}
 			try
 			{
 				byte sub = r.Unpack8();
@@ -40,23 +54,32 @@ namespace Wonderland_Private_Server.ActionCodes
 				else if (sub == 2)
 				{
 					// Client attack/PK click on map monster: sub=2, kind(1B), npcId(4B), clickId(2B)
-					if (p == null || p.CurMap == null || BattleManager.IsInBattle(p.CharID))
+					if (p.CurMap == null || p.MyBattle != null || BattleManager.IsInBattle(p.CharID) || TradeManager.IsInTrade(p.CharID))
 					{
 						return;
 					}
-					if (r.GetPtr() + 7 > r.Count)
+					if (!HasRemaining(r, 7))
 					{
 						return;
 					}
-					ushort mapId = (ushort)p.CurMap.MapID;
-					if (p.CurMap.Type == MapType.Tent || BattleManager.IsSafeMap(mapId))
+					if (p.CurMap.Type == MapType.Tent)
+					{
+						return;
+					}
+					uint rawMapId = p.CurMap.MapID;
+					if (rawMapId == 0 || rawMapId > ushort.MaxValue)
+					{
+						return;
+					}
+					ushort mapId = (ushort)rawMapId;
+					if (BattleManager.IsSafeMap(mapId))
 					{
 						return;
 					}
 					byte kind = r.Unpack8();
 					uint targetId = r.Unpack32();
 					ushort clickId = r.Unpack16();
-					if (kind == 3 && targetId > 0 && targetId <= 65535)
+					if (kind == 3 && targetId > 0 && targetId <= ushort.MaxValue)
 					{
 						ushort mobNpcId = (ushort)targetId;
 						DataFiles.NpcInfo mob = DataFiles.NpcDatLoader.Get(mobNpcId);

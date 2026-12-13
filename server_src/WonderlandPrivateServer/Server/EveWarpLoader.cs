@@ -28,7 +28,8 @@ namespace Server
 		{
 			get
 			{
-				return _mapIDs.Count;
+				HashSet<ushort> ids = _mapIDs;
+				return (ids != null) ? ids.Count : 0;
 			}
 		}
 
@@ -36,15 +37,27 @@ namespace Server
 
 		public static bool Load(string filename)
 		{
+			if (string.IsNullOrEmpty(filename) || !File.Exists(filename))
+			{
+				return false;
+			}
 			Dictionary<ushort, Dictionary<ushort, WarpData>> dictionary = new Dictionary<ushort, Dictionary<ushort, WarpData>>();
 			HashSet<ushort> hashSet = new HashSet<ushort>();
 			int num = 0;
 			try
 			{
 				byte[] d = File.ReadAllBytes(filename);
+				if (d == null || d.Length < 12)
+				{
+					return false;
+				}
 				int num2 = 8;
 				uint num3 = U32(d, num2);
 				num2 += 4;
+				if (num3 == 0 || (long)num3 * 10L > (long)(d.Length - num2))
+				{
+					return false;
+				}
 				List<MapEntry> list = new List<MapEntry>((int)num3);
 				for (int i = 0; i < num3; i++)
 				{
@@ -69,24 +82,41 @@ namespace Server
 					Dictionary<ushort, WarpData> dictionary2 = new Dictionary<ushort, WarpData>();
 					try
 					{
-						int num6 = (int)(item.dataptr + item.datalen - 44);
+						long mapEnd = (long)item.dataptr + (long)item.datalen;
+						if (item.datalen < 44 || mapEnd > d.Length)
+						{
+							dictionary[item.mapID] = dictionary2;
+							continue;
+						}
+						int num6 = (int)(mapEnd - 44L);
+						if (num6 < 0 || num6 + 28 > d.Length)
+						{
+							dictionary[item.mapID] = dictionary2;
+							continue;
+						}
 						int num7 = (int)U32(d, num6 + 24);
 						if (num7 == 0)
 						{
 							dictionary[item.mapID] = dictionary2;
 							continue;
 						}
-						int num8 = (int)item.dataptr + num7;
-						if (num8 < 0 || num8 + 2 > d.Length)
+						long warpSecOff = (long)item.dataptr + (long)(uint)num7;
+						if (warpSecOff < 0 || warpSecOff + 2L > d.Length)
 						{
 							dictionary[item.mapID] = dictionary2;
 							continue;
 						}
+						int num8 = (int)warpSecOff;
 						ushort num9 = U16(d, num8);
 						num8 += 2;
 						for (int i = 0; i < num9; i++)
 						{
-							int num10 = num8 + i * 35;
+							long entryOff = (long)num8 + (long)i * 35L;
+							if (entryOff < 0 || entryOff + 32L > d.Length)
+							{
+								break;
+							}
+							int num10 = (int)entryOff;
 							ushort key = U16(d, num10);
 							ushort dstMap = U16(d, num10 + 22);
 							uint v = U32(d, num10 + 24);
@@ -148,9 +178,18 @@ namespace Server
 
 		public static WarpData GetWarp(ushort mapID, ushort clickID)
 		{
+			if (!Loaded || mapID == 0 || clickID == 0)
+			{
+				return null;
+			}
+			Dictionary<ushort, Dictionary<ushort, WarpData>> warps = _warps;
+			if (warps == null)
+			{
+				return null;
+			}
 			Dictionary<ushort, WarpData> value;
 			WarpData value2;
-			if (_warps.TryGetValue(mapID, out value) && value.TryGetValue(clickID, out value2))
+			if (warps.TryGetValue(mapID, out value) && value != null && value.TryGetValue(clickID, out value2))
 			{
 				return value2;
 			}
@@ -159,7 +198,12 @@ namespace Server
 
 		public static bool IsKnownMap(ushort mapID)
 		{
-			return _mapIDs.Contains(mapID);
+			if (!Loaded || mapID == 0)
+			{
+				return false;
+			}
+			HashSet<ushort> ids = _mapIDs;
+			return ids != null && ids.Contains(mapID);
 		}
 
 		private static ushort ClampAxis(uint v)

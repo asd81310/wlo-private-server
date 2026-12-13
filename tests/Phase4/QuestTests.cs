@@ -1040,4 +1040,163 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T77_Quest_AC20AC32AC35AC65PacketBoundsSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		Console.WriteLine("[Test 77] AC20/AC32/AC35/AC65 Null, Null-Buffer & Truncated Packet Bounds Safety + AC32.Recv2 Excludes Self");
+		Func<List<byte[]>, bool> hasAc20_8 = delegate(List<byte[]> pkts)
+		{
+			return pkts != null && pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+		};
+		Func<List<byte[]>, byte, bool> hasAc35Fail = delegate(List<byte[]> pkts, byte slot)
+		{
+			return pkts != null && pkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 35 && b[5] == 2 && b[6] == 3 && b[7] == slot; });
+		};
+		Func<byte[], RecievePacket> makePktAfterAc = delegate(byte[] raw)
+		{
+			RecievePacket rp = new RecievePacket(raw);
+			rp.Unpack8();
+			return rp;
+		};
+
+		// 1. AC20 null / null-buffer / truncated subcode / truncated Recv1, Recv8, Recv9 / unknown sub -> safe AC 20,8 unlock
+		Wonderland_Private_Server.ActionCodes.AC20 ac20 = new Wonderland_Private_Server.ActionCodes.AC20();
+		ac20.ProcessPkt(null, null);
+		ac20.ProcessPkt(null, new RecievePacket((byte[])null));
+
+		DrainOutgoingPackets(p1);
+		ac20.ProcessPkt(p1, null);
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC20(p1, null) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac20.ProcessPkt(p1, new RecievePacket((byte[])null));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC20(p1, null Buffer) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 1, 0, 20 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC20 missing subcode emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 1 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC20,1 truncated (0B clickId) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 20, 1, 5 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC20,1 truncated (1B clickId) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 8 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC20,8 truncated (0B doorId) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 20, 8, 2 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC20,8 truncated (1B doorId) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 9 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC20,9 truncated (0B choice) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 99 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC20 unknown sub 99 emitted safe AC 20,8 unlock");
+
+		// 2. AC32 null / null-buffer / truncated subcode / truncated Recv2 + Pitfall #9 (Recv2 excludes self)
+		Wonderland_Private_Server.ActionCodes.AC32 ac32 = new Wonderland_Private_Server.ActionCodes.AC32();
+		ac32.ProcessPkt(null, null);
+		ac32.ProcessPkt(p1, null);
+		ac32.ProcessPkt(p1, new RecievePacket((byte[])null));
+		ac32.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 1, 0, 32 }));
+
+		GenericMap gm32 = new GenericMap(12000);
+		gm32.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+		gm32.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 520, DstY_Axis = 500 }, 0);
+		p1.Emote = 7;
+		DrainOutgoingPackets(p1);
+		DrainOutgoingPackets(p2);
+
+		ac32.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 32, 2 }));
+		Assert(p1.Emote == 7, "AC32,2 truncated packet did not overwrite p1.Emote");
+		Assert(!DrainOutgoingPackets(p2).Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 32 && b[5] == 2; }),
+			"AC32,2 truncated packet did not broadcast to p2");
+
+		DrainOutgoingPackets(p1);
+		DrainOutgoingPackets(p2);
+		ac32.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 32, 2, 15 }));
+		Assert(p1.Emote == 15, "AC32,2 valid packet updated p1.Emote to 15");
+		List<byte[]> p1Ac32Pkts = DrainOutgoingPackets(p1);
+		List<byte[]> p2Ac32Pkts = DrainOutgoingPackets(p2);
+		Assert(!p1Ac32Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 32 && b[5] == 2; }),
+			"Pitfall #9: AC32.Recv2 strictly excluded sender p1 from broadcast");
+		Assert(p2Ac32Pkts.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 32 && b[5] == 2 && BitConverter.ToUInt32(b, 6) == p1.CharID && b[10] == 15; }),
+			"Pitfall #9: AC32.Recv2 broadcast emote=15 to other player p2");
+		gm32.RemovePlayer(p1);
+		gm32.RemovePlayer(p2);
+
+		// 3. AC35 null / null-buffer / truncated sub & Recv2 / out-of-range slot / truncated string / unknown sub
+		Network.ActionCodes.AC35 ac35 = new Network.ActionCodes.AC35();
+		ac35.ProcessPkt(null, null);
+		ac35.ProcessPkt(null, new RecievePacket((byte[])null));
+
+		DrainOutgoingPackets(p1);
+		ac35.ProcessPkt(p1, null);
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC35(p1, null) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac35.ProcessPkt(p1, new RecievePacket((byte[])null));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC35(p1, null Buffer) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac35.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 1, 0, 35 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC35 missing subcode emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac35.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 35, 2 }));
+		List<byte[]> ac35TruncSlot = DrainOutgoingPackets(p1);
+		Assert(hasAc35Fail(ac35TruncSlot, 0) && hasAc20_8(ac35TruncSlot), "AC35,2 missing slot emitted fail frame and AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac35.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 5, 0, 35, 2, 9, 0, 0 }));
+		List<byte[]> ac35BadSlot = DrainOutgoingPackets(p1);
+		Assert(hasAc35Fail(ac35BadSlot, 9) && hasAc20_8(ac35BadSlot), "AC35,2 out-of-range slot 9 rejected safely");
+
+		DrainOutgoingPackets(p1);
+		ac35.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 5, 0, 35, 2, 1, 10, 65 }));
+		List<byte[]> ac35TruncStr = DrainOutgoingPackets(p1);
+		Assert(hasAc35Fail(ac35TruncStr, 1) && hasAc20_8(ac35TruncStr), "AC35,2 truncated length-prefixed string rejected safely");
+
+		DrainOutgoingPackets(p1);
+		ac35.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 35, 99 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC35 unknown sub 99 emitted safe AC 20,8 unlock");
+
+		// 4. AC65 null / null-buffer / truncated sub & sub 1 / invalid ownerId=0 / unknown sub
+		Wonderland_Private_Server.ActionCodes.AC65 ac65 = new Wonderland_Private_Server.ActionCodes.AC65();
+		ac65.ProcessPkt(null, null);
+		ac65.ProcessPkt(null, new RecievePacket((byte[])null));
+
+		DrainOutgoingPackets(p1);
+		ac65.ProcessPkt(p1, null);
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC65(p1, null) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac65.ProcessPkt(p1, new RecievePacket((byte[])null));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC65(p1, null Buffer) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac65.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 1, 0, 65 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC65 missing subcode emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac65.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 4, 0, 65, 1, 1, 0 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC65,1 truncated (2B ownerId) emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac65.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 6, 0, 65, 1, 0, 0, 0, 0 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC65,1 invalid ownerId=0 emitted safe AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		ac65.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 65, 99 }));
+		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC65 unknown sub 99 emitted safe AC 20,8 unlock");
+	}
+
 }

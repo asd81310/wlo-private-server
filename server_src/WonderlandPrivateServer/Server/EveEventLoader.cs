@@ -25,19 +25,32 @@ namespace Server
 		{
 			get
 			{
-				return _maps.Count;
+				Dictionary<ushort, EvMap> maps = _maps;
+				return (maps != null) ? maps.Count : 0;
 			}
 		}
 
 		public static bool Load(string filename)
 		{
+			if (string.IsNullOrEmpty(filename) || !File.Exists(filename))
+			{
+				return false;
+			}
 			Dictionary<ushort, EvMap> dictionary = new Dictionary<ushort, EvMap>();
 			try
 			{
 				byte[] d = File.ReadAllBytes(filename);
+				if (d == null || d.Length < 12)
+				{
+					return false;
+				}
 				int num = 8;
 				uint num2 = U32(d, num);
 				num += 4;
+				if (num2 == 0 || (long)num2 * 10L > (long)(d.Length - num))
+				{
+					return false;
+				}
 				List<MapEntry> list = new List<MapEntry>((int)num2);
 				for (int i = 0; i < num2; i++)
 				{
@@ -61,35 +74,74 @@ namespace Server
 					EvMap evMap = new EvMap();
 					try
 					{
-						int num4 = (int)(item.dataptr + item.datalen - 44);
-						int p = (int)(item.dataptr + U32(d, num4));
-						int doorOff = (int)U32(d, num4 + 4);
-						int num5 = (int)U32(d, num4 + 12);
-						int p2 = (int)(item.dataptr + U32(d, num4 + 16));
-						int num6 = (int)U32(d, num4 + 28);
-						int battleOff = (int)U32(d, num4 + 32);
-						int preOff = (int)U32(d, num4 + 36);
-						LoadNpcs(d, p, evMap);
+						long mapEnd = (long)item.dataptr + (long)item.datalen;
+						if (item.datalen < 44 || mapEnd > d.Length)
+						{
+							dictionary[item.mapID] = evMap;
+							continue;
+						}
+						int num4 = (int)(mapEnd - 44L);
+						if (num4 < 0 || num4 + 40 > d.Length)
+						{
+							dictionary[item.mapID] = evMap;
+							continue;
+						}
+						uint npcOff = U32(d, num4);
+						uint doorOff = U32(d, num4 + 4);
+						uint num5 = U32(d, num4 + 12);
+						uint eventOff = U32(d, num4 + 16);
+						uint num6 = U32(d, num4 + 28);
+						uint battleOff = U32(d, num4 + 32);
+						uint preOff = U32(d, num4 + 36);
+						long p = (long)item.dataptr + (long)npcOff;
+						if (p >= 0 && p + 2L <= d.Length)
+						{
+							LoadNpcs(d, (int)p, evMap);
+						}
 						if (doorOff != 0)
 						{
-							LoadDoors(d, (int)item.dataptr + doorOff, evMap);
+							long doorPos = (long)item.dataptr + (long)doorOff;
+							if (doorPos >= 0 && doorPos + 2L <= d.Length)
+							{
+								LoadDoors(d, (int)doorPos, evMap);
+							}
 						}
 						if (num5 != 0)
 						{
-							LoadGroundItems(d, (int)item.dataptr + num5, evMap);
+							long groundPos = (long)item.dataptr + (long)num5;
+							if (groundPos >= 0 && groundPos + 2L <= d.Length)
+							{
+								LoadGroundItems(d, (int)groundPos, evMap);
+							}
 						}
-						LoadEvents(d, p2, evMap);
+						long p2 = (long)item.dataptr + (long)eventOff;
+						if (p2 >= 0 && p2 + 2L <= d.Length)
+						{
+							LoadEvents(d, (int)p2, evMap);
+						}
 						if (num6 != 0)
 						{
-							LoadShops(d, (int)item.dataptr + num6, evMap);
+							long shopPos = (long)item.dataptr + (long)num6;
+							if (shopPos >= 0 && shopPos + 2L <= d.Length)
+							{
+								LoadShops(d, (int)shopPos, evMap);
+							}
 						}
 						if (battleOff != 0)
 						{
-							LoadBattleGroups(d, (int)item.dataptr + battleOff, evMap);
+							long battlePos = (long)item.dataptr + (long)battleOff;
+							if (battlePos >= 0 && battlePos + 2L <= d.Length)
+							{
+								LoadBattleGroups(d, (int)battlePos, evMap);
+							}
 						}
 						if (preOff != 0)
 						{
-							LoadPreEvents(d, (int)item.dataptr + preOff, evMap);
+							long prePos = (long)item.dataptr + (long)preOff;
+							if (prePos >= 0 && prePos + 2L <= d.Length)
+							{
+								LoadPreEvents(d, (int)prePos, evMap);
+							}
 						}
 					}
 					catch
@@ -110,10 +162,12 @@ namespace Server
 
 		private static void LoadNpcs(byte[] d, int p, EvMap m)
 		{
+			if (d == null || m == null || p < 0 || p + 2 > d.Length) return;
 			int num = U16(d, p);
 			p += 2;
 			for (int i = 0; i < num; i++)
 			{
+				if (p + 32 > d.Length) break;
 				EvNpc evNpc = new EvNpc();
 				evNpc.clickId = U16(d, p);
 				p += 2;
@@ -126,6 +180,7 @@ namespace Server
 				p += 4;
 				int num2 = d[p];
 				p++;
+				if (p + num2 + 1 > d.Length) break;
 				for (int j = 0; j < num2; j++)
 				{
 					evNpc.ev.Add(d[p + j]);
@@ -133,6 +188,7 @@ namespace Server
 				p += num2;
 				int num3 = d[p];
 				p++;
+				if (p + num3 + 9 > d.Length) break;
 				p += num3;
 				p++;
 				evNpc.npcId = U16(d, p);
@@ -143,6 +199,7 @@ namespace Server
 				p++;
 				int num4 = d[p];
 				p++;
+				if (p + num4 * 12 + 14 > d.Length) break;
 				p += num4 * 12;
 				p++;
 				p++;
@@ -155,6 +212,7 @@ namespace Server
 				p++;
 				int num5 = d[p];
 				p++;
+				if (p + num5 * 92 + 8 > d.Length) break;
 				p += num5 * 92;
 				p += 8;
 				m.npcs[evNpc.clickId] = evNpc;
@@ -163,10 +221,12 @@ namespace Server
 
 		private static void LoadDoors(byte[] d, int p, EvMap m)
 		{
+			if (d == null || m == null || p < 0 || p + 2 > d.Length) return;
 			int count = U16(d, p);
 			p += 2;
 			for (int i = 0; i < count; i++)
 			{
+				if (p + 32 > d.Length) break;
 				EvNpc door = new EvNpc();
 				door.clickId = U16(d, p);
 				p += 2;
@@ -178,6 +238,7 @@ namespace Server
 				p += 4;
 				int evCount = d[p];
 				p++;
+				if (p + evCount + 1 > d.Length) break;
 				for (int j = 0; j < evCount; j++)
 				{
 					door.ev.Add(d[p + j]);
@@ -185,6 +246,7 @@ namespace Server
 				p += evCount;
 				int extraCount = d[p];
 				p++;
+				if (p + extraCount + 18 > d.Length) break;
 				p += extraCount;
 				p += 18;
 				m.doors[door.clickId] = door;
@@ -193,10 +255,12 @@ namespace Server
 
 		private static void LoadGroundItems(byte[] d, int p, EvMap m)
 		{
+			if (d == null || m == null || p < 0 || p + 2 > d.Length) return;
 			int num = U16(d, p);
 			p += 2;
 			for (int i = 0; i < num; i++)
 			{
+				if (p + 32 > d.Length) break;
 				EvGroundItem evGroundItem = new EvGroundItem();
 				evGroundItem.clickId = U16(d, p);
 				p += 2;
@@ -209,9 +273,11 @@ namespace Server
 				p += 4;
 				int num2 = d[p];
 				p++;
+				if (p + num2 + 1 > d.Length) break;
 				p += num2;
 				int num3 = d[p];
 				p++;
+				if (p + num3 + 12 > d.Length) break;
 				p += num3;
 				p++;
 				evGroundItem.itemID = U32(d, p);
@@ -227,10 +293,12 @@ namespace Server
 		private static List<EvEvent> ParseEventList(byte[] d, int p)
 		{
 			List<EvEvent> list = new List<EvEvent>();
+			if (d == null || p < 0 || p + 2 > d.Length) return list;
 			int num = U16(d, p);
 			p += 2;
 			for (int i = 0; i < num; i++)
 			{
+				if (p + 24 > d.Length) break;
 				EvEvent evEvent = new EvEvent();
 				evEvent.clickID = U16(d, p);
 				p += 2;
@@ -241,6 +309,7 @@ namespace Server
 				p++;
 				for (int j = 0; j < num2; j++)
 				{
+					if (p + 23 > d.Length) break;
 					EvSub evSub = new EvSub();
 					evSub.subIndex = d[p];
 					p++;
@@ -258,6 +327,7 @@ namespace Server
 					p++;
 					for (int l = 0; l < num3; l++)
 					{
+						if (p + 22 > d.Length) break;
 						EvSubSub evSubSub = new EvSubSub();
 						evSubSub.subsubIndex = d[p];
 						p++;
@@ -306,10 +376,12 @@ namespace Server
 
 		private static void LoadShops(byte[] d, int p, EvMap m)
 		{
+			if (d == null || m == null || p < 0 || p + 2 > d.Length) return;
 			int num = U16(d, p);
 			p += 2;
 			for (int i = 0; i < num; i++)
 			{
+				if (p + 26 > d.Length) break;
 				EvShopGroup evShopGroup = new EvShopGroup();
 				evShopGroup.clickId = U16(d, p);
 				p += 2;
@@ -321,6 +393,7 @@ namespace Server
 				p++;
 				for (int j = 0; j < num2; j++)
 				{
+					if (p + 5 > d.Length) break;
 					byte b = d[p];
 					p++;
 					ushort num3 = U16(d, p);
@@ -337,7 +410,7 @@ namespace Server
 
 		private static void LoadBattleGroups(byte[] d, int p, EvMap m)
 		{
-			if (p < 0 || p + 2 > d.Length) return;
+			if (d == null || m == null || p < 0 || p + 2 > d.Length) return;
 			int gcnt = U16(d, p);
 			p += 2;
 			for (int i = 0; i < gcnt; i++)
@@ -364,8 +437,8 @@ namespace Server
 				if (p + 1 > d.Length) break;
 				int acnt = d[p];
 				p++;
+				if (p + acnt * 3 + 1 > d.Length) break;
 				p += acnt * 3;
-				if (p + 1 > d.Length) break;
 				p += 1; // trailing byte
 				if (bg.groupId > 0)
 				{
@@ -376,14 +449,27 @@ namespace Server
 
 		public static EvMap GetMap(ushort mapID)
 		{
+			if (!Loaded || mapID == 0)
+			{
+				return null;
+			}
+			Dictionary<ushort, EvMap> maps = _maps;
+			if (maps == null)
+			{
+				return null;
+			}
 			EvMap value;
-			return _maps.TryGetValue(mapID, out value) ? value : null;
+			return maps.TryGetValue(mapID, out value) ? value : null;
 		}
 
 		public static EvNpc GetNpc(ushort mapID, ushort clickId)
 		{
+			if (clickId == 0)
+			{
+				return null;
+			}
 			EvMap map = GetMap(mapID);
-			if (map == null)
+			if (map == null || map.npcs == null)
 			{
 				return null;
 			}
@@ -393,8 +479,12 @@ namespace Server
 
 		public static EvNpc GetDoor(ushort mapID, ushort clickId)
 		{
+			if (clickId == 0)
+			{
+				return null;
+			}
 			EvMap map = GetMap(mapID);
-			if (map == null)
+			if (map == null || map.doors == null)
 			{
 				return null;
 			}
@@ -404,8 +494,12 @@ namespace Server
 
 		public static EvEvent GetEvent(ushort mapID, ushort clickID)
 		{
+			if (clickID == 0)
+			{
+				return null;
+			}
 			EvMap map = GetMap(mapID);
-			if (map == null)
+			if (map == null || map.events == null)
 			{
 				return null;
 			}
@@ -445,6 +539,10 @@ namespace Server
 
 		public static EvBattleGroup GetBattleGroup(ushort mapID, ushort groupId)
 		{
+			if (groupId == 0)
+			{
+				return null;
+			}
 			EvMap map = GetMap(mapID);
 			if (map == null || map.battleGroups == null)
 			{

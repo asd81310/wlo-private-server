@@ -34,6 +34,25 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static ConcurrentDictionary<string, DateTime> _lastNpcClick = new ConcurrentDictionary<string, DateTime>();
 
+		private static bool HasRemaining(RecievePacket r, int bytes)
+		{
+			if (r == null || r.Buffer == null || bytes < 0) return false;
+			int ptr = r.GetPtr();
+			return ptr >= 0 && ptr <= r.Buffer.Length && (r.Buffer.Length - ptr) >= bytes;
+		}
+
+		private static void SendUnlock(Player p)
+		{
+			if (p == null) return;
+			try
+			{
+				p.Send(Tools.FromFormat("bb", 20, 8));
+			}
+			catch
+			{
+			}
+		}
+
 		public static void CleanupPlayer(uint charId)
 		{
 			if (charId == 0) return;
@@ -67,25 +86,55 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
-			switch (p.Unpack8())
+			if (r == null) return;
+			if (p == null || p.Buffer == null || !HasRemaining(p, 1))
 			{
-			case 1:
-				Recv1(r, p);
-				break;
-			case 6:
-				Recv6(r, p);
-				break;
-			case 9:
-				Recv9(r, p);
-				break;
-			case 8:
-				Recv8(r, p);
-				break;
+				SendUnlock(r);
+				return;
+			}
+			try
+			{
+				switch (p.Unpack8())
+				{
+				case 1:
+					Recv1(r, p);
+					break;
+				case 6:
+					Recv6(r, p);
+					break;
+				case 9:
+					Recv9(r, p);
+					break;
+				case 8:
+					Recv8(r, p);
+					break;
+				default:
+					PacketTrace.Unhandled(r, p, "AC20 switch has no case for this sub");
+					SendUnlock(r);
+					break;
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] ProcessPkt EX: {1}\r\n{2}\r\n", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+				}
+				catch
+				{
+				}
+				SendUnlock(r);
 			}
 		}
 
 		private void Recv8(Player p, RecievePacket r)
 		{
+			if (p == null) return;
+			if (!HasRemaining(r, 2))
+			{
+				SendUnlock(p);
+				return;
+			}
 			ushort num = r.Unpack16();
 			try
 			{
@@ -97,7 +146,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (p.CurMap == null)
 			{
-				p.Send(Tools.FromFormat("bb", 20, 8));
+				SendUnlock(p);
 				return;
 			}
 			if (p.CurMap is Game.Code.Tent)
@@ -106,13 +155,18 @@ namespace Wonderland_Private_Server.ActionCodes
 				AC23._lastTeleport[p.CharID] = DateTime.Now;
 				return;
 			}
+			if (p.CurMap.MapID > ushort.MaxValue)
+			{
+				SendUnlock(p);
+				return;
+			}
 			ushort curMapId = (ushort)p.CurMap.MapID;
 			EvNpc door = EveEventLoader.GetDoor(curMapId, num);
 			if (door != null && door.ev != null && door.ev.Count > 0)
 			{
 				if (!QuestEventEngine.StartNpcInteraction(p, curMapId, num, door))
 				{
-					p.Send(Tools.FromFormat("bb", 20, 8));
+					SendUnlock(p);
 				}
 			}
 			else if (num <= 255 && p.CurMap is GameMap && ((GameMap)p.CurMap).HasPortal((byte)num))
@@ -121,15 +175,25 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					AC23._lastTeleport[p.CharID] = DateTime.Now;
 				}
+				else
+				{
+					SendUnlock(p);
+				}
 			}
 			else
 			{
-				p.Send(Tools.FromFormat("bb", 20, 8));
+				SendUnlock(p);
 			}
 		}
 
 		private void Recv1(Player p, RecievePacket r)
 		{
+			if (p == null) return;
+			if (!HasRemaining(r, 2))
+			{
+				SendUnlock(p);
+				return;
+			}
 			ushort num = r.Unpack16();
 			try
 			{
@@ -139,9 +203,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch
 			{
 			}
-			if (p.CurMap == null)
+			if (p.CurMap == null || p.CurMap.MapID > ushort.MaxValue)
 			{
-				p.Send(Tools.FromFormat("bb", 20, 8));
+				SendUnlock(p);
 				return;
 			}
 			ushort num2 = (ushort)p.CurMap.MapID;
@@ -161,11 +225,11 @@ namespace Wonderland_Private_Server.ActionCodes
 				catch
 				{
 				}
-				p.Send(Tools.FromFormat("bb", 20, 8));
+				SendUnlock(p);
 				return;
 			}
 			_lastNpcClick[key] = DateTime.Now;
-			if (npc == null || npc.ev.Count == 0)
+			if (npc == null || npc.ev == null || npc.ev.Count == 0)
 			{
 				EvGroundItem evGroundItem = null;
 				try
@@ -175,7 +239,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 						foreach (EvGroundItem item3 in groundItems)
 						{
-							if (item3.clickId == num)
+							if (item3 != null && item3.clickId == num)
 							{
 								evGroundItem = item3;
 								break;
@@ -188,7 +252,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				if (evGroundItem == null)
 				{
-					p.Send(Tools.FromFormat("bb", 20, 8));
+					SendUnlock(p);
 					return;
 				}
 				try
@@ -198,7 +262,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				catch
 				{
 				}
-				p.Send(Tools.FromFormat("bb", 20, 8));
+				SendUnlock(p);
 				return;
 			}
 			QuestEventEngine.StartNpcInteraction(p, num2, num, npc);
@@ -211,7 +275,8 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static void StartEventBattle(Player p, ushort mapId, EvNpc npc, ushort battleGroupId, Action<Player, bool> onFinished = null)
 		{
-			p.Send(Tools.FromFormat("bb", 20, 8));
+			if (p == null) return;
+			SendUnlock(p);
 			List<DataFiles.NpcInfo> mobs = new List<DataFiles.NpcInfo>();
 
 			EvBattleGroup bg = (battleGroupId > 0) ? EveEventLoader.GetBattleGroup(mapId, battleGroupId) : null;
@@ -251,6 +316,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static SendPacket BuildDialog(EvEvent ev, EvSubSub ss)
 		{
+			if (ev == null || ss == null) return null;
 			SendPacket sendPacket = new SendPacket(17652);
 			sendPacket.Pack8(20);
 			sendPacket.Pack32(1u);
@@ -303,13 +369,14 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void Recv6(Player p, RecievePacket r)
 		{
+			if (p == null) return;
 			if (QuestEventEngine.OnDialogNext(p))
 			{
 				return;
 			}
 			try
 			{
-				if (p.CurMap != null)
+				if (p.CurMap != null && cGlobal.gCharacterDataBase != null)
 				{
 					ushort mapID = ((p.CurMap.Type == MapType.RegularMap) ? ((ushort)p.CurMap.MapID) : (p.PrevMap != null ? p.PrevMap.DstMap : p.LoginMap));
 					ushort x = ((p.CurMap.Type == MapType.RegularMap) ? p.CurX : (p.PrevMap != null ? p.PrevMap.DstX_Axis : p.CurX));
@@ -320,8 +387,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch
 			{
 			}
-			p.Send(Tools.FromFormat("bb", 20, 8));
-			if (p.Flags.HasFlag(PlayerFlag.Warping))
+			SendUnlock(p);
+			if (p.Flags != null && p.Flags.HasFlag(PlayerFlag.Warping))
 			{
 				p.Flags.Remove(PlayerFlag.Warping);
 				p.Flags.Add(PlayerFlag.InMap);
@@ -372,24 +439,28 @@ namespace Wonderland_Private_Server.ActionCodes
 				p.FillSP();
 				p.Send8_1(false);
 				List<PetData> pets = p.GetPetsSnapshot();
-				for (int i = 0; i < pets.Count; i++)
+				int petCount = (pets != null) ? pets.Count : 0;
+				if (pets != null)
 				{
-					PetData pet = pets[i];
-					if (pet != null)
+					for (int i = 0; i < pets.Count; i++)
 					{
-						pet.CurHP = pet.FullHP;
-						pet.CurSP = pet.FullSP;
-						p.SendPetAllStats(pet);
+						PetData pet = pets[i];
+						if (pet != null)
+						{
+							pet.CurHP = pet.FullHP;
+							pet.CurSP = pet.FullSP;
+							p.SendPetAllStats(pet);
+						}
 					}
 				}
 				try
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=7 inn rest -> full HP/SP restore (pets={1}) + 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), pets.Count));
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=7 inn rest -> full HP/SP restore (pets={1}) + 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), petCount));
 				}
 				catch
 				{
 				}
-				p.Send(Tools.FromFormat("bb", 20, 8));
+				SendUnlock(p);
 				return;
 			}
 			case 9:
@@ -426,7 +497,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				catch
 				{
 				}
-				p.Send(Tools.FromFormat("bb", 20, 8));
+				SendUnlock(p);
 				return;
 			}
 			}
@@ -437,7 +508,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch
 			{
 			}
-			p.Send(Tools.FromFormat("bb", 20, 8));
+			SendUnlock(p);
 		}
 
 		private static SendPacket ShopWindow(byte sub)
@@ -459,10 +530,16 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void Recv9(Player p, RecievePacket r)
 		{
+			if (p == null) return;
+			if (!HasRemaining(r, 1))
+			{
+				SendUnlock(p);
+				return;
+			}
 			byte b = r.Unpack8();
 			if (p.CurMap == null)
 			{
-				p.Send(Tools.FromFormat("bb", 20, 8));
+				SendUnlock(p);
 				return;
 			}
 			if (p.CurMap is Game.Code.Tent)
@@ -473,7 +550,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (!QuestEventEngine.OnMenuChoice(p, b))
 			{
-				p.Send(Tools.FromFormat("bb", 20, 8));
+				SendUnlock(p);
 				AC32._lastDialog[p.CharID] = DateTime.Now;
 			}
 		}

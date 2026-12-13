@@ -1333,4 +1333,200 @@ static partial class Phase4Tests
 			fiUdb.SetValue(null, prevUdb);
 		}
 	}
+
+	public static void T73_Mall_BoxHelperBattleTradeAndFullPetSlotSafety(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 73] MallBoxHelper Battle/Trade Guards, Full Pet Slot & Bag Safety");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		ClearBag(p1);
+		ClearBag(p2);
+		for (int slotIdx = 1; slotIdx <= 4; slotIdx++)
+		{
+			PetData existing = p1.GetPet((byte)slotIdx);
+			if (existing != null) p1.RemovePetByNpcId(existing.NpcID, false);
+		}
+		p1.Potential = 0;
+
+		try
+		{
+			// 73a. Null & invalid slot safety
+			Assert(!MallBoxHelper.TryOpenBox(null, 1, 0), "73a TryOpenBox(null) returns false");
+			Assert(!MallBoxHelper.TryUseExchangeTicket(null, 1, 0), "73a TryUseExchangeTicket(null) returns false");
+			Assert(!MallBoxHelper.TryUseTeleportScroll(null, 1, 1), "73a TryUseTeleportScroll(null) returns false");
+			Assert(!MallBoxHelper.TryUsePotentialPill(null, 1, 0), "73a TryUsePotentialPill(null) returns false");
+			Assert(!MallBoxHelper.TryUseFunctionalItem(null, 1, 0), "73a TryUseFunctionalItem(null) returns false");
+			Assert(!MallBoxHelper.TryOpenBox(p1, 0, 0) && !MallBoxHelper.TryOpenBox(p1, 51, 0), "73a TryOpenBox out-of-range slot returns false");
+			Assert(!MallBoxHelper.TryUseExchangeTicket(p1, 0, 0) && !MallBoxHelper.TryUseExchangeTicket(p1, 51, 0), "73a TryUseExchangeTicket out-of-range slot returns false");
+			Assert(!MallBoxHelper.TryUseTeleportScroll(p1, 0, 1) && !MallBoxHelper.TryUseTeleportScroll(p1, 51, 1), "73a TryUseTeleportScroll out-of-range slot returns false");
+			Assert(!MallBoxHelper.TryUsePotentialPill(p1, 0, 0) && !MallBoxHelper.TryUsePotentialPill(p1, 51, 0), "73a TryUsePotentialPill out-of-range slot returns false");
+
+			// Seed test items in p1 inventory
+			p1.Inv.AddItem((ushort)26018, 1); // 功夫裝禮盒 (fixed box)
+			p1.Inv.AddItem((ushort)34297, 1); // 幽冥戰馬福袋 (random bag)
+			p1.Inv.AddItem((ushort)30198, 1); // 獅子兌換卷 (pet ticket, excl=17219)
+			p1.Inv.AddItem((ushort)34163, 1); // 神行卷軸
+			p1.Inv.AddItem((ushort)34169, 1); // 竹蜻蜓
+			p1.Inv.AddItem((ushort)34269, 1); // 潛能激發丸
+			p1.Inv.AddItem((ushort)34181, 1); // 練功島招待卷
+
+			byte sBox = FindSlot(p1, 26018);
+			byte sBag = FindSlot(p1, 34297);
+			byte sTicket = FindSlot(p1, 30198);
+			byte sScroll = FindSlot(p1, 34163);
+			byte sCop = FindSlot(p1, 34169);
+			byte sPill = FindSlot(p1, 34269);
+			byte sPass = FindSlot(p1, 34181);
+
+			ushort baseStr = p1.Str;
+			ushort baseCon = p1.Con;
+			ushort baseInt = p1.Int;
+			ushort baseWis = p1.Wis;
+			ushort baseAgi = p1.Agi;
+
+			// 73b. Battle state blocks TryOpenBox, TryUseExchangeTicket, TryUseTeleportScroll, TryUsePotentialPill, TryUseFunctionalItem
+			List<NpcInfo> mobs73 = new List<NpcInfo>();
+			NpcInfo m73 = NpcDatLoader.Get(17003);
+			if (m73 == null) { m73 = new NpcInfo { NpcID = 17003, Name = "Slime", Level = 1, HP = 40, SP = 10 }; }
+			mobs73.Add(m73);
+			Assert(BattleManager.StartWildBattle(p1, mobs73, 140), "73b Started battle for MallBoxHelper in-battle guard");
+			try
+			{
+				Assert(BattleManager.IsInBattle(p1.CharID), "73b BattleManager.IsInBattle(p1.CharID) is true");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryOpenBox(p1, sBox, 0, false), "73b TryOpenBox(26018) handled in battle");
+				Assert(CountItem(p1, 26018) == 1 && CountItem(p1, 21213) == 0 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73b Battle blocked fixed box 26018 without consuming and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryOpenBox(p1, sBag, 0, false), "73b TryOpenBox(34297) handled in battle");
+				Assert(CountItem(p1, 34297) == 1 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73b Battle blocked lucky bag 34297 without consuming and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryUseExchangeTicket(p1, sTicket, 0), "73b TryUseExchangeTicket(30198) handled in battle");
+				Assert(CountItem(p1, 30198) == 1 && !p1.HasPet(17219) && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73b Battle blocked pet ticket 30198 without consuming and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryUseTeleportScroll(p1, sScroll, 1), "73b TryUseTeleportScroll(34163) handled in battle");
+				Assert(p1.Inv[sScroll].ItemID == 34163 && p1.Inv[sScroll].Damage == 0 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73b Battle blocked 34163 without consuming charge and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryUseTeleportScroll(p1, sCop, 2), "73b TryUseTeleportScroll(34169) handled in battle");
+				Assert(CountItem(p1, 34169) == 1 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73b Battle blocked 34169 without consuming and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryUsePotentialPill(p1, sPill, 0), "73b TryUsePotentialPill(34269) handled in battle");
+				Assert(CountItem(p1, 34269) == 1 && p1.Potential == 0 &&
+					p1.Str == baseStr && p1.Con == baseCon && p1.Int == baseInt && p1.Wis == baseWis && p1.Agi == baseAgi &&
+					HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73b Battle blocked potential pill 34269 without consuming or mutating stats and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryUseFunctionalItem(p1, sPass, 0), "73b TryUseFunctionalItem(34181) handled in battle");
+				Assert(CountItem(p1, 34181) == 1 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73b Battle blocked 34181 without consuming and emitted AC 23,15");
+			}
+			finally
+			{
+				BattleManager.ForceClear(cid1);
+			}
+
+			// 73c. Trade state blocks TryOpenBox, TryUseExchangeTicket, TryUseTeleportScroll, TryUsePotentialPill, TryUseFunctionalItem
+			string tradeMsg;
+			Assert(TradeManager.RequestTrade(p1, p2, out tradeMsg) && TradeManager.IsInTrade(p1.CharID),
+				"73c Opened trade session for MallBoxHelper in-trade guard");
+			try
+			{
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryOpenBox(p1, sBox, 0, false), "73c TryOpenBox(26018) handled in trade");
+				Assert(CountItem(p1, 26018) == 1 && CountItem(p1, 21213) == 0 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73c Trade blocked fixed box 26018 without consuming and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryUseExchangeTicket(p1, sTicket, 0), "73c TryUseExchangeTicket(30198) handled in trade");
+				Assert(CountItem(p1, 30198) == 1 && !p1.HasPet(17219) && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73c Trade blocked pet ticket 30198 without consuming and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryUseTeleportScroll(p1, sScroll, 1), "73c TryUseTeleportScroll(34163) handled in trade");
+				Assert(p1.Inv[sScroll].ItemID == 34163 && p1.Inv[sScroll].Damage == 0 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73c Trade blocked 34163 without consuming charge and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryUsePotentialPill(p1, sPill, 0), "73c TryUsePotentialPill(34269) handled in trade");
+				Assert(CountItem(p1, 34269) == 1 && p1.Potential == 0 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73c Trade blocked potential pill 34269 without consuming and emitted AC 23,15");
+
+				DrainOutgoingPackets(p1);
+				Assert(MallBoxHelper.TryUseFunctionalItem(p1, sPass, 0), "73c TryUseFunctionalItem(34181) handled in trade");
+				Assert(CountItem(p1, 34181) == 1 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+					"73c Trade blocked 34181 without consuming and emitted AC 23,15");
+			}
+			finally
+			{
+				TradeManager.CancelTrade(p1);
+				TradeManager.OnPlayerDisconnect(cid1);
+				TradeManager.OnPlayerDisconnect(cid2);
+			}
+
+			// 73d. Full 4 pet slots (PetCount >= 4) blocks pet exchange ticket without consuming & emits AC 23,15
+			p1.AddPet(PetHelper.CreateByNpcId(17214), false);
+			p1.AddPet(PetHelper.CreateByNpcId(17215), false);
+			p1.AddPet(PetHelper.CreateByNpcId(17216), false);
+			p1.AddPet(PetHelper.CreateByNpcId(17219), false);
+			Assert(p1.PetCount == 4 && p1.FreePetSlots == 0, "73d Filled all 4 pet slots");
+			p1.Inv.AddItem((ushort)30196, 1); // 斑馬兌換卷 (excl=17217)
+			byte sZebra = FindSlot(p1, 30196);
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUseExchangeTicket(p1, sZebra, 0), "73d TryUseExchangeTicket(30196) handled when pet slots full");
+			Assert(CountItem(p1, 30196) == 1 && !p1.HasPet(17217) && p1.PetCount == 4 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+				"73d Full 4 pet slots rejected 30196 without consuming and emitted AC 23,15");
+
+			// 73e. Compatibility with T41 (Potential Pill normal flow after battle/trade) & T43 (GetPreviewRewards)
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUsePotentialPill(p1, sPill, 0), "73e TryUsePotentialPill(34269) succeeded outside battle/trade");
+			Assert(CountItem(p1, 34269) == 0 && p1.Potential == 1 &&
+				p1.Str == (ushort)(baseStr + 1) && p1.Con == (ushort)(baseCon + 1) &&
+				p1.Int == (ushort)(baseInt + 1) && p1.Wis == (ushort)(baseWis + 1) &&
+				p1.Agi == (ushort)(baseAgi + 1),
+				"73e T41 compat: 34269 incremented Potential 0->1 and all 5 stats +1");
+			List<byte[]> potOut = DrainOutgoingPackets(p1);
+			bool saw213 = false;
+			for (int i = 0; i < potOut.Count; i++)
+			{
+				byte[] d = potOut[i];
+				if (d != null && d.Length >= 9 && d[4] == 23 && d[5] == 213 && d[6] == 1 && d[7] == 0 && d[8] == 1) saw213 = true;
+			}
+			Assert(saw213 && HasPacket(potOut, 23, 15), "73e T41 compat: emitted AC 23,213 and AC 23,15");
+			Assert(MallBoxHelper.GetPreviewRewards(56479).Count == 11, "73e T43 compat: 56479 preview still returns 11 rewards");
+
+			// 73f. Full-bag multi-reward box safety & invalid teleport destination unlock
+			ClearBag(p1);
+			for (byte s = 1; s <= 49; s++) p1.Inv.AddItem((ushort)34163, 1);
+			p1.Inv.AddItem((ushort)35100, 1); // 3-reward combo pack at slot 50
+			Assert(p1.Inv.unFilledCount == 0 && p1.Inv[50].ItemID == 35100, "73f Bag 50/50 full with 35100 in slot 50");
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryOpenBox(p1, 50, 0, false), "73f TryOpenBox(35100) handled on full bag");
+			Assert(p1.Inv[50].ItemID == 35100 && p1.Inv[50].Ammt == 1 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+				"73f Full bag rejected 35100 without consuming and emitted AC 23,15");
+
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUseTeleportScroll(p1, 1, 99), "73f Invalid destId=99 handled");
+			Assert(p1.Inv[1].ItemID == 34163 && p1.Inv[1].Damage == 0 && HasPacket(DrainOutgoingPackets(p1), 23, 15),
+				"73f Invalid destId=99 did not consume charge and emitted AC 23,15");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			TradeManager.OnPlayerDisconnect(cid1);
+			TradeManager.OnPlayerDisconnect(cid2);
+		}
+	}
 }

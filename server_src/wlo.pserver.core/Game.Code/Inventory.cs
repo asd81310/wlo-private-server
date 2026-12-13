@@ -209,6 +209,16 @@ namespace Game.Code
 						this[b].Clear();
 					}
 				}
+				if (!force)
+				{
+					for (byte b = 1; b < 51; b++)
+					{
+						if (this[b].ItemID == 0 && this[b].Parent != 0)
+						{
+							this[b].Clear();
+						}
+					}
+				}
 			}
 		}
 
@@ -253,6 +263,10 @@ namespace Game.Code
 				{
 					return null;
 				}
+				if (this[at].ItemID == 0 && this[at].Parent >= 1 && this[at].Parent <= 50)
+				{
+					at = this[at].Parent;
+				}
 				if (this[at].ItemID == 0 || this[at].Ammt == 0)
 				{
 					return null;
@@ -261,6 +275,7 @@ namespace Game.Code
 				invItem = new InvItem();
 				invItem.CopyFrom(this[at]);
 				invItem.Ammt = actual;
+				invItem.Parent = 0;
 				try
 				{
 					int remaining = this[at].Ammt - actual;
@@ -286,7 +301,14 @@ namespace Game.Code
 									byte key = (byte)MatrixtoNumber(r, c);
 									if (this[key].Parent == at)
 									{
-										this[key].Clear();
+										if (this[key].ItemID == 0)
+										{
+											this[key].Clear();
+										}
+										else
+										{
+											this[key].Parent = 0;
+										}
 									}
 								}
 							}
@@ -295,7 +317,14 @@ namespace Game.Code
 						{
 							if (this[k].Parent == at)
 							{
-								this[k].Clear();
+								if (this[k].ItemID == 0)
+								{
+									this[k].Clear();
+								}
+								else
+								{
+									this[k].Parent = 0;
+								}
 							}
 						}
 					}
@@ -375,7 +404,7 @@ namespace Game.Code
 				{
 					for (byte b = 1; b < 51 && remaining > 0; b++)
 					{
-						if (this[b].ItemID == item.ItemID && this[b].SpaceLeft > 0)
+						if (this[b].ItemID == item.ItemID && this[b].Parent == 0 && this[b].SpaceLeft > 0)
 						{
 							byte add = (byte)Math.Min(remaining, this[b].SpaceLeft);
 							this[b].Ammt += add;
@@ -415,6 +444,7 @@ namespace Game.Code
 								{
 									if (rr == 0 && cc == 0) continue;
 									byte key = (byte)MatrixtoNumber(array[0] + rr, array[1] + cc);
+									this[key].Clear();
 									this[key].Parent = b;
 								}
 							}
@@ -490,7 +520,11 @@ namespace Game.Code
 				}
 				foreach (KeyValuePair<ushort, int> entry in entries)
 				{
-					if (entry.Value <= 0)
+					if (entry.Value < 0)
+					{
+						return false;
+					}
+					if (entry.Value == 0)
 					{
 						continue;
 					}
@@ -509,7 +543,7 @@ namespace Game.Code
 					{
 						for (byte b = 1; b < 51 && remaining > 0; b++)
 						{
-							if (simId[b] == entry.Key && simAmt[b] < 50)
+							if (simId[b] == entry.Key && simParent[b] == 0 && simAmt[b] < 50)
 							{
 								int add = Math.Min(remaining, 50 - simAmt[b]);
 								simAmt[b] += (byte)add;
@@ -591,14 +625,23 @@ namespace Game.Code
 				{
 					return;
 				}
+				if (this[to].ItemID == 0 && this[to].Parent != 0 && this[to].Parent != from)
+				{
+					return;
+				}
 				byte actual = Math.Min(ammt, this[from].Ammt);
-				if (this[to].ItemID != 0 && !(this[from].Stackable && this[to].ItemID == this[from].ItemID && this[to].SpaceLeft > 0))
+				if (this[to].ItemID != 0 && !(this[from].Stackable && this[to].ItemID == this[from].ItemID && this[to].Parent == 0 && this[to].SpaceLeft > 0))
 				{
 					return;
 				}
 				if (this[to].ItemID == this[from].ItemID && this[from].Stackable)
 				{
-					actual = (byte)Math.Min((int)actual, this[to].SpaceLeft);
+					int space = this[to].SpaceLeft;
+					if (space <= 0)
+					{
+						return;
+					}
+					actual = (byte)Math.Min((int)actual, space);
 					if (actual == 0)
 					{
 						return;
@@ -615,6 +658,7 @@ namespace Game.Code
 					InvItem rollback = new InvItem();
 					rollback.CopyFrom(removed);
 					rollback.Ammt = (byte)(actual - placed);
+					rollback.Parent = 0;
 					AddItem(rollback, from, false);
 				}
 				if (placed > 0 && owner != null)
@@ -630,9 +674,28 @@ namespace Game.Code
 			}
 		}
 
+		private static bool HasBytes(RecievePacket p, int needed)
+		{
+			if (p == null || p.Buffer == null || needed < 0)
+			{
+				return false;
+			}
+			int ptr = p.GetPtr();
+			int limit = (p.Count < p.Buffer.Length) ? p.Count : p.Buffer.Length;
+			return ptr >= 0 && (ptr + needed) <= limit;
+		}
+
 		public void ProcessSocket(RecievePacket p)
 		{
+			if (p == null || p.Buffer == null)
+			{
+				return;
+			}
 			p.SetPtr();
+			if (!HasBytes(p, 2))
+			{
+				return;
+			}
 			byte b = p.Unpack8();
 			byte b2 = p.Unpack8();
 			if (b != 23)
@@ -643,26 +706,47 @@ namespace Game.Code
 			{
 			case 10:
 			{
+				if (!HasBytes(p, 3))
+				{
+					break;
+				}
 				byte b6 = p.Unpack8();
 				byte b7 = p.Unpack8();
 				byte b8 = p.Unpack8();
-				if (b6 > 0 && b6 < 51 && b8 > 0 && b8 < 51 && b7 > 0 && b7 < 51)
+				if (b6 < 1 || b6 > 50 || b8 < 1 || b8 > 50 || b7 == 0 || b7 > 50)
 				{
-					MoveItem(b6, b8, b7);
+					break;
 				}
+				MoveItem(b6, b8, b7);
 				break;
 			}
 			case 15:
 			{
+				if (!HasBytes(p, 3))
+				{
+					break;
+				}
 				byte slot = p.Unpack8();
 				byte qty = p.Unpack8();
 				byte target = p.Unpack8();
-				if (qty == 0) qty = 1;
-				if (slot >= 1 && slot <= 50 && this[slot].ItemID == 0 && this[slot].Parent >= 1 && this[slot].Parent <= 50)
+				if (slot < 1 || slot > 50)
 				{
-					slot = this[slot].Parent;
+					break;
 				}
-				if (slot >= 1 && slot <= 50 && this[slot].ItemID > 0)
+				if (qty == 0) qty = 1;
+				bool hasUseItem = false;
+				lock (mylock)
+				{
+					if (this[slot].ItemID == 0 && this[slot].Parent >= 1 && this[slot].Parent <= 50)
+					{
+						slot = this[slot].Parent;
+					}
+					if (this[slot].ItemID > 0 && this[slot].Ammt > 0)
+					{
+						hasUseItem = true;
+					}
+				}
+				if (hasUseItem)
 				{
 					onItemUsed(slot, target, qty);
 				}
@@ -671,18 +755,44 @@ namespace Game.Code
 			case 3:
 			case 124:
 			{
+				if (!HasBytes(p, 3))
+				{
+					break;
+				}
 				byte b3 = p.Unpack8();
 				byte b4 = p.Unpack8();
 				byte b5 = p.Unpack8();
-				if (b3 >= 1 && b3 <= 50 && this[b3].ItemID == 0 && this[b3].Parent >= 1 && this[b3].Parent <= 50)
+				if (b3 < 1 || b3 > 50 || b4 == 0)
 				{
-					b3 = this[b3].Parent;
+					break;
 				}
-				if (b3 >= 1 && b3 <= 50 && b4 > 0 && this[b3].ItemID > 0)
+				byte actual = 0;
+				ushort iid = 0;
+				bool shouldDismount = false;
+				bool canDrop = false;
+				lock (mylock)
 				{
-					byte actual = Math.Min(b4, this[b3].Ammt);
-					ushort iid = this[b3].ItemID;
-					if (IsMountedVehicleSlot(b3))
+					if (this[b3].ItemID == 0 && this[b3].Parent >= 1 && this[b3].Parent <= 50)
+					{
+						b3 = this[b3].Parent;
+					}
+					if (this[b3].ItemID > 0 && this[b3].Ammt > 0)
+					{
+						actual = Math.Min(b4, this[b3].Ammt);
+						if (actual > 0)
+						{
+							iid = this[b3].ItemID;
+							canDrop = true;
+							if (actual >= this[b3].Ammt && IsMountedVehicleSlot(b3))
+							{
+								shouldDismount = true;
+							}
+						}
+					}
+				}
+				if (canDrop)
+				{
+					if (shouldDismount && owner != null)
 					{
 						owner.DismountVehicle(true, b3);
 					}
@@ -719,7 +829,7 @@ namespace Game.Code
 				InvItem anchor = this[cell];
 				if (anchor.ItemID != 0)
 				{
-					return item.Stackable && anchor.ItemID == item.ItemID && anchor.SpaceLeft > 0;
+					return item.Stackable && anchor.ItemID == item.ItemID && anchor.Parent == 0 && anchor.SpaceLeft > 0;
 				}
 				for (int i = 0; i < h; i++)
 				{
@@ -803,6 +913,10 @@ namespace Game.Code
 			bool toggleTent = false;
 			lock (mylock)
 			{
+				if (this[slot].ItemID == 0 && this[slot].Parent >= 1 && this[slot].Parent <= 50)
+				{
+					slot = this[slot].Parent;
+				}
 				src = this[slot];
 				if (src == null || src.ItemID == 0 || src.Ammt == 0)
 				{

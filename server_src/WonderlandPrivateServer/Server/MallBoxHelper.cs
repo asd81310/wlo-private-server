@@ -463,6 +463,84 @@ namespace Server
 			}
 		}
 
+		private static bool IsPlayerInBattle(Player r)
+		{
+			if (r == null) return true;
+			if (r.MyBattle != null) return true;
+			if (r.CharID > 0 && BattleManager.IsInBattle(r.CharID)) return true;
+			return false;
+		}
+
+		private static bool IsPlayerInTrade(Player r)
+		{
+			if (r == null) return true;
+			if (r.CharID > 0 && TradeManager.IsInTrade(r.CharID)) return true;
+			return false;
+		}
+
+		private static bool RejectIfBusy(Player r, string tag)
+		{
+			if (r == null) return true;
+			if (IsPlayerInBattle(r))
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, tag + " 戰鬥中無法使用此道具！");
+				return true;
+			}
+			if (IsPlayerInTrade(r))
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, tag + " 交易中無法使用此道具！");
+				return true;
+			}
+			return false;
+		}
+
+		private static void RollbackGrantedItems(Inventory inv, List<KeyValuePair<ushort, int>> granted)
+		{
+			if (inv == null || granted == null) return;
+			for (int g = granted.Count - 1; g >= 0; g--)
+			{
+				ushort itemId = granted[g].Key;
+				int remaining = granted[g].Value;
+				for (int s = 50; s >= 1 && remaining > 0; s--)
+				{
+					InvItem cell = inv[(byte)s];
+					if (cell != null && cell.ItemID == itemId && cell.Ammt > 0)
+					{
+						byte take = (remaining > cell.Ammt) ? cell.Ammt : (byte)remaining;
+						InvItem rem = inv.RemoveItem((byte)s, take, true);
+						if (rem != null && rem.Ammt > 0)
+						{
+							remaining -= rem.Ammt;
+						}
+						else
+						{
+							break;
+						}
+					}
+				}
+			}
+		}
+
+		private static bool IsFunctionalItemId(ushort iid)
+		{
+			switch (iid)
+			{
+				case 34136: case 34145: case 34086:
+				case 34146: case 34108: case 34147: case 34131: case 34185:
+				case 34143: case 34186: case 34144: case 34187: case 34188:
+				case 34189: case 34190: case 34101:
+				case 34119: case 34120: case 34121:
+				case 34105: case 34104:
+				case 34335: case 34337: case 34336: case 34338: case 34340:
+				case 34181:
+					return true;
+				default:
+					return false;
+			}
+		}
+
 		public static bool TryOpenBox(Player r, byte slot, ushort expectedItemId)
 		{
 			return TryOpenBox(r, slot, expectedItemId, true);
@@ -490,11 +568,26 @@ namespace Server
 			WeightedReward[] weightedList;
 			if (_fixedBoxes.TryGetValue(boxId, out fixedList))
 			{
+				if (RejectIfBusy(r, "[禮包]"))
+				{
+					return true;
+				}
 				rewards = fixedList;
 			}
 			else if (_randomBags.TryGetValue(boxId, out weightedList))
 			{
-				rewards = new BoxReward[] { RollWeighted(weightedList) };
+				if (RejectIfBusy(r, "[禮包]"))
+				{
+					return true;
+				}
+				BoxReward rolled = RollWeighted(weightedList);
+				if (rolled.ItemID == 0 || rolled.Qty == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[禮包] 獎勵設定異常，無法開啟！");
+					return true;
+				}
+				rewards = new BoxReward[] { rolled };
 			}
 			else
 			{
@@ -509,20 +602,36 @@ namespace Server
 				return TryUseFunctionalItem(r, slot, expectedItemId);
 			}
 
+			if (rewards == null || rewards.Length == 0)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[禮包] 獎勵設定異常，無法開啟！");
+				return true;
+			}
+
 			List<KeyValuePair<ushort, int>> batch = new List<KeyValuePair<ushort, int>>(rewards.Length);
 			for (int i = 0; i < rewards.Length; i++)
 			{
+				if (rewards[i].ItemID == 0 || rewards[i].Qty == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[禮包] 獎勵設定異常，無法開啟！");
+					return true;
+				}
 				batch.Add(new KeyValuePair<ushort, int>(rewards[i].ItemID, rewards[i].Qty));
 			}
 			bool canFit = r.Inv.CanAddBatch(batch);
 			if (!canFit && src.Ammt == 1 && rewards.Length == 1)
 			{
 				ItemPriceInfo rewInfo = ItemDatLoader.Get(rewards[0].ItemID);
-				byte cw = (rewInfo != null && rewInfo.CellWidth > 0) ? rewInfo.CellWidth : (byte)1;
-				byte ch = (rewInfo != null && rewInfo.CellHeight > 0) ? rewInfo.CellHeight : (byte)1;
-				if (cw == 1 && ch == 1)
+				if (rewInfo != null)
 				{
-					canFit = true;
+					byte cw = (rewInfo.CellWidth > 0) ? rewInfo.CellWidth : (byte)1;
+					byte ch = (rewInfo.CellHeight > 0) ? rewInfo.CellHeight : (byte)1;
+					if (cw == 1 && ch == 1 && rewards[0].Qty <= 50)
+					{
+						canFit = true;
+					}
 				}
 			}
 			if (!canFit)
@@ -539,13 +648,19 @@ namespace Server
 				return true;
 			}
 
+			List<KeyValuePair<ushort, int>> granted = new List<KeyValuePair<ushort, int>>(rewards.Length);
 			StringBuilder sb = new StringBuilder();
 			for (int i = 0; i < rewards.Length; i++)
 			{
 				BoxReward rew = rewards[i];
 				int added = r.Inv.AddItem(rew.ItemID, rew.Qty);
-				if (added <= 0 && rewards.Length == 1)
+				if (added > 0)
 				{
+					granted.Add(new KeyValuePair<ushort, int>(rew.ItemID, added));
+				}
+				if (added < rew.Qty)
+				{
+					RollbackGrantedItems(r.Inv, granted);
 					r.Inv.AddItem(boxId, 1);
 					r.Send(Tools.FromFormat("bb", 23, 15));
 					SendChatNotice(r, "[禮包] 背包空間不足，無法開啟！");
@@ -597,12 +712,16 @@ namespace Server
 			{
 				return false;
 			}
+			if (RejectIfBusy(r, "[兌換]"))
+			{
+				return true;
+			}
 
 			// Branch A: Pet Exchange Ticket (ExclusiveNpcID > 0)
 			if (info.ExclusiveNpcID > 0)
 			{
 				ushort npcId = info.ExclusiveNpcID;
-				if (r.FreePetSlots <= 0)
+				if (r.PetCount >= 4 || r.FreePetSlots <= 0)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
 					SendChatNotice(r, "[兌換] 寵物欄已滿（最多 4 隻），無法兌換！");
@@ -673,11 +792,14 @@ namespace Server
 			if (!canFit && src.Ammt == 1)
 			{
 				ItemPriceInfo tgtInfo = ItemDatLoader.Get(targetId);
-				byte cw = (tgtInfo != null && tgtInfo.CellWidth > 0) ? tgtInfo.CellWidth : (byte)1;
-				byte ch = (tgtInfo != null && tgtInfo.CellHeight > 0) ? tgtInfo.CellHeight : (byte)1;
-				if (cw == 1 && ch == 1)
+				if (tgtInfo != null)
 				{
-					canFit = true;
+					byte cw = (tgtInfo.CellWidth > 0) ? tgtInfo.CellWidth : (byte)1;
+					byte ch = (tgtInfo.CellHeight > 0) ? tgtInfo.CellHeight : (byte)1;
+					if (cw == 1 && ch == 1)
+					{
+						canFit = true;
+					}
 				}
 			}
 			if (!canFit)
@@ -759,23 +881,38 @@ namespace Server
 			{
 				return false;
 			}
+			if (RejectIfBusy(r, "[傳送]"))
+			{
+				return true;
+			}
 			TownDest town;
 			if (!_teleportTowns.TryGetValue(destId, out town))
 			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
 				SendChatNotice(r, "[傳送] 無效的傳送目的地");
 				return true;
 			}
 			ushort itemId = src.ItemID;
 			if (itemId == 34169)
 			{
-				r.Inv.RemoveItem(slot, 1, true);
+				InvItem remScroll = r.Inv.RemoveItem(slot, 1, true);
+				if (remScroll == null || remScroll.Ammt == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
 			}
 			else
 			{
 				// 34163 神行卷軸 (25次)
 				if (src.Damage + 1 >= 25)
 				{
-					r.Inv.RemoveItem(slot, 1, true);
+					InvItem remScroll = r.Inv.RemoveItem(slot, 1, true);
+					if (remScroll == null || remScroll.Ammt == 0)
+					{
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						return true;
+					}
 				}
 				else
 				{
@@ -817,6 +954,10 @@ namespace Server
 				return false;
 			}
 			ushort iid = src.ItemID;
+			if (IsFunctionalItemId(iid) && RejectIfBusy(r, "[道具]"))
+			{
+				return true;
+			}
 
 			// 1. EXP Capsules (1% / 2% / 3%)
 			int expPct = 0;
@@ -825,7 +966,7 @@ namespace Server
 			else if (iid == 34086) expPct = 3;
 			if (expPct > 0)
 			{
-				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				int maxExp = r.CalcMaxExp(BitConverter.GetBytes(r.Reborn)[0], r.Level);
 				int gain = Math.Max(1, maxExp * expPct / 100);
 				r.TotalExp += gain;
@@ -856,7 +997,7 @@ namespace Server
 			}
 			if (expMult > 1.0)
 			{
-				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				r.ExpBoostMultiplier = expMult;
 				r.ExpBoostUntil = DateTime.Now.AddHours(hours);
 				r.Send(Tools.FromFormat("bb", 23, 15));
@@ -875,10 +1016,11 @@ namespace Server
 				PetData pet = (r.ActivePetSlot > 0) ? r.GetPet(r.ActivePetSlot) : null;
 				if (pet == null)
 				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
 					SendChatNotice(r, "[道具] 請先設定出戰夥伴！");
 					return true;
 				}
-				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				pet.Amity = (byte)Math.Min(100, (int)pet.Amity + amityDelta);
 				r.SendPetAllStats(pet);
 				r.Send(Tools.FromFormat("bb", 23, 15));
@@ -902,10 +1044,11 @@ namespace Server
 				}
 				if (repaired == 0)
 				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
 					SendChatNotice(r, "[道具] 目前身上沒有損壞的裝備需要修復！");
 					return true;
 				}
-				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				r.Send8_1(false);
 				r.Send(Tools.FromFormat("bb", 23, 15));
 				SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復 {1} 件裝備！", ResolveItemName(iid), repaired));
@@ -918,10 +1061,11 @@ namespace Server
 			{
 				if (r.CurHP >= r.FullHP)
 				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
 					SendChatNotice(r, "[道具] 生命值已滿！");
 					return true;
 				}
-				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				r.CurHP = r.FullHP;
 				r.Send8_1(false);
 				r.Send(Tools.FromFormat("bb", 23, 15));
@@ -931,10 +1075,11 @@ namespace Server
 			{
 				if (r.CurSP >= r.FullSP)
 				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
 					SendChatNotice(r, "[道具] 魔力值已滿！");
 					return true;
 				}
-				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				r.CurSP = r.FullSP;
 				r.Send8_1(false);
 				r.Send(Tools.FromFormat("bb", 23, 15));
@@ -944,7 +1089,7 @@ namespace Server
 			// 6. 練功島招待卷 (34181)
 			if (iid == 34181)
 			{
-				if (r.Inv.RemoveItem(slot, 1, true) == null) return true;
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				if (r.CurMap != null)
 				{
 					AC23._lastTeleport[r.CharID] = DateTime.Now;
@@ -1011,6 +1156,7 @@ namespace Server
 			if (src == null || src.ItemID == 0 || src.Ammt == 0) return false;
 			ushort iid = src.ItemID;
 			if (iid != 34269 && iid != 34289 && iid != 34350 && iid != 34351) return false;
+			if (RejectIfBusy(r, "[潛能]")) return true;
 
 			PetData pet = null;
 			if (target >= 1 && target <= 4)
@@ -1254,10 +1400,18 @@ namespace Server
 
 		private static BoxReward RollWeighted(WeightedReward[] pool)
 		{
+			if (pool == null || pool.Length == 0)
+			{
+				return new BoxReward(0, 0);
+			}
 			int total = 0;
 			for (int i = 0; i < pool.Length; i++)
 			{
-				total += pool[i].Weight;
+				if (pool[i].Weight > 0) total += pool[i].Weight;
+			}
+			if (total <= 0)
+			{
+				return new BoxReward(0, 0);
 			}
 			int roll;
 			lock (_rngLock)

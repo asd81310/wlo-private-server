@@ -14,8 +14,22 @@ namespace Wonderland_Private_Server.ActionCodes
 			get { return 50; }
 		}
 
+		private static bool HasRemaining(RecievePacket r, int needed)
+		{
+			if (r == null || r.Buffer == null || needed < 0)
+			{
+				return false;
+			}
+			int ptr = r.GetPtr();
+			return ptr >= 0 && ptr <= r.Count && (r.Count - ptr) >= needed;
+		}
+
 		public override void ProcessPkt(Player p, RecievePacket r)
 		{
+			if (p == null || r == null || r.Buffer == null || r.GetPtr() < 0 || r.GetPtr() >= r.Count)
+			{
+				return;
+			}
 			try
 			{
 				byte sub = r.Unpack8();
@@ -30,9 +44,18 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 				}
 
+				if (!BattleManager.IsInBattle(p.CharID))
+				{
+					return;
+				}
+
 				if (sub == 1)
 				{
-					// Client battle command: srcX, srcY, dstX, dstY, skillID
+					// Client battle command: srcX(1), srcY(1), dstX(1), dstY(1), skillID(2)
+					if (!HasRemaining(r, 6))
+					{
+						return;
+					}
 					byte srcX = r.Unpack8();
 					byte srcY = r.Unpack8();
 					byte dstX = r.Unpack8();
@@ -42,22 +65,36 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				else if (sub == 2)
 				{
-					// In-battle item use (verified aLogin.exe 0x006C7E52..0x006C80F8)
+					// In-battle item use (verified aLogin.exe 0x006C7E52..0x006C80F8):
+					// srcX(1), srcY(1), dstX(1), dstY(1), itemId(2) + optional [unk1(1), unk2(1), invSlot(1)]
+					if (!HasRemaining(r, 6))
+					{
+						return;
+					}
 					byte srcX = r.Unpack8();
 					byte srcY = r.Unpack8();
 					byte dstX = r.Unpack8();
 					byte dstY = r.Unpack8();
 					ushort itemId = r.Unpack16();
-					byte invSlot = 0;
-					try
+					if (itemId == 0)
 					{
+						return;
+					}
+					byte invSlot = 0;
+					int extraBytes = r.Count - r.GetPtr();
+					if (extraBytes > 0)
+					{
+						if (extraBytes < 3)
+						{
+							return;
+						}
 						r.Unpack8();
 						r.Unpack8();
 						invSlot = r.Unpack8();
-					}
-					catch
-					{
-						invSlot = 0;
+						if (invSlot < 1 || invSlot > 50)
+						{
+							return;
+						}
 					}
 					BattleManager.OnPlayerUseItem(p, srcX, srcY, dstX, dstY, itemId, invSlot);
 				}

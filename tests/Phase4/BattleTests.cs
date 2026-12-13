@@ -1600,4 +1600,305 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p2);
 		}
 	}
+
+	private static RecievePacket BuildPacketForHandler(byte ac, byte[] payload)
+	{
+		int bodyLen = 1 + ((payload != null) ? payload.Length : 0);
+		byte[] buf = new byte[4 + bodyLen];
+		buf[0] = 244;
+		buf[1] = 68;
+		buf[2] = (byte)(bodyLen & 0xFF);
+		buf[3] = (byte)((bodyLen >> 8) & 0xFF);
+		buf[4] = ac;
+		if (payload != null && payload.Length > 0)
+		{
+			Buffer.BlockCopy(payload, 0, buf, 5, payload.Length);
+		}
+		RecievePacket rp = new RecievePacket(buf);
+		rp.Unpack8();
+		return rp;
+	}
+
+	private static byte[] BuildAC11Sub2Payload(byte kind, uint npcId, ushort clickId)
+	{
+		byte[] p = new byte[8];
+		p[0] = 2;
+		p[1] = kind;
+		p[2] = (byte)(npcId & 0xFF);
+		p[3] = (byte)((npcId >> 8) & 0xFF);
+		p[4] = (byte)((npcId >> 16) & 0xFF);
+		p[5] = (byte)((npcId >> 24) & 0xFF);
+		p[6] = (byte)(clickId & 0xFF);
+		p[7] = (byte)((clickId >> 8) & 0xFF);
+		return p;
+	}
+
+	public static void T76_Battle_AC11AndAC50PacketBoundsAndSafeMapGuards(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 76] AC11 & AC50 Packet Bounds, SafeMap/Tent/Trade Guards, Non-Battle Ignore & AnimDone Flow");
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1, cid2 = c.Cid2;
+		GameMap sharedMap = c.Map;
+		byte prevActivePet = p1.ActivePetSlot;
+
+		Wonderland_Private_Server.ActionCodes.AC11 ac11 = new Wonderland_Private_Server.ActionCodes.AC11();
+		Wonderland_Private_Server.ActionCodes.AC50 ac50 = new Wonderland_Private_Server.ActionCodes.AC50();
+
+		FieldInfo npcsField = typeof(NpcDatLoader).GetField("_npcs", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, NpcInfo> npcDict = (Dictionary<ushort, NpcInfo>)npcsField.GetValue(null);
+		FieldInfo evMapsField = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> evMapDict = (Dictionary<ushort, EvMap>)evMapsField.GetValue(null);
+
+		const ushort synMobId = 65076;
+		const ushort synMapId = 65076;
+		const ushort safeMapId = 12000;
+		const ushort synClickId = 65076;
+		bool hadSafeMapEntry = evMapDict.ContainsKey(safeMapId);
+		EvMap origSafeMap = hadSafeMapEntry ? evMapDict[safeMapId] : null;
+		bool hadSafeClickNpc = (origSafeMap != null && origSafeMap.npcs != null && origSafeMap.npcs.ContainsKey(synClickId));
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			TradeManager.CancelTrade(p1);
+			TradeManager.CancelTrade(p2);
+			p1.SetActivePet(0, false);
+			p1.FillHP();
+			p1.FillSP();
+			p1.CurMap = sharedMap;
+			DrainOutgoingPackets(p1);
+
+			// 76a. Null player, null packet, null buffer, empty/EOF buffer, and truncated packets never throw
+			ac11.ProcessPkt(null, null);
+			ac11.ProcessPkt(p1, null);
+			ac11.ProcessPkt(null, BuildPacketForHandler(11, new byte[] { 1 }));
+			ac11.ProcessPkt(p1, new RecievePacket((byte[])null));
+			ac11.ProcessPkt(p1, new RecievePacket(new byte[0]));
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, new byte[0])); // ptr == Count (no sub byte)
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, new byte[] { 2 }));
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, new byte[] { 2, 3, 1, 0, 0, 0, 1 })); // 6B < 7B
+
+			ac50.ProcessPkt(null, null);
+			ac50.ProcessPkt(p1, null);
+			ac50.ProcessPkt(null, BuildPacketForHandler(50, new byte[] { 6 }));
+			ac50.ProcessPkt(p1, new RecievePacket((byte[])null));
+			ac50.ProcessPkt(p1, new RecievePacket(new byte[0]));
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[0])); // ptr == Count (no sub byte)
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2 }));
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2 }));
+			Assert(!BattleManager.IsInBattle(cid1), "76a: Null/null-buffer/truncated AC11 & AC50 packets handled safely without starting battle");
+
+			// Setup isolated synthetic mob + EvMap entries for non-safe map (65076) and safe map (12000)
+			NpcInfo synMob = new NpcInfo();
+			synMob.NpcID = synMobId;
+			synMob.Name = "T76WildMob";
+			synMob.Type = 1;
+			synMob.Level = 3;
+			synMob.HP = 5000;
+			synMob.SP = 20;
+			synMob.STR = 5;
+			synMob.CON = 1;
+			synMob.AGI = 1;
+			npcDict[synMobId] = synMob;
+
+			EvNpc synEvNpc = new EvNpc();
+			synEvNpc.clickId = synClickId;
+			synEvNpc.npcId = synMobId;
+
+			EvMap wildEvMap = new EvMap();
+			wildEvMap.npcs[synClickId] = synEvNpc;
+			evMapDict[synMapId] = wildEvMap;
+
+			if (!hadSafeMapEntry)
+			{
+				EvMap safeEvMap = new EvMap();
+				safeEvMap.npcs[synClickId] = synEvNpc;
+				evMapDict[safeMapId] = safeEvMap;
+			}
+			else if (origSafeMap != null && origSafeMap.npcs != null && !hadSafeClickNpc)
+			{
+				origSafeMap.npcs[synClickId] = synEvNpc;
+			}
+
+			byte[] validSub2 = BuildAC11Sub2Payload(3, synMobId, synClickId);
+
+			// 76b. AC11 sub=2 blocked on SafeMap, Tent, MapID uint overflow, Trade, and truncated payload
+			Assert(BattleManager.IsSafeMap(safeMapId), "76b: Map 12000 is confirmed safe map");
+			p1.CurMap = new GenericMap(safeMapId);
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, validSub2));
+			Assert(!BattleManager.IsInBattle(cid1), "76b: AC11 sub=2 blocked on safe map 12000");
+
+			Tent tentMap = new Tent(p1);
+			p1.CurMap = tentMap;
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, validSub2));
+			Assert(!BattleManager.IsInBattle(cid1), "76b: AC11 sub=2 blocked inside Tent (MapType.Tent)");
+
+			// uint MapID overflow guard: (ushort)(65536u + synMapId) would wrap to synMapId if unchecked
+			GameMap overflowMap = new GameMap();
+			overflowMap.MapID = 65536u + (uint)synMapId;
+			p1.CurMap = overflowMap;
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, validSub2));
+			Assert(!BattleManager.IsInBattle(cid1), "76b: AC11 sub=2 blocked when IMap.MapID > ushort.MaxValue");
+
+			GenericMap wildMap = new GenericMap(synMapId);
+			p1.CurMap = wildMap;
+			p2.CurMap = wildMap;
+			string tradeMsg;
+			Assert(TradeManager.RequestTrade(p1, p2, out tradeMsg) && TradeManager.IsInTrade(cid1),
+				"76b: Entered trade state for AC11 trade-guard check");
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, validSub2));
+			Assert(!BattleManager.IsInBattle(cid1), "76b: AC11 sub=2 blocked while player is in trade");
+			TradeManager.CancelTrade(p1);
+			Assert(!TradeManager.IsInTrade(cid1), "76b: Exited trade cleanly");
+
+			// Truncated sub=2 on valid wild map still blocked
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, new byte[] { 2, 3, (byte)(synMobId & 0xFF), (byte)(synMobId >> 8), 0, 0, 1 }));
+			Assert(!BattleManager.IsInBattle(cid1), "76b: Truncated AC11 sub=2 (6B payload) blocked on wild map");
+
+			// Valid AC11 sub=2 on non-safe wild map succeeds
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, validSub2));
+			Assert(BattleManager.IsInBattle(cid1), "76b: Valid AC11 sub=2 on wild map started battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			MethodInfo tryGetMi = sessDict.GetType().GetMethod("TryGetValue");
+			object[] gArgs1 = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, gArgs1) && gArgs1[1] != null, "76b: Retrieved active session from AC11 sub=2");
+			object firstSess = gArgs1[1];
+
+			// Duplicate AC11 sub=2 while already in battle is ignored (keeps same session)
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, validSub2));
+			object[] gArgs2 = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, gArgs2) && object.ReferenceEquals(firstSess, gArgs2[1]),
+				"76b: AC11 sub=2 ignored while already in battle");
+
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+
+			// 76c. Non-battle AC50 commands (sub=1, sub=2, sub=6) are safely ignored
+			Assert(!BattleManager.IsInBattle(cid1), "76c: Confirmed player is out of battle");
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, 1, 2, 0x11, 0x27 }));
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, 0x29, 0xA0, 0, 0, 1 }));
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 6 }));
+			List<byte[]> outOfBattlePkts = DrainOutgoingPackets(p1);
+			Assert(!BattleManager.IsInBattle(cid1) && outOfBattlePkts.Count == 0,
+				"76c: AC50 sub=1/2/6 safely ignored when not in battle (emitted=" + outOfBattlePkts.Count + ")");
+
+			// 76d. In-battle AC50 bounds, truncation & invSlot validation
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Inv.AddItem((ushort)41001, 2);
+			p1.FillHP();
+			p1.FillSP();
+			p1.CurHP = Math.Max(1, p1.FullHP - 20);
+
+			List<NpcInfo> testMobs = new List<NpcInfo>();
+			testMobs.Add(synMob);
+			Assert(BattleManager.StartWildBattle(p1, testMobs, 140), "76d: Started solo battle for AC50 bounds check");
+			DrainOutgoingPackets(p1);
+
+			object[] bArgs = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, bArgs) && bArgs[1] != null, "76d: Retrieved solo BattleSession");
+			object sess = bArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			List<Game.Battle.MobFighter> mobs = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sess);
+
+			// Truncated AC50 sub=1 (< 6 payload bytes)
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1 }));
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, 1, 2 }));
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, 1, 2, 0x11 }));
+			Assert((bool)sessType.GetField("WaitingForAction").GetValue(sess) &&
+				part0.GetType().GetField("PendingPlayerCmd").GetValue(part0) == null,
+				"76d: Truncated AC50 sub=1 packets ignored");
+
+			// Truncated AC50 sub=2 (< 6 bytes, or partial trailer 7..8 bytes) & invalid itemId/invSlot (0, 51)
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2 }));
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, 0x29 }));
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, 0x29, 0xA0, 0 })); // 7B partial trailer
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, 0x29, 0xA0, 0, 0 })); // 8B partial trailer
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, 0, 0, 0, 0, 1 })); // itemId=0
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, 0x29, 0xA0, 0, 0, 0 })); // invSlot=0 out of bounds
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, 0x29, 0xA0, 0, 0, 51 })); // invSlot=51 out of bounds
+			Assert((bool)sessType.GetField("WaitingForAction").GetValue(sess) &&
+				part0.GetType().GetField("PendingPlayerCmd").GetValue(part0) == null,
+				"76d: Truncated and out-of-bounds AC50 sub=2 packets ignored");
+
+			// Valid AC50 sub=2 (itemId=41001, invSlot=1) resolves round
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, 0x29, 0xA0, 0, 0, 1 }));
+			Assert(!(bool)sessType.GetField("WaitingForAction").GetValue(sess),
+				"76d: Valid AC50 sub=2 with invSlot=1 accepted and resolved round");
+
+			// Reset to WaitingForAction and verify valid AC50 sub=1 (skill 10001 = 0x2711)
+			object tqObj = sessType.GetField("TurnQueue").GetValue(sess);
+			MethodInfo tqClear = tqObj.GetType().GetMethod("Clear");
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			int mobHpBeforeAtk = mobs[0].CurHP;
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, mobs[0].GridX, mobs[0].GridY, 0x11, 0x27 }));
+			// If mob acted first due to higher SPD, advance TurnQueue so player's queued attack executes
+			PropertyInfo tqCountProp = tqObj.GetType().GetProperty("Count");
+			int guard = 0;
+			while (mobs[0].CurHP >= mobHpBeforeAtk && (int)tqCountProp.GetValue(tqObj, null) > 0 && guard++ < 5)
+			{
+				sessType.GetField("LastActionSentAt").SetValue(sess, DateTime.Now.AddSeconds(-5));
+				BattleManager.OnClientAnimDone(p1);
+			}
+			Assert(!(bool)sessType.GetField("WaitingForAction").GetValue(sess) && mobs[0].CurHP < mobHpBeforeAtk,
+				"76d: Valid AC50 sub=1 accepted and dealt damage (" + mobHpBeforeAtk + " -> " + mobs[0].CurHP + ")");
+
+			// 76e. AC11 sub=1, AC11 sub=10, and AC50 sub=6 all trigger BattleManager.OnClientAnimDone and advance round
+			byte[] animAc11Subs = new byte[] { 1, 10 };
+			for (int i = 0; i < animAc11Subs.Length; i++)
+			{
+				tqClear.Invoke(tqObj, null);
+				sessType.GetField("WaitingForAnim").SetValue(sess, true);
+				sessType.GetField("WaitingForAction").SetValue(sess, false);
+				sessType.GetField("LastActionSentAt").SetValue(sess, DateTime.Now.AddSeconds(-2));
+				DrainOutgoingPackets(p1);
+				ac11.ProcessPkt(p1, BuildPacketForHandler(11, new byte[] { animAc11Subs[i] }));
+				bool wAnim = (bool)sessType.GetField("WaitingForAnim").GetValue(sess);
+				bool wAct = (bool)sessType.GetField("WaitingForAction").GetValue(sess);
+				Assert(!wAnim && wAct, "76e: AC11 sub=" + animAc11Subs[i] + " triggered OnClientAnimDone and advanced to next round");
+			}
+
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, true);
+			sessType.GetField("WaitingForAction").SetValue(sess, false);
+			sessType.GetField("LastActionSentAt").SetValue(sess, DateTime.Now.AddSeconds(-2));
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 6 }));
+			Assert(!(bool)sessType.GetField("WaitingForAnim").GetValue(sess) &&
+				(bool)sessType.GetField("WaitingForAction").GetValue(sess),
+				"76e: AC50 sub=6 triggered OnClientAnimDone and advanced to next round");
+		}
+		finally
+		{
+			npcDict.Remove(synMobId);
+			evMapDict.Remove(synMapId);
+			if (!hadSafeMapEntry)
+			{
+				evMapDict.Remove(safeMapId);
+			}
+			else if (origSafeMap != null && origSafeMap.npcs != null && !hadSafeClickNpc)
+			{
+				origSafeMap.npcs.Remove(synClickId);
+			}
+			TradeManager.CancelTrade(p1);
+			TradeManager.CancelTrade(p2);
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			p1.CurMap = sharedMap;
+			p2.CurMap = sharedMap;
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
 }

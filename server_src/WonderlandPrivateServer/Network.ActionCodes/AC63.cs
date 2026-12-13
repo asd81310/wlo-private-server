@@ -1,11 +1,15 @@
 ﻿using System;
 using System.IO;
+using System.Text;
 using Game;
 
 namespace Network.ActionCodes
 {
 	public class AC63 : AC
 	{
+		public const int MinCredentialLength = 4;
+		public const int MaxCredentialLength = 14;
+
 		public override int ID
 		{
 			get
@@ -14,8 +18,49 @@ namespace Network.ActionCodes
 			}
 		}
 
+		public static bool IsValidCredential(string value)
+		{
+			if (string.IsNullOrWhiteSpace(value))
+			{
+				return false;
+			}
+			if (value.Length < MinCredentialLength || value.Length > MaxCredentialLength)
+			{
+				return false;
+			}
+			for (int i = 0; i < value.Length; i++)
+			{
+				if (char.IsControl(value[i]) || char.IsWhiteSpace(value[i]))
+				{
+					return false;
+				}
+			}
+			int byteLen = Encoding.GetEncoding(950).GetByteCount(value);
+			return byteLen >= MinCredentialLength && byteLen <= MaxCredentialLength;
+		}
+
+		private static bool TryUnpackString(RecievePacket r, out string value)
+		{
+			value = null;
+			if (r == null || r.Buffer == null || r.GetPtr() >= r.Buffer.Length)
+			{
+				return false;
+			}
+			int len = r.Buffer[r.GetPtr()];
+			if (r.GetPtr() + 1 + len > r.Buffer.Length)
+			{
+				return false;
+			}
+			value = r.UnpackString();
+			return true;
+		}
+
 		public override void ProcessPkt(Player p, RecievePacket r)
 		{
+			if (p == null || r == null || r.Buffer == null || r.GetPtr() >= r.Buffer.Length)
+			{
+				return;
+			}
 			switch (r.Unpack8())
 			{
 			case 0:
@@ -30,11 +75,18 @@ namespace Network.ActionCodes
 			case 1:
 			case 3:
 				break;
+			default:
+				PacketTrace.Unhandled(p, r, "AC63 switch has no case for this sub");
+				break;
 			}
 		}
 
 		private void Recv0(ref Player p, RecievePacket r)
 		{
+			if (p == null)
+			{
+				return;
+			}
 			try
 			{
 				File.AppendAllText(System.ServerLog.LogPath("_ac63_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] Recv0 logout, name='" + p.CharName + "' slot=" + p.Slot + "\r\n");
@@ -44,7 +96,7 @@ namespace Network.ActionCodes
 			}
 			try
 			{
-				if (!string.IsNullOrEmpty(p.CharName))
+				if (!string.IsNullOrEmpty(p.CharName) && cGlobal.gCharacterDataBase != null)
 				{
 					cGlobal.gCharacterDataBase.unLockName(p.CharName);
 				}
@@ -84,7 +136,10 @@ namespace Network.ActionCodes
 			}
 			try
 			{
-				cGlobal.gCharacterDataBase.OnCharacterLeave(p);
+				if (cGlobal.gCharacterDataBase != null)
+				{
+					cGlobal.gCharacterDataBase.OnCharacterLeave(p);
+				}
 			}
 			catch (Exception ex)
 			{
@@ -98,8 +153,12 @@ namespace Network.ActionCodes
 			}
 			try { p.Clear(); } catch { }
 			p.Slot = 0;
-			p.UserAcc.UserName = "";
-			p.UserAcc.DataBaseID = 0u;
+			if (p.UserAcc != null)
+			{
+				p.UserAcc.UserName = "";
+				p.UserAcc.DataBaseID = 0u;
+				p.UserAcc.GMlvl = 0;
+			}
 			try
 			{
 				p.Send(Tools.FromFormat("bb", 63, 3));
@@ -129,10 +188,14 @@ namespace Network.ActionCodes
 
 		private void Recv2(ref Player p, RecievePacket e)
 		{
+			if (p == null || e == null || e.Buffer == null || e.GetPtr() >= e.Buffer.Length)
+			{
+				return;
+			}
 			try
 			{
 				byte b = e.Unpack8();
-				if (b < 1 || b > 2)
+				if (b < 1 || b > 2 || p.UserAcc == null || p.UserAcc.DataBaseID == 0u || cGlobal.gCharacterDataBase == null)
 				{
 					p.Send(Tools.FromFormat("bb", 0, 32));
 					return;
@@ -153,47 +216,76 @@ namespace Network.ActionCodes
 					sendPacket.Pack8(2);
 					sendPacket.Pack32(p.UserAcc.UserID);
 					p.Send(sendPacket);
-					cGlobal.gWorld.OnLogin(p);
+					if (cGlobal.gWorld != null)
+					{
+						cGlobal.gWorld.OnLogin(p);
+					}
 				}
 			}
 			catch (Exception ex)
 			{
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "Recv2", "d:\\Wonderland-Private-Server-Develop\\Src\\Network\\ActionCodes\\AC63.cs", 119));
-				throw;
+				try { p.Send(Tools.FromFormat("bb", 0, 32)); } catch { }
 			}
 		}
 
 		private void Recv4(ref Player p, RecievePacket r)
 		{
+			if (p == null || r == null || r.Buffer == null)
+			{
+				return;
+			}
 			try
 			{
 				int num = 0;
-				ushort num2 = r.Unpack16();
-				string text = r.UnpackString();
-				string text2 = r.UnpackString();
-				text = text.ToLower();
+				ushort num2 = 0;
+				string text = null;
+				string text2 = null;
 				string[] userData = null;
-				byte b = r.Unpack8();
-				byte b2 = r.Unpack8();
-				char[] array = new char[20];
-				if (b > 20 || r.GetPtr() + b > r.Buffer.Length)
-				{
-					num = 4;
-				}
-				else
-				{
-					Array.Copy(r.Buffer, r.GetPtr(), array, 0, b);
-					for (int i = 0; i < b; i++)
-					{
-						array[i] = (char)((byte)array[i] ^ b2);
-					}
-					r.SetPtr(r.GetPtr() + b);
-				}
-				if (num == 0 && (text.Length < 4 || text.Length > 14))
+				byte b = 0;
+				byte b2 = 0;
+
+				if (r.Buffer.Length - r.GetPtr() < 2)
 				{
 					num = 1;
 				}
-				else if (num == 0 && (text2.Length < 4 || text2.Length > 14))
+				else
+				{
+					num2 = r.Unpack16();
+					if (!TryUnpackString(r, out text) || !TryUnpackString(r, out text2))
+					{
+						num = 1;
+					}
+					else if (r.Buffer.Length - r.GetPtr() < 2)
+					{
+						num = 4;
+					}
+					else
+					{
+						b = r.Unpack8();
+						b2 = r.Unpack8();
+						char[] array = new char[20];
+						if (b > 20 || r.GetPtr() + b > r.Buffer.Length)
+						{
+							num = 4;
+						}
+						else
+						{
+							Array.Copy(r.Buffer, r.GetPtr(), array, 0, b);
+							for (int i = 0; i < b; i++)
+							{
+								array[i] = (char)((byte)array[i] ^ b2);
+							}
+							r.SetPtr(r.GetPtr() + b);
+						}
+					}
+				}
+
+				if (num == 0 && !IsValidCredential(text))
+				{
+					num = 1;
+				}
+				else if (num == 0 && !IsValidCredential(text2))
 				{
 					num = 1;
 				}
@@ -205,23 +297,32 @@ namespace Network.ActionCodes
 				{
 					num = 4;
 				}
+
 				if (num == 0)
 				{
+					text = text.ToLower();
 					uint userID = 0u;
-					if (cGlobal.gUserDataBase.GetUserData(text, text2, out userID, out userData))
+					if (p.UserAcc == null || cGlobal.gUserDataBase == null)
+					{
+						num = 1;
+					}
+					else if (cGlobal.gUserDataBase.GetUserData(text, text2, out userID, out userData))
 					{
 						if ((p.UserAcc.DataBaseID = userID) != 0)
 						{
-							if (cGlobal.gLoginServer.IsOnline(p.UserAcc.UserID))
+							if (cGlobal.gLoginServer != null && cGlobal.gLoginServer.IsOnline(p.UserAcc.UserID))
 							{
 								num = 2;
 							}
-							else if (userData != null)
+							else if (userData != null && userData.Length >= 3)
 							{
-								p.UserAcc.UserName = userData[0];
-								p.UserAcc.Cipher = userData[1];
+								p.UserAcc.UserName = userData[0] ?? "";
+								p.UserAcc.Cipher = userData[1] ?? "";
 								int imVal = 0;
-								int.TryParse(userData[2], out imVal);
+								if (!string.IsNullOrEmpty(userData[2]))
+								{
+									int.TryParse(userData[2], out imVal);
+								}
 								p.UserAcc.IM = imVal;
 								int gmVal = 0;
 								if (userData.Length > 3 && !string.IsNullOrEmpty(userData[3]))
@@ -234,6 +335,10 @@ namespace Network.ActionCodes
 							{
 								num = 1;
 							}
+						}
+						else
+						{
+							num = 1;
 						}
 					}
 					else
@@ -253,10 +358,13 @@ namespace Network.ActionCodes
 					sendPacket = new SendPacket(17652);
 					sendPacket.Pack8(63);
 					sendPacket.Pack8(1);
-					var c1 = cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character1ID).ToArray();
-					if (c1 != null) sendPacket.PackArray(c1);
-					var c2 = cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character2ID).ToArray();
-					if (c2 != null) sendPacket.PackArray(c2);
+					if (cGlobal.gCharacterDataBase != null)
+					{
+						var c1 = cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character1ID).ToArray();
+						if (c1 != null) sendPacket.PackArray(c1);
+						var c2 = cGlobal.gCharacterDataBase.GetCharacterData(p.UserAcc.Character2ID).ToArray();
+						if (c2 != null) sendPacket.PackArray(c2);
+					}
 					p.Send(sendPacket);
 					p.Send(Tools.FromFormat("bb", 35, 11));
 					break;
@@ -268,7 +376,10 @@ namespace Network.ActionCodes
 				case 2:
 					p.Send(Tools.FromFormat("bb", 63, 2));
 					p.Send(Tools.FromFormat("bb", 0, 19));
-					cGlobal.gLoginServer.Disconnect(p.UserAcc.UserID);
+					if (cGlobal.gLoginServer != null && p.UserAcc != null)
+					{
+						cGlobal.gLoginServer.Disconnect(p.UserAcc.UserID);
+					}
 					break;
 				case 3:
 				{
@@ -300,9 +411,17 @@ namespace Network.ActionCodes
 				}
 				}
 			}
-			catch (Exception)
+			catch (Exception ex)
 			{
-				throw;
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "Recv4", "d:\\Wonderland-Private-Server-Develop\\Src\\Network\\ActionCodes\\AC63.cs", 303));
+				try
+				{
+					p.Send(Tools.FromFormat("bb", 63, 2));
+					p.Send(Tools.FromFormat("bb", 1, 6));
+				}
+				catch
+				{
+				}
 			}
 		}
 

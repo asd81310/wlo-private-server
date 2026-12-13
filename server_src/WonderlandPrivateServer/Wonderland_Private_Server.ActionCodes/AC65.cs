@@ -14,6 +14,13 @@ namespace Wonderland_Private_Server.ActionCodes
 			get { return 65; }
 		}
 
+		private static bool HasRemaining(RecievePacket r, int bytes)
+		{
+			if (r == null || r.Buffer == null || bytes < 0) return false;
+			int ptr = r.GetPtr();
+			return ptr >= 0 && ptr <= r.Buffer.Length && (r.Buffer.Length - ptr) >= bytes;
+		}
+
 		private static void SendUnlock(Player p)
 		{
 			if (p == null) return;
@@ -46,25 +53,30 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
-			if (r == null || p == null) return;
+			if (r == null) return;
+			if (p == null || p.Buffer == null || !HasRemaining(p, 1))
+			{
+				SendUnlock(r);
+				return;
+			}
 			try
 			{
-				if (p.GetPtr() + 1 > p.Count)
-				{
-					SendUnlock(r);
-					return;
-				}
 				byte sub = p.Unpack8();
 				switch (sub)
 				{
 				case 1:
 				{
-					if (p.GetPtr() + 4 > p.Count)
+					if (!HasRemaining(p, 4))
 					{
 						SendUnlock(r);
 						return;
 					}
 					uint ownerId = p.Unpack32();
+					if (ownerId == 0u)
+					{
+						SendUnlock(r);
+						return;
+					}
 					GameMap gm = r.CurMap as GameMap;
 					if (gm != null && !(gm is Tent))
 					{
@@ -150,7 +162,7 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendUnlock(r);
 						return;
 					}
-					bool enlarge = (p.GetPtr() + 1 <= p.Count) ? (p.Unpack8() != 0) : true;
+					bool enlarge = HasRemaining(p, 1) ? (p.Unpack8() != 0) : true;
 					if (!targetTent.SetEnlarged(enlarge))
 					{
 						SendNotice(r, "[小屋] 二樓仍有家具，無法取消二樓擴建");
@@ -162,7 +174,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					if (r.Tent != null)
 					{
-						bool locked = (p.GetPtr() + 1 <= p.Count) ? (p.Unpack8() != 0) : !r.Tent.Locked;
+						bool locked = HasRemaining(p, 1) ? (p.Unpack8() != 0) : !r.Tent.Locked;
 						r.Tent.SetLocked(locked);
 					}
 					else

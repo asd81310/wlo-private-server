@@ -1264,4 +1264,359 @@ static partial class Phase4Tests
 			CleanupAll(cdb, c.Cid1);
 		}
 	}
+
+	public static void T74_Account_InventoryMultiCellMoveStackAndBoundsSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		CharacterDataBase cdb = c.Cdb;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 74] Inventory ProcessSocket Truncation/Bounds, Multi-Cell Parent Consistency, Stack Cap 50 & CanAddBatch Consistency");
+
+		Func<byte, byte[], RecievePacket> makeAc23Pkt = delegate(byte subCode, byte[] payload)
+		{
+			int dataLen = (payload != null) ? payload.Length : 0;
+			ushort bodyLen = (ushort)(2 + dataLen);
+			byte[] raw = new byte[4 + bodyLen];
+			raw[0] = 244;
+			raw[1] = 68;
+			raw[2] = (byte)(bodyLen & 0xFF);
+			raw[3] = (byte)(bodyLen >> 8);
+			raw[4] = 23;
+			raw[5] = subCode;
+			for (int i = 0; i < dataLen; i++)
+			{
+				raw[6 + i] = payload[i];
+			}
+			return new RecievePacket(raw);
+		};
+
+		Action<Inventory, string> assertParentInvariants = delegate(Inventory inv, string context)
+		{
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem cell = inv[s];
+				if (cell.ItemID != 0)
+				{
+					Assert(cell.Parent == 0, context + ": anchor slot " + s + " must have Parent==0 (got " + cell.Parent + ")");
+					int sr = (s - 1) / 5 + 1;
+					int sc = (s - 1) % 5 + 1;
+					int h = Math.Max(1, cell.Height);
+					int w = Math.Max(1, cell.Width);
+					Assert(sr + h - 1 <= 10 && sc + w - 1 <= 5,
+						context + ": anchor slot " + s + " (" + w + "x" + h + ") stays within 5x10 grid");
+					for (int rr = 0; rr < h; rr++)
+					{
+						for (int cc = 0; cc < w; cc++)
+						{
+							if (rr == 0 && cc == 0) continue;
+							byte child = (byte)((sr + rr - 1) * 5 + (sc + cc));
+							Assert(inv[child].ItemID == 0 && inv[child].Parent == s,
+								context + ": child slot " + child + " must point to Parent=" + s + " (got ItemID=" + inv[child].ItemID + ", Parent=" + inv[child].Parent + ")");
+						}
+					}
+				}
+				else if (cell.Parent != 0)
+				{
+					Assert(cell.Parent >= 1 && cell.Parent <= 50,
+						context + ": slot " + s + " has valid Parent range (" + cell.Parent + ")");
+					InvItem anchor = inv[cell.Parent];
+					Assert(anchor.ItemID != 0,
+						context + ": orphan Parent=" + cell.Parent + " detected at slot " + s);
+					int ar = (cell.Parent - 1) / 5 + 1;
+					int ac = (cell.Parent - 1) % 5 + 1;
+					int cr = (s - 1) / 5 + 1;
+					int cc = (s - 1) % 5 + 1;
+					int ah = Math.Max(1, anchor.Height);
+					int aw = Math.Max(1, anchor.Width);
+					Assert(cr >= ar && cr < ar + ah && cc >= ac && cc < ac + aw,
+						context + ": slot " + s + " lies outside anchor " + cell.Parent + " (" + aw + "x" + ah + ") footprint");
+				}
+			}
+		};
+
+		try
+		{
+			p1.Inv.RemoveAll(true);
+
+			PhxItemInfo appleInfo = itemDat.GetItemByID(41001);
+			if (appleInfo == null)
+			{
+				appleInfo = new PhxItemInfo();
+				appleInfo.ItemID = 41001;
+				appleInfo.ItemType = (byte)eItemType.Item;
+				appleInfo.cellwidth = 1;
+				appleInfo.cellheight = 1;
+			}
+
+			// 1. Null, truncated, and out-of-bounds AC 23, 3/10/15/124 packets
+			InvItem seedApple = new InvItem();
+			seedApple.CopyFrom(appleInfo);
+			seedApple.Ammt = 10;
+			Assert(p1.Inv.AddItem(seedApple, 1, false) == 10, "Seeded slot 1 with 41001 x10");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(null);
+			p1.Inv.ProcessSocket(new RecievePacket());
+			p1.Inv.ProcessSocket(new RecievePacket(new byte[0]));
+			p1.Inv.ProcessSocket(new RecievePacket(new byte[] { 244, 68, 1, 0, 23 }));
+
+			// Truncated AC 23,3 / 23,124 / 23,10 / 23,15
+			p1.Inv.ProcessSocket(makeAc23Pkt(3, new byte[0]));
+			p1.Inv.ProcessSocket(makeAc23Pkt(3, new byte[] { 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(3, new byte[] { 1, 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(124, new byte[] { 1, 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[0]));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(15, new byte[0]));
+			p1.Inv.ProcessSocket(makeAc23Pkt(15, new byte[] { 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(15, new byte[] { 1, 1 }));
+
+			// Out-of-bounds slots / zero qty for AC 23,3 / 23,10 / 23,15
+			p1.Inv.ProcessSocket(makeAc23Pkt(3, new byte[] { 0, 1, 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(3, new byte[] { 51, 1, 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(3, new byte[] { 255, 1, 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(3, new byte[] { 1, 0, 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 0, 1, 2 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 51, 1, 2 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 1, 0 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 1, 51 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 0, 2 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 51, 2 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 1, 1 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(15, new byte[] { 0, 1, 0 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(15, new byte[] { 51, 1, 0 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(15, new byte[] { 255, 1, 0 }));
+
+			Assert(DrainOutgoingPackets(p1).Count == 0,
+				"All null/truncated/OOB AC 23,3/10/15 packets emitted zero outgoing packets");
+			Assert(p1.Inv[1].ItemID == 41001 && p1.Inv[1].Ammt == 10,
+				"All null/truncated/OOB AC 23,3/10/15 packets left slot 1 intact");
+
+			// 2. Multi-cell items (1x2, 2x2, 2x3): move, overlapping move, edge rollback, child-slot drag & remove/drop
+			p1.Inv.RemoveAll(true);
+
+			PhxItemInfo info1x2 = new PhxItemInfo();
+			info1x2.ItemID = 19901;
+			info1x2.ItemType = (byte)eItemType.Sword;
+			info1x2.cellwidth = 1;
+			info1x2.cellheight = 2;
+
+			PhxItemInfo info2x2 = new PhxItemInfo();
+			info2x2.ItemID = 19902;
+			info2x2.ItemType = (byte)eItemType.Body_Item;
+			info2x2.cellwidth = 2;
+			info2x2.cellheight = 2;
+
+			PhxItemInfo info2x3 = new PhxItemInfo();
+			info2x3.ItemID = 19903;
+			info2x3.ItemType = (byte)eItemType.Body_Item;
+			info2x3.cellwidth = 2;
+			info2x3.cellheight = 3;
+
+			InvItem item2x2 = new InvItem();
+			item2x2.CopyFrom(info2x2);
+			item2x2.Ammt = 1;
+			item2x2.Forge = 5;
+			item2x2.SocketID = 61044;
+			Assert(p1.Inv.AddItem(item2x2, 1, false) == 1, "Placed 2x2 item at slot 1 ({1,2,6,7})");
+			assertParentInvariants(p1.Inv, "after 2x2 add at 1");
+
+			// Overlapping move: 2x2 from slot 1 ({1,2,6,7}) -> slot 2 ({2,3,7,8})
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 1, 2 }));
+			List<byte[]> overlapPkts = DrainOutgoingPackets(p1);
+			Assert(overlapPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 10 && b[6] == 1 && b[7] == 1 && b[8] == 2; }),
+				"Overlapping 2x2 move 1->2 emitted AC 23,10 (1,1,2)");
+			Assert(p1.Inv[1].ItemID == 0 && p1.Inv[1].Parent == 0 && p1.Inv[6].ItemID == 0 && p1.Inv[6].Parent == 0,
+				"Overlapping 2x2 move 1->2 cleared old cells 1 and 6");
+			Assert(p1.Inv[2].ItemID == 19902 && p1.Inv[2].Forge == 5 && p1.Inv[2].SocketID == 61044,
+				"Overlapping 2x2 move preserved metadata at anchor 2");
+			assertParentInvariants(p1.Inv, "after overlapping 2x2 move 1->2");
+
+			// Drag via child cell (slot 7 -> Parent=2) to slot 11 ({11,12,16,17})
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 7, 1, 11 }));
+			List<byte[]> childDragPkts = DrainOutgoingPackets(p1);
+			Assert(childDragPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 10 && b[6] == 2 && b[7] == 1 && b[8] == 11; }),
+				"Child-slot drag resolved Parent=2 and emitted AC 23,10 (2,1,11)");
+			Assert(p1.Inv[11].ItemID == 19902 && p1.Inv[2].ItemID == 0 && p1.Inv[3].Parent == 0 && p1.Inv[7].Parent == 0 && p1.Inv[8].Parent == 0,
+				"Child-slot drag moved 2x2 cleanly to 11 with zero orphan Parent cells");
+			assertParentInvariants(p1.Inv, "after child-slot drag 7->11");
+
+			// Edge-reject rollback: 2x2 cannot move to right edge (slot 5) or bottom edge (slot 46)
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 11, 1, 5 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 11, 1, 46 }));
+			Assert(DrainOutgoingPackets(p1).Count == 0 && p1.Inv[11].ItemID == 19902 && p1.Inv[12].Parent == 11 && p1.Inv[16].Parent == 11 && p1.Inv[17].Parent == 11,
+				"Out-of-grid 2x2 moves rolled back cleanly at slot 11 with zero packets");
+			assertParentInvariants(p1.Inv, "after 2x2 edge-reject rollback");
+
+			// Coexist 1x2 at slot 1 ({1,6}) and 2x3 at slot 3 ({3,4,8,9,13,14})
+			InvItem item1x2 = new InvItem();
+			item1x2.CopyFrom(info1x2);
+			item1x2.Ammt = 1;
+			InvItem item2x3 = new InvItem();
+			item2x3.CopyFrom(info2x3);
+			item2x3.Ammt = 1;
+			Assert(p1.Inv.AddItem(item1x2, 1, false) == 1, "Placed 1x2 at slot 1 ({1,6})");
+			Assert(p1.Inv.AddItem(item2x3, 3, false) == 1, "Placed 2x3 at slot 3 ({3,4,8,9,13,14})");
+			assertParentInvariants(p1.Inv, "after placing 1x2, 2x2, 2x3");
+
+			// Reject moving 1x2 onto occupied anchor (3) or another item's child cell (8, 12)
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 1, 3 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 1, 8 }));
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 1, 12 }));
+			Assert(DrainOutgoingPackets(p1).Count == 0 && p1.Inv[1].ItemID == 19901 && p1.Inv[3].ItemID == 19903 && p1.Inv[11].ItemID == 19902,
+				"Moving onto occupied anchor or child cell rejected cleanly");
+			assertParentInvariants(p1.Inv, "after rejected occupied moves");
+
+			// Remove 2x3 via child slot 8 (RemoveItem resolves Parent=3)
+			InvItem rem2x3 = p1.Inv.RemoveItem(8, 1, false);
+			Assert(rem2x3 != null && rem2x3.ItemID == 19903 && rem2x3.Parent == 0,
+				"RemoveItem on child slot 8 removed 2x3 anchor at slot 3");
+			Assert(p1.Inv[3].ItemID == 0 && p1.Inv[4].Parent == 0 && p1.Inv[8].Parent == 0 && p1.Inv[9].Parent == 0 && p1.Inv[13].Parent == 0 && p1.Inv[14].Parent == 0,
+				"All 6 cells of removed 2x3 cleared with zero orphan Parent");
+			assertParentInvariants(p1.Inv, "after removing 2x3 via child slot");
+
+			// Drop 2x2 via AC 23,3 on child slot 17 (resolves Parent=11)
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(makeAc23Pkt(3, new byte[] { 17, 1, 1 }));
+			List<byte[]> drop2x2Pkts = DrainOutgoingPackets(p1);
+			Assert(drop2x2Pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 8 && b[4] == 23 && b[5] == 9 && b[6] == 11 && b[7] == 1; }),
+				"AC 23,3 on child slot 17 emitted AC 23,9 for anchor slot 11");
+			Assert(p1.Inv[11].ItemID == 0 && p1.Inv[12].Parent == 0 && p1.Inv[16].Parent == 0 && p1.Inv[17].Parent == 0,
+				"All 4 cells of dropped 2x2 cleared with zero orphan Parent");
+			assertParentInvariants(p1.Inv, "after dropping 2x2 via child slot");
+
+			// Remove remaining 1x2 -> bag completely empty
+			InvItem rem1x2 = p1.Inv.RemoveItem(1, 1, false);
+			Assert(rem1x2 != null && rem1x2.ItemID == 19901 && p1.Inv.FilledCount == 0,
+				"Removing 1x2 cleared all cells and restored FilledCount==0");
+			assertParentInvariants(p1.Inv, "after clearing all multi-cell items");
+
+			// 3. Stackable merge cap 50 without creating or losing quantity
+			p1.Inv.RemoveAll(true);
+			InvItem stA = new InvItem();
+			stA.CopyFrom(appleInfo);
+			stA.Ammt = 35;
+			InvItem stB = new InvItem();
+			stB.CopyFrom(appleInfo);
+			stB.Ammt = 30;
+			Assert(p1.Inv.AddItem(stA, 1, false) == 35 && p1.Inv.AddItem(stB, 2, false) == 30,
+				"Placed stackable 41001 x35 at slot 1 and x30 at slot 2");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 35, 2 }));
+			List<byte[]> mergePkts = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[1].ItemID == 41001 && p1.Inv[1].Ammt == 15 && p1.Inv[2].ItemID == 41001 && p1.Inv[2].Ammt == 50,
+				"Stack merge 35+30 capped slot 2 at 50 and kept 15 in slot 1 (total 65 preserved)");
+			Assert(mergePkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 10 && b[6] == 1 && b[7] == 20 && b[8] == 2; }),
+				"Stack merge emitted AC 23,10 (from=1, moved=20, to=2)");
+
+			// Merging into already-full 50-stack must be rejected without loss
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 15, 2 }));
+			Assert(DrainOutgoingPackets(p1).Count == 0 && p1.Inv[1].Ammt == 15 && p1.Inv[2].Ammt == 50,
+				"Merge into full 50-stack rejected with zero packets and zero loss");
+
+			// Partial split to empty slot 3 preserves exact total
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(makeAc23Pkt(10, new byte[] { 1, 5, 3 }));
+			Assert(p1.Inv[1].Ammt == 10 && p1.Inv[2].Ammt == 50 && p1.Inv[3].Ammt == 5,
+				"Partial split 15->(10,5) preserved total 65");
+
+			// 4. CanAddBatch vs actual AddItem consistency (stackable + multi-cell geometry)
+			p1.Inv.RemoveAll(true);
+			ushort multiId = 39074; // 1x2 item used in T40
+			PhxItemInfo multiInfo = itemDat.GetItemByID(multiId);
+			Assert(multiInfo != null && multiInfo.ItemID == multiId && (multiInfo.cellwidth > 1 || multiInfo.cellheight > 1),
+				"Item.dat has real multi-cell item " + multiId);
+
+			// Invalid inputs rejected by CanAddBatch
+			Assert(!p1.Inv.CanAddBatch(null), "CanAddBatch(null) returned false");
+			List<KeyValuePair<ushort, int>> negBatch = new List<KeyValuePair<ushort, int>>();
+			negBatch.Add(new KeyValuePair<ushort, int>(41001, -1));
+			Assert(!p1.Inv.CanAddBatch(negBatch), "CanAddBatch with negative qty returned false");
+			List<KeyValuePair<ushort, int>> zeroIdBatch = new List<KeyValuePair<ushort, int>>();
+			zeroIdBatch.Add(new KeyValuePair<ushort, int>(0, 1));
+			Assert(!p1.Inv.CanAddBatch(zeroIdBatch), "CanAddBatch with ItemID=0 returned false");
+
+			// Fill all slots EXCEPT slot 1 (41001 x45, 5 space left), slot 2 (1x1 free), and slots {44, 49} (1x2 vertical hole)
+			InvItem partialApple = new InvItem();
+			partialApple.CopyFrom(appleInfo);
+			partialApple.Ammt = 45;
+			Assert(p1.Inv.AddItem(partialApple, 1, false) == 45, "Placed 41001 x45 in slot 1");
+			for (byte s = 2; s <= 50; s++)
+			{
+				if (s == 2 || s == 44 || s == 49) continue;
+				InvItem blk = new InvItem();
+				blk.CopyFrom(appleInfo);
+				blk.Ammt = 50;
+				p1.Inv[s].CopyFrom(blk);
+			}
+
+			// Batch requiring 55 stackable (5 into slot 1 + 50 into slot 2) + 1x2 item (into {44, 49}): fits!
+			List<KeyValuePair<ushort, int>> fitBatch = new List<KeyValuePair<ushort, int>>();
+			fitBatch.Add(new KeyValuePair<ushort, int>(41001, 55));
+			fitBatch.Add(new KeyValuePair<ushort, int>(multiId, 1));
+			Assert(p1.Inv.CanAddBatch(fitBatch), "CanAddBatch returned true for exact-fit 55 stackable + 1x2 batch");
+
+			// Exceeding stackable by 1 (56 + 1x2) must return false
+			List<KeyValuePair<ushort, int>> overBatch = new List<KeyValuePair<ushort, int>>();
+			overBatch.Add(new KeyValuePair<ushort, int>(41001, 56));
+			overBatch.Add(new KeyValuePair<ushort, int>(multiId, 1));
+			Assert(!p1.Inv.CanAddBatch(overBatch), "CanAddBatch returned false for 56 stackable + 1x2 overflow");
+
+			// Execute actual AddItem matching fitBatch and verify 100% placement & Parent consistency
+			Assert(p1.Inv.AddItem((ushort)41001, 55) == 55, "Actual AddItem(41001, 55) placed all 55");
+			Assert(p1.Inv.AddItem(multiId, 1) == 1 && p1.Inv[44].ItemID == multiId && p1.Inv[49].Parent == 44,
+				"Actual AddItem(multiId, 1) placed 1x2 item into remaining {44,49}");
+			Assert(p1.Inv.FilledCount == 50, "Bag is now 50/50 full after exact-fit batch");
+			assertParentInvariants(p1.Inv, "after exact-fit CanAddBatch + AddItem");
+
+			// Disjoint 1x1 holes (2 free cells at slots 2 and 4) cannot fit 1x2 item -> both CanAddBatch and AddItem agree
+			p1.Inv[2].Clear();
+			p1.Inv[4].Clear();
+			List<KeyValuePair<ushort, int>> disjointMulti = new List<KeyValuePair<ushort, int>>();
+			disjointMulti.Add(new KeyValuePair<ushort, int>(multiId, 1));
+			Assert(p1.Inv.unFilledCount == 2 && !p1.Inv.CanAddBatch(disjointMulti),
+				"CanAddBatch rejected 1x2 item when only 2 disjoint 1x1 holes exist");
+			Assert(p1.Inv.AddItem(multiId, 1) == 0,
+				"Actual AddItem also rejected 1x2 item in 2 disjoint 1x1 holes");
+
+			// 5. Preserve MatchesVehicleItem / ResolveVehicleIdFunc mounted capsule drop auto-dismount (T55)
+			if (Player.ResolveVehicleIdFunc == null || Player.ResolveVehicleIdFunc(48061) != 48044)
+			{
+				TrafficDatLoader.Load(Path.Combine(SrvDir, "Data", "TrafficSetting.txt"));
+				Player.ResolveVehicleIdFunc = TrafficDatLoader.ResolveVehicleId;
+			}
+			p1.Inv.RemoveAll(true);
+			PhxItemInfo capInfo = itemDat.GetItemByID(48061);
+			if (capInfo == null) { capInfo = new PhxItemInfo(); capInfo.ItemID = 48061; }
+			InvItem cap = new InvItem();
+			cap.CopyFrom(capInfo);
+			cap.Ammt = 1;
+			Assert(p1.Inv.AddItem(cap, 1, false) == 1, "Placed vehicle capsule 48061 at slot 1");
+			Assert(p1.MountVehicle(48044, true, 1), "Mounted vehicle 48044 from capsule 48061 at slot 1");
+			p1.Inv.MoveItem(1, 25, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(makeAc23Pkt(3, new byte[] { 25, 1, 1 }));
+			List<byte[]> capDropPkts = DrainOutgoingPackets(p1);
+			Assert(p1.ActiveVehicleId == 0 && p1.ActiveVehicleSlot == 0 && p1.Inv[25].ItemID == 0,
+				"Dropping moved mounted capsule via AC 23,3 auto-dismounted via MatchesVehicleItem");
+			Assert(capDropPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 11 && b[4] == 15 && b[5] == 11 && BitConverter.ToUInt32(b, 7) == c.Cid1; }),
+				"Mounted capsule drop emitted AC 15,11 dismount packet");
+		}
+		finally
+		{
+			if (p1.ActiveVehicleId != 0)
+			{
+				p1.DismountVehicle(false, 0);
+			}
+			p1.Inv.RemoveAll(true);
+			CleanupAll(cdb, c.Cid1);
+		}
+	}
 }

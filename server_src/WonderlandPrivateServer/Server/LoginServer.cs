@@ -23,7 +23,7 @@ namespace Server
 			{
 				lock (_clientListLock)
 				{
-					return ClientList.Count;
+					return (ClientList != null) ? ClientList.Count : 0;
 				}
 			}
 		}
@@ -46,18 +46,27 @@ namespace Server
 				DebugSystem.Write("Server bound to port " + 6414 + " successfully.");
 				m_Socket.Listen(40);
 				DebugSystem.Write("Now listening for clients on Port " + 6414 + ".");
-				while (flag && m_ThreadHandle.ThreadState != ThreadState.AbortRequested)
+				while (flag && (m_ThreadHandle == null || m_ThreadHandle.ThreadState != ThreadState.AbortRequested))
 				{
 					try
 					{
 						m_bKeepAlive = flag;
-						SocketClient socketClient = new SocketClient(m_Socket.Accept());
+						Socket accepted = m_Socket.Accept();
+						if (accepted == null)
+						{
+							continue;
+						}
+						SocketClient socketClient = new SocketClient(accepted);
 						socketClient.SetBlock(false);
 						bool flag2 = false;
 						Player newPlayer = null;
 						DebugSystem.Write(string.Format("New client [{0}] connected from Port " + 6414 + ".", socketClient.SockAddress()));
 						lock (_clientListLock)
 						{
+							if (ClientList == null)
+							{
+								ClientList = new List<LoginClient>();
+							}
 							ClientList.RemoveAll(delegate(LoginClient c) { return c == null || c.Count == 0; });
 							foreach (LoginClient client in ClientList)
 							{
@@ -114,8 +123,11 @@ namespace Server
 			flag = false;
 			try
 			{
-				m_Socket.Shutdown(SocketShutdown.Both);
-				m_Socket.Close();
+				if (m_Socket != null)
+				{
+					m_Socket.Shutdown(SocketShutdown.Both);
+					m_Socket.Close();
+				}
 			}
 			catch (Exception ex2)
 			{
@@ -126,9 +138,17 @@ namespace Server
 
 		public bool IsOnline(string name)
 		{
+			if (string.IsNullOrWhiteSpace(name))
+			{
+				return false;
+			}
 			LoginClient[] snapshot;
 			lock (_clientListLock)
 			{
+				if (ClientList == null || ClientList.Count == 0)
+				{
+					return false;
+				}
 				snapshot = ClientList.ToArray();
 			}
 			int num = 0;
@@ -137,7 +157,8 @@ namespace Server
 				if (client == null) continue;
 				foreach (Player value in client.Values)
 				{
-					if (value != null && value.UserAcc != null && value.UserAcc.UserName == name)
+					if (value != null && value.UserAcc != null && !string.IsNullOrEmpty(value.UserAcc.UserName)
+						&& string.Equals(value.UserAcc.UserName, name, StringComparison.OrdinalIgnoreCase))
 					{
 						num++;
 					}
@@ -148,9 +169,17 @@ namespace Server
 
 		public bool IsOnline(uint userID)
 		{
+			if (userID <= 10000u)
+			{
+				return false;
+			}
 			LoginClient[] snapshot;
 			lock (_clientListLock)
 			{
+				if (ClientList == null || ClientList.Count == 0)
+				{
+					return false;
+				}
 				snapshot = ClientList.ToArray();
 			}
 			int num = 0;
@@ -159,7 +188,7 @@ namespace Server
 				if (client == null) continue;
 				foreach (Player value in client.Values)
 				{
-					if (value != null && value.UserAcc != null && value.UserAcc.UserID == userID)
+					if (value != null && value.UserAcc != null && value.UserAcc.DataBaseID != 0u && value.UserAcc.UserID == userID)
 					{
 						num++;
 					}
@@ -170,9 +199,17 @@ namespace Server
 
 		public void Disconnect(uint userID)
 		{
+			if (userID <= 10000u)
+			{
+				return;
+			}
 			LoginClient[] snapshot;
 			lock (_clientListLock)
 			{
+				if (ClientList == null || ClientList.Count == 0)
+				{
+					return;
+				}
 				snapshot = ClientList.ToArray();
 			}
 			foreach (LoginClient client in snapshot)
@@ -180,9 +217,15 @@ namespace Server
 				if (client == null) continue;
 				foreach (Player value in client.Values)
 				{
-					if (value != null && value.UserAcc != null && value.UserAcc.UserID == userID)
+					if (value != null && value.UserAcc != null && value.UserAcc.DataBaseID != 0u && value.UserAcc.UserID == userID)
 					{
-						value.Disconnect();
+						try
+						{
+							value.Disconnect();
+						}
+						catch
+						{
+						}
 					}
 				}
 			}
