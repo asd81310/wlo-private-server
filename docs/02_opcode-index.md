@@ -113,19 +113,23 @@
 | `10` | `0x006d94f9` → `FUN_0080a0a8` | `"bbWW", 22, 10, clickId, sec` | 隱藏物件 `sec` 秒（`sec = 0xFFFF` 時 `0xFFFF*1000 = 0x03E7FC18` → 永久隱藏 `+0x1eec=2`） |
 | `11` | `0x006d957d` → `FUN_0080a0f8` | `"bbWW", 22, 11, clickId, sec` | 顯示物件 `sec` 秒（`sec = 0xFFFF` → 永久顯示 `+0x1eec=1`） |
 
-### `RECV AC = 50, sub = 1`（戰鬥行動 / 合擊，Client `0x00786572..0x00786758`）
+### `RECV AC = 50, sub = 1`（戰鬥行動 / 合擊，Client `0x007864b4` / `0x00786572..0x00786758`）
 - 外層：`[50, 1]` 後接 **1 至多個** `ComboActionBlock`（每個區塊開頭帶 `ushort blockLen`，支援同一回合多人／人寵合擊）。
 - 每個區塊：`ushort blockLen`, `byte srcX`, `byte srcY`, `ushort skillId`, `byte unknown`, `byte targetCount`, 接 `targetCount` 筆目標結果（每筆含 `dstX, dstY, hit, atkType, effectCount` 與 `(effectType, value, sign/flag)`）。
+- 內建武器普攻與動作 `skillId`（`Skill.dat` 已驗證，`BattleManager.ResolveWeaponBasicAttackSkill` / `ResolvePetBasicAttackSkill` 依 `WearAt == 3` 裝備 `Item.Type` 解析）：
+  - `10001` 空手／爪（`Type=6`）、`10002` 刀／劍（`Type=1,2`）、`10003` 斧／槌（`Type=8,9`）、`10004` 魔杖／扇（`Type=5,10`）、`10005` 矛（`Type=3`）、`10006` 弓（`Type=4`）、`10007` 火槍（`Type=11`）、`10026` 火箭筒（名稱含「火箭筒」）。
+  - `10008` 捕捉成功、`10009` 捕捉失敗、`10024` 一般道具使用；`10010..10012 / 10015..10020 / 10023 / 10027` 列為合法普攻動作 ID（怪物無主動技時維持實測安全之 `10001`）。
+- 已逆向驗證之 `atkType`（`0x0078D4C0` / `0x0078D524` / `0x0078E801`）：`0`=一般攻擊命中（擊中影格扣血，適用近戰／遠程普攻、主動傷害技、合擊）、`1`=防禦（`60021`/`60029`/`17001`/`17003`）、`2`=援護（`60031`）、`4`=非近戰立即生效（道具、治療、復活、解狀態、純狀態、Buff／護盾、狀態跳回與毒傷）、`17`=逃跑（`18001`/`60041`）。
 - 常用 `effectType` 效果碼（對應 `BattleManager.EffectCode*`）：
   - `25`：HP 變化（`sign=1` 扣血、`sign=0` 治療／復活回血，已逆向驗證）
   - `26`：SP 變化（`sign=1` 消耗、`sign=0` 回復，已逆向驗證）
   - `201`：冰凍（Freeze，`value` 為剩餘回合數；跳過回合，Server 約定碼）
   - `202`：石化（Stone，`value` 為剩餘回合數；跳過回合，Server 約定碼）
-  - `203`：混亂（Confuse，`value` 為剩餘回合數；隨機目標普攻 `10001`，Server 約定碼）
+  - `203`：混亂（Confuse，`value` 為剩餘回合數；隨機目標依裝備武器普攻，空手 `10001`，Server 約定碼）
   - `204`：催眠（Sleep，`value` 為剩餘回合數；跳過回合，受 HP 傷害驚醒，Server 約定碼）
   - `205`：毒（Poison，`value` 為剩餘回合數；每回合開始扣血並搭配 `effectType=25` 下發，Server 約定碼）
   - `206`：麻痺（Paralyze，`value` 為剩餘回合數；跳過回合，Server 約定碼）
-  - `207`：封魔（Seal，`value` 為剩餘回合數；禁止法術／耗魔技能並回退普攻 `10001`，Server 約定碼）
+  - `207`：封魔（Seal，`value` 為剩餘回合數；禁止法術／耗魔技能並回退裝備武器普攻，空手 `10001`，Server 約定碼）
 
 ### `AC = 62` 帳篷家具系統（Client SEND `0x006c982b` / RECV `0x006e1323` → `0x007d1a50`）
 - **C→S `62, 1`**：擺放地上家具 `invSlot(1), X(4), Y(4), Z(4), rot(1)`。

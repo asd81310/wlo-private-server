@@ -1311,10 +1311,92 @@ namespace Server
 			p.Send(pkt);
 		}
 
-		private static bool IsBuiltInBattleSkill(ushort skillId)
+		public static bool IsBasicAttackSkill(ushort skillId)
 		{
-			return skillId == 0 || skillId == 10001 || skillId == 10002 ||
-				skillId == 10008 || skillId == 10024 ||
+			return SkillDatLoader.IsBasicAttackSkill(skillId);
+		}
+
+		private static ushort ResolveWeaponBasicAttackSkillByTypeAndName(byte itemType, string itemName)
+		{
+			if (!string.IsNullOrEmpty(itemName) && itemName.IndexOf("\u706b\u7bad\u7b52", StringComparison.Ordinal) >= 0)
+			{
+				return 10026;
+			}
+			switch (itemType)
+			{
+				case 1: // Katana / Blade
+				case 2: // Sword
+					return 10002;
+				case 3: // Spear / Lance
+					return 10005;
+				case 4: // Bow
+					return 10006;
+				case 5: // Wand / Staff
+				case 10: // Fan / Magic implement
+					return 10004;
+				case 6: // Claw
+					return 10001;
+				case 8: // Axe
+				case 9: // Club / Hammer
+					return 10003;
+				case 11: // Gun / Rifle
+					return 10007;
+				default:
+					return 10001;
+			}
+		}
+
+		public static ushort ResolveWeaponBasicAttackSkill(Player p)
+		{
+			if (p == null)
+			{
+				return 10001;
+			}
+			Equip weapon = p[(byte)3];
+			if (weapon == null || weapon.ItemID == 0)
+			{
+				return 10001;
+			}
+			byte itemType = (byte)weapon.Type;
+			string itemName = weapon.Name;
+			ItemPriceInfo info = ItemDatLoader.Get(weapon.ItemID);
+			if (info != null)
+			{
+				if (itemType == 0)
+				{
+					itemType = info.Type;
+				}
+				if (string.IsNullOrEmpty(itemName))
+				{
+					itemName = info.Name;
+				}
+			}
+			return ResolveWeaponBasicAttackSkillByTypeAndName(itemType, itemName);
+		}
+
+		public static ushort ResolvePetBasicAttackSkill(PetData pet)
+		{
+			if (pet == null || pet.EquipIds == null || pet.EquipIds.Length < 3)
+			{
+				return 10001;
+			}
+			ushort weaponId = pet.EquipIds[2];
+			if (weaponId == 0)
+			{
+				return 10001;
+			}
+			ItemPriceInfo info = ItemDatLoader.Get(weaponId);
+			if (info != null)
+			{
+				return ResolveWeaponBasicAttackSkillByTypeAndName(info.Type, info.Name);
+			}
+			return 10001;
+		}
+
+		public static bool IsBuiltInBattleSkill(ushort skillId)
+		{
+			return IsBasicAttackSkill(skillId) ||
+				skillId == 10008 || skillId == 10009 || skillId == 10024 || skillId == 10025 ||
 				skillId == 18001 || skillId == 60041 ||
 				skillId == 60021 || skillId == 60029 || skillId == 17001 || skillId == 17003;
 		}
@@ -1374,9 +1456,9 @@ namespace Server
 					{
 						return;
 					}
-					if (!IsBuiltInBattleSkill(skillId) && !PetHasSkill(part.Pet, skillId))
+					if (skillId == 0 || (!IsBuiltInBattleSkill(skillId) && !PetHasSkill(part.Pet, skillId)))
 					{
-						skillId = 10001;
+						skillId = ResolvePetBasicAttackSkill(part.Pet);
 					}
 				}
 				else
@@ -1385,9 +1467,9 @@ namespace Server
 					{
 						return;
 					}
-					if (!IsBuiltInBattleSkill(skillId) && !part.Player.HasSkill(skillId))
+					if (skillId == 0 || (!IsBuiltInBattleSkill(skillId) && !part.Player.HasSkill(skillId)))
 					{
-						skillId = 10001;
+						skillId = ResolveWeaponBasicAttackSkill(part.Player);
 					}
 				}
 				Log(string.Format("Action char={0} pet={1} src=({2},{3}) dst=({4},{5}) skill={6}",
@@ -1690,7 +1772,7 @@ namespace Server
 			{
 				return false;
 			}
-			if (turn.SkillId == 0 || turn.SkillId == 10001 || turn.SkillId == 10002)
+			if (IsBasicAttackSkill(turn.SkillId))
 			{
 				return true;
 			}
@@ -1745,7 +1827,7 @@ namespace Server
 					pCmd.ParticipantIndex = part.Index;
 					pCmd.DstX = defDstX;
 					pCmd.DstY = defDstY;
-					pCmd.SkillId = 10001;
+					pCmd.SkillId = ResolveWeaponBasicAttackSkill(part.Player);
 				}
 				pCmd.ActorIndex = 0;
 				pCmd.ParticipantIndex = part.Index;
@@ -1765,7 +1847,7 @@ namespace Server
 						petCmd.ParticipantIndex = part.Index;
 						petCmd.DstX = defDstX;
 						petCmd.DstY = defDstY;
-						petCmd.SkillId = 10001;
+						petCmd.SkillId = ResolvePetBasicAttackSkill(part.Pet);
 					}
 					petCmd.ActorIndex = -1;
 					petCmd.ParticipantIndex = part.Index;
@@ -1924,7 +2006,7 @@ namespace Server
 					}
 					if (part.PlayerStatus.IsConfused())
 					{
-						ExecuteConfusedTurn(session, part.GridX, part.GridY, p.FullAtk, p.Element, part.PlayerStatus.GetTurns(BattleStatusType.Confuse), "Player " + p.CharID);
+						ExecuteConfusedTurn(session, part.GridX, part.GridY, p.FullAtk, p.Element, part.PlayerStatus.GetTurns(BattleStatusType.Confuse), "Player " + p.CharID, ResolveWeaponBasicAttackSkill(p));
 						if (session.Mobs.All(m => m.CurHP <= 0))
 						{
 							session.TurnQueue.Clear();
@@ -2062,7 +2144,7 @@ namespace Server
 					}
 					if (part.PetStatus.IsConfused())
 					{
-						ExecuteConfusedTurn(session, part.PetGridX, part.PetGridY, part.Pet.FullAtk, part.Pet.Element, part.PetStatus.GetTurns(BattleStatusType.Confuse), "Pet " + part.Pet.NpcID);
+						ExecuteConfusedTurn(session, part.PetGridX, part.PetGridY, part.Pet.FullAtk, part.Pet.Element, part.PetStatus.GetTurns(BattleStatusType.Confuse), "Pet " + part.Pet.NpcID, ResolvePetBasicAttackSkill(part.Pet));
 						if (session.Mobs.All(m => m.CurHP <= 0))
 						{
 							session.TurnQueue.Clear();
@@ -2111,7 +2193,7 @@ namespace Server
 					}
 					if (mobStatus.IsConfused())
 					{
-						ExecuteConfusedTurn(session, mob.GridX, mob.GridY, mob.FullAtk, mob.Element, mobStatus.GetTurns(BattleStatusType.Confuse), "Mob " + mob.ID);
+						ExecuteConfusedTurn(session, mob.GridX, mob.GridY, mob.FullAtk, mob.Element, mobStatus.GetTurns(BattleStatusType.Confuse), "Mob " + mob.ID, 10001);
 						if (session.Mobs.All(m => m.CurHP <= 0))
 						{
 							session.TurnQueue.Clear();
@@ -2227,7 +2309,8 @@ namespace Server
 			{
 				MobFighter target = targets[i];
 				int defStat = isMagic ? target.FullMdef : target.FullDef;
-				int dmg = CalcSkillDamage(stat, defStat, atkElem, target.Element, false, mult, false, casterJob, RebornJob.none, isMagic);
+				bool isCrit;
+				int dmg = CalcSkillDamage(stat, defStat, atkElem, target.Element, false, mult, false, casterJob, RebornJob.none, isMagic, out isCrit);
 				target.CurHP = Math.Max(0, target.CurHP - dmg);
 				BattleStatusState targetStatus = GetMobStatus(session, target);
 				if (dmg > 0)
@@ -2251,8 +2334,8 @@ namespace Server
 					tr.Effects.Add(new BattleEffect(GetStatusEffectCode(sk.StatusType), (uint)stTurns, 0));
 				}
 				block.Targets.Add(tr);
-				Log(string.Format("{0} skill={1} magic={2} hit mob {3}({4},{5}) dmg={6} mobHP={7}/{8}",
-					logPrefix, animSkill, isMagic, target.ID, target.GridX, target.GridY, dmg, target.CurHP, target.MaxHP));
+				Log(string.Format("{0} skill={1} magic={2} crit={3} hit mob {4}({5},{6}) dmg={7} mobHP={8}/{9}",
+					logPrefix, animSkill, isMagic, isCrit, target.ID, target.GridX, target.GridY, dmg, target.CurHP, target.MaxHP));
 			}
 			return block;
 		}
@@ -2296,15 +2379,15 @@ namespace Server
 				SkillInfo sk = SkillDatLoader.Get(skillId);
 				if (part.PlayerStatus.IsSealed() && sk != null && sk.IsMagicOrSpellSkill())
 				{
-					skillId = 10001;
-					sk = null;
+					skillId = ResolveWeaponBasicAttackSkill(p);
+					sk = SkillDatLoader.Get(skillId);
 				}
 				if (sk != null && sk.SpCost > 0)
 				{
 					if (p.CurSP < sk.SpCost)
 					{
-						skillId = 10001;
-						sk = null;
+						skillId = ResolveWeaponBasicAttackSkill(p);
+						sk = SkillDatLoader.Get(skillId);
 					}
 					else
 					{
@@ -2313,7 +2396,7 @@ namespace Server
 					}
 				}
 				AwardPlayerSkillExp(p, skillId);
-				ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+				ushort animSkill = (skillId == 0) ? ResolveWeaponBasicAttackSkill(p) : skillId;
 				int skillLv = Math.Max(1, (int)p.GetSkillLevel(skillId));
 				double extraMult = (part.AtkBuffTurns > 0 ? 1.30 : 1.0) * comboMult;
 				return BuildOffensiveAttackBlock(
@@ -2328,15 +2411,15 @@ namespace Server
 				SkillInfo sk = SkillDatLoader.Get(skillId);
 				if (part.PetStatus.IsSealed() && sk != null && sk.IsMagicOrSpellSkill())
 				{
-					skillId = 10001;
-					sk = null;
+					skillId = ResolvePetBasicAttackSkill(pet);
+					sk = SkillDatLoader.Get(skillId);
 				}
 				if (sk != null && sk.SpCost > 0)
 				{
 					if (pet.CurSP < sk.SpCost)
 					{
-						skillId = 10001;
-						sk = null;
+						skillId = ResolvePetBasicAttackSkill(pet);
+						sk = SkillDatLoader.Get(skillId);
 					}
 					else
 					{
@@ -2346,7 +2429,7 @@ namespace Server
 					}
 				}
 				AwardPetSkillExp(p, pet, skillId);
-				ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+				ushort animSkill = (skillId == 0) ? ResolvePetBasicAttackSkill(pet) : skillId;
 				int petSkillLv = GetPetSkillLevel(pet, skillId);
 				return BuildOffensiveAttackBlock(
 					session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
@@ -2480,7 +2563,7 @@ namespace Server
 
 		public static int GetAnimWaitMs(ushort skillId, bool isPendingEnd)
 		{
-			bool isBasicAttack = (skillId == 0 || skillId == 10001 || skillId == 10002);
+			bool isBasicAttack = IsBasicAttackSkill(skillId);
 			int ms = isBasicAttack ? 2200 : 3200;
 			if (isPendingEnd)
 			{
@@ -2825,7 +2908,7 @@ namespace Server
 			ExecuteParticipantSkillTurn(session, EnsureParticipantForLegacy(session, p), turn);
 		}
 
-		private static void ExecuteConfusedTurn(BattleSession session, byte srcX, byte srcY, int atkStat, Affinity actorElem, int confuseTurns, string logPrefix)
+		private static void ExecuteConfusedTurn(BattleSession session, byte srcX, byte srcY, int atkStat, Affinity actorElem, int confuseTurns, string logPrefix, ushort basicSkill = 10001)
 		{
 			// Collect all living targets on the battlefield (players, pets, mobs), preferring non-self if available
 			List<object> candidates = new List<object>();
@@ -2936,7 +3019,7 @@ namespace Server
 			tr.Effects.Add(new BattleEffect(EffectCodeConfuse, (uint)Math.Max(1, confuseTurns), 0));
 			List<BattleTargetResult> list = new List<BattleTargetResult>(1);
 			list.Add(tr);
-			BroadcastMultiAction(session, srcX, srcY, 10001, list);
+			BroadcastMultiAction(session, srcX, srcY, (basicSkill == 0) ? (ushort)10001 : basicSkill, list);
 			if (deadPetPart != null)
 			{
 				HandlePetDeathInBattle(session, deadPetPart, deadPetWasAlive);
@@ -3128,16 +3211,17 @@ namespace Server
 			SkillInfo sk = SkillDatLoader.Get(skillId);
 			if (part.PlayerStatus.IsSealed() && sk != null && sk.IsMagicOrSpellSkill())
 			{
-				Log(string.Format("Player sealed char={0} blockedSkill={1} -> 10001", p.CharID, skillId));
-				skillId = 10001;
-				sk = null;
+				ushort fallbackSkill = ResolveWeaponBasicAttackSkill(p);
+				Log(string.Format("Player sealed char={0} blockedSkill={1} -> {2}", p.CharID, skillId, fallbackSkill));
+				skillId = fallbackSkill;
+				sk = SkillDatLoader.Get(skillId);
 			}
 			if (sk != null && sk.SpCost > 0)
 			{
 				if (p.CurSP < sk.SpCost)
 				{
-					skillId = 10001;
-					sk = null;
+					skillId = ResolveWeaponBasicAttackSkill(p);
+					sk = SkillDatLoader.Get(skillId);
 				}
 				else
 				{
@@ -3147,7 +3231,7 @@ namespace Server
 			}
 
 			AwardPlayerSkillExp(p, skillId);
-			ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+			ushort animSkill = (skillId == 0) ? ResolveWeaponBasicAttackSkill(p) : skillId;
 			int skillLv = Math.Max(1, (int)p.GetSkillLevel(skillId));
 
 			// Revive skills (EffectType == 8 / 11051)
@@ -3276,6 +3360,7 @@ namespace Server
 
 		private static ushort ExecuteMobTurn(BattleSession session, MobFighter mob)
 		{
+			// Keep 10001 (verified safe across all mob/NPC sprites; AC50.txt has not decompiled 0x007864b4 to verify 10010 safety).
 			ushort animSkill = 10001;
 			bool isMagic = false;
 			Affinity atkElem = mob.Element;
@@ -3508,10 +3593,7 @@ namespace Server
 
 		private static void AwardPlayerSkillExp(Player p, ushort skillId)
 		{
-			if (p == null || skillId == 0 ||
-				skillId == 10001 || skillId == 10002 || skillId == 10008 ||
-				skillId == 18001 || skillId == 60041 ||
-				skillId == 60021 || skillId == 60029 || skillId == 17001 || skillId == 17003)
+			if (p == null || IsBuiltInBattleSkill(skillId))
 			{
 				return;
 			}
@@ -3554,16 +3636,17 @@ namespace Server
 			SkillInfo sk = SkillDatLoader.Get(skillId);
 			if (part.PetStatus.IsSealed() && sk != null && sk.IsMagicOrSpellSkill())
 			{
-				Log(string.Format("Pet sealed char={0} pet={1} blockedSkill={2} -> 10001", p.CharID, pet.NpcID, skillId));
-				skillId = 10001;
-				sk = null;
+				ushort petFallbackSkill = ResolvePetBasicAttackSkill(pet);
+				Log(string.Format("Pet sealed char={0} pet={1} blockedSkill={2} -> {3}", p.CharID, pet.NpcID, skillId, petFallbackSkill));
+				skillId = petFallbackSkill;
+				sk = SkillDatLoader.Get(skillId);
 			}
 			if (sk != null && sk.SpCost > 0)
 			{
 				if (pet.CurSP < sk.SpCost)
 				{
-					skillId = 10001;
-					sk = null;
+					skillId = ResolvePetBasicAttackSkill(pet);
+					sk = SkillDatLoader.Get(skillId);
 				}
 				else
 				{
@@ -3574,7 +3657,7 @@ namespace Server
 			}
 
 			AwardPetSkillExp(p, pet, skillId);
-			ushort animSkill = (skillId == 0) ? (ushort)10001 : skillId;
+			ushort animSkill = (skillId == 0) ? ResolvePetBasicAttackSkill(pet) : skillId;
 			int petSkillLv = GetPetSkillLevel(pet, skillId);
 			if (sk != null && sk.IsReviveSkill())
 			{
@@ -3728,6 +3811,24 @@ namespace Server
 			RebornJob targetJob,
 			bool isMagic)
 		{
+			bool dummyCrit;
+			return CalcSkillDamage(atk, def, hitter, target, targetDefending, skillMult, shieldActive, attackerJob, targetJob, isMagic, out dummyCrit);
+		}
+
+		public static int CalcSkillDamage(
+			int atk,
+			int def,
+			Affinity hitter,
+			Affinity target,
+			bool targetDefending,
+			double skillMult,
+			bool shieldActive,
+			RebornJob attackerJob,
+			RebornJob targetJob,
+			bool isMagic,
+			out bool isCrit)
+		{
+			isCrit = false;
 			int safeAtk = Math.Max(0, atk);
 			int safeDef = Math.Max(0, def);
 			double safeSkillMult = (double.IsNaN(skillMult) || double.IsInfinity(skillMult) || skillMult < 0.0) ? 0.0 : skillMult;
@@ -3737,6 +3838,7 @@ namespace Server
 				double critChance = GetJobCritChance(attackerJob);
 				if (critChance > 0.0 && NextDouble() < critChance)
 				{
+					isCrit = true;
 					jobAtkMult *= GetJobCritDamageMultiplier(attackerJob);
 				}
 			}
@@ -3834,7 +3936,7 @@ namespace Server
 								autoP.ParticipantIndex = part.Index;
 								autoP.DstX = tx;
 								autoP.DstY = ty;
-								autoP.SkillId = 10001;
+								autoP.SkillId = ResolveWeaponBasicAttackSkill(part.Player);
 								part.PendingPlayerCmd = autoP;
 							}
 							if (part.Pet != null && part.Pet.CurHP > 0 && part.PendingPetCmd == null)
@@ -3844,7 +3946,7 @@ namespace Server
 								autoPet.ParticipantIndex = part.Index;
 								autoPet.DstX = tx;
 								autoPet.DstY = ty;
-								autoPet.SkillId = 10001;
+								autoPet.SkillId = ResolvePetBasicAttackSkill(part.Pet);
 								part.PendingPetCmd = autoPet;
 							}
 						}

@@ -1125,7 +1125,7 @@ static partial class Phase4Tests
 			int savedMobHp = soloMob.CurHP;
 			soloMob.CurHP = 0; // pet1 is now the sole living non-self target for confused player
 			DrainOutgoingPackets(p1);
-			execConfMi.Invoke(null, new object[] { soloSess, (byte)4, (byte)2, 500, Affinity.Normal, 2, "Player " + cid1 });
+			execConfMi.Invoke(null, new object[] { soloSess, (byte)4, (byte)2, 500, Affinity.Normal, 2, "Player " + cid1, (ushort)10001 });
 			soloMob.CurHP = savedMobHp;
 			List<byte[]> confKillPkts = DrainOutgoingPackets(p1);
 			Assert(pet1.CurHP == 0 && pet1.IsDead, "Confused attack killed pet1");
@@ -1446,7 +1446,7 @@ static partial class Phase4Tests
 			for (int iter = 0; iter < 12; iter++)
 			{
 				DrainOutgoingPackets(p1);
-				execConfMi.Invoke(null, new object[] { sessConf, confP1Gx, confP1Gy, 100, Affinity.Normal, 2, "Player " + cid1 });
+				execConfMi.Invoke(null, new object[] { sessConf, confP1Gx, confP1Gy, 100, Affinity.Normal, 2, "Player " + cid1, (ushort)10001 });
 				List<byte[]> cPkts = DrainOutgoingPackets(p1);
 				List<byte[]> cTargets = ExtractAC50Targets(cPkts);
 				for (int ti = 0; ti < cTargets.Count; ti++)
@@ -1899,6 +1899,546 @@ static partial class Phase4Tests
 			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
 			DrainOutgoingPackets(p1);
 			DrainOutgoingPackets(p2);
+		}
+	}
+	private static bool FindAC50ActionBlock(
+		List<byte[]> pkts,
+		byte expectedSrcX,
+		byte expectedSrcY,
+		out ushort outSkillId,
+		out byte outHit,
+		out byte outAtkType,
+		out byte outDmgType,
+		out uint outAmount,
+		out byte outSign,
+		out int outBlockCount)
+	{
+		outSkillId = 0;
+		outHit = 0;
+		outAtkType = 0;
+		outDmgType = 0;
+		outAmount = 0;
+		outSign = 0;
+		outBlockCount = 0;
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b == null || b.Length < 16 || b[4] != 50 || b[5] != 1) continue;
+			int blockCount = 0;
+			bool matched = false;
+			int off = 6;
+			while (off + 2 <= b.Length)
+			{
+				int blockLen = b[off] | (b[off + 1] << 8);
+				off += 2;
+				if (blockLen <= 0 || off + blockLen > b.Length) break;
+				blockCount++;
+				int blockEnd = off + blockLen;
+				if (!matched && off + 6 <= blockEnd && b[off] == expectedSrcX && b[off + 1] == expectedSrcY)
+				{
+					outSkillId = (ushort)(b[off + 2] | (b[off + 3] << 8));
+					byte targetCount = b[off + 5];
+					int cur = off + 6;
+					if (targetCount > 0 && cur + 5 <= blockEnd)
+					{
+						outHit = b[cur + 2];
+						outAtkType = b[cur + 3];
+						byte effCount = b[cur + 4];
+						cur += 5;
+						if (effCount > 0 && cur + 6 <= blockEnd)
+						{
+							outDmgType = b[cur];
+							outAmount = BitConverter.ToUInt32(b, cur + 1);
+							outSign = b[cur + 5];
+						}
+					}
+					matched = true;
+				}
+				off = blockEnd;
+			}
+			if (matched)
+			{
+				outBlockCount = blockCount;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static Item CreateSyntheticWeaponItem(ushort itemId, byte itemType, string name)
+	{
+		PhxItemInfo info = new PhxItemInfo();
+		info.ItemID = itemId;
+		info.ItemType = itemType;
+		info.Equippos = 3;
+		info.cellwidth = 1;
+		info.cellheight = 1;
+		if (!string.IsNullOrEmpty(name))
+		{
+			byte[] enc = System.Text.Encoding.GetEncoding(950).GetBytes(name);
+			int len = Math.Min(20, enc.Length);
+			info.ItemNameLength = (byte)len;
+			info.ItemName = new byte[20];
+			Buffer.BlockCopy(enc, 0, info.ItemName, 0, len);
+		}
+		Item eq = new Item(info);
+		eq.Ammt = 1;
+		return eq;
+	}
+
+	private static void AdvanceBattleQueueToAction(object sess, Player p, ref int guardMax)
+	{
+		Type sessType = sess.GetType();
+		object tqObj = sessType.GetField("TurnQueue").GetValue(sess);
+		PropertyInfo tqCountProp = tqObj.GetType().GetProperty("Count");
+		int guard = 0;
+		while ((int)tqCountProp.GetValue(tqObj, null) > 0 && guard++ < guardMax)
+		{
+			sessType.GetField("LastActionSentAt").SetValue(sess, DateTime.Now.AddSeconds(-5));
+			BattleManager.OnClientAnimDone(p);
+		}
+	}
+
+	public static void T91_Battle_WeaponBasicAttackPreservedAndFallback(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 91] Bow Basic Attack Preserved (10006) & Zero/Invalid Fallback Without Overwriting to 10001");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		GameMap sharedMap = c.Map;
+		byte prevActivePet = p1.ActivePetSlot;
+		Wonderland_Private_Server.ActionCodes.AC50 ac50 = new Wonderland_Private_Server.ActionCodes.AC50();
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.SetActivePet(0, false);
+			p1.FillHP();
+			p1.FillSP();
+			p1.SetBaseStat((byte)28, (ushort)20);
+			p1.SetBaseStat((byte)30, (ushort)50);
+
+			// Equip Bow (Type=4, WearAt=3)
+			p1.Wear(3, CreateSyntheticWeaponItem(65091, 4, "TestBow"));
+			Assert(BattleManager.ResolveWeaponBasicAttackSkill(p1) == 10006,
+				"91a: Equipped Bow (Type=4) resolves to 10006");
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17001; mobInfo.Name = "BowDummy"; mobInfo.Level = 5;
+			mobInfo.HP = 5000; mobInfo.SP = 10; mobInfo.STR = 5; mobInfo.CON = 1; mobInfo.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "91a: Started battle with Bow equipped");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "91a: Retrieved active BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			object tqObj = sessType.GetField("TurnQueue").GetValue(sess);
+			MethodInfo tqClear = tqObj.GetType().GetMethod("Clear");
+
+			// 91a. Client sends AC 50,1 with skillId=10006 (0x2716) -> must stay 10006, NOT overwritten to 10001
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, 1, 2, 0x16, 0x27 }));
+			int guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> pkts10006 = DrainOutgoingPackets(p1);
+			ushort skOut; byte hitOut, atkTypeOut, dmgTypeOut, signOut; uint amtOut; int blkCnt;
+			Assert(FindAC50ActionBlock(pkts10006, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10006 && hitOut == 1 && atkTypeOut == 0 && dmgTypeOut == 25 && signOut == 1,
+				"91a: AC 50,1 with skillId=10006 emitted 10006 (got skill=" + skOut + ", hit=" + hitOut + ", atkType=" + atkTypeOut + ")");
+
+			// 91b. Client sends AC 50,1 with skillId=0 -> must resolve to 10006 for equipped Bow
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, 1, 2, 0x00, 0x00 }));
+			guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> pktsZero = DrainOutgoingPackets(p1);
+			Assert(FindAC50ActionBlock(pktsZero, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10006,
+				"91b: AC 50,1 with skillId=0 resolved to Bow 10006 (got skill=" + skOut + ")");
+
+			// 91c. Unlearned invalid skillId=65099 -> falls back to Bow 10006 (not 10001)
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, 1, 2, 0x4B, 0xFE }));
+			guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> pktsInvalid = DrainOutgoingPackets(p1);
+			Assert(FindAC50ActionBlock(pktsInvalid, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10006,
+				"91c: Unlearned skillId fell back to Bow 10006 (got skill=" + skOut + ")");
+
+			// 91d. Unequip weapon -> unarmed skillId=0 resolves to 10001
+			p1.unWear(3);
+			Assert(BattleManager.ResolveWeaponBasicAttackSkill(p1) == 10001, "91d: Unarmed resolves to 10001");
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, 1, 2, 0x00, 0x00 }));
+			guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> pktsUnarmed = DrainOutgoingPackets(p1);
+			Assert(FindAC50ActionBlock(pktsUnarmed, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10001,
+				"91d: Unarmed AC 50,1 skillId=0 resolved to 10001 (got skill=" + skOut + ")");
+		}
+		finally
+		{
+			p1.unWear(3);
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T92_Battle_ResolveAllWeaponTypesAndSealAutoAttack(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 92] All Weapon Type Mappings (10001..10007/10026), Seal Fallback & Timeout Auto-Attack");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		GameMap sharedMap = c.Map;
+		byte prevActivePet = p1.ActivePetSlot;
+
+		FieldInfo skillsField = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skillDict = (Dictionary<ushort, SkillInfo>)skillsField.GetValue(null);
+		FieldInfo itemsField = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemsField.GetValue(null);
+		const ushort synMagicId = 65092;
+		const ushort synBazookaId = 65095;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.SetActivePet(0, false);
+			p1.FillHP();
+			p1.FillSP();
+			p1.SetBaseStat((byte)28, (ushort)20);
+			p1.SetBaseStat((byte)30, (ushort)50);
+
+			// 92a. Verify all Item.Type -> BasicAttackSkill mappings
+			p1.unWear(3);
+			Assert(BattleManager.ResolveWeaponBasicAttackSkill(p1) == 10001, "92a: Unarmed -> 10001");
+
+			byte[] types = new byte[] { 1, 2, 3, 4, 5, 6, 8, 9, 10, 11 };
+			ushort[] expected = new ushort[] { 10002, 10002, 10005, 10006, 10004, 10001, 10003, 10003, 10004, 10007 };
+			for (int i = 0; i < types.Length; i++)
+			{
+				p1.Wear(3, CreateSyntheticWeaponItem((ushort)(65100 + i), types[i], "WepType" + types[i]));
+				ushort got = BattleManager.ResolveWeaponBasicAttackSkill(p1);
+				Assert(got == expected[i], "92a: Item.Type=" + types[i] + " resolved to " + expected[i] + " (got " + got + ")");
+			}
+
+			// Bazooka by name -> 10026
+			ItemPriceInfo bazInfo = new ItemPriceInfo();
+			bazInfo.ItemID = synBazookaId;
+			bazInfo.Type = 11;
+			bazInfo.WearAt = 3;
+			bazInfo.Name = "\u706b\u7bad\u7b52Test";
+			itemDict[synBazookaId] = bazInfo;
+			p1.Wear(3, CreateSyntheticWeaponItem(synBazookaId, 11, null));
+			Assert(BattleManager.ResolveWeaponBasicAttackSkill(p1) == 10026, "92a: Bazooka name resolved to 10026");
+
+			// 92b. Verify IsBasicAttackSkill & IsMagicOrSpellSkill (Wand 10004 with EffectType=2 is NOT blocked as spell)
+			Assert(BattleManager.IsBasicAttackSkill(10004) && BattleManager.IsBasicAttackSkill(10006) &&
+				BattleManager.IsBasicAttackSkill(10007) && BattleManager.IsBasicAttackSkill(10026) &&
+				!BattleManager.IsBasicAttackSkill(10008) && !BattleManager.IsBasicAttackSkill(10024),
+				"92b: IsBasicAttackSkill covers weapon basic attacks and excludes capture/item");
+			SkillInfo wandSkill = new SkillInfo();
+			wandSkill.SkillID = 10004;
+			wandSkill.EffectType = 2;
+			wandSkill.SpCost = 0;
+			Assert(!wandSkill.IsMagicOrSpellSkill(), "92b: Wand basic attack 10004 (EffectType=2) is not treated as spell by IsMagicOrSpellSkill");
+
+			// 92c. Seal fallback & timeout auto-attack with Gun (Type=11 -> 10007)
+			p1.Wear(3, CreateSyntheticWeaponItem(65111, 11, "TestGun"));
+			Assert(BattleManager.ResolveWeaponBasicAttackSkill(p1) == 10007, "92c: Equipped Gun -> 10007");
+
+			SkillInfo skMagic = new SkillInfo();
+			skMagic.SkillID = synMagicId; skMagic.Name = "TestGunSealMagic"; skMagic.EffectType = 2; skMagic.Power = 2.0; skMagic.SpCost = 20; skMagic.TargetCount = 1;
+			skillDict[synMagicId] = skMagic;
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17001; mobInfo.Name = "GunDummy"; mobInfo.Level = 5;
+			mobInfo.HP = 5000; mobInfo.SP = 10; mobInfo.STR = 5; mobInfo.CON = 1; mobInfo.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "92c: Started Gun battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "92c: Retrieved BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			object playerStatus = part0.GetType().GetField("PlayerStatus").GetValue(part0);
+			MethodInfo stApply = playerStatus.GetType().GetMethod("Apply");
+			MethodInfo stClear = playerStatus.GetType().GetMethod("Clear");
+			MethodInfo execSkillMi = typeof(BattleManager).GetMethod("ExecutePlayerSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+
+			stApply.Invoke(playerStatus, new object[] { BattleStatusType.Seal, 2 });
+			int spBefore = p1.CurSP;
+			object sealedTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(sealedTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(sealedTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(sealedTurn, (byte)1);
+			pendingTurnType.GetField("DstY").SetValue(sealedTurn, (byte)2);
+			pendingTurnType.GetField("SkillId").SetValue(sealedTurn, synMagicId);
+			execSkillMi.Invoke(null, new object[] { sess, p1, sealedTurn });
+			List<byte[]> sealPkts = DrainOutgoingPackets(p1);
+			ushort skOut; byte hitOut, atkTypeOut, dmgTypeOut, signOut; uint amtOut; int blkCnt;
+			Assert(p1.CurSP == spBefore, "92c: Sealed player did not consume SP");
+			Assert(FindAC50ActionBlock(sealPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10007,
+				"92c: Sealed player with Gun fell back to 10007 (got skill=" + skOut + ")");
+			stClear.Invoke(playerStatus, null);
+
+			// Timeout auto-attack via TickAll
+			object tqObj = sessType.GetField("TurnQueue").GetValue(sess);
+			tqObj.GetType().GetMethod("Clear").Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("RoundDeadline").SetValue(sess, DateTime.Now.AddSeconds(-5));
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			DrainOutgoingPackets(p1);
+			BattleManager.TickAll();
+			int guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> autoPkts = DrainOutgoingPackets(p1);
+			Assert(FindAC50ActionBlock(autoPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10007,
+				"92d: Timeout auto-attack with Gun emitted 10007 (got skill=" + skOut + ")");
+		}
+		finally
+		{
+			skillDict.Remove(synMagicId);
+			itemDict.Remove(synBazookaId);
+			p1.unWear(3);
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T93_Battle_PetWeaponBasicAttackAndRangedCombo(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 93] Pet Equipped Weapon Basic Attack & Ranged Bow/Gun Combo (AC 50,1)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		GameMap sharedMap = c.Map;
+		byte prevActivePet = p1.ActivePetSlot;
+
+		FieldInfo itemsField = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemsField.GetValue(null);
+		const ushort synPetBowId = 65093;
+		const ushort synPetGunId = 65094;
+
+		PetData pet = PetHelper.CreateByNpcId(14162);
+		p1.AddPet(pet, false);
+		p1.SetActivePet(pet.Slot, false);
+
+		try
+		{
+			ItemPriceInfo petBow = new ItemPriceInfo();
+			petBow.ItemID = synPetBowId; petBow.Type = 4; petBow.WearAt = 3; petBow.Name = "PetBowTest";
+			itemDict[synPetBowId] = petBow;
+
+			ItemPriceInfo petGun = new ItemPriceInfo();
+			petGun.ItemID = synPetGunId; petGun.Type = 11; petGun.WearAt = 3; petGun.Name = "PetGunTest";
+			itemDict[synPetGunId] = petGun;
+
+			pet.EnsureArrays();
+			pet.EquipIds[2] = 0;
+			Assert(BattleManager.ResolvePetBasicAttackSkill(pet) == 10001, "93a: Unarmed pet resolves to 10001");
+			pet.EquipIds[2] = synPetGunId;
+			Assert(BattleManager.ResolvePetBasicAttackSkill(pet) == 10007, "93a: Pet with Gun resolves to 10007");
+			pet.EquipIds[2] = synPetBowId;
+			Assert(BattleManager.ResolvePetBasicAttackSkill(pet) == 10006, "93a: Pet with Bow resolves to 10006");
+
+			// Equip player with Gun (10007) and pet with Bow (10006); match SPD for Combo
+			p1.CurMap = sharedMap;
+			p1.FillHP();
+			p1.FillSP();
+			pet.CurHP = Math.Max(50, pet.FullHP);
+			p1.SetBaseStat((byte)28, (ushort)20);
+			p1.SetBaseStat((byte)30, (ushort)20);
+			p1.Wear(3, CreateSyntheticWeaponItem(synPetGunId, 11, "PlayerGunTest"));
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17001; mobInfo.Name = "ComboRangedDummy"; mobInfo.Level = 5;
+			mobInfo.HP = 5000; mobInfo.SP = 10; mobInfo.STR = 1; mobInfo.CON = 1; mobInfo.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "93b: Started ranged combo battle");
+			DrainOutgoingPackets(p1);
+
+			// Submit Player Gun (10007) and Pet Bow (skillId=0 -> resolves to 10006) against same target (1,2)
+			BattleManager.OnPlayerAction(p1, 4, 2, 1, 2, 10007);
+			BattleManager.OnPlayerAction(p1, 3, 2, 1, 2, 0);
+
+			List<byte[]> comboPkts = DrainOutgoingPackets(p1);
+			ushort pSk, petSk;
+			byte pHit, pAtkType, pDmgType, pSign, petHit, petAtkType, petDmgType, petSign;
+			uint pAmt, petAmt;
+			int pBlkCnt, petBlkCnt;
+			bool foundPlayer = FindAC50ActionBlock(comboPkts, 4, 2, out pSk, out pHit, out pAtkType, out pDmgType, out pAmt, out pSign, out pBlkCnt);
+			bool foundPet = FindAC50ActionBlock(comboPkts, 3, 2, out petSk, out petHit, out petAtkType, out petDmgType, out petAmt, out petSign, out petBlkCnt);
+			Assert(foundPlayer && foundPet && pBlkCnt == 2 && petBlkCnt == 2,
+				"93b: Player Gun + Pet Bow merged into single 2-block Combo AC 50,1 (pBlk=" + pBlkCnt + ", petBlk=" + petBlkCnt + ")");
+			Assert(pSk == 10007 && petSk == 10006,
+				"93b: Combo preserved weapon basic skills (player=" + pSk + ", pet=" + petSk + ")");
+		}
+		finally
+		{
+			itemDict.Remove(synPetBowId);
+			itemDict.Remove(synPetGunId);
+			p1.unWear(3);
+			if (pet != null && pet.EquipIds != null && pet.EquipIds.Length >= 3) pet.EquipIds[2] = 0;
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T94_Battle_AC50EffectFieldsAndCritOutOverload(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 94] AC 50,1 Effect Fields (Defend/Item/Buff/Ranged) & CalcSkillDamage out isCrit Overload");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		GameMap sharedMap = c.Map;
+		byte prevActivePet = p1.ActivePetSlot;
+		Wonderland_Private_Server.ActionCodes.AC50 ac50 = new Wonderland_Private_Server.ActionCodes.AC50();
+
+		FieldInfo skillsField = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skillDict = (Dictionary<ushort, SkillInfo>)skillsField.GetValue(null);
+		const ushort synBuffId = 65096;
+
+		try
+		{
+			// 94a. CalcSkillDamage out bool isCrit overload preserves compatibility & reports crit
+			bool noneCrit = false;
+			int noneDmg = BattleManager.CalcSkillDamage(100, 10, Affinity.Fire, Affinity.Wind, false, 1.0, false, RebornJob.none, RebornJob.none, false, out noneCrit);
+			Assert(noneDmg > 0 && !noneCrit, "94a: RebornJob.none physical attack never crits (dmg=" + noneDmg + ")");
+
+			bool sawCrit = false;
+			for (int i = 0; i < 200 && !sawCrit; i++)
+			{
+				bool cFlag;
+				BattleManager.CalcSkillDamage(100, 10, Affinity.Fire, Affinity.Wind, false, 1.0, false, RebornJob.Killer, RebornJob.none, false, out cFlag);
+				if (cFlag) sawCrit = true;
+			}
+			Assert(sawCrit, "94a: RebornJob.Killer (15% crit) reported isCrit=true via out overload");
+
+			// 94b. Verify AC 50,1 AtkType/DmgType/Sign across Defend (1), Item 10024 (4), and Buff (4)
+			SkillInfo skBuff = new SkillInfo();
+			skBuff.SkillID = synBuffId; skBuff.Name = "TestShieldBuff"; skBuff.EffectType = 19; skBuff.IsAllyTarget = true; skBuff.SpCost = 5; skBuff.TargetCount = 1;
+			skillDict[synBuffId] = skBuff;
+			p1.SetSkill(synBuffId, 1, false);
+
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.SetActivePet(0, false);
+			p1.FillHP();
+			p1.FillSP();
+			p1.CurHP = Math.Max(1, p1.FullHP - 30);
+			p1.SetBaseStat((byte)30, (ushort)50);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Inv.AddItem((ushort)41001, 2);
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17001; mobInfo.Name = "EffectDummy"; mobInfo.Level = 5;
+			mobInfo.HP = 5000; mobInfo.SP = 10; mobInfo.STR = 5; mobInfo.CON = 1; mobInfo.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "94b: Started effect verification battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "94b: Retrieved BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			object tqObj = sessType.GetField("TurnQueue").GetValue(sess);
+			MethodInfo tqClear = tqObj.GetType().GetMethod("Clear");
+
+			// Defend (60021 = 0xEA75) -> AtkType=1, DmgType=25, Sign=0
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, 4, 2, 0x75, 0xEA }));
+			int guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> defPkts = DrainOutgoingPackets(p1);
+			ushort skOut; byte hitOut, atkTypeOut, dmgTypeOut, signOut; uint amtOut; int blkCnt;
+			Assert(FindAC50ActionBlock(defPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 60021 && hitOut == 1 && atkTypeOut == 1 && dmgTypeOut == 25 && signOut == 0,
+				"94b: Defend emitted skill=60021, hit=1, atkType=1, dmgType=25, sign=0 (got sk=" + skOut + ", atkType=" + atkTypeOut + ")");
+
+			// Battle item use (AC 50,2 -> 10024) -> AtkType=4, DmgType=25, Sign=0
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, 0x29, 0xA0, 0, 0, 1 }));
+			guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> itemPkts = DrainOutgoingPackets(p1);
+			Assert(FindAC50ActionBlock(itemPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10024 && hitOut == 1 && atkTypeOut == 4 && dmgTypeOut == 25 && signOut == 0,
+				"94c: Battle item use emitted skill=10024, hit=1, atkType=4, dmgType=25, sign=0 (got sk=" + skOut + ", atkType=" + atkTypeOut + ")");
+
+			// Buff / Shield skill (EffectType=19) -> AtkType=4, DmgType=25, Amount=0, Sign=0
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 1, 4, 2, 4, 2, (byte)(synBuffId & 0xFF), (byte)(synBuffId >> 8) }));
+			guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> buffPkts = DrainOutgoingPackets(p1);
+			Assert(FindAC50ActionBlock(buffPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == synBuffId && hitOut == 1 && atkTypeOut == 4 && dmgTypeOut == 25 && amtOut == 0 && signOut == 0,
+				"94d: Buff skill emitted skill=" + synBuffId + ", hit=1, atkType=4, dmgType=25, amount=0, sign=0 (got atkType=" + atkTypeOut + ")");
+		}
+		finally
+		{
+			skillDict.Remove(synBuffId);
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
 		}
 	}
 }

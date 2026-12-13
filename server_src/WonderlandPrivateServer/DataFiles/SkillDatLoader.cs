@@ -71,7 +71,7 @@ namespace DataFiles
 
 		public bool IsMagicOrSpellSkill()
 		{
-			if (SkillID == 0 || SkillID == 10001 || SkillID == 10002)
+			if (SkillDatLoader.IsBasicAttackSkill(SkillID))
 			{
 				return false;
 			}
@@ -223,6 +223,17 @@ namespace DataFiles
 			_upgradesByPrereq = upgrades;
 			Loaded = true;
 			return true;
+		}
+
+		public static bool IsBasicAttackSkill(ushort skillId)
+		{
+			return skillId == 0 ||
+				(skillId >= 10001 && skillId <= 10007) ||
+				(skillId >= 10010 && skillId <= 10012) ||
+				(skillId >= 10015 && skillId <= 10020) ||
+				skillId == 10023 ||
+				skillId == 10026 ||
+				skillId == 10027;
 		}
 
 		public static SkillInfo Get(ushort skillId)
