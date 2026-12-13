@@ -421,16 +421,27 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				AC30.SendStorageOpen(p);
 				return;
-			case 6:
-				// Confirmed via eve.Emg (12062 ev=4 sub=2 d1=4 item storage, sub=3 d1=6 pet storage)
+			case 5:
+				// Confirmed via eve.Emg (12062 ev=3 / 11072 ev=7 pet keeper, 12000 ev=30 sub=4 witch doctor -> Pet Storage)
 				try
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=6 keeper -> pet storage open (AC31.SendPetStorageOpen)\r\n", DateTime.Now.ToString("HH:mm:ss")));
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=5 pet keeper -> pet storage open (AC31.SendPetStorageOpen)\r\n", DateTime.Now.ToString("HH:mm:ss")));
 				}
 				catch
 				{
 				}
 				AC31.SendPetStorageOpen(p);
+				return;
+			case 6:
+				// Confirmed via eve.Emg (12062 ev=4 sub=3 / 11072 ev=3 sub=3 item keeper 2nd option -> Gold Bank)
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=6 banker -> gold bank open (AC29.SendBankOpen)\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				catch
+				{
+				}
+				AC29.SendBankOpen(p);
 				return;
 			case 7:
 			{
@@ -464,42 +475,40 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			case 9:
-				// Confirmed via eve.Emg (12000 ev=55 / 12062 ev=5 / 11072 ev=8 -> Gold Bank)
+				// Confirmed via eve.Emg (12000 ev=55 / 12062 ev=5 / 11072 ev=8 warehouse keeper npc=14181 -> Item Storage)
 				try
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=9 banker -> gold bank open (AC29.SendBankOpen)\r\n", DateTime.Now.ToString("HH:mm:ss")));
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=9 warehouse keeper -> storage open (AC30.SendStorageOpen)\r\n", DateTime.Now.ToString("HH:mm:ss")));
 				}
 				catch
 				{
 				}
-				AC29.SendBankOpen(p);
+				AC30.SendStorageOpen(p);
 				return;
-			case 5:
 			case 10:
-			case 27:
-			{
-				// Unconfirmed windows stay safely unlocked with AC 20,8:
-				// - d1=5: paired with d1=7 inn rest (12000 ev=30 sub=4) / 12062 ev=3 / 11072 ev=7; exact UI unconfirmed.
-				// - d1=10: job rebirth window (AC31 ruled out as pet storage; AC20 RECV / AC43..45 pending).
-				// - d1=27: pet rebirth window (AC19,7 and AC15 sub 25..28 ruled out as UI openers; AC20 RECV pending).
-				string pendingDesc;
-				switch (ss.d1)
-				{
-				case 5: pendingDesc = "inn/utility paired window (eve text & UI packet pending)"; break;
-				case 10: pendingDesc = "job rebirth window (AC31 ruled out; AC20 RECV / AC43..45 pending)"; break;
-				case 27: pendingDesc = "pet rebirth window (AC19,7 & AC15 sub 25..28 ruled out; AC20 RECV pending)"; break;
-				default: pendingDesc = "unknown"; break;
-				}
+				// Confirmed via aLogin.exe AC79 RE (12625 ev=3/4 -> Player Reborn Job UI: S->C 79,1 + 20,8)
 				try
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1={1} ({2}) -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), ss.d1, pendingDesc));
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=10 job rebirth -> AC 79,1 + 20,8\r\n", DateTime.Now.ToString("HH:mm:ss")));
 				}
 				catch
 				{
 				}
-				SendUnlock(p);
+				p.Send(Tools.FromFormat("bb", 79, 1));
+				p.Send(Tools.FromFormat("bb", 20, 8));
 				return;
-			}
+			case 27:
+				// Confirmed via aLogin.exe AC44 RE (12766 ev=1 -> Pet Reborn UI: S->C 44,2 + 20,8)
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=27 pet rebirth -> AC 44,2 + 20,8\r\n", DateTime.Now.ToString("HH:mm:ss")));
+				}
+				catch
+				{
+				}
+				p.Send(Tools.FromFormat("bb", 44, 2));
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
 			}
 			try
 			{

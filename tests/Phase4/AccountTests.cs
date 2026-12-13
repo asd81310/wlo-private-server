@@ -1899,4 +1899,265 @@ static partial class Phase4Tests
 			CleanupAll(cdb, cid1);
 		}
 	}
+
+	public static void T85_Account_AC79PlayerRebornAndJobChange(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		CharacterDataBase cdb = c.Cdb;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 85] AC79 (0x4f) Player Reborn Job Selection, Mirror Job Change & MariaDB Round-Trip");
+
+		// 1. Verify reflection auto-registration contract with AC.GetAction
+		Type t79 = typeof(AC79);
+		Assert(t79.IsClass && !t79.IsAbstract && t79.IsPublic && t79.IsSubclassOf(typeof(AC)) && t79.Assembly == typeof(AC29).Assembly,
+			"AC79 satisfies AC.GetAction reflection discovery contract");
+		AC79 ac79 = new AC79();
+		Assert(ac79.ID == 79, "AC79.ID == 79");
+
+		Func<byte, byte[], RecievePacket> makeAc79Pkt = delegate(byte subCode, byte[] payload)
+		{
+			int dataLen = (payload != null) ? payload.Length : 0;
+			ushort bodyLen = (ushort)(2 + dataLen);
+			byte[] raw = new byte[4 + bodyLen];
+			raw[0] = 244;
+			raw[1] = 68;
+			raw[2] = (byte)(bodyLen & 0xFF);
+			raw[3] = (byte)(bodyLen >> 8);
+			raw[4] = 79;
+			raw[5] = subCode;
+			for (int i = 0; i < dataLen; i++)
+			{
+				raw[6 + i] = payload[i];
+			}
+			RecievePacket rp = new RecievePacket(raw);
+			rp.Unpack8();
+			return rp;
+		};
+
+		Func<List<byte[]>, byte, byte, bool> hasAcSub = delegate(List<byte[]> pkts, byte ac, byte sub)
+		{
+			return pkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 6 && b[4] == ac && b[5] == sub;
+			});
+		};
+
+		Func<List<byte[]>, bool> hasUnlock208 = delegate(List<byte[]> pkts)
+		{
+			return hasAcSub(pkts, 20, 8);
+		};
+
+		Action<uint, Player> prevDirty = Player.OnPlayerDirty;
+		int dirtyCount = 0;
+		Player.OnPlayerDirty = delegate(uint cid, Player pl)
+		{
+			dirtyCount++;
+			if (prevDirty != null)
+			{
+				prevDirty(cid, pl);
+			}
+		};
+
+		try
+		{
+			p1.Inv.RemoveAll(true);
+			p1.Reborn = false;
+			p1.Job = RebornJob.none;
+			p1.TotalExp = 50000L;
+
+			// 2. SendJobChangeOpen (79,1 + 20,8) & SendJobChangeFail (79,2,code) + null safety
+			AC79.SendJobChangeOpen(null);
+			AC79.SendJobChangeFail(null, 1);
+
+			DrainOutgoingPackets(p1);
+			AC79.SendJobChangeOpen(p1);
+			List<byte[]> openPkts = DrainOutgoingPackets(p1);
+			Assert(hasAcSub(openPkts, 79, 1) && hasUnlock208(openPkts),
+				"SendJobChangeOpen emitted S->C 79,1 and 20,8");
+
+			DrainOutgoingPackets(p1);
+			AC79.SendJobChangeFail(p1, 1);
+			List<byte[]> failPkts = DrainOutgoingPackets(p1);
+			bool sawFail1 = failPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 7 && b[4] == 79 && b[5] == 2 && b[6] == 1;
+			});
+			Assert(sawFail1, "SendJobChangeFail(p1, 1) emitted S->C 79,2,1");
+
+			// 3. Null and truncated packets safety
+			ac79.ProcessPkt(null, null);
+			ac79.ProcessPkt(p1, null);
+			ac79.ProcessPkt(p1, new RecievePacket((byte[])null));
+
+			DrainOutgoingPackets(p1);
+			RecievePacket truncHdr = new RecievePacket(new byte[] { 244, 68, 1, 0, 79 });
+			truncHdr.Unpack8();
+			ac79.ProcessPkt(p1, truncHdr);
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && !p1.Reborn,
+				"Truncated AC79 header emitted 20,8 without mutating state");
+
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(1, new byte[0]));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && !p1.Reborn,
+				"Truncated AC79 sub=1 emitted 20,8 without mutating state");
+
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(2, new byte[] { 2, 5 }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && !p1.Reborn,
+				"Truncated AC79 sub=2 (<3B payload) emitted 20,8 without mutating state");
+
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(99, new byte[] { 1 }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && !p1.Reborn,
+				"Unknown AC79 subcode emitted 20,8 without mutating state");
+
+			// 4. Battle and Trade guards block AC79
+			p1.MyBattle = new Game.Battle.BattleScene(BattleRole.Defending, null);
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(1, new byte[] { (byte)RebornJob.Killer }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && !p1.Reborn && p1.Job == RebornJob.none,
+				"MyBattle != null blocked AC79 sub=1 and emitted 20,8");
+			p1.MyBattle = null;
+
+			NpcInfo guardMob = new NpcInfo();
+			guardMob.NpcID = 14162;
+			guardMob.Name = "T85GuardMob";
+			guardMob.Level = 1;
+			guardMob.HP = 100;
+			guardMob.SP = 10;
+			guardMob.STR = 1;
+			guardMob.CON = 1;
+			guardMob.AGI = 1;
+			List<NpcInfo> mobList = new List<NpcInfo>();
+			mobList.Add(guardMob);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "Started wild battle for AC79 battle guard");
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(1, new byte[] { (byte)RebornJob.Killer }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && !p1.Reborn && p1.Job == RebornJob.none,
+				"BattleManager.IsInBattle blocked AC79 sub=1 and emitted 20,8");
+			BattleManager.ForceClear(c.Cid1);
+			Assert(!BattleManager.IsInBattle(c.Cid1), "Cleared battle state");
+
+			string tradeMsg;
+			Assert(TradeManager.RequestTrade(p1, p2, out tradeMsg) && TradeManager.IsInTrade(c.Cid1),
+				"Started trade for AC79 trade guard");
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(1, new byte[] { (byte)RebornJob.Killer }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && !p1.Reborn && p1.Job == RebornJob.none,
+				"TradeManager.IsInTrade blocked AC79 sub=1 and emitted 20,8");
+			TradeManager.CancelTrade(p1);
+			Assert(!TradeManager.IsInTrade(c.Cid1), "Cleared trade state");
+
+			// 5. Invalid jobId (0, 7/NissRB, 99) rejected on sub=1
+			byte[] badJobs = new byte[] { 0, 7, 99 };
+			for (int i = 0; i < badJobs.Length; i++)
+			{
+				DrainOutgoingPackets(p1);
+				ac79.ProcessPkt(p1, makeAc79Pkt(1, new byte[] { badJobs[i] }));
+				Assert(hasUnlock208(DrainOutgoingPackets(p1)) && !p1.Reborn && p1.Job == RebornJob.none,
+					"Invalid jobId=" + badJobs[i] + " rejected on AC79 sub=1");
+			}
+
+			// Prepare mirror item in slot 5 (qty=2) to also verify sub=2 before reborn does not consume it
+			PhxItemInfo mirrorInfo = itemDat.GetItemByID(41001);
+			if (mirrorInfo == null)
+			{
+				mirrorInfo = new PhxItemInfo();
+				mirrorInfo.ItemID = 41001;
+			}
+			InvItem mirrorItem = new InvItem();
+			mirrorItem.CopyFrom(mirrorInfo);
+			mirrorItem.Ammt = 2;
+			Assert(p1.Inv.AddItem(mirrorItem, 5, false) == 2, "Placed mirror item (qty=2) in bag slot 5");
+
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(2, new byte[] { (byte)RebornJob.Warrior, 5, 0 }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && !p1.Reborn && p1.Inv[5].Ammt == 2,
+				"AC79 sub=2 before reborn rejected without consuming mirror item");
+
+			// 6. C->S 79,1 initial reborn to Killer + persistence + reject second reborn
+			Assert(cdb.WriteNewPlayer(c.Cid1, p1), "WriteNewPlayer created base characters row for T85");
+			ushort spBefore = p1.SkillPoints;
+			int dirtyBeforeReborn = dirtyCount;
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(1, new byte[] { (byte)RebornJob.Killer }));
+			List<byte[]> rebornPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Reborn && p1.Job == RebornJob.Killer, "AC79 sub=1 performed reborn to Killer");
+			Assert(p1.SkillPoints == spBefore + 50, "AC79 sub=1 granted +50 SkillPoints");
+			Assert(p1.TotalExp == 0L && p1.CurExp == 0, "AC79 sub=1 reset TotalExp/CurExp to 0");
+			Assert(dirtyCount > dirtyBeforeReborn, "AC79 sub=1 triggered OnPlayerDirty persistence");
+			bool sawCharData = rebornPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 5 && b[4] == 3; });
+			Assert(hasAcSub(rebornPkts, 8, 1) && hasAcSub(rebornPkts, 5, 3) && sawCharData && hasAcSub(rebornPkts, 2, 2) && hasUnlock208(rebornPkts),
+				"AC79 sub=1 emitted 8,1 + 5,3 + AC3 + chat notice + 20,8");
+
+			// Reject duplicate sub=1 reborn
+			ushort spAfterReborn = p1.SkillPoints;
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(1, new byte[] { (byte)RebornJob.Warrior }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && p1.Job == RebornJob.Killer && p1.SkillPoints == spAfterReborn,
+				"Second AC79 sub=1 rejected without changing job or SkillPoints");
+
+			// 7. C->S 79,2 mirror job change validation & success (Killer -> Warrior)
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(2, new byte[] { (byte)RebornJob.Killer, 5, 0 }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && p1.Job == RebornJob.Killer && p1.Inv[5].Ammt == 2,
+				"AC79 sub=2 same job rejected without consuming mirror");
+
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(2, new byte[] { 99, 5, 0 }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && p1.Job == RebornJob.Killer && p1.Inv[5].Ammt == 2,
+				"AC79 sub=2 invalid jobId=99 rejected without consuming mirror");
+
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(2, new byte[] { (byte)RebornJob.Warrior, 10, 0 }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && p1.Job == RebornJob.Killer && p1.Inv[5].Ammt == 2,
+				"AC79 sub=2 empty mirrorSlot=10 rejected");
+
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(2, new byte[] { (byte)RebornJob.Warrior, 0, 0 }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && p1.Job == RebornJob.Killer,
+				"AC79 sub=2 out-of-range mirrorSlot=0 rejected");
+
+			int dirtyBeforeMirror = dirtyCount;
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(2, new byte[] { (byte)RebornJob.Warrior, 5, 0 }));
+			List<byte[]> mirrorPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Reborn && p1.Job == RebornJob.Warrior, "AC79 sub=2 changed job to Warrior");
+			Assert(p1.Inv[5].ItemID == 41001 && p1.Inv[5].Ammt == 1, "AC79 sub=2 consumed 1 item from mirrorSlot=5");
+			Assert(dirtyCount > dirtyBeforeMirror, "AC79 sub=2 triggered OnPlayerDirty persistence");
+			bool sawMirrorCharData = mirrorPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 5 && b[4] == 3; });
+			Assert(hasAcSub(mirrorPkts, 23, 9) && hasAcSub(mirrorPkts, 8, 1) && hasAcSub(mirrorPkts, 5, 3) && sawMirrorCharData && hasAcSub(mirrorPkts, 2, 2) && hasUnlock208(mirrorPkts),
+				"AC79 sub=2 emitted 23,9 + 8,1 + 5,3 + AC3 + chat notice + 20,8");
+
+			// Battle guard also blocks sub=2 without consuming remaining mirror item
+			p1.MyBattle = new Game.Battle.BattleScene(BattleRole.Defending, null);
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, makeAc79Pkt(2, new byte[] { (byte)RebornJob.Knight, 5, 0 }));
+			Assert(hasUnlock208(DrainOutgoingPackets(p1)) && p1.Job == RebornJob.Warrior && p1.Inv[5].Ammt == 1,
+				"MyBattle != null blocked AC79 sub=2 without consuming mirror or changing job");
+			p1.MyBattle = null;
+
+			// 8. MariaDB persistence round-trip verification
+			DataTable dt = cdb.GetDataTable("SELECT rebirth, job FROM characters WHERE charID = " + c.Cid1 + ";");
+			Assert(dt != null && dt.Rows.Count == 1
+				&& Convert.ToInt32(dt.Rows[0]["rebirth"]) == 1
+				&& Convert.ToInt32(dt.Rows[0]["job"]) == (int)RebornJob.Warrior,
+				"MariaDB characters row persisted rebirth=1 and job=Warrior");
+
+			Player pReload = CreateTestPlayer(c.Cid1, "T85Reload", itemDat);
+			Assert(cdb.GetCharacterData(c.Cid1, ref pReload), "GetCharacterData reloaded T85 character");
+			Assert(pReload.Reborn && pReload.Job == RebornJob.Warrior,
+				"MariaDB round-trip restored Reborn=true and Job=Warrior");
+		}
+		finally
+		{
+			Player.OnPlayerDirty = prevDirty;
+			p1.MyBattle = null;
+			BattleManager.ForceClear(c.Cid1);
+			TradeManager.CancelTrade(p1);
+			p1.Inv.RemoveAll(true);
+			CleanupAll(cdb, c.Cid1);
+		}
+	}
 }

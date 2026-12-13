@@ -936,4 +936,227 @@ static partial class Phase4Tests
 			if (userField != null) userField.SetValue(p1, origUser);
 		}
 	}
+	private static bool HasAc44Result(List<byte[]> pkts, byte expectedCode)
+	{
+		if (pkts == null) return false;
+		return pkts.Exists(delegate(byte[] b)
+		{
+			return b != null && b.Length >= 7 && b[4] == 44 && b[5] == 1 && b[6] == expectedCode;
+		});
+	}
+
+	private static bool HasAc20Unlock(List<byte[]> pkts)
+	{
+		if (pkts == null) return false;
+		return pkts.Exists(delegate(byte[] b)
+		{
+			return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8;
+		});
+	}
+
+	public static void T86_Pet_AC44PetRebornValidationAndFlow(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2;
+		CharacterDataBase cdb = c.Cdb;
+		Console.WriteLine("[Test 86] AC44 Partner/Pet Reborn Validation, Guards, Open/Result Packets, Success Flow & Re-Reborn Rejection");
+
+		AC44 ac44 = new AC44();
+		Assert(ac44.ID == 44, "AC44.ID == 44");
+		Assert(AC44.ResultSuccess == 0 && AC44.ResultNoToken == 1 && AC44.ResultNoEligiblePet == 2
+			&& AC44.ResultLevelTooLow == 3 && AC44.ResultDupInStorage == 4 && AC44.ResultDupInParty == 5
+			&& AC44.ResultNotGrowable == 6 && AC44.ResultAmityTooLow == 7 && AC44.ResultEquipsNotEmpty == 8
+			&& AC44.ResultError == 255,
+			"AC44 result code constants match aLogin.exe 0x006e063b");
+
+		try
+		{
+			// 1. SendPetRebornOpen (null safety + 44,2 followed by 20,8)
+			AC44.SendPetRebornOpen(null);
+			AC44.SendPetRebornResult(null, AC44.ResultSuccess);
+			DrainOutgoingPackets(p1);
+			AC44.SendPetRebornOpen(p1);
+			List<byte[]> openPkts = DrainOutgoingPackets(p1);
+			Assert(openPkts.Count == 2
+				&& openPkts[0].Length >= 6 && openPkts[0][4] == 44 && openPkts[0][5] == 2
+				&& openPkts[1].Length >= 6 && openPkts[1][4] == 20 && openPkts[1][5] == 8,
+				"SendPetRebornOpen emitted S->C 44,2 followed by 20,8");
+
+			// 2. Null, null-buffer, unknown sub, and truncated packets
+			ac44.ProcessPkt(null, BuildRawClientPacket(44, 1, 1));
+
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, null);
+			List<byte[]> nullPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(nullPkts, AC44.ResultError) && HasAc20Unlock(nullPkts),
+				"Null packet safely returned ResultError (255) + 20,8");
+
+			RecievePacket nullBufPkt = new RecievePacket();
+			System.Reflection.FieldInfo bufField = typeof(RecievePacket).BaseType.GetField(
+				"m_buffer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+			if (bufField != null) bufField.SetValue(nullBufPkt, null);
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, nullBufPkt);
+			List<byte[]> nullBufPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(nullBufPkts, AC44.ResultError) && HasAc20Unlock(nullBufPkts),
+				"Null Buffer packet safely returned ResultError (255) + 20,8");
+
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44));
+			List<byte[]> noSubPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(noSubPkts, AC44.ResultError) && HasAc20Unlock(noSubPkts),
+				"Missing sub packet returned ResultError (255) + 20,8");
+
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 9));
+			List<byte[]> unkSubPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(unkSubPkts, AC44.ResultError) && HasAc20Unlock(unkSubPkts),
+				"Unknown sub packet returned ResultError (255) + 20,8");
+
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1));
+			List<byte[]> truncPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(truncPkts, AC44.ResultError) && HasAc20Unlock(truncPkts),
+				"Truncated sub=1 packet (missing petSlot) returned ResultError (255) + 20,8");
+
+			// Prepare eligible test pet in slot 1 (Lv.30, Amity=60, empty equips, not reborn)
+			PetData pet1 = PetHelper.CreateByNpcId(14162);
+			pet1.EnsureArrays();
+			for (int i = 0; i < pet1.EquipIds.Length; i++) pet1.EquipIds[i] = 0;
+			pet1.Level = 30;
+			pet1.TotalExp = PetData.ExpForLevel(30, false);
+			pet1.Amity = 60;
+			pet1.Reborn = false;
+			pet1.CurHP = pet1.FullHP;
+			pet1.CurSP = pet1.FullSP;
+			Assert(p1.AddPet(pet1, false), "Added eligible test pet1 (14162) to slot 1");
+
+			// 3. BattleManager.IsInBattle, MyBattle != null & TradeManager.IsInTrade guards
+			NpcInfo guardMob = new NpcInfo { NpcID = 17001, Name = "AC44GuardMob", Level = 1, HP = 500, SP = 10, STR = 1, CON = 1, AGI = 1 };
+			List<NpcInfo> mobList = new List<NpcInfo>();
+			mobList.Add(guardMob);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "Started battle for AC44 battle guard");
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
+			List<byte[]> battlePkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(battlePkts, AC44.ResultError) && HasAc20Unlock(battlePkts) && !pet1.Reborn,
+				"BattleManager.IsInBattle blocked AC44 with ResultError (255) + 20,8");
+			BattleManager.ForceClear(c.Cid1);
+
+			p1.MyBattle = new BattleScene(BattleRole.Attacking, null);
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
+			List<byte[]> myBattlePkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(myBattlePkts, AC44.ResultError) && HasAc20Unlock(myBattlePkts) && !pet1.Reborn,
+				"MyBattle != null blocked AC44 with ResultError (255) + 20,8");
+			p1.MyBattle = null;
+
+			string tradeMsg;
+			Assert(TradeManager.RequestTrade(p1, p2, out tradeMsg) && TradeManager.IsInTrade(c.Cid1),
+				"Entered trade for AC44 trade guard");
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
+			List<byte[]> tradePkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(tradePkts, AC44.ResultError) && HasAc20Unlock(tradePkts) && !pet1.Reborn,
+				"TradeManager.IsInTrade blocked AC44 with ResultError (255) + 20,8");
+			TradeManager.CancelTrade(p1);
+
+			// 4. Empty & out-of-range slots -> ResultNoEligiblePet (2)
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 0));
+			List<byte[]> slot0Pkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(slot0Pkts, AC44.ResultNoEligiblePet) && HasAc20Unlock(slot0Pkts),
+				"Slot 0 returned ResultNoEligiblePet (2)");
+
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 5));
+			List<byte[]> slot5Pkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(slot5Pkts, AC44.ResultNoEligiblePet) && HasAc20Unlock(slot5Pkts),
+				"Slot 5 returned ResultNoEligiblePet (2)");
+
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 2));
+			List<byte[]> emptySlotPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(emptySlotPkts, AC44.ResultNoEligiblePet) && HasAc20Unlock(emptySlotPkts),
+				"Empty slot 2 returned ResultNoEligiblePet (2)");
+
+			// 5. Equips not empty -> ResultEquipsNotEmpty (8)
+			pet1.EquipIds[0] = 21001;
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
+			List<byte[]> eqPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(eqPkts, AC44.ResultEquipsNotEmpty) && HasAc20Unlock(eqPkts) && !pet1.Reborn,
+				"Non-empty pet equip slot returned ResultEquipsNotEmpty (8)");
+			pet1.EquipIds[0] = 0;
+
+			// 6. Level < 30 -> ResultLevelTooLow (3)
+			pet1.Level = 29;
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
+			List<byte[]> lvPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(lvPkts, AC44.ResultLevelTooLow) && HasAc20Unlock(lvPkts) && !pet1.Reborn,
+				"Pet Lv.29 returned ResultLevelTooLow (3)");
+			pet1.Level = 30;
+
+			// 7. Amity < 60 -> ResultAmityTooLow (7)
+			pet1.Amity = 59;
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
+			List<byte[]> amityPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(amityPkts, AC44.ResultAmityTooLow) && HasAc20Unlock(amityPkts) && !pet1.Reborn,
+				"Pet Amity 59 returned ResultAmityTooLow (7)");
+			pet1.Amity = 60;
+
+			// 8. Duplicate reborn pet with same NpcID in party -> ResultDupInParty (5)
+			PetData dupPet = new PetData
+			{
+				NpcID = pet1.NpcID,
+				Name = "RebornDup",
+				Level = 10,
+				Amity = 80,
+				Reborn = true
+			};
+			Assert(p1.AddPet(dupPet, false), "Added duplicate reborn pet to slot 2");
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
+			List<byte[]> dupPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(dupPkts, AC44.ResultDupInParty) && HasAc20Unlock(dupPkts) && !pet1.Reborn,
+				"Duplicate reborn pet in party returned ResultDupInParty (5)");
+			Assert(p1.RemovePet(2, false), "Removed duplicate reborn pet from slot 2");
+
+			// 9. Valid reborn -> ResultSuccess (0), Reborn == true, Level == 1, sync & DB persistence
+			ushort strBefore = pet1.Str;
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
+			List<byte[]> okPkts = DrainOutgoingPackets(p1);
+			Assert(pet1.Reborn && pet1.Level == 1 && pet1.TotalExp == 0L
+				&& pet1.Str == (ushort)(strBefore + PetData.RebornBaseStatBonus)
+				&& pet1.CurHP == pet1.FullHP && pet1.CurSP == pet1.FullSP,
+				"Valid AC44 reborn updated pet1 (Reborn=true, Level=1, TotalExp=0, +5 base stats, full HP/SP)");
+			bool hasPetAdd = okPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 15 && b[5] == 1; });
+			Assert(hasPetAdd && HasPetStatPacket(okPkts, 1, 35, 1u, 0u)
+				&& HasAc44Result(okPkts, AC44.ResultSuccess) && HasAc20Unlock(okPkts),
+				"Valid AC44 reborn emitted 15,1 + 8,2(Lv=1) + 44,1,0 + 20,8");
+
+			List<PetData> dbPets = cdb.LoadPets(c.Cid1);
+			Assert(dbPets != null && dbPets.Count == 1 && dbPets[0].Reborn && dbPets[0].Level == 1,
+				"AC44 persisted reborn pet state to MariaDB charpets");
+
+			// 10. Second reborn rejected -> ResultNoEligiblePet (2)
+			pet1.Level = 50;
+			pet1.Amity = 80;
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
+			List<byte[]> secondPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc44Result(secondPkts, AC44.ResultNoEligiblePet) && HasAc20Unlock(secondPkts) && pet1.Level == 50,
+				"Second reborn attempt rejected with ResultNoEligiblePet (2) without resetting level");
+		}
+		finally
+		{
+			BattleManager.ForceClear(c.Cid1);
+			p1.MyBattle = null;
+			TradeManager.OnPlayerDisconnect(c.Cid1);
+			TradeManager.OnPlayerDisconnect(c.Cid2);
+		}
+	}
+
 }
