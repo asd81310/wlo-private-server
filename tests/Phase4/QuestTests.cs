@@ -188,18 +188,19 @@ static partial class Phase4Tests
 		Player p1 = c.P1, p2 = c.P2; uint cid1 = c.Cid1, cid2 = c.Cid2;
 		CharacterDataBase cdb = c.Cdb; GameDataBase gdb = c.Gdb; PhxItemDat itemDat = c.ItemDat; GameMap sharedMap = c.Map; string msg;
 		PetData loka = PetHelper.CreateByNpcId(14162); p1.AddPet(loka, false); p1.SetActivePet(loka.Slot, false);
-			Console.WriteLine("[Test 18] Direct Warp Table (12000/60000/12005) & Xiao Lan Battle Choice Menu (12002 EV#5)");
-			Assert(EveWarpLoader.GetWarp(12000, 1).DstMap == 60000, "12000 warp #1 -> 60000 (North Island)");
-			Assert(EveWarpLoader.GetWarp(12000, 2).DstMap == 12002, "12000 warp #2 -> 12002 (Xiao Lan House)");
-			Assert(EveWarpLoader.GetWarp(12000, 3).DstMap == 12004, "12000 warp #3 -> 12004 (Villager House)");
-			Assert(EveWarpLoader.GetWarp(12000, 4).DstMap == 12001, "12000 warp #4 -> 12001 (Loka House)");
-			Assert(EveWarpLoader.GetWarp(12000, 5).DstMap == 12005, "12000 warp #5 -> 12005 (Loka Cave 1F)");
-			Assert(EveWarpLoader.GetWarp(12000, 6).DstMap == 12003, "12000 warp #6 -> 12003 (Fortune-Teller)");
-			Assert(EveWarpLoader.GetWarp(12000, 7).DstMap == 60001, "12000 warp #7 -> 60001 (South Forest)");
-			Assert(EveWarpLoader.GetWarp(60000, 1).DstMap == 11016, "60000 warp #1 -> 11016 (Beach)");
-			Assert(EveWarpLoader.GetWarp(60000, 2).DstMap == 12000, "60000 warp #2 -> 12000 (Kelan Village)");
-			Assert(EveWarpLoader.GetWarp(12005, 1).DstMap == 12000, "12005 warp #1 -> 12000 (Kelan Village)");
-			Assert(EveWarpLoader.GetWarp(12005, 2).DstMap == 12006, "12005 warp #2 -> 12006 (Loka Cave 2F)");
+			Console.WriteLine("[Test 18] Authentic Warp Table (12000/60000/12005) & Xiao Lan Battle Choice Menu (12002 EV#5)");
+			Assert(EveWarpLoader.GetWarp(12000, 1).DstMap == 60000, "12000 wid #1 (door #1) -> 60000 (North Island)");
+			Assert(EveWarpLoader.GetWarp(12000, 2).DstMap == 60001, "12000 wid #2 (door #7) -> 60001 (South Forest)");
+			Assert(EveWarpLoader.GetWarp(12000, 3).DstMap == 12001, "12000 wid #3 (door #4) -> 12001 (Loka House)");
+			Assert(EveWarpLoader.GetWarp(12000, 4).DstMap == 12002, "12000 wid #4 (door #2) -> 12002 (Xiao Lan House)");
+			Assert(EveWarpLoader.GetWarp(12000, 5).DstMap == 12004, "12000 wid #5 (door #3) -> 12004 (Villager House)");
+			Assert(EveWarpLoader.GetWarp(12000, 6).DstMap == 12003, "12000 wid #6 (door #6) -> 12003 (Fortune-Teller)");
+			Assert(EveWarpLoader.GetWarp(12000, 7).DstMap == 12005, "12000 wid #7 (door #5) -> 12005 (Loka Cave 1F)");
+			Assert(EveWarpLoader.GetWarp(60000, 1).DstMap == 11016, "60000 wid #1 (door #1) -> 11016 (Beach)");
+			Assert(EveWarpLoader.GetWarp(60000, 2).DstMap == 58001, "60000 wid #2 (door #3/#4) -> 58001 (Top-Left Sea)");
+			Assert(EveWarpLoader.GetWarp(60000, 4).DstMap == 12000, "60000 wid #4 (door #2) -> 12000 (Kelan Village)");
+			Assert(EveWarpLoader.GetWarp(12005, 1).DstMap == 12006, "12005 wid #1 (door #2) -> 12006 (Loka Cave 2F)");
+			Assert(EveWarpLoader.GetWarp(12005, 2).DstMap == 12000, "12005 wid #2 (door #1) -> 12000 (Kelan Village)");
 
 			// 18b. Xiao Lan (12002 NPC #4 -> EV#5): 4 dialogs -> dp=1,d1=4,d2=1 choice menu -> choice 30 -> 2 dialogs -> battle
 			p1.SetQuestFlag(13032, 0);
@@ -354,6 +355,81 @@ static partial class Phase4Tests
 			}
 			Assert(starCountAfter == 1, "No duplicate 30025 Star awarded when flag 13033 already set");
 			QuestEventEngine.ClearPlayerState(cid1);
+	}
+
+	public static void T48_Quest_DoorEventDispatchAndNoSelfLoop(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 48] AC20.Recv8 door-event-first dispatch (12052 Inn 2F escape, 12050/12000/12005/60000)");
+		Type cgType = typeof(WorldServer).Assembly.GetType("System.cGlobal");
+		FieldInfo gWorldF = cgType.GetField("gWorld", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevWorld = gWorldF.GetValue(null);
+		WorldServer ws = (WorldServer)global::System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(WorldServer));
+		FieldInfo mlF = typeof(WorldServer).GetField("MapList", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		if (mlF != null) mlF.SetValue(ws, new global::System.Collections.Concurrent.ConcurrentDictionary<ushort, GameMap>());
+		gWorldF.SetValue(null, ws);
+		try
+		{
+		Wonderland_Private_Server.ActionCodes.AC20 ac20 = new Wonderland_Private_Server.ActionCodes.AC20();
+		Action<ushort, ushort> stepDoor = delegate(ushort mapId, ushort doorId)
+		{
+			GameMap m = ws.GetMap(mapId);
+			m.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = mapId, DstX_Axis = 500, DstY_Axis = 300 }, 0);
+			p1.Flags.Remove(PlayerFlag.Warping);
+			DrainOutgoingPackets(p1);
+			byte[] raw = new byte[8];
+			raw[0] = 244; raw[1] = 68; raw[2] = 4; raw[3] = 0;
+			raw[4] = 20; raw[5] = 8; raw[6] = (byte)(doorId & 0xFF); raw[7] = (byte)(doorId >> 8);
+			RecievePacket rp = new RecievePacket(raw);
+			rp.Unpack8();
+			ac20.ProcessPkt(p1, rp);
+		};
+
+		// 12052 Inn 2F: door #2 (Niece quest trigger) must NOT self-loop warp to (403,384)
+		stepDoor(12052, 2);
+		Assert(p1.CurMap != null && p1.CurMap.MapID == 12052 && p1.CurX == 500 && p1.CurY == 300,
+			"12052 door #2 did NOT self-loop teleport player away from stairs");
+		List<byte[]> pkts12052_2 = DrainOutgoingPackets(p1);
+		Assert(pkts12052_2.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+			"12052 door #2 sent AC 20,8 unlock");
+
+		// 12052 Inn 2F: door #1 (stairs) must exit cleanly to 12051 Inn 1F
+		stepDoor(12052, 1);
+		Assert(p1.CurMap != null && p1.CurMap.MapID == 12051, "12052 door #1 exited to 12051 (Inn 1F)");
+
+		// 12050 Wellington Village: doors route via door.ev -> true warpId, quest door #15 does NOT hijack-warp to 12052
+		stepDoor(12050, 2);
+		Assert(p1.CurMap.MapID == 12051, "12050 door #2 -> 12051 (Inn 1F)");
+		stepDoor(12050, 6);
+		Assert(p1.CurMap.MapID == 12054, "12050 door #6 -> 12054 (Item Shop)");
+		stepDoor(12050, 7);
+		Assert(p1.CurMap.MapID == 12053, "12050 door #7 -> 12053 (Weapon Shop)");
+		stepDoor(12050, 15);
+		Assert(p1.CurMap.MapID == 12050, "12050 door #15 quest trigger did NOT hijack-warp to 12052");
+
+		// 12000 Kelan Village & 12005 Cave 1F & 60000 North Island
+		stepDoor(12000, 2);
+		Assert(p1.CurMap.MapID == 12002, "12000 door #2 -> 12002 (Xiao Lan House)");
+		stepDoor(12000, 5);
+		Assert(p1.CurMap.MapID == 12005, "12000 door #5 -> 12005 (Loka Cave 1F)");
+		stepDoor(12000, 7);
+		Assert(p1.CurMap.MapID == 60001, "12000 door #7 -> 60001 (South Forest)");
+		stepDoor(12000, 8);
+		Assert(p1.CurMap.MapID == 12000 && p1.CurX == 500 && p1.CurY == 300, "12000 door #8 hot spring trigger did NOT self-loop");
+		stepDoor(12005, 1);
+		Assert(p1.CurMap.MapID == 12000, "12005 door #1 -> 12000 (Kelan Village)");
+		stepDoor(12005, 2);
+		Assert(p1.CurMap.MapID == 12006, "12005 door #2 -> 12006 (Loka Cave 2F)");
+		stepDoor(60000, 2);
+		Assert(p1.CurMap.MapID == 12000, "60000 door #2 -> 12000 (Kelan Village)");
+		stepDoor(60000, 3);
+		Assert(p1.CurMap.MapID == 58001, "60000 door #3 -> 58001 (Top-Left Sea)");
+		}
+		finally
+		{
+			gWorldF.SetValue(null, prevWorld);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
 	}
 
 }

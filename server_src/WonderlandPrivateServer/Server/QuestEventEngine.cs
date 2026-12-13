@@ -941,13 +941,15 @@ namespace Server
 				{
 					GameMap gm = p.CurMap as GameMap;
 					WarpData eveWarp = EveWarpLoader.GetWarp(session.MapId, ss.d2);
-					if (gm != null && (gm.HasPortal((byte)ss.d2) || eveWarp != null))
+					bool hasDirectPortal = (gm != null && ss.d2 <= 255 && gm.HasPortal((byte)ss.d2));
+					if (gm != null && (eveWarp != null || hasDirectPortal))
 					{
 						p.Send(Tools.FromFormat("bb", 20, 8));
 						AC32._lastDialog[p.CharID] = DateTime.Now;
-						bool warped = gm.HasPortal((byte)ss.d2)
-							? gm.Teleport(TeleportType.Regular, p, (byte)ss.d2, eveWarp)
-							: gm.Teleport(TeleportType.CmD, p, (byte)ss.d2, eveWarp);
+						byte pid = (ss.d2 <= 255) ? (byte)ss.d2 : (byte)0;
+						bool warped = (eveWarp != null)
+							? gm.Teleport(TeleportType.CmD, p, pid, eveWarp)
+							: gm.Teleport(TeleportType.Regular, p, pid, null);
 						if (warped)
 						{
 							AC23._lastTeleport[p.CharID] = DateTime.Now;

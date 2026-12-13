@@ -106,37 +106,14 @@ namespace Wonderland_Private_Server.ActionCodes
 				AC23._lastTeleport[p.CharID] = DateTime.Now;
 				return;
 			}
-			if (p.CurMap.MapID == 10001 && num == 1)
+			ushort curMapId = (ushort)p.CurMap.MapID;
+			EvNpc door = EveEventLoader.GetDoor(curMapId, num);
+			if (door != null && door.ev != null && door.ev.Count > 0)
 			{
-				WarpData warpData = new WarpData();
-				warpData.DstMap = 10002;
-				warpData.DstX_Axis = 674;
-				warpData.DstY_Axis = 1067;
-				try
+				if (!QuestEventEngine.StartNpcInteraction(p, curMapId, num, door))
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv8 ship door -> cabin 10002\r\n", DateTime.Now.ToString("HH:mm:ss")));
+					p.Send(Tools.FromFormat("bb", 20, 8));
 				}
-				catch
-				{
-				}
-				p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
-				AC23._lastTeleport[p.CharID] = DateTime.Now;
-			}
-			else if (p.CurMap != null && p.CurMap.MapID == 12001 && num == 1)
-			{
-				WarpData warpData = new WarpData();
-				warpData.DstMap = 12000;
-				warpData.DstX_Axis = 1634;
-				warpData.DstY_Axis = 1526;
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv8 house 12001 -> 12000 (portal={1})\r\n", DateTime.Now.ToString("HH:mm:ss"), num));
-				}
-				catch
-				{
-				}
-				p.CurMap.Teleport(TeleportType.CmD, p, 0, warpData);
-				AC23._lastTeleport[p.CharID] = DateTime.Now;
 			}
 			else if (num <= 255 && p.CurMap is GameMap && ((GameMap)p.CurMap).HasPortal((byte)num))
 			{
@@ -147,17 +124,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			else
 			{
-				ushort curMapId = (ushort)p.CurMap.MapID;
-				EvNpc door = EveEventLoader.GetDoor(curMapId, num);
-				if (door != null && door.ev != null && door.ev.Count > 0 &&
-					QuestEventEngine.StartNpcInteraction(p, curMapId, num, door))
-				{
-					AC23._lastTeleport[p.CharID] = DateTime.Now;
-				}
-				else
-				{
-					p.Send(Tools.FromFormat("bb", 20, 8));
-				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
 			}
 		}
 
