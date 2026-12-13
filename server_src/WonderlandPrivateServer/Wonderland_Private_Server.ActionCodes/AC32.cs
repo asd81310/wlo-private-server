@@ -54,7 +54,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					p.Emote = emote;
 					if (p.CurMap != null)
 					{
-						p.CurMap.Broadcast(Tools.FromFormat("bbdb", 32, 2, p.CharID, emote));
+						p.CurMap.Broadcast(Tools.FromFormat("bbdb", 32, 2, p.CharID, emote), "Ex", p.CharID);
 					}
 				}
 				try

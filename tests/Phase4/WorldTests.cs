@@ -497,4 +497,28 @@ static partial class Phase4Tests
 		BattleManager.CleanupPlayer(c.Cid1);
 		Assert(true, "AC20/AC23/BattleManager CleanupPlayer do not throw");
 		Assert(!Wonderland_Private_Server.ActionCodes.AC32._lastDialog.ContainsKey(c.Cid1), "AC32 state cleared");
+	}
+
+	public static void T49_World_AC32EmoteBroadcastExcludesSelf(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2;
+		Console.WriteLine("[Test 49] AC32.Recv2 emote broadcast excludes sender (no 15<->8 ping-pong loop)");
+		GenericMap gm = new GenericMap(12000);
+		gm.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+		gm.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 520, DstY_Axis = 500 }, 0);
+		DrainOutgoingPackets(p1);
+		DrainOutgoingPackets(p2);
+
+		Wonderland_Private_Server.ActionCodes.AC32 ac32 = new Wonderland_Private_Server.ActionCodes.AC32();
+		RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 32, 2, 15 });
+		rp.Unpack8();
+		ac32.ProcessPkt(p1, rp);
+
+		Assert(p1.Emote == 15, "p1.Emote updated to 15");
+		List<byte[]> p1Pkts = DrainOutgoingPackets(p1);
+		List<byte[]> p2Pkts = DrainOutgoingPackets(p2);
+		bool p1Got32_2 = p1Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 32 && b[5] == 2; });
+		bool p2Got32_2 = p2Pkts.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 32 && b[5] == 2 && BitConverter.ToUInt32(b, 6) == p1.CharID && b[10] == 15; });
+		Assert(!p1Got32_2, "Sender p1 did NOT receive AC 32,2 echo");
+		Assert(p2Got32_2, "Other player p2 received AC 32,2 with p1.CharID and emote=15");
 	}}

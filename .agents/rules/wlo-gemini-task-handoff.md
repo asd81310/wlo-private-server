@@ -47,3 +47,4 @@ description: Gemini Task (cloud agent) vs Antigravity (local agent) division of 
 
 7. **`DbParam.value` 型別為 `string`**：在 C# 5 中 `parameters[i].value ?? DBNull.Value` 會觸發 CS0019，須寫成 `(object)parameters[i].value ?? DBNull.Value`。
 8. **`server/MySql.Data.dll` 8.0.33 缺 `System.Threading.Tasks.Extensions` 4.2.0.1**：`DbConnection.BeginTransaction()` 會在執行期丟 `FileNotFoundException`；MySQL 交易請用同一條連線執行 `START TRANSACTION;` / `COMMIT;` / `ROLLBACK;`（見 `CharacterDataBase.RunInTransaction`）。
+9. **`AC32.Recv2` 表情／姿勢廣播必須排除發送者本人**：須用 `p.CurMap.Broadcast(..., "Ex", p.CharID)`，不可回送給 `p` 本人，否則客戶端 `RE_00829c10` 會重複強制套用動作導致 `15 <-> 8` 無限迴圈與走路卡死。
