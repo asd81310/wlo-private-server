@@ -1,11 +1,13 @@
 #pragma warning disable 168
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.Serialization;
 using DataBase;
 using DataFiles;
 using Game;
@@ -1070,6 +1072,243 @@ static partial class Phase4Tests
 			if (uf != null) uf.SetValue(p1, null);
 			p1.CharName = origName;
 			p1.Slot = origSlot;
+		}
+	}
+
+	public static void T62_World_DisconnectCleanupAndAC14FriendsSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1, cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb;
+		Console.WriteLine("[Test 62] WorldServer Login BankGold / Disconnect Cleanup (AC31) & AC14 Friends Safety");
+
+		// Use FormatterServices.GetUninitializedObject to avoid spawning WorldServer/MapSystem foreground threads
+		WorldServer ws = (WorldServer)FormatterServices.GetUninitializedObject(typeof(WorldServer));
+		FieldInfo fiMapList = typeof(WorldServer).GetField("MapList", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+		Assert(fiMapList != null, "WorldServer.MapList field resolved via reflection");
+		ConcurrentDictionary<ushort, GameMap> mapList = new ConcurrentDictionary<ushort, GameMap>();
+		GenericMap gm12000 = new GenericMap(12000);
+		mapList[12000] = gm12000;
+		fiMapList.SetValue(ws, mapList);
+
+		FieldInfo uf = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		try
+		{
+			// 1. WorldServer.CommenceLogin null guard & AC29.SendBankBalance sync
+			ws.CommenceLogin(null);
+
+			User testUsr = new User();
+			testUsr.DataBaseID = cid1 - 10000u;
+			testUsr.UserName = "__t62_world";
+			testUsr.IM = 50;
+			p1.Slot = 1;
+			if (uf != null) uf.SetValue(p1, testUsr);
+
+			p1.LoginMap = 12000;
+			p1.BankGold = 123456u;
+			Assert(cdb.WriteNewPlayer(cid1, p1), "WriteNewPlayer succeeded for T62");
+
+			DrainOutgoingPackets(p1);
+			ws.CommenceLogin(p1);
+			List<byte[]> loginPkts = DrainOutgoingPackets(p1);
+			bool sawBankBalance = loginPkts.Exists(delegate(byte[] b)
+			{
+				return b.Length == 10 && b[4] == 29 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == 123456u;
+			});
+			Assert(sawBankBalance, "WorldServer.CommenceLogin emitted AC 29,4 BankGold balance == 123456");
+
+			// 2. WorldServer.OnPlayerDisconnected cleanup (AC31 cache, AC32, GameMap despawn, AC14 offline, OnCharacterLeave)
+			Wonderland_Private_Server.ActionCodes.AC31.GetStorageSnapshot(cid1);
+			FieldInfo fiStorageCache = typeof(Wonderland_Private_Server.ActionCodes.AC31).GetField("_storageCache", BindingFlags.Static | BindingFlags.NonPublic);
+			FieldInfo fiPlayerLocks = typeof(Wonderland_Private_Server.ActionCodes.AC31).GetField("_playerLocks", BindingFlags.Static | BindingFlags.NonPublic);
+			Assert(fiStorageCache != null && fiPlayerLocks != null, "AC31 cache fields resolved via reflection");
+			ConcurrentDictionary<uint, PetData[]> storageCache = (ConcurrentDictionary<uint, PetData[]>)fiStorageCache.GetValue(null);
+			ConcurrentDictionary<uint, object> playerLocks = (ConcurrentDictionary<uint, object>)fiPlayerLocks.GetValue(null);
+			Assert(storageCache.ContainsKey(cid1) && playerLocks.ContainsKey(cid1), "AC31 populated storage cache & lock for p1");
+
+			Wonderland_Private_Server.ActionCodes.AC32._lastDialog[cid1] = DateTime.Now;
+			gm12000.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 520, DstY_Axis = 500 }, 0);
+			p2.AddFriend(cid1);
+			DrainOutgoingPackets(p2);
+
+			MethodInfo miOnDc = typeof(WorldServer).GetMethod("OnPlayerDisconnected", BindingFlags.Instance | BindingFlags.NonPublic);
+			Assert(miOnDc != null, "WorldServer.OnPlayerDisconnected method resolved via reflection");
+			miOnDc.Invoke(ws, new object[] { null });
+			miOnDc.Invoke(ws, new object[] { p1 });
+
+			Assert(!storageCache.ContainsKey(cid1) && !playerLocks.ContainsKey(cid1),
+				"OnPlayerDisconnected invoked AC31.CleanupPlayer and cleared storage cache & lock");
+			Assert(!Wonderland_Private_Server.ActionCodes.AC32._lastDialog.ContainsKey(cid1),
+				"OnPlayerDisconnected cleared AC32 state");
+			Assert(cdb.GetOnlinePlayer(cid1) == null,
+				"OnPlayerDisconnected removed p1 via OnCharacterLeave");
+
+			List<byte[]> p2OnDc = DrainOutgoingPackets(p2);
+			bool p2SawOffline = p2OnDc.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 11 && b[4] == 14 && b[5] == 8 && BitConverter.ToUInt32(b, 6) == cid1 && b[10] == 0;
+			});
+			bool p2SawDespawn = p2OnDc.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 10 && b[4] == 1 && b[5] == 1 && BitConverter.ToUInt32(b, 6) == cid1;
+			});
+			Assert(p2SawOffline, "OnPlayerDisconnected notified online friend p2 with AC 14,8 offline (0)");
+			Assert(p2SawDespawn, "OnPlayerDisconnected removed p1 from GameMap and broadcast AC 1,1 despawn to p2");
+
+			// Re-register p1 online for AC14 boundary & notification tests
+			cdb.OnCharacterJoin(p1);
+			p1.LoadFriends("");
+			p2.LoadFriends("");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			// 3. AC14 null, truncated packet, self-add, duplicate-add, remove & capacity boundary guards
+			Wonderland_Private_Server.ActionCodes.AC14 ac14 = new Wonderland_Private_Server.ActionCodes.AC14();
+			Assert(ac14.ID == 14, "AC14.ID == 14");
+
+			ac14.ProcessPkt(null, null);
+			ac14.ProcessPkt(p1, null);
+			Wonderland_Private_Server.ActionCodes.AC14.SendFriendListOnLogin(null);
+			Wonderland_Private_Server.ActionCodes.AC14.SendFriendEntry(null, cid2);
+			Wonderland_Private_Server.ActionCodes.AC14.SendFriendEntry(p1, 0u);
+			Wonderland_Private_Server.ActionCodes.AC14.SendFriendEntry(p1, cid1);
+			Wonderland_Private_Server.ActionCodes.AC14.NotifyOnlineStatus(null, true);
+			Assert(DrainOutgoingPackets(p1).Count == 0, "AC14 null/zero/self entry helpers emit no spurious packets");
+
+			// Truncated subcode & truncated sub 2/3/4 & unknown subcode
+			RecievePacket pNoSub = new RecievePacket(new byte[] { 244, 68, 1, 0, 14 });
+			pNoSub.Unpack8();
+			ac14.ProcessPkt(p1, pNoSub);
+
+			RecievePacket pTrunc2 = new RecievePacket(new byte[] { 244, 68, 4, 0, 14, 2, 1, 0 });
+			pTrunc2.Unpack8();
+			ac14.ProcessPkt(p1, pTrunc2);
+
+			RecievePacket pTrunc3 = new RecievePacket(new byte[] { 244, 68, 2, 0, 14, 3 });
+			pTrunc3.Unpack8();
+			ac14.ProcessPkt(p1, pTrunc3);
+
+			RecievePacket pTrunc4 = new RecievePacket(new byte[] { 244, 68, 4, 0, 14, 4, 1, 0 });
+			pTrunc4.Unpack8();
+			ac14.ProcessPkt(p1, pTrunc4);
+
+			RecievePacket pUnknown = new RecievePacket(new byte[] { 244, 68, 2, 0, 14, 99 });
+			pUnknown.Unpack8();
+			ac14.ProcessPkt(p1, pUnknown);
+			Assert(p1.GetFriendsSnapshot().Count == 0, "AC14 truncated and unknown subcodes safely ignored");
+
+			// Cannot add self or 0
+			byte[] selfBytes = BitConverter.GetBytes(cid1);
+			RecievePacket pAddSelf = new RecievePacket(new byte[] { 244, 68, 6, 0, 14, 2, selfBytes[0], selfBytes[1], selfBytes[2], selfBytes[3] });
+			pAddSelf.Unpack8();
+			ac14.ProcessPkt(p1, pAddSelf);
+
+			RecievePacket pAddZero = new RecievePacket(new byte[] { 244, 68, 6, 0, 14, 2, 0, 0, 0, 0 });
+			pAddZero.Unpack8();
+			ac14.ProcessPkt(p1, pAddZero);
+			Assert(!p1.HasFriend(cid1) && p1.GetFriendsSnapshot().Count == 0 && DrainOutgoingPackets(p1).Count == 0,
+				"AC14 rejected self-add and zero CharID");
+
+			// Valid add + duplicate add rejection (sub=2 and sub=3)
+			byte[] cid2Bytes = BitConverter.GetBytes(cid2);
+			RecievePacket pAddCid2 = new RecievePacket(new byte[] { 244, 68, 6, 0, 14, 2, cid2Bytes[0], cid2Bytes[1], cid2Bytes[2], cid2Bytes[3] });
+			pAddCid2.Unpack8();
+			ac14.ProcessPkt(p1, pAddCid2);
+			Assert(p1.HasFriend(cid2) && p1.GetFriendsSnapshot().Count == 1, "AC14 sub=2 added friend p2");
+			List<byte[]> addOut = DrainOutgoingPackets(p1);
+			bool sawAddEntry = addOut.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 11 && b[4] == 14 && b[5] == 8 && BitConverter.ToUInt32(b, 6) == cid2 && b[10] == 1;
+			});
+			Assert(sawAddEntry, "AC14 sub=2 sent AC 14,8 online entry for p2");
+
+			RecievePacket pDup2 = new RecievePacket(new byte[] { 244, 68, 6, 0, 14, 2, cid2Bytes[0], cid2Bytes[1], cid2Bytes[2], cid2Bytes[3] });
+			pDup2.Unpack8();
+			ac14.ProcessPkt(p1, pDup2);
+			RecievePacket pDup3 = new RecievePacket(new byte[] { 244, 68, 6, 0, 14, 3, cid2Bytes[0], cid2Bytes[1], cid2Bytes[2], cid2Bytes[3] });
+			pDup3.Unpack8();
+			ac14.ProcessPkt(p1, pDup3);
+			Assert(p1.GetFriendsSnapshot().Count == 1 && DrainOutgoingPackets(p1).Count == 0,
+				"AC14 rejected duplicate friend adds via sub=2 and sub=3 without extra packets");
+
+			// Remove non-existent vs existing friend (sub=4)
+			byte[] ghostBytes = BitConverter.GetBytes(777777u);
+			RecievePacket pRemGhost = new RecievePacket(new byte[] { 244, 68, 6, 0, 14, 4, ghostBytes[0], ghostBytes[1], ghostBytes[2], ghostBytes[3] });
+			pRemGhost.Unpack8();
+			ac14.ProcessPkt(p1, pRemGhost);
+			Assert(DrainOutgoingPackets(p1).Count == 0 && p1.HasFriend(cid2), "AC14 sub=4 ignored removing non-existent friend");
+
+			RecievePacket pRemCid2 = new RecievePacket(new byte[] { 244, 68, 6, 0, 14, 4, cid2Bytes[0], cid2Bytes[1], cid2Bytes[2], cid2Bytes[3] });
+			pRemCid2.Unpack8();
+			ac14.ProcessPkt(p1, pRemCid2);
+			List<byte[]> remOut = DrainOutgoingPackets(p1);
+			bool sawRemAck = remOut.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 10 && b[4] == 14 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == cid2;
+			});
+			Assert(!p1.HasFriend(cid2) && sawRemAck, "AC14 sub=4 removed p2 and sent AC 14,4 ack");
+
+			// Friend capacity cap (MaxFriends == 50)
+			for (uint fid = 800001u; fid <= 800050u; fid++)
+			{
+				p1.AddFriend(fid);
+			}
+			Assert(p1.GetFriendsSnapshot().Count == Wonderland_Private_Server.ActionCodes.AC14.MaxFriends,
+				"Filled p1 friend list to MaxFriends (50)");
+			DrainOutgoingPackets(p1);
+			byte[] overBytes = BitConverter.GetBytes(800051u);
+			RecievePacket pAddOver = new RecievePacket(new byte[] { 244, 68, 6, 0, 14, 2, overBytes[0], overBytes[1], overBytes[2], overBytes[3] });
+			pAddOver.Unpack8();
+			ac14.ProcessPkt(p1, pAddOver);
+			Assert(!p1.HasFriend(800051u)
+				&& p1.GetFriendsSnapshot().Count == Wonderland_Private_Server.ActionCodes.AC14.MaxFriends
+				&& DrainOutgoingPackets(p1).Count == 0
+				&& !Wonderland_Private_Server.ActionCodes.AC14.TryAddFriend(p1, 800051u),
+				"AC14 enforced MaxFriends (50) cap and rejected 51st friend");
+
+			// Bidirectional online/offline notifications
+			p1.LoadFriends("");
+			p2.LoadFriends("");
+			p1.AddFriend(cid2);
+			p2.AddFriend(cid1);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			Wonderland_Private_Server.ActionCodes.AC14.NotifyOnlineStatus(p1, true);
+			List<byte[]> p1On = DrainOutgoingPackets(p1);
+			List<byte[]> p2On = DrainOutgoingPackets(p2);
+			bool p2GotP1Online = p2On.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 11 && b[4] == 14 && b[5] == 8 && BitConverter.ToUInt32(b, 6) == cid1 && b[10] == 1;
+			});
+			bool p1GotP2Online = p1On.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 11 && b[4] == 14 && b[5] == 8 && BitConverter.ToUInt32(b, 6) == cid2 && b[10] == 1;
+			});
+			Assert(p2GotP1Online && p1GotP2Online,
+				"AC14.NotifyOnlineStatus(p1, true) delivered bidirectional online (1) notifications");
+
+			Wonderland_Private_Server.ActionCodes.AC14.NotifyOnlineStatus(p1, false);
+			List<byte[]> p1Off = DrainOutgoingPackets(p1);
+			List<byte[]> p2Off = DrainOutgoingPackets(p2);
+			bool p2GotP1Offline = p2Off.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 11 && b[4] == 14 && b[5] == 8 && BitConverter.ToUInt32(b, 6) == cid1 && b[10] == 0;
+			});
+			bool p1GotSpurious = p1Off.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 6 && b[4] == 14 && b[5] == 8;
+			});
+			Assert(p2GotP1Offline && !p1GotSpurious,
+				"AC14.NotifyOnlineStatus(p1, false) notified online friend p2 (0) without sending to disconnecting p1");
+		}
+		finally
+		{
+			if (uf != null) uf.SetValue(p1, null);
+			Wonderland_Private_Server.ActionCodes.AC31.CleanupPlayer(cid1);
+			Wonderland_Private_Server.ActionCodes.AC32.CleanupPlayer(cid1);
+			p1.LoadFriends("");
+			p2.LoadFriends("");
 		}
 	}
 }

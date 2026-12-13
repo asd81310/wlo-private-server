@@ -14,11 +14,18 @@ namespace Server
 		public byte Qty;
 	}
 
+	public sealed class TradeOfferPet
+	{
+		public byte PetSlot;
+		public ushort NpcID;
+	}
+
 	public sealed class TradeSide
 	{
 		public Player Player;
 		public uint Gold;
 		public readonly List<TradeOfferItem> Items = new List<TradeOfferItem>();
+		public readonly List<TradeOfferPet> Pets = new List<TradeOfferPet>();
 		public bool Locked;
 		public bool Confirmed;
 	}
@@ -31,6 +38,10 @@ namespace Server
 
 	public static class TradeManager
 	{
+		public const uint MaxGold = 999999u;
+		public const int MaxOfferItems = 20;
+		public const int MaxPetSlots = 4;
+
 		private static readonly object _sync = new object();
 		private static readonly Dictionary<uint, TradeSession> _active = new Dictionary<uint, TradeSession>();
 		private static readonly Dictionary<uint, uint> _pendingRequests = new Dictionary<uint, uint>(); // targetId -> requesterId
@@ -41,9 +52,59 @@ namespace Server
 			return cGlobal.gCharacterDataBase.GetOnlinePlayer(charId);
 		}
 
+		private static bool IsOnlineAndConnected(Player p)
+		{
+			if (p == null || p.CharID == 0 || p.isDisconnected()) return false;
+			if (cGlobal.gCharacterDataBase != null && GetOnline(p.CharID) == null) return false;
+			return true;
+		}
+
+		private static bool IsSameMap(Player a, Player b)
+		{
+			if (a == null || b == null || a.CurMap == null || b.CurMap == null) return false;
+			if (object.ReferenceEquals(a.CurMap, b.CurMap)) return true;
+			return a.CurMap.MapID > 0 && a.CurMap.MapID == b.CurMap.MapID;
+		}
+
+		private static bool MatchesActiveVehicleSlot(Player p, byte slot)
+		{
+			if (p == null || p.ActiveVehicleId == 0 || slot < 1 || slot > 50) return false;
+			if (p.MatchesVehicleItem(slot, p.ActiveVehicleId)) return true;
+			return p.ActiveVehicleItemId != 0 && p.MatchesVehicleItem(slot, p.ActiveVehicleItemId);
+		}
+
+		private static bool IsMountedVehicleSlot(Player p, byte slot)
+		{
+			if (!MatchesActiveVehicleSlot(p, slot)) return false;
+			if (p.ActiveVehicleSlot == slot) return true;
+			if (p.ActiveVehicleSlot >= 1 && p.ActiveVehicleSlot <= 50 && MatchesActiveVehicleSlot(p, p.ActiveVehicleSlot))
+			{
+				return false;
+			}
+			return true;
+		}
+
+		private static void ClearPendingRequestsForLocked(uint charId)
+		{
+			if (charId == 0 || _pendingRequests.Count == 0) return;
+			_pendingRequests.Remove(charId);
+			List<uint> staleTargets = new List<uint>();
+			foreach (KeyValuePair<uint, uint> kv in _pendingRequests)
+			{
+				if (kv.Value == charId)
+				{
+					staleTargets.Add(kv.Key);
+				}
+			}
+			for (int i = 0; i < staleTargets.Count; i++)
+			{
+				_pendingRequests.Remove(staleTargets[i]);
+			}
+		}
+
 		private static void SendNotice(Player p, string msg)
 		{
-			if (p == null || string.IsNullOrEmpty(msg)) return;
+			if (p == null || p.isDisconnected() || string.IsNullOrEmpty(msg)) return;
 			try
 			{
 				SendPacket pkt = new SendPacket(17652);
@@ -70,7 +131,7 @@ namespace Server
 		public static bool RequestTrade(Player a, Player b, out string msg)
 		{
 			msg = "";
-			if (a == null || b == null || a.CharID == 0 || b.CharID == 0)
+			if (a == null || b == null || a.CharID == 0 || b.CharID == 0 || a.Inv == null || b.Inv == null)
 			{
 				msg = "找不到交易對象";
 				return false;
@@ -80,13 +141,23 @@ namespace Server
 				msg = "無法與自己交易";
 				return false;
 			}
-			if (BattleManager.IsInBattle(a.CharID) || BattleManager.IsInBattle(b.CharID))
+			if (!IsOnlineAndConnected(a) || !IsOnlineAndConnected(b))
 			{
-				msg = "戰鬥中無法交易";
+				msg = "交易對象已離線";
+				return false;
+			}
+			if (!IsSameMap(a, b))
+			{
+				msg = "必須在同一地圖才能交易";
 				return false;
 			}
 			lock (_sync)
 			{
+				if (BattleManager.IsInBattle(a.CharID) || BattleManager.IsInBattle(b.CharID))
+				{
+					msg = "戰鬥中無法交易";
+					return false;
+				}
 				if (_active.ContainsKey(a.CharID) || _active.ContainsKey(b.CharID))
 				{
 					msg = "雙方其中一人正在交易中";
@@ -97,8 +168,8 @@ namespace Server
 				sess.SideB.Player = b;
 				_active[a.CharID] = sess;
 				_active[b.CharID] = sess;
-				_pendingRequests.Remove(a.CharID);
-				_pendingRequests.Remove(b.CharID);
+				ClearPendingRequestsForLocked(a.CharID);
+				ClearPendingRequestsForLocked(b.CharID);
 			}
 
 			// Client RECV AC=25 sub=1 (FUN_007ba790): partnerCharId(4) -> opens Trade UI on BOTH clients
@@ -121,7 +192,7 @@ namespace Server
 		public static bool AcceptTrade(Player b, uint aId, out string msg)
 		{
 			msg = "";
-			if (b == null || b.CharID == 0)
+			if (b == null || b.CharID == 0 || b.isDisconnected())
 			{
 				msg = "玩家無效";
 				return false;
@@ -147,7 +218,7 @@ namespace Server
 			TradeSession sess = null;
 			lock (_sync)
 			{
-				_pendingRequests.Remove(p.CharID);
+				ClearPendingRequestsForLocked(p.CharID);
 				if (!_active.TryGetValue(p.CharID, out sess) || sess == null)
 				{
 					return false;
@@ -156,67 +227,20 @@ namespace Server
 				if (sess.SideB.Player != null) _active.Remove(sess.SideB.Player.CharID);
 			}
 
-			// Client RECV AC=25 sub=2 (FUN_007ba848): status=3 ("取消交易"/"對方取消交易") + closes Trade UI
-			SendPacket cancelPkt = new SendPacket(17652);
-			cancelPkt.Pack8(25);
-			cancelPkt.Pack8(2);
-			cancelPkt.Pack8(3);
-			if (sess.SideA.Player != null)
-			{
-				sess.SideA.Player.Send(cancelPkt);
-				SendNotice(sess.SideA.Player, "[交易] 交易已取消");
-			}
-			if (sess.SideB.Player != null)
-			{
-				sess.SideB.Player.Send(cancelPkt);
-				SendNotice(sess.SideB.Player, "[交易] 交易已取消");
-			}
+			SendCancelPackets(sess.SideA.Player, sess.SideB.Player, 3);
 			return true;
 		}
 
 		public static bool SubmitOffer(Player p, uint gold, List<TradeOfferItem> items, out string msg)
 		{
 			msg = "";
-			if (p == null || p.Inv == null)
+			if (p == null || p.CharID == 0 || p.Inv == null || p.isDisconnected())
 			{
 				msg = "玩家無效";
 				return false;
 			}
-			if (p.Gold < gold)
-			{
-				msg = "金幣不足";
-				return false;
-			}
 			List<TradeOfferItem> validated = new List<TradeOfferItem>();
 			List<byte> damages = new List<byte>();
-			if (items != null)
-			{
-				HashSet<byte> seenSlots = new HashSet<byte>();
-				for (int i = 0; i < items.Count && validated.Count < 20; i++)
-				{
-					byte slot = items[i].InvSlot;
-					byte qty = items[i].Qty;
-					if (slot < 1 || slot > 50 || qty == 0) continue;
-					InvItem rawInv = p.Inv[slot];
-					if (rawInv != null && rawInv.ItemID == 0 && rawInv.Parent >= 1 && rawInv.Parent <= 50)
-					{
-						slot = rawInv.Parent;
-					}
-					if (!seenSlots.Add(slot)) continue;
-					InvItem inv = p.Inv[slot];
-					if (inv == null || inv.ItemID == 0 || inv.Ammt < qty)
-					{
-						msg = "背包物品數量不足";
-						return false;
-					}
-					TradeOfferItem oi = new TradeOfferItem();
-					oi.InvSlot = slot;
-					oi.ItemID = inv.ItemID;
-					oi.Qty = qty;
-					validated.Add(oi);
-					damages.Add(inv.Damage);
-				}
-			}
 			Player otherPlayer = null;
 			lock (_sync)
 			{
@@ -227,10 +251,68 @@ namespace Server
 					msg = "目前不在交易中";
 					return false;
 				}
-				if (mine.Locked)
+				if (mine.Locked || mine.Confirmed)
 				{
 					msg = "交易內容已鎖定，無法重複提交";
 					return false;
+				}
+				if (BattleManager.IsInBattle(p.CharID))
+				{
+					msg = "戰鬥中無法交易";
+					return false;
+				}
+				if (gold > MaxGold)
+				{
+					msg = "交易金幣超出上限";
+					return false;
+				}
+				if (p.Gold < gold)
+				{
+					msg = "金幣不足";
+					return false;
+				}
+				if (items != null)
+				{
+					HashSet<byte> seenSlots = new HashSet<byte>();
+					for (int i = 0; i < items.Count; i++)
+					{
+						if (items[i] == null) continue;
+						byte slot = items[i].InvSlot;
+						byte qty = items[i].Qty;
+						if (slot < 1 || slot > 50 || qty == 0) continue;
+						InvItem rawInv = p.Inv[slot];
+						if (rawInv != null && rawInv.ItemID == 0 && rawInv.Parent >= 1 && rawInv.Parent <= 50)
+						{
+							slot = rawInv.Parent;
+						}
+						if (!seenSlots.Add(slot))
+						{
+							msg = "不可重複上架同一背包格";
+							return false;
+						}
+						if (validated.Count >= MaxOfferItems)
+						{
+							msg = "單次交易最多 20 格物品";
+							return false;
+						}
+						if (IsMountedVehicleSlot(p, slot))
+						{
+							msg = "騎乘中的載具無法交易";
+							return false;
+						}
+						InvItem inv = p.Inv[slot];
+						if (inv == null || inv.ItemID == 0 || inv.Ammt < qty)
+						{
+							msg = "背包物品數量不足";
+							return false;
+						}
+						TradeOfferItem oi = new TradeOfferItem();
+						oi.InvSlot = slot;
+						oi.ItemID = inv.ItemID;
+						oi.Qty = qty;
+						validated.Add(oi);
+						damages.Add(inv.Damage);
+					}
 				}
 				mine.Gold = gold;
 				mine.Items.Clear();
@@ -240,7 +322,7 @@ namespace Server
 				other.Confirmed = false;
 				otherPlayer = other.Player;
 			}
-			if (otherPlayer != null)
+			if (otherPlayer != null && !otherPlayer.isDisconnected())
 			{
 				// Client RECV AC=25 sub=3 (FUN_007bacc4): gold(4) + N * 30B item blocks
 				// Note: client checks (len - 5) / 29 (IDIV 0x1d) but reads 15 fields = 30B per iteration!
@@ -267,7 +349,7 @@ namespace Server
 			Player partner = null;
 			lock (_sync)
 			{
-				_pendingRequests.Remove(charId);
+				ClearPendingRequestsForLocked(charId);
 				TradeSession sess;
 				if (_active.TryGetValue(charId, out sess) && sess != null)
 				{
@@ -318,22 +400,12 @@ namespace Server
 		public static bool SetOfferItem(Player p, byte invSlot, byte qty, out string msg)
 		{
 			msg = "";
-			if (p == null || p.Inv == null || invSlot < 1 || invSlot > 50 || qty == 0)
+			if (p == null || p.CharID == 0 || p.Inv == null || p.isDisconnected() || invSlot < 1 || invSlot > 50 || qty == 0)
 			{
 				msg = "道具參數無效";
 				return false;
 			}
-			InvItem rawInv = p.Inv[invSlot];
-			if (rawInv != null && rawInv.ItemID == 0 && rawInv.Parent >= 1 && rawInv.Parent <= 50)
-			{
-				invSlot = rawInv.Parent;
-			}
-			InvItem inv = p.Inv[invSlot];
-			if (inv == null || inv.ItemID == 0 || inv.Ammt < qty)
-			{
-				msg = "背包物品數量不足";
-				return false;
-			}
+			ushort offeredItemId = 0;
 			Player otherPlayer = null;
 			lock (_sync)
 			{
@@ -344,42 +416,60 @@ namespace Server
 					msg = "目前不在交易中";
 					return false;
 				}
-				mine.Locked = false;
-				mine.Confirmed = false;
-				other.Locked = false;
-				other.Confirmed = false;
-
-				TradeOfferItem existing = null;
+				if (mine.Locked || mine.Confirmed)
+				{
+					msg = "交易內容已鎖定，無法修改";
+					return false;
+				}
+				if (BattleManager.IsInBattle(p.CharID))
+				{
+					msg = "戰鬥中無法交易";
+					return false;
+				}
+				InvItem rawInv = p.Inv[invSlot];
+				if (rawInv != null && rawInv.ItemID == 0 && rawInv.Parent >= 1 && rawInv.Parent <= 50)
+				{
+					invSlot = rawInv.Parent;
+				}
+				if (IsMountedVehicleSlot(p, invSlot))
+				{
+					msg = "騎乘中的載具無法交易";
+					return false;
+				}
+				InvItem inv = p.Inv[invSlot];
+				if (inv == null || inv.ItemID == 0 || inv.Ammt < qty)
+				{
+					msg = "背包物品數量不足";
+					return false;
+				}
 				for (int i = 0; i < mine.Items.Count; i++)
 				{
 					if (mine.Items[i].InvSlot == invSlot)
 					{
-						existing = mine.Items[i];
-						break;
-					}
-				}
-				if (existing == null)
-				{
-					if (mine.Items.Count >= 20)
-					{
-						msg = "單次交易最多 20 格物品";
+						msg = "該背包格已上架，不可重複上架";
 						return false;
 					}
-					existing = new TradeOfferItem();
-					existing.InvSlot = invSlot;
-					mine.Items.Add(existing);
 				}
-				existing.ItemID = inv.ItemID;
-				existing.Qty = qty;
+				if (mine.Items.Count >= MaxOfferItems)
+				{
+					msg = "單次交易最多 20 格物品";
+					return false;
+				}
+				TradeOfferItem entry = new TradeOfferItem();
+				entry.InvSlot = invSlot;
+				entry.ItemID = inv.ItemID;
+				entry.Qty = qty;
+				mine.Items.Add(entry);
+				offeredItemId = inv.ItemID;
 				otherPlayer = other.Player;
 			}
 
-			if (otherPlayer != null)
+			if (otherPlayer != null && !otherPlayer.isDisconnected())
 			{
 				SendPacket sync = new SendPacket(17652);
 				sync.Pack8(25);
 				sync.Pack8(23);
-				sync.Pack16(inv.ItemID);
+				sync.Pack16(offeredItemId);
 				sync.Pack8(qty);
 				otherPlayer.Send(sync);
 			}
@@ -387,17 +477,67 @@ namespace Server
 			return true;
 		}
 
+		public static bool SetOfferPet(Player p, byte petSlot, out string msg)
+		{
+			msg = "";
+			if (p == null || p.CharID == 0 || p.isDisconnected() || petSlot < 1 || petSlot > MaxPetSlots)
+			{
+				msg = "寵物參數無效";
+				return false;
+			}
+			lock (_sync)
+			{
+				TradeSession sess;
+				TradeSide mine, other;
+				if (!TryGetSides(p.CharID, out sess, out mine, out other))
+				{
+					msg = "目前不在交易中";
+					return false;
+				}
+				if (mine.Locked || mine.Confirmed)
+				{
+					msg = "交易內容已鎖定，無法修改";
+					return false;
+				}
+				if (BattleManager.IsInBattle(p.CharID))
+				{
+					msg = "戰鬥中無法交易";
+					return false;
+				}
+				PetData pet = p.GetPet(petSlot);
+				if (pet == null || pet.NpcID == 0)
+				{
+					msg = "找不到指定寵物";
+					return false;
+				}
+				if (p.ActivePetSlot == petSlot || p.MountedPetSlot == petSlot)
+				{
+					msg = "出戰中或騎乘中的寵物無法交易";
+					return false;
+				}
+				for (int i = 0; i < mine.Pets.Count; i++)
+				{
+					if (mine.Pets[i].PetSlot == petSlot)
+					{
+						msg = "該寵物已上架，不可重複上架";
+						return false;
+					}
+				}
+				TradeOfferPet entry = new TradeOfferPet();
+				entry.PetSlot = petSlot;
+				entry.NpcID = pet.NpcID;
+				mine.Pets.Add(entry);
+			}
+			msg = "已放入交易寵物";
+			return true;
+		}
+
 		public static bool SetOfferGold(Player p, uint gold, out string msg)
 		{
 			msg = "";
-			if (p == null)
+			if (p == null || p.CharID == 0 || p.isDisconnected())
 			{
 				msg = "玩家無效";
-				return false;
-			}
-			if (p.Gold < gold)
-			{
-				msg = "金幣不足";
 				return false;
 			}
 			Player otherPlayer = null;
@@ -410,14 +550,30 @@ namespace Server
 					msg = "目前不在交易中";
 					return false;
 				}
+				if (mine.Locked || mine.Confirmed)
+				{
+					msg = "交易內容已鎖定，無法修改";
+					return false;
+				}
+				if (BattleManager.IsInBattle(p.CharID))
+				{
+					msg = "戰鬥中無法交易";
+					return false;
+				}
+				if (gold > MaxGold)
+				{
+					msg = "交易金幣超出上限";
+					return false;
+				}
+				if (p.Gold < gold)
+				{
+					msg = "金幣不足";
+					return false;
+				}
 				mine.Gold = gold;
-				mine.Locked = false;
-				mine.Confirmed = false;
-				other.Locked = false;
-				other.Confirmed = false;
 				otherPlayer = other.Player;
 			}
-			if (otherPlayer != null)
+			if (otherPlayer != null && !otherPlayer.isDisconnected())
 			{
 				SendPacket sync = new SendPacket(17652);
 				sync.Pack8(25);
@@ -431,17 +587,21 @@ namespace Server
 
 		public static bool LockOffer(Player p)
 		{
-			if (p == null) return false;
+			if (p == null || p.CharID == 0 || p.isDisconnected()) return false;
 			Player otherPlayer = null;
+			bool newlyLocked = false;
 			lock (_sync)
 			{
 				TradeSession sess;
 				TradeSide mine, other;
 				if (!TryGetSides(p.CharID, out sess, out mine, out other)) return false;
+				if (BattleManager.IsInBattle(p.CharID)) return false;
+				if (mine.Locked) return true;
 				mine.Locked = true;
+				newlyLocked = true;
 				otherPlayer = other.Player;
 			}
-			if (otherPlayer != null)
+			if (newlyLocked && otherPlayer != null && !otherPlayer.isDisconnected())
 			{
 				SendPacket lockPkt = new SendPacket(17652);
 				lockPkt.Pack8(25);
@@ -486,12 +646,55 @@ namespace Server
 			}
 		}
 
-		private static void SendCancelPackets(Player a, Player b)
+		private static bool ValidateSideItemsLocked(TradeSide side)
+		{
+			HashSet<byte> seen = new HashSet<byte>();
+			for (int i = 0; i < side.Items.Count; i++)
+			{
+				TradeOfferItem it = side.Items[i];
+				if (it == null || it.InvSlot < 1 || it.InvSlot > 50 || it.Qty == 0) return false;
+				if (!seen.Add(it.InvSlot)) return false;
+				if (IsMountedVehicleSlot(side.Player, it.InvSlot)) return false;
+				InvItem ii = side.Player.Inv[it.InvSlot];
+				if (ii == null || ii.ItemID != it.ItemID || ii.Ammt < it.Qty) return false;
+			}
+			return true;
+		}
+
+		private static bool ValidateSidePetsLocked(TradeSide side)
+		{
+			HashSet<byte> seen = new HashSet<byte>();
+			for (int i = 0; i < side.Pets.Count; i++)
+			{
+				TradeOfferPet tp = side.Pets[i];
+				if (tp == null || tp.PetSlot < 1 || tp.PetSlot > MaxPetSlots) return false;
+				if (!seen.Add(tp.PetSlot)) return false;
+				if (side.Player.ActivePetSlot == tp.PetSlot || side.Player.MountedPetSlot == tp.PetSlot) return false;
+				PetData pd = side.Player.GetPet(tp.PetSlot);
+				if (pd == null || pd.NpcID != tp.NpcID) return false;
+			}
+			return true;
+		}
+
+		private static void RemovePetByRef(Player p, PetData target)
+		{
+			if (p == null || target == null) return;
+			for (byte s = 4; s >= 1; s--)
+			{
+				if (object.ReferenceEquals(p.GetPet(s), target))
+				{
+					p.RemovePet(s, true);
+					return;
+				}
+			}
+		}
+
+		private static void SendCancelPackets(Player a, Player b, byte statusCode)
 		{
 			SendPacket cancelPkt = new SendPacket(17652);
 			cancelPkt.Pack8(25);
 			cancelPkt.Pack8(2);
-			cancelPkt.Pack8(3);
+			cancelPkt.Pack8(statusCode);
 			if (a != null && !a.isDisconnected())
 			{
 				a.Send(cancelPkt);
@@ -507,13 +710,14 @@ namespace Server
 		public static bool ConfirmTrade(Player p, out string msg)
 		{
 			msg = "";
-			if (p == null)
+			if (p == null || p.CharID == 0 || p.isDisconnected())
 			{
 				msg = "玩家無效";
 				return false;
 			}
 			Player cancelA = null;
 			Player cancelB = null;
+			byte cancelStatus = 3;
 			bool needCancel = false;
 			Player doneA = null;
 			Player doneB = null;
@@ -544,180 +748,259 @@ namespace Server
 				TradeSide b = sess.SideB;
 				cancelA = a.Player;
 				cancelB = b.Player;
-				if (a.Player == null || b.Player == null || a.Player.Inv == null || b.Player.Inv == null || a.Player.isDisconnected() || b.Player.isDisconnected())
+				if (a.Player == null || b.Player == null || a.Player.Inv == null || b.Player.Inv == null
+					|| !IsOnlineAndConnected(a.Player) || !IsOnlineAndConnected(b.Player))
 				{
 					if (a.Player != null) _active.Remove(a.Player.CharID);
 					if (b.Player != null) _active.Remove(b.Player.CharID);
 					needCancel = true;
+					cancelStatus = 3;
 					msg = "交易失敗：玩家狀態異常";
+				}
+				else if (BattleManager.IsInBattle(a.Player.CharID) || BattleManager.IsInBattle(b.Player.CharID))
+				{
+					_active.Remove(a.Player.CharID);
+					_active.Remove(b.Player.CharID);
+					needCancel = true;
+					cancelStatus = 8;
+					msg = "交易失敗：戰鬥中無法交易";
 				}
 				else if (a.Player.Gold < a.Gold || b.Player.Gold < b.Gold)
 				{
 					_active.Remove(a.Player.CharID);
 					_active.Remove(b.Player.CharID);
 					needCancel = true;
+					cancelStatus = 6;
 					msg = "交易失敗：金幣不足";
 				}
 				else
 				{
 					long aFinalGold = (long)a.Player.Gold - (long)a.Gold + (long)b.Gold;
 					long bFinalGold = (long)b.Player.Gold - (long)b.Gold + (long)a.Gold;
-					if (aFinalGold < 0L || aFinalGold > 999999L || bFinalGold < 0L || bFinalGold > 999999L)
+					if (aFinalGold < 0L || aFinalGold > (long)MaxGold || bFinalGold < 0L || bFinalGold > (long)MaxGold)
 					{
 						_active.Remove(a.Player.CharID);
 						_active.Remove(b.Player.CharID);
 						needCancel = true;
+						cancelStatus = 6;
 						msg = "交易失敗：金幣超出上限";
+					}
+					else if (!ValidateSideItemsLocked(a) || !ValidateSideItemsLocked(b))
+					{
+						_active.Remove(a.Player.CharID);
+						_active.Remove(b.Player.CharID);
+						needCancel = true;
+						cancelStatus = 3;
+						msg = "交易失敗：物品已異動或騎乘中載具無法交易";
+					}
+					else if (!ValidateSidePetsLocked(a) || !ValidateSidePetsLocked(b))
+					{
+						_active.Remove(a.Player.CharID);
+						_active.Remove(b.Player.CharID);
+						needCancel = true;
+						cancelStatus = 3;
+						msg = "交易失敗：寵物狀態已異動";
+					}
+					else if (a.Player.PetCount - a.Pets.Count + b.Pets.Count > MaxPetSlots
+						|| b.Player.PetCount - b.Pets.Count + a.Pets.Count > MaxPetSlots)
+					{
+						_active.Remove(a.Player.CharID);
+						_active.Remove(b.Player.CharID);
+						needCancel = true;
+						cancelStatus = 7;
+						msg = "交易失敗：寵物欄位不足";
 					}
 					else
 					{
-						bool itemsValid = true;
+						_active.Remove(a.Player.CharID);
+						_active.Remove(b.Player.CharID);
+
+						uint origAGold = a.Player.Gold;
+						uint origBGold = b.Player.Gold;
+						List<InvItem> removedFromA = new List<InvItem>();
+						List<InvItem> removedFromB = new List<InvItem>();
+						bool removeFailed = false;
+
 						for (int i = 0; i < a.Items.Count; i++)
 						{
-							InvItem ii = a.Player.Inv[a.Items[i].InvSlot];
-							if (ii == null || ii.ItemID != a.Items[i].ItemID || ii.Ammt < a.Items[i].Qty)
+							TradeOfferItem it = a.Items[i];
+							InvItem rem = a.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
+							if (rem == null || rem.ItemID != it.ItemID || rem.Ammt < it.Qty)
 							{
-								itemsValid = false;
+								if (rem != null && rem.ItemID > 0) removedFromA.Add(rem);
+								removeFailed = true;
 								break;
 							}
+							removedFromA.Add(rem);
 						}
-						if (itemsValid)
+						if (!removeFailed)
 						{
 							for (int i = 0; i < b.Items.Count; i++)
 							{
-								InvItem ii = b.Player.Inv[b.Items[i].InvSlot];
-								if (ii == null || ii.ItemID != b.Items[i].ItemID || ii.Ammt < b.Items[i].Qty)
+								TradeOfferItem it = b.Items[i];
+								InvItem rem = b.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
+								if (rem == null || rem.ItemID != it.ItemID || rem.Ammt < it.Qty)
 								{
-									itemsValid = false;
+									if (rem != null && rem.ItemID > 0) removedFromB.Add(rem);
+									removeFailed = true;
 									break;
 								}
+								removedFromB.Add(rem);
 							}
 						}
-						if (!itemsValid)
+
+						if (removeFailed)
 						{
-							_active.Remove(a.Player.CharID);
-							_active.Remove(b.Player.CharID);
+							for (int i = 0; i < removedFromA.Count; i++) a.Player.Inv.AddItem(removedFromA[i], 0, true);
+							for (int i = 0; i < removedFromB.Count; i++) b.Player.Inv.AddItem(removedFromB[i], 0, true);
 							needCancel = true;
+							cancelStatus = 3;
 							msg = "交易失敗：物品已異動";
 						}
 						else
 						{
-							_active.Remove(a.Player.CharID);
-							_active.Remove(b.Player.CharID);
-
-							uint origAGold = a.Player.Gold;
-							uint origBGold = b.Player.Gold;
-							List<InvItem> removedFromA = new List<InvItem>();
-							List<InvItem> removedFromB = new List<InvItem>();
-							bool removeFailed = false;
-
-							for (int i = 0; i < a.Items.Count; i++)
+							// 2D bag placement check after freed slots are cleared
+							List<KeyValuePair<ushort, int>> batchForB = new List<KeyValuePair<ushort, int>>(removedFromA.Count);
+							for (int i = 0; i < removedFromA.Count; i++)
 							{
-								TradeOfferItem it = a.Items[i];
-								InvItem rem = a.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
-								if (rem == null || rem.ItemID != it.ItemID || rem.Ammt < it.Qty)
-								{
-									if (rem != null && rem.ItemID > 0) removedFromA.Add(rem);
-									removeFailed = true;
-									break;
-								}
-								removedFromA.Add(rem);
+								batchForB.Add(new KeyValuePair<ushort, int>(removedFromA[i].ItemID, (int)removedFromA[i].Ammt));
 							}
-							if (!removeFailed)
+							List<KeyValuePair<ushort, int>> batchForA = new List<KeyValuePair<ushort, int>>(removedFromB.Count);
+							for (int i = 0; i < removedFromB.Count; i++)
 							{
-								for (int i = 0; i < b.Items.Count; i++)
+								batchForA.Add(new KeyValuePair<ushort, int>(removedFromB[i].ItemID, (int)removedFromB[i].Ammt));
+							}
+							bool spaceOk = true;
+							if (batchForB.Count > 0 && !b.Player.Inv.CanAddBatch(batchForB)) spaceOk = false;
+							if (spaceOk && batchForA.Count > 0 && !a.Player.Inv.CanAddBatch(batchForA)) spaceOk = false;
+
+							ushort[] beforeBIds, beforeAIds;
+							byte[] beforeBAmts, beforeAAmts;
+							SnapshotInventory(b.Player.Inv, out beforeBIds, out beforeBAmts);
+							SnapshotInventory(a.Player.Inv, out beforeAIds, out beforeAAmts);
+
+							bool addFailed = !spaceOk;
+							if (!addFailed)
+							{
+								for (int i = 0; i < removedFromA.Count; i++)
 								{
-									TradeOfferItem it = b.Items[i];
-									InvItem rem = b.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
-									if (rem == null || rem.ItemID != it.ItemID || rem.Ammt < it.Qty)
+									InvItem rem = removedFromA[i];
+									int added = b.Player.Inv.AddItem(rem, 0, true);
+									if (added < rem.Ammt)
 									{
-										if (rem != null && rem.ItemID > 0) removedFromB.Add(rem);
-										removeFailed = true;
+										addFailed = true;
 										break;
 									}
-									removedFromB.Add(rem);
+								}
+							}
+							if (!addFailed)
+							{
+								for (int i = 0; i < removedFromB.Count; i++)
+								{
+									InvItem rem = removedFromB[i];
+									int added = a.Player.Inv.AddItem(rem, 0, true);
+									if (added < rem.Ammt)
+									{
+										addFailed = true;
+										break;
+									}
 								}
 							}
 
-							if (removeFailed)
+							// Atomic pet swap (remove in descending slot order to prevent compaction index shift)
+							List<PetData> removedPetsFromA = new List<PetData>();
+							List<PetData> removedPetsFromB = new List<PetData>();
+							List<PetData> addedPetsToB = new List<PetData>();
+							List<PetData> addedPetsToA = new List<PetData>();
+							bool petFailed = false;
+							if (!addFailed && (a.Pets.Count > 0 || b.Pets.Count > 0))
 							{
+								List<byte> aPetSlots = new List<byte>(a.Pets.Count);
+								for (int i = 0; i < a.Pets.Count; i++) aPetSlots.Add(a.Pets[i].PetSlot);
+								aPetSlots.Sort();
+								aPetSlots.Reverse();
+
+								List<byte> bPetSlots = new List<byte>(b.Pets.Count);
+								for (int i = 0; i < b.Pets.Count; i++) bPetSlots.Add(b.Pets[i].PetSlot);
+								bPetSlots.Sort();
+								bPetSlots.Reverse();
+
+								for (int i = 0; i < aPetSlots.Count; i++)
+								{
+									PetData pd = a.Player.GetPet(aPetSlots[i]);
+									if (pd == null || !a.Player.RemovePet(aPetSlots[i], true))
+									{
+										petFailed = true;
+										break;
+									}
+									removedPetsFromA.Add(pd);
+								}
+								if (!petFailed)
+								{
+									for (int i = 0; i < bPetSlots.Count; i++)
+									{
+										PetData pd = b.Player.GetPet(bPetSlots[i]);
+										if (pd == null || !b.Player.RemovePet(bPetSlots[i], true))
+										{
+											petFailed = true;
+											break;
+										}
+										removedPetsFromB.Add(pd);
+									}
+								}
+								if (!petFailed)
+								{
+									for (int i = 0; i < removedPetsFromA.Count; i++)
+									{
+										if (!b.Player.AddPet(removedPetsFromA[i], true))
+										{
+											petFailed = true;
+											break;
+										}
+										addedPetsToB.Add(removedPetsFromA[i]);
+									}
+								}
+								if (!petFailed)
+								{
+									for (int i = 0; i < removedPetsFromB.Count; i++)
+									{
+										if (!a.Player.AddPet(removedPetsFromB[i], true))
+										{
+											petFailed = true;
+											break;
+										}
+										addedPetsToA.Add(removedPetsFromB[i]);
+									}
+								}
+							}
+
+							if (addFailed || petFailed)
+							{
+								for (int i = 0; i < addedPetsToB.Count; i++) RemovePetByRef(b.Player, addedPetsToB[i]);
+								for (int i = 0; i < addedPetsToA.Count; i++) RemovePetByRef(a.Player, addedPetsToA[i]);
+								for (int i = 0; i < removedPetsFromA.Count; i++) a.Player.AddPet(removedPetsFromA[i], true);
+								for (int i = 0; i < removedPetsFromB.Count; i++) b.Player.AddPet(removedPetsFromB[i], true);
+
+								RollbackAddedSlots(b.Player.Inv, beforeBIds, beforeBAmts);
+								RollbackAddedSlots(a.Player.Inv, beforeAIds, beforeAAmts);
 								for (int i = 0; i < removedFromA.Count; i++) a.Player.Inv.AddItem(removedFromA[i], 0, true);
 								for (int i = 0; i < removedFromB.Count; i++) b.Player.Inv.AddItem(removedFromB[i], 0, true);
+								a.Player.SetGold((int)origAGold);
+								b.Player.SetGold((int)origBGold);
 								needCancel = true;
-								msg = "交易失敗：物品已異動";
+								cancelStatus = 7;
+								msg = petFailed ? "交易失敗：寵物欄位不足" : "交易失敗：背包空間不足";
 							}
 							else
 							{
-								// 2D bag placement check after freed slots are cleared
-								List<KeyValuePair<ushort, int>> batchForB = new List<KeyValuePair<ushort, int>>(removedFromA.Count);
-								for (int i = 0; i < removedFromA.Count; i++)
-								{
-									batchForB.Add(new KeyValuePair<ushort, int>(removedFromA[i].ItemID, (int)removedFromA[i].Ammt));
-								}
-								List<KeyValuePair<ushort, int>> batchForA = new List<KeyValuePair<ushort, int>>(removedFromB.Count);
-								for (int i = 0; i < removedFromB.Count; i++)
-								{
-									batchForA.Add(new KeyValuePair<ushort, int>(removedFromB[i].ItemID, (int)removedFromB[i].Ammt));
-								}
-								bool spaceOk = true;
-								if (batchForB.Count > 0 && !b.Player.Inv.CanAddBatch(batchForB)) spaceOk = false;
-								if (spaceOk && batchForA.Count > 0 && !a.Player.Inv.CanAddBatch(batchForA)) spaceOk = false;
-
-								ushort[] beforeBIds, beforeAIds;
-								byte[] beforeBAmts, beforeAAmts;
-								SnapshotInventory(b.Player.Inv, out beforeBIds, out beforeBAmts);
-								SnapshotInventory(a.Player.Inv, out beforeAIds, out beforeAAmts);
-
-								bool addFailed = !spaceOk;
-								if (!addFailed)
-								{
-									for (int i = 0; i < removedFromA.Count; i++)
-									{
-										InvItem rem = removedFromA[i];
-										int added = b.Player.Inv.AddItem(rem, 0, true);
-										if (added < rem.Ammt)
-										{
-											addFailed = true;
-											break;
-										}
-									}
-								}
-								if (!addFailed)
-								{
-									for (int i = 0; i < removedFromB.Count; i++)
-									{
-										InvItem rem = removedFromB[i];
-										int added = a.Player.Inv.AddItem(rem, 0, true);
-										if (added < rem.Ammt)
-										{
-											addFailed = true;
-											break;
-										}
-									}
-								}
-
-								if (addFailed)
-								{
-									RollbackAddedSlots(b.Player.Inv, beforeBIds, beforeBAmts);
-									RollbackAddedSlots(a.Player.Inv, beforeAIds, beforeAAmts);
-									for (int i = 0; i < removedFromA.Count; i++) a.Player.Inv.AddItem(removedFromA[i], 0, true);
-									for (int i = 0; i < removedFromB.Count; i++) b.Player.Inv.AddItem(removedFromB[i], 0, true);
-									a.Player.SetGold((int)origAGold);
-									b.Player.SetGold((int)origBGold);
-									needCancel = true;
-									msg = "交易失敗：背包空間不足";
-								}
-								else
-								{
-									a.Player.SetGold((int)aFinalGold);
-									b.Player.SetGold((int)bFinalGold);
-									a.Player.SendGold();
-									b.Player.SendGold();
-									doneA = a.Player;
-									doneB = b.Player;
-									tradeDone = true;
-									msg = "交易完成";
-								}
+								a.Player.SetGold((int)aFinalGold);
+								b.Player.SetGold((int)bFinalGold);
+								a.Player.SendGold();
+								b.Player.SendGold();
+								doneA = a.Player;
+								doneB = b.Player;
+								tradeDone = true;
+								msg = "交易完成";
 							}
 						}
 					}
@@ -726,7 +1009,7 @@ namespace Server
 
 			if (needCancel)
 			{
-				SendCancelPackets(cancelA, cancelB);
+				SendCancelPackets(cancelA, cancelB, cancelStatus);
 				return false;
 			}
 			if (tradeDone)
@@ -741,8 +1024,8 @@ namespace Server
 				done.Pack8(25);
 				done.Pack8(2);
 				done.Pack8(4);
-				if (doneA != null) { doneA.Send(done); SendNotice(doneA, "[交易] 交易完成"); }
-				if (doneB != null) { doneB.Send(done); SendNotice(doneB, "[交易] 交易完成"); }
+				if (doneA != null && !doneA.isDisconnected()) { doneA.Send(done); SendNotice(doneA, "[交易] 交易完成"); }
+				if (doneB != null && !doneB.isDisconnected()) { doneB.Send(done); SendNotice(doneB, "[交易] 交易完成"); }
 				return true;
 			}
 			return false;

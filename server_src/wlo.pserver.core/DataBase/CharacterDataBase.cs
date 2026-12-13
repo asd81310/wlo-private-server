@@ -36,37 +36,7 @@ namespace DataBase
 
 		private Dictionary<string, uint> CharNames = new Dictionary<string, uint>();
 
-		private volatile bool _recordPointColsEnsured;
-
-		private volatile bool _bankGoldColEnsured;
-
 		public PhxItemDat ItemDat { private get; set; }
-
-		private void EnsureRecordPointColumnsOnce()
-		{
-			if (_recordPointColsEnsured) return;
-			try
-			{
-				EnsureRecordPointColumns();
-				_recordPointColsEnsured = true;
-			}
-			catch
-			{
-			}
-		}
-
-		private void EnsureBankGoldColumnOnce()
-		{
-			if (_bankGoldColEnsured) return;
-			try
-			{
-				EnsureBankGoldColumn();
-				_bankGoldColEnsured = true;
-			}
-			catch
-			{
-			}
-		}
 
 		public CharacterDataBase()
 		{
@@ -278,79 +248,8 @@ namespace DataBase
 					byte rebVal = 0; byte.TryParse(row0["rebirth"].ToString(), out rebVal); character.Reborn = (rebVal != 0);
 				}
 
-				dataTable = GetDataTable("SELECT * FROM stats where charID = @cid", new DbParam("@cid", charID));
-				if (dataTable != null && dataTable.Rows.Count > 0)
-				{
-					bool potLoaded = false;
-					foreach (DataRow dataRow in dataTable.Rows)
-					{
-						if (!potLoaded && dataRow["potential"] != DBNull.Value)
-						{
-							ushort pot = 0;
-							if (ushort.TryParse(dataRow["potential"].ToString(), out pot))
-							{
-								character.Potential = pot;
-								potLoaded = true;
-							}
-						}
-						long num = 0;
-						long.TryParse(dataRow["statID"].ToString(), out num);
-						if (num == 25L)
-						{
-							int hpVal = 0; int.TryParse(dataRow["StatusUp"].ToString(), out hpVal);
-							character.CurHP = hpVal;
-						}
-						else if (num == 26L)
-						{
-							ushort spVal = 0; ushort.TryParse(dataRow["StatusUp"].ToString(), out spVal);
-							character.CurSP = spVal;
-						}
-						else if (num == 38L)
-						{
-							ushort ptVal = 0; ushort.TryParse(dataRow["StatusUp"].ToString(), out ptVal);
-							character.SkillPoints = ptVal;
-						}
-						else if (num == 36L)
-						{
-							long expVal = 0; long.TryParse(dataRow["StatusUp"].ToString(), out expVal);
-							character.TotalExp = Math.Max(0L, expVal);
-						}
-						else
-						{
-							ushort statVal = 0;
-							ushort.TryParse(dataRow["StatusUp"].ToString(), out statVal);
-							character.SetBaseStat((byte)num, statVal);
-						}
-					}
-				}
-				dataTable = GetDataTable("SELECT * FROM inventory where charID = @cid AND storID = 1", new DbParam("@cid", charID));
-				if (dataTable != null && dataTable.Rows.Count > 0)
-				{
-					foreach (DataRow erow in dataTable.Rows)
-					{
-						ushort num2 = 0; ushort.TryParse(erow["itemID"].ToString(), out num2);
-						byte pos = 0; byte.TryParse(erow["pos"].ToString(), out pos);
-						if (num2 != 0 && pos >= 1 && pos <= 6)
-						{
-							PhxItemInfo eqInfo = ItemDat.GetItemByID(num2);
-							if (eqInfo != null && eqInfo.ItemID != 0)
-							{
-								byte dmgVal = 0; byte.TryParse(erow["dmg"].ToString(), out dmgVal);
-								ushort sockVal = 0; ushort.TryParse(erow["socketID"].ToString(), out sockVal);
-								byte bombVal = 0; byte.TryParse(erow["bombID"].ToString(), out bombVal);
-								ushort sewVal = 0; ushort.TryParse(erow["sewID"].ToString(), out sewVal);
-								byte forgeVal = 0; byte.TryParse(erow["forge"].ToString(), out forgeVal);
-								character[pos].CopyFrom(eqInfo);
-								character[pos].Ammt = 1;
-								character[pos].Damage = dmgVal;
-								character[pos].SocketID = sockVal;
-								character[pos].BombID = bombVal;
-								character[pos].SewID = sewVal;
-								character[pos].Forge = forgeVal;
-							}
-						}
-					}
-				}
+				LoadCharacterStats(charID, character, false);
+				LoadCharacterEquipment(charID, character);
 				return character;
 			}
 			DebugSystem.Write("CharacterDataBaseNo Character Data found for " + charID);
@@ -363,13 +262,7 @@ namespace DataBase
 			{
 				return false;
 			}
-			for (byte b = 1; b <= 6; b++)
-			{
-				if (t[b] != null)
-				{
-					t[b].Clear();
-				}
-			}
+			ClearCharacterEquipment(t);
 			DataTable dataTable = null;
 			try
 			{
@@ -402,111 +295,10 @@ namespace DataBase
 				{
 					byte rebVal = 0; byte.TryParse(row0["rebirth"].ToString(), out rebVal); t.Reborn = (rebVal != 0);
 				}
-				if (dataTable.Columns.Contains("record_map") && row0["record_map"] != DBNull.Value)
-				{
-					ushort recMap = 0; ushort.TryParse(row0["record_map"].ToString(), out recMap);
-					ushort recX = 0;
-					ushort recY = 0;
-					if (dataTable.Columns.Contains("record_x") && row0["record_x"] != DBNull.Value)
-					{
-						ushort.TryParse(row0["record_x"].ToString(), out recX);
-					}
-					if (dataTable.Columns.Contains("record_y") && row0["record_y"] != DBNull.Value)
-					{
-						ushort.TryParse(row0["record_y"].ToString(), out recY);
-					}
-					if (recMap != 0)
-					{
-						t.SetRecordPoint(recMap, recX, recY);
-					}
-					else
-					{
-						t.RecordMap = null;
-					}
-				}
-				if (dataTable.Columns.Contains("bankGold") && row0["bankGold"] != DBNull.Value)
-				{
-					uint bankGoldVal = 0u;
-					uint.TryParse(row0["bankGold"].ToString(), out bankGoldVal);
-					t.BankGold = bankGoldVal;
-				}
-				else
-				{
-					t.BankGold = 0u;
-				}
+				LoadPlayerRecordPointAndBankGold(dataTable, row0, t);
 
-				dataTable = GetDataTable("SELECT * FROM stats where charID = @cid", new DbParam("@cid", charID));
-				if (dataTable != null && dataTable.Rows.Count > 0)
-				{
-					bool potLoaded = false;
-					foreach (DataRow dataRow in dataTable.Rows)
-					{
-						if (!potLoaded && dataRow["potential"] != DBNull.Value)
-						{
-							ushort pot = 0;
-							if (ushort.TryParse(dataRow["potential"].ToString(), out pot))
-							{
-								t.Potential = pot;
-								potLoaded = true;
-							}
-						}
-						long num = 0;
-						long.TryParse(dataRow["statID"].ToString(), out num);
-						if (num == 25L)
-						{
-							int hpVal = 0; int.TryParse(dataRow["StatusUp"].ToString(), out hpVal);
-							t.CurHP = hpVal;
-						}
-						else if (num == 26L)
-						{
-							ushort spVal = 0; ushort.TryParse(dataRow["StatusUp"].ToString(), out spVal);
-							t.CurSP = spVal;
-						}
-						else if (num == 38L)
-						{
-							ushort ptVal = 0; ushort.TryParse(dataRow["StatusUp"].ToString(), out ptVal);
-							t.SkillPoints = ptVal;
-						}
-						else if (num == 36L)
-						{
-							long expVal = 0; long.TryParse(dataRow["StatusUp"].ToString(), out expVal);
-							t.TotalExp = Math.Max(0L, expVal);
-						}
-						else if (num == 27L || num == 28L || num == 29L || num == 30L || num == 33L)
-						{
-							ushort statVal = 0; ushort.TryParse(dataRow["StatusUp"].ToString(), out statVal);
-							t.SetBaseStat((byte)num, statVal);
-						}
-					}
-				}
-				dataTable = GetDataTable("SELECT * FROM inventory where charID = @cid AND storID = 1", new DbParam("@cid", charID));
-				if (dataTable != null && dataTable.Rows.Count > 0)
-				{
-					foreach (DataRow erow in dataTable.Rows)
-					{
-						ushort num2 = 0; ushort.TryParse(erow["itemID"].ToString(), out num2);
-						byte pos = 0; byte.TryParse(erow["pos"].ToString(), out pos);
-						if (num2 != 0 && pos >= 1 && pos <= 6)
-						{
-							PhxItemInfo eqInfo = ItemDat.GetItemByID(num2);
-							if (eqInfo != null && eqInfo.ItemID != 0)
-							{
-								byte dmgVal = 0; byte.TryParse(erow["dmg"].ToString(), out dmgVal);
-								ushort sockVal = 0; ushort.TryParse(erow["socketID"].ToString(), out sockVal);
-								byte bombVal = 0; byte.TryParse(erow["bombID"].ToString(), out bombVal);
-								ushort sewVal = 0; ushort.TryParse(erow["sewID"].ToString(), out sewVal);
-								byte forgeVal = 0; byte.TryParse(erow["forge"].ToString(), out forgeVal);
-								t[pos].CopyFrom(eqInfo);
-								t[pos].Ammt = 1;
-								t[pos].Damage = dmgVal;
-								t[pos].SocketID = sockVal;
-								t[pos].BombID = bombVal;
-								t[pos].SewID = sewVal;
-								t[pos].Forge = forgeVal;
-							}
-						}
-					}
-				}
+				LoadCharacterStats(charID, t, true);
+				LoadCharacterEquipment(charID, t);
 				return true;
 			}
 			DebugSystem.Write("Character not found for " + charID);
@@ -525,10 +317,10 @@ namespace DataBase
 			EnsureBankGoldColumnOnce();
 			string safeName = player.CharName ?? "";
 			string safeNick = player.NickName ?? "";
-			Game.Maps.WarpData rec = player.RecordMap;
-			ushort recMap = (rec != null) ? rec.DstMap : (ushort)0;
-			ushort recX = (rec != null) ? rec.DstX_Axis : (ushort)0;
-			ushort recY = (rec != null) ? rec.DstY_Axis : (ushort)0;
+			ushort recMap;
+			ushort recX;
+			ushort recY;
+			ExtractRecordPoint(player.RecordMap, out recMap, out recX, out recY);
 			try
 			{
 				ExecuteNonQuery(
@@ -602,83 +394,8 @@ namespace DataBase
 					throw;
 				}
 			}
-			foreach (long[] item in player.Stat_toSave)
-			{
-				try
-				{
-					dataTable = GetDataTable(string.Format("SELECT * FROM {0} where {1}", "stats", "charID = '" + charID + "' AND statID = '" + item[0] + "'"));
-				}
-				catch (MySqlException ex)
-				{
-					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WriteNewPlayer", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1108));
-				}
-				dictionary2 = new Dictionary<string, object>();
-				dictionary2.Add("statIdx", "0");
-				dictionary2.Add("charID", charID.ToString());
-				dictionary2.Add("statID", item[0].ToString());
-				dictionary2.Add("StatusUp", item[1].ToString());
-				dictionary2.Add("potential", player.Potential.ToString());
-				if (dataTable == null || dataTable.Rows.Count == 0)
-				{
-					try
-					{
-						Insert("stats", dictionary2);
-					}
-					catch (MySqlException ex)
-					{
-						DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WriteNewPlayer", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1125));
-						throw;
-					}
-					continue;
-				}
-				try
-				{
-					Update("stats", dictionary2, "charID = '" + charID + "' AND statID = '" + item[0] + "';");
-				}
-				catch (MySqlException ex)
-				{
-					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WriteNewPlayer", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1130));
-					throw;
-				}
-			}
-			try
-			{
-				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
-				{
-					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid;", new DbParam("@cid", charID));
-					if (player.Inv != null && player.Inv.InventoryDBData != null)
-					{
-						string text = "";
-						foreach (KeyValuePair<byte, uint[]> inventoryDBDatum in player.Inv.InventoryDBData)
-						{
-							text += string.Format("('{0}','{1}','0','{2}','{3}','{4}','{5}','{6}','{7}','{8}','{9}'),", inventoryDBDatum.Key, charID, inventoryDBDatum.Value[0], inventoryDBDatum.Value[1], inventoryDBDatum.Value[2], inventoryDBDatum.Value[3], inventoryDBDatum.Value[4], inventoryDBDatum.Value[5], inventoryDBDatum.Value[6], inventoryDBDatum.Value[7]);
-						}
-						if (text.Length > 0)
-						{
-							text = text.Substring(0, text.Length - 1) + ";";
-							ExecuteNonQueryInTx(conn, tx, string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
-						}
-					}
-					if (player.EqData != null)
-					{
-						string text = "";
-						foreach (KeyValuePair<byte, uint[]> eqDatum in player.EqData)
-						{
-							text += string.Format("('{0}','{1}','1','{2}','{3}','{4}','{5}','{6}','{7}','{8}','{9}'),", eqDatum.Key, charID, eqDatum.Value[0], eqDatum.Value[1], eqDatum.Value[2], eqDatum.Value[3], eqDatum.Value[4], eqDatum.Value[5], eqDatum.Value[6], eqDatum.Value[7]);
-						}
-						if (text.Length > 0)
-						{
-							text = text.Substring(0, text.Length - 1) + ";";
-							ExecuteNonQueryInTx(conn, tx, string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
-						}
-					}
-				});
-			}
-			catch (MySqlException ex)
-			{
-				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WriteNewPlayer", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1137));
-				throw;
-			}
+			SaveNewPlayerStats(charID, player);
+			SaveNewPlayerInventoryAndEquipment(charID, player);
 			if (Cache.ContainsKey((int)charID))
 			{
 				Cache[(int)charID] = player;
@@ -717,10 +434,10 @@ namespace DataBase
 			}
 			EnsureRecordPointColumnsOnce();
 			EnsureBankGoldColumnOnce();
-			Game.Maps.WarpData saveRec = player.RecordMap;
-			ushort recMap = (saveRec != null) ? saveRec.DstMap : (ushort)0;
-			ushort recX = (saveRec != null) ? saveRec.DstX_Axis : (ushort)0;
-			ushort recY = (saveRec != null) ? saveRec.DstY_Axis : (ushort)0;
+			ushort recMap;
+			ushort recX;
+			ushort recY;
+			ExtractRecordPoint(player.RecordMap, out recMap, out recX, out recY);
 			ExecuteNonQuery(
 				"UPDATE characters SET head = @head, body = @body, nickname = @nick, location_map = @map, location_x = @x, location_y = @y, " +
 				"record_map = @rmap, record_x = @rx, record_y = @ry, " +
@@ -747,140 +464,10 @@ namespace DataBase
 				new DbParam("@online", isOffline ? 0 : 1),
 				new DbParam("@cid", charID));
 
-			try
-			{
-				Dictionary<byte, uint[]> invData = (player.Inv != null) ? player.Inv.InventoryDBData : null;
-				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
-				{
-					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid AND storID = 0;", new DbParam("@cid", charID));
-					if (invData != null)
-					{
-						foreach (KeyValuePair<byte, uint[]> inventoryDBDatum in invData)
-						{
-							if (inventoryDBDatum.Value[0] != 0)
-							{
-								ExecuteNonQueryInTx(conn, tx,
-									"INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,0,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);",
-									new DbParam("@idx", inventoryDBDatum.Key),
-									new DbParam("@cid", charID),
-									new DbParam("@iid", inventoryDBDatum.Value[0]),
-									new DbParam("@dmg", inventoryDBDatum.Value[1]),
-									new DbParam("@qty", inventoryDBDatum.Value[2]),
-									new DbParam("@pos", inventoryDBDatum.Value[3]),
-									new DbParam("@sock", inventoryDBDatum.Value[4]),
-									new DbParam("@bomb", inventoryDBDatum.Value[5]),
-									new DbParam("@sew", inventoryDBDatum.Value[6]),
-									new DbParam("@forge", inventoryDBDatum.Value[7]));
-							}
-						}
-					}
-				});
-			}
-			catch (Exception ex)
-			{
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[INV] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
-				}
-				catch
-				{
-				}
-			}
-
-			foreach (long[] item in player.Stat_toSave)
-			{
-				DataTable stDt = GetDataTable("SELECT statID FROM stats WHERE charID = @cid AND statID = @sid", new DbParam("@cid", charID), new DbParam("@sid", item[0]));
-				if (stDt == null || stDt.Rows.Count == 0)
-				{
-					ExecuteNonQuery("INSERT INTO stats (statIdx,charID,statID,StatusUp,potential) VALUES(0,@cid,@sid,@val,@pot);",
-						new DbParam("@cid", charID), new DbParam("@sid", item[0]), new DbParam("@val", item[1]), new DbParam("@pot", player.Potential));
-				}
-				else
-				{
-					ExecuteNonQuery("UPDATE stats SET StatusUp = @val, potential = @pot WHERE charID = @cid AND statID = @sid;",
-						new DbParam("@cid", charID), new DbParam("@sid", item[0]), new DbParam("@val", item[1]), new DbParam("@pot", player.Potential));
-				}
-			}
-
-			try
-			{
-				Dictionary<byte, uint[]> eqData = player.EqData;
-				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
-				{
-					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid AND storID = 1;", new DbParam("@cid", charID));
-					if (eqData != null)
-					{
-						foreach (KeyValuePair<byte, uint[]> eqDatum in eqData)
-						{
-							if (eqDatum.Value[0] != 0)
-							{
-								ExecuteNonQueryInTx(conn, tx,
-									"INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,1,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);",
-									new DbParam("@idx", eqDatum.Key),
-									new DbParam("@cid", charID),
-									new DbParam("@iid", eqDatum.Value[0]),
-									new DbParam("@dmg", eqDatum.Value[1]),
-									new DbParam("@qty", eqDatum.Value[2]),
-									new DbParam("@pos", eqDatum.Value[3]),
-									new DbParam("@sock", eqDatum.Value[4]),
-									new DbParam("@bomb", eqDatum.Value[5]),
-									new DbParam("@sew", eqDatum.Value[6]),
-									new DbParam("@forge", eqDatum.Value[7]));
-							}
-						}
-					}
-				});
-			}
-			catch (Exception ex)
-			{
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[EQ] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
-				}
-				catch
-				{
-				}
-			}
-
-			try
-			{
-				Dictionary<byte, uint[]> storData = (player.Storage != null) ? player.Storage.InventoryDBData : null;
-				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
-				{
-					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid AND storID = 2;", new DbParam("@cid", charID));
-					if (storData != null)
-					{
-						foreach (KeyValuePair<byte, uint[]> inventoryDBDatum2 in storData)
-						{
-							if (inventoryDBDatum2.Value[0] != 0)
-							{
-								ExecuteNonQueryInTx(conn, tx,
-									"INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,2,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);",
-									new DbParam("@idx", inventoryDBDatum2.Key),
-									new DbParam("@cid", charID),
-									new DbParam("@iid", inventoryDBDatum2.Value[0]),
-									new DbParam("@dmg", inventoryDBDatum2.Value[1]),
-									new DbParam("@qty", inventoryDBDatum2.Value[2]),
-									new DbParam("@pos", inventoryDBDatum2.Value[3]),
-									new DbParam("@sock", inventoryDBDatum2.Value[4]),
-									new DbParam("@bomb", inventoryDBDatum2.Value[5]),
-									new DbParam("@sew", inventoryDBDatum2.Value[6]),
-									new DbParam("@forge", inventoryDBDatum2.Value[7]));
-							}
-						}
-					}
-				});
-			}
-			catch (Exception ex)
-			{
-				try
-				{
-					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[STOR] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
-				}
-				catch
-				{
-				}
-			}
+			SavePlayerInventory(charID, player);
+			SavePlayerStats(charID, player);
+			SavePlayerEquipment(charID, player);
+			SavePlayerStorage(charID, player);
 
 			if (Cache.ContainsKey((int)charID))
 			{
@@ -1047,36 +634,6 @@ namespace DataBase
 			catch (Exception ex)
 			{
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "UpdatePosition", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1295));
-			}
-		}
-
-		public void UpdateRecordPoint(uint charID, ushort mapID, ushort x, ushort y)
-		{
-			if (charID == 0) return;
-			try
-			{
-				EnsureRecordPointColumnsOnce();
-				ExecuteNonQuery("UPDATE characters SET record_map = @rmap, record_x = @rx, record_y = @ry WHERE charID = @cid;",
-					new DbParam("@rmap", mapID), new DbParam("@rx", x), new DbParam("@ry", y), new DbParam("@cid", charID));
-			}
-			catch (Exception ex)
-			{
-				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "UpdateRecordPoint", "CharacterDataBase.cs", 0));
-			}
-		}
-
-		public void UpdateBankGold(uint charID, uint bankGold)
-		{
-			if (charID == 0) return;
-			try
-			{
-				EnsureBankGoldColumnOnce();
-				ExecuteNonQuery("UPDATE characters SET bankGold = @bankGold WHERE charID = @cid;",
-					new DbParam("@bankGold", bankGold), new DbParam("@cid", charID));
-			}
-			catch (Exception ex)
-			{
-				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "UpdateBankGold", "CharacterDataBase.cs", 0));
 			}
 		}
 

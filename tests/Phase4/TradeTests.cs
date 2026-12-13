@@ -280,4 +280,340 @@ static partial class Phase4Tests
 			Assert(has64_11, "20e Insufficient mats emitted S->C 64,11 unlock");
 	}
 
+	private static int FindAC27Reply(List<byte[]> pkts, byte sub)
+	{
+		if (pkts == null) return -1;
+		for (int i = pkts.Count - 1; i >= 0; i--)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 7 && b[4] == 27 && b[5] == sub)
+			{
+				return b[6];
+			}
+		}
+		return -1;
+	}
+
+	private static bool HasPacket(List<byte[]> pkts, byte ac, byte sub)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 6 && b[4] == ac && b[5] == sub)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static void DispatchAC27(Wonderland_Private_Server.ActionCodes.AC27 ac27, Player p, byte[] raw)
+	{
+		RecievePacket rp = new RecievePacket(raw);
+		rp.Unpack8(); // consume AC=27 like packet dispatcher
+		ac27.ProcessPkt(p, rp);
+	}
+
+	public static void T64_Trade_NpcShopBuySellBoundsAndVehicleGuard(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1; PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 64] AC27 NPC Shop Buy/Sell Bounds, Overflow, Gold Cap, Battle & Vehicle Guard");
+
+		// Discover a real shop group & buyable/sellable item from loaded eve.Emg + Item.dat
+		ushort shopMapId = 0;
+		ushort shopGroupId = 0;
+		ushort shopItemId = 0;
+		uint buyPrice = 0;
+		uint sellPrice = 0;
+		ItemPriceInfo shopPriceInfo = null;
+
+		FieldInfo mapsFi = typeof(EveEventLoader).GetField("_maps", BindingFlags.Static | BindingFlags.NonPublic);
+		Dictionary<ushort, EvMap> eveMaps = (mapsFi != null) ? (Dictionary<ushort, EvMap>)mapsFi.GetValue(null) : null;
+		if (eveMaps != null)
+		{
+			foreach (KeyValuePair<ushort, EvMap> kv in eveMaps)
+			{
+				EvMap evMap = kv.Value;
+				if (evMap == null || evMap.shops == null) continue;
+				for (int si = 0; si < evMap.shops.Count && shopItemId == 0; si++)
+				{
+					EvShopGroup sg = evMap.shops[si];
+					if (sg == null || sg.kind < 2 || sg.clickId == 0 || sg.items == null) continue;
+					foreach (KeyValuePair<byte, ushort> ikv in sg.items)
+					{
+						ushort iid = ikv.Value;
+						if (iid == 0) continue;
+						PhxItemInfo phx = itemDat.GetItemByID(iid);
+						ItemPriceInfo pi = ItemDatLoader.Get(iid);
+						Item chk = (phx != null && phx.ItemID == iid) ? new Item(phx) : null;
+						if (chk != null && chk.Stackable && pi != null && pi.BuyPrice > 0 && pi.BuyPrice <= 50000 && pi.SellPrice > 0)
+						{
+							shopMapId = kv.Key;
+							shopGroupId = sg.clickId;
+							shopItemId = iid;
+							buyPrice = pi.BuyPrice;
+							sellPrice = pi.SellPrice;
+							shopPriceInfo = pi;
+							break;
+						}
+					}
+				}
+				if (shopItemId != 0) break;
+			}
+		}
+		Assert(shopItemId != 0 && shopPriceInfo != null, "64.0 Found real NPC shop item in eve.Emg + Item.dat");
+
+		Wonderland_Private_Server.ActionCodes.AC27 ac27 = new Wonderland_Private_Server.ActionCodes.AC27();
+		p1.CurMap = new GenericMap(shopMapId);
+		FieldInfo lastShopGroupFi = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetField("_lastShopGroupId", BindingFlags.Static | BindingFlags.NonPublic);
+		Assert(lastShopGroupFi != null, "64.0 Located AC20._lastShopGroupId");
+		object shopGroupDict = lastShopGroupFi.GetValue(null);
+		shopGroupDict.GetType().GetProperty("Item").SetValue(shopGroupDict, shopGroupId, new object[] { cid1 });
+
+		byte idLo = (byte)(shopItemId & 0xFF);
+		byte idHi = (byte)((shopItemId >> 8) & 0xFF);
+
+		try
+		{
+			// 64a. Normal Buy (AC 27,1) & Normal Sell (AC 27,2)
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			uint startGold = buyPrice * 2u + 500u;
+			p1.SetGold((int)startGold);
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 6, 0, 27, 1, 1, idLo, idHi, 2 });
+			List<byte[]> buyOkPkts = DrainOutgoingPackets(p1);
+			Assert(FindAC27Reply(buyOkPkts, 1) == 0, "64a Normal buy returned AC 27,1,0");
+			Assert(p1.Gold == startGold - buyPrice * 2u, "64a Gold deducted accurately after normal buy");
+			byte boughtSlot = 0;
+			Assert(p1.Inv.ContainsItem(shopItemId, out boughtSlot) && p1.Inv[boughtSlot].Ammt == 2,
+				"64a Bought item x2 placed in bag");
+
+			uint goldBeforeSell = p1.Gold;
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, boughtSlot, 0 });
+			List<byte[]> sellOkPkts = DrainOutgoingPackets(p1);
+			Assert(FindAC27Reply(sellOkPkts, 2) == 0, "64a Normal sell returned AC 27,2,0");
+			Assert(p1.Gold == goldBeforeSell + sellPrice * 2u, "64a Gold increased accurately after normal sell");
+			Assert(p1.Inv[boughtSlot].ItemID == 0, "64a Sold slot cleared");
+
+			// 64a2. Multi-slot Parent root resolution on Sell
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			PhxItemInfo shopPhx = itemDat.GetItemByID(shopItemId);
+			InvItem parentItem = new InvItem();
+			parentItem.CopyFrom(shopPhx);
+			parentItem.Ammt = 1;
+			p1.Inv.AddItem(parentItem, 1, false);
+			p1.Inv[2].Clear();
+			p1.Inv[2].Parent = 1;
+			uint goldBeforeParentSell = p1.Gold;
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, 2, 0 });
+			List<byte[]> parentSellPkts = DrainOutgoingPackets(p1);
+			Assert(FindAC27Reply(parentSellPkts, 2) == 0, "64a2 Selling child cell resolved Parent root slot and succeeded");
+			Assert(p1.Gold == goldBeforeParentSell + sellPrice, "64a2 Gold credited for Parent root item");
+			Assert(p1.Inv[1].ItemID == 0 && p1.Inv[2].Parent == 0, "64a2 Root and child cells cleared");
+
+			// 64b. Zero quantity / over-stack quantity (qty=0, qty=51)
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetGold((int)startGold);
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 6, 0, 27, 1, 1, idLo, idHi, 0 });
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 1) == 1 && p1.Gold == startGold && !p1.Inv.ContainsItem(shopItemId),
+				"64b qty=0 buy rejected with AC 27,1,1 and no state change");
+
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 6, 0, 27, 1, 1, idLo, idHi, 51 });
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 1) == 1 && p1.Gold == startGold && !p1.Inv.ContainsItem(shopItemId),
+				"64b qty=51 (over stack limit) buy rejected with AC 27,1,1 and no state change");
+
+			// 64c. Insufficient gold & long price overflow protection (int/uint overflow)
+			uint lowGold = (buyPrice > 1u) ? (buyPrice - 1u) : 0u;
+			p1.SetGold((int)lowGold);
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 6, 0, 27, 1, 1, idLo, idHi, 1 });
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 1) == 2 && p1.Gold == lowGold && !p1.Inv.ContainsItem(shopItemId),
+				"64c Insufficient gold rejected with AC 27,1,2");
+
+			uint origBuyPrice = shopPriceInfo.BuyPrice;
+			try
+			{
+				// 100,000,000 * 50 = 5,000,000,000 -> overflows both int32 and uint32
+				shopPriceInfo.BuyPrice = 100000000u;
+				p1.SetGold(999999);
+				DrainOutgoingPackets(p1);
+				DispatchAC27(ac27, p1, new byte[] { 244, 68, 6, 0, 27, 1, 1, idLo, idHi, 50 });
+				Assert(FindAC27Reply(DrainOutgoingPackets(p1), 1) == 2 && p1.Gold == 999999u && !p1.Inv.ContainsItem(shopItemId),
+					"64c Price overflow (100M * 50) safely computed in long and rejected with AC 27,1,2");
+			}
+			finally
+			{
+				shopPriceInfo.BuyPrice = origBuyPrice;
+			}
+
+			// 64d. Full bag buy MUST NOT deduct gold
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			ushort fillerId = (shopItemId == 41001) ? (ushort)41002 : (ushort)41001;
+			PhxItemInfo fillerPhx = itemDat.GetItemByID(fillerId);
+			if (fillerPhx == null) { fillerPhx = new PhxItemInfo(); fillerPhx.ItemID = fillerId; }
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem filler = new InvItem();
+				filler.CopyFrom(fillerPhx);
+				filler.Ammt = 1;
+				p1.Inv.AddItem(filler, s, false);
+			}
+			p1.SetGold((int)startGold);
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 6, 0, 27, 1, 1, idLo, idHi, 1 });
+			List<byte[]> fullBagPkts = DrainOutgoingPackets(p1);
+			Assert(FindAC27Reply(fullBagPkts, 1) == 3, "64d Full bag buy rejected with AC 27,1,3");
+			Assert(p1.Gold == startGold && !HasPacket(fullBagPkts, 26, 2),
+				"64d Full bag buy did NOT deduct gold or emit AC 26,2");
+
+			// 64e. 999,999 Gold Cap Sell Protection (must not eat item)
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			InvItem capSellItem = new InvItem();
+			capSellItem.CopyFrom(shopPhx);
+			capSellItem.Ammt = 1;
+			p1.Inv.AddItem(capSellItem, 1, false);
+			p1.SetGold(999999);
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, 1, 0 });
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 1, "64e Sell exceeding 999,999 cap rejected with AC 27,2,1");
+			Assert(p1.Gold == 999999u && p1.Inv[1].ItemID == shopItemId && p1.Inv[1].Ammt == 1,
+				"64e Gold cap rejection kept gold at 999,999 and did NOT eat item");
+
+			// 64f. Mounted Vehicle Capsule Anti-Accidental-Sell Guard
+			if (TrafficDatLoader.Count == 0)
+			{
+				TrafficDatLoader.Load(Path.Combine(SrvDir, "Data", "TrafficSetting.txt"));
+			}
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetGold(1000);
+			PhxItemInfo capInfo = itemDat.GetItemByID(48061);
+			if (capInfo == null) { capInfo = new PhxItemInfo(); capInfo.ItemID = 48061; }
+			InvItem capMounted = new InvItem();
+			capMounted.CopyFrom(capInfo);
+			capMounted.Ammt = 1;
+			p1.Inv.AddItem(capMounted, 1, false);
+
+			InvItem capSpare = new InvItem();
+			capSpare.CopyFrom(capInfo);
+			capSpare.Ammt = 1;
+			p1.Inv.AddItem(capSpare, 26, false);
+
+			ItemPriceInfo capPrice = ItemDatLoader.Get(48061);
+			uint origCapSell = (capPrice != null) ? capPrice.SellPrice : 0u;
+			if (capPrice != null && capPrice.SellPrice == 0u)
+			{
+				capPrice.SellPrice = 100u;
+			}
+			try
+			{
+				Wonderland_Private_Server.ActionCodes.AC15 ac15 = new Wonderland_Private_Server.ActionCodes.AC15();
+				byte[] veh48044 = BitConverter.GetBytes((ushort)48044);
+				RecievePacket mountCap = new RecievePacket(new byte[] { 244, 68, 5, 0, 15, 9, 1, veh48044[0], veh48044[1] });
+				mountCap.Unpack8();
+				ac15.ProcessPkt(p1, mountCap);
+				Assert(p1.ActiveVehicleId == 48044 && p1.ActiveVehicleItemId == 48061 && p1.ActiveVehicleSlot == 1,
+					"64f Mounted vehicle capsule 48061 -> 48044 at slot 1");
+
+				// Selling mounted capsule at slot 1 must be rejected
+				DrainOutgoingPackets(p1);
+				DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, 1, 0 });
+				Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 2 && p1.Inv[1].ItemID == 48061 && p1.ActiveVehicleId == 48044 && p1.Gold == 1000u,
+					"64f Selling mounted capsule in slot 1 rejected; item & mount intact");
+
+				// Selling unmounted spare capsule at slot 26 must succeed while slot 1 stays mounted
+				DrainOutgoingPackets(p1);
+				DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, 26, 0 });
+				Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 0 && p1.Inv[26].ItemID == 0 && p1.ActiveVehicleId == 48044 && p1.Inv[1].ItemID == 48061,
+					"64f Selling unmounted spare capsule in slot 26 succeeded while slot 1 remained mounted");
+
+				// Move mounted capsule from slot 1 to slot 36 (ActiveVehicleSlot becomes stale 1, ItemID 48061 != ActiveVehicleId 48044)
+				p1.Inv.MoveItem(1, 36, 1);
+				Assert(p1.Inv[1].ItemID == 0 && p1.Inv[36].ItemID == 48061, "64f Moved mounted capsule to slot 36");
+				uint goldBeforeMovedSell = p1.Gold;
+				DrainOutgoingPackets(p1);
+				DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, 36, 0 });
+				Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 2 && p1.Inv[36].ItemID == 48061 && p1.ActiveVehicleId == 48044 && p1.Gold == goldBeforeMovedSell,
+					"64f Selling moved mounted capsule in slot 36 rejected via MatchesVehicleItem/ResolveVehicleIdFunc");
+
+				// Dismount -> now selling slot 36 succeeds
+				p1.DismountVehicle(false);
+				Assert(p1.ActiveVehicleId == 0, "64f Dismounted vehicle");
+				DrainOutgoingPackets(p1);
+				DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, 36, 0 });
+				Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 0 && p1.Inv[36].ItemID == 0,
+					"64f After dismount, selling capsule in slot 36 succeeded");
+			}
+			finally
+			{
+				if (p1.ActiveVehicleId != 0) p1.DismountVehicle(false);
+				if (capPrice != null) capPrice.SellPrice = origCapSell;
+			}
+
+			// 64g. In-Battle Guard (Buy & Sell blocked cleanly without lingering lock)
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			InvItem batSellItem = new InvItem();
+			batSellItem.CopyFrom(shopPhx);
+			batSellItem.Ammt = 1;
+			p1.Inv.AddItem(batSellItem, 1, false);
+			p1.SetGold((int)startGold);
+			List<NpcInfo> mobs64 = new List<NpcInfo>();
+			NpcInfo m64 = NpcDatLoader.Get(17003);
+			if (m64 == null) { m64 = new NpcInfo { NpcID = 17003, Name = "Slime", Level = 1, HP = 40, SP = 10 }; }
+			mobs64.Add(m64);
+			Assert(BattleManager.StartWildBattle(p1, mobs64, 140), "64g Started battle for in-battle shop guard");
+			try
+			{
+				DrainOutgoingPackets(p1);
+				DispatchAC27(ac27, p1, new byte[] { 244, 68, 6, 0, 27, 1, 1, idLo, idHi, 1 });
+				Assert(FindAC27Reply(DrainOutgoingPackets(p1), 1) == 1 && p1.Gold == startGold,
+					"64g Buy blocked during battle with AC 27,1,1");
+
+				DrainOutgoingPackets(p1);
+				DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, 1, 0 });
+				Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 4 && p1.Inv[1].ItemID == shopItemId && p1.Gold == startGold,
+					"64g Sell blocked during battle with AC 27,2,4");
+			}
+			finally
+			{
+				BattleManager.ForceClear(cid1);
+			}
+
+			// 64h. Truncated & out-of-range packets safety
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 1, 0, 27 }); // missing subcode
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 2, 0, 27, 1 }); // buy empty payload
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 1) == 1, "64h Truncated buy (empty) replied AC 27,1,1");
+
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 3, 0, 27, 1, 1 }); // buy 1-byte truncated
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 1) == 1, "64h Truncated buy (1 byte) replied AC 27,1,1");
+
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 2, 0, 27, 2 }); // sell empty payload
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 4, "64h Truncated sell (empty) replied AC 27,2,4");
+
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 3, 0, 27, 2, 1 }); // sell missing tail flag
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 4, "64h Truncated sell (missing flag) replied AC 27,2,4");
+
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, 0, 0 }); // slot 0 out of range
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 4, "64h Sell slot=0 rejected with AC 27,2,4");
+
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, 51, 0 }); // slot 51 out of range
+			Assert(FindAC27Reply(DrainOutgoingPackets(p1), 2) == 4, "64h Sell slot=51 rejected with AC 27,2,4");
+		}
+		finally
+		{
+			Wonderland_Private_Server.ActionCodes.AC20.CleanupPlayer(cid1);
+			BattleManager.ForceClear(cid1);
+		}
+	}
+
 }

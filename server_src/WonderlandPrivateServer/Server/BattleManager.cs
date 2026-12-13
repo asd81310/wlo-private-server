@@ -425,6 +425,7 @@ namespace Server
 		private static bool AllParticipantsReady(BattleSession session)
 		{
 			if (session == null || session.Participants == null) return false;
+			bool hasActive = false;
 			for (int i = 0; i < session.Participants.Count; i++)
 			{
 				BattleParticipant part = session.Participants[i];
@@ -432,10 +433,11 @@ namespace Server
 				{
 					continue;
 				}
+				hasActive = true;
 				if (part.PendingPlayerCmd == null) return false;
 				if (part.Pet != null && part.Pet.CurHP > 0 && part.PendingPetCmd == null) return false;
 			}
-			return true;
+			return hasActive;
 		}
 
 		private static BattleStatusState GetMobStatus(BattleSession session, MobFighter mob)
@@ -697,6 +699,7 @@ namespace Server
 						int rem = part.PlayerStatus.GetTurns(BattleStatusType.Poison);
 						int dmg = Math.Max(1, (int)Math.Round(Math.Max(1, part.Player.FullHP) * 0.08));
 						part.Player.CurHP = Math.Max(0, part.Player.CurHP - dmg);
+						if (dmg > 0) part.PlayerStatus.Remove(BattleStatusType.Sleep);
 						BroadcastPoisonTick(session, part.GridX, part.GridY, dmg, rem);
 						BroadcastBattleStat(session, part.GridX, part.GridY, EffectCodeHp, Math.Max(0, part.Player.CurHP));
 						Log(string.Format("PoisonTick player={0} dmg={1} hp={2}/{3}", part.Player.CharID, dmg, part.Player.CurHP, part.Player.FullHP));
@@ -715,6 +718,7 @@ namespace Server
 							int dmg = Math.Max(1, (int)Math.Round(Math.Max(1, part.Pet.FullHP) * 0.08));
 							bool petWasAlive = part.Pet.CurHP > 0;
 							part.Pet.CurHP = Math.Max(0, part.Pet.CurHP - dmg);
+							if (dmg > 0) part.PetStatus.Remove(BattleStatusType.Sleep);
 							BroadcastPoisonTick(session, part.PetGridX, part.PetGridY, dmg, rem);
 							BroadcastBattleStat(session, part.PetGridX, part.PetGridY, EffectCodeHp, Math.Max(0, part.Pet.CurHP));
 							Log(string.Format("PoisonTick pet={0} dmg={1} hp={2}/{3}", part.Pet.NpcID, dmg, part.Pet.CurHP, part.Pet.FullHP));
@@ -743,6 +747,7 @@ namespace Server
 						int rem = ms.GetTurns(BattleStatusType.Poison);
 						int dmg = Math.Max(1, (int)Math.Round(Math.Max(1, mob.MaxHP) * 0.08));
 						mob.CurHP = Math.Max(0, mob.CurHP - dmg);
+						if (dmg > 0) ms.Remove(BattleStatusType.Sleep);
 						BroadcastPoisonTick(session, mob.GridX, mob.GridY, dmg, rem);
 						BroadcastBattleStat(session, mob.GridX, mob.GridY, EffectCodeHp, Math.Max(0, mob.CurHP));
 						Log(string.Format("PoisonTick mob={0} dmg={1} hp={2}/{3}", mob.ID, dmg, mob.CurHP, mob.MaxHP));
@@ -1099,13 +1104,16 @@ namespace Server
 
 			// 3. Start first round (AC 51,1 + 2-byte AC 52,1)
 			StartRound(session, true);
+			InvokePendingFinishCallback(session);
 			return true;
 		}
 
 		private static void StartRound(BattleSession session, bool send52 = true)
 		{
+			if (session == null) return;
 			lock (session.Sync)
 			{
+				if (session.Ended) return;
 				session.PlayerDefending = false;
 				session.PetDefending = false;
 				session.PendingPlayerCmd = null;
@@ -1349,7 +1357,7 @@ namespace Server
 					return;
 				}
 				BattleParticipant part = FindParticipant(session, p.CharID);
-				if (part == null || part.Fled)
+				if (part == null || part.Fled || part.Player == null || part.Player.isDisconnected())
 				{
 					return;
 				}
@@ -1429,7 +1437,7 @@ namespace Server
 					return;
 				}
 				BattleParticipant part = FindParticipant(session, p.CharID);
-				if (part == null || part.Fled)
+				if (part == null || part.Fled || part.Player == null || part.Player.isDisconnected())
 				{
 					return;
 				}
@@ -2171,7 +2179,7 @@ namespace Server
 			string logPrefix,
 			RebornJob casterJob = RebornJob.none)
 		{
-			MobFighter primary = lockedPrimary;
+			MobFighter primary = (lockedPrimary != null && lockedPrimary.CurHP > 0) ? lockedPrimary : null;
 			if (primary == null)
 			{
 				primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == dstX && m.GridY == dstY);
@@ -2266,6 +2274,21 @@ namespace Server
 			}
 			Player p = part.Player;
 
+			MobFighter effectiveTarget = (lockedPrimary != null && lockedPrimary.CurHP > 0) ? lockedPrimary : null;
+			if (effectiveTarget == null)
+			{
+				effectiveTarget = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == turn.DstX && m.GridY == turn.DstY);
+				if (effectiveTarget == null)
+				{
+					effectiveTarget = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+				}
+			}
+			if (effectiveTarget == null)
+			{
+				return null;
+			}
+			MobFighter nextLocked = (lockedPrimary != null) ? effectiveTarget : null;
+
 			if (turn.ActorIndex == 0)
 			{
 				if (p.CurHP <= 0) return null;
@@ -2295,7 +2318,7 @@ namespace Server
 				double extraMult = (part.AtkBuffTurns > 0 ? 1.30 : 1.0) * comboMult;
 				return BuildOffensiveAttackBlock(
 					session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill,
-					p.FullAtk, p.FullMatk, p.Element, sk, skillLv, extraMult, lockedPrimary, "Player", p.Job);
+					p.FullAtk, p.FullMatk, p.Element, sk, skillLv, extraMult, nextLocked, "Player", p.Job);
 			}
 
 			if (turn.ActorIndex == -1 && part.Pet != null && part.Pet.CurHP > 0)
@@ -2327,7 +2350,7 @@ namespace Server
 				int petSkillLv = GetPetSkillLevel(pet, skillId);
 				return BuildOffensiveAttackBlock(
 					session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
-					pet.FullAtk, pet.FullMatk, pet.Element, sk, petSkillLv, comboMult, lockedPrimary, "Pet " + pet.NpcID);
+					pet.FullAtk, pet.FullMatk, pet.Element, sk, petSkillLv, comboMult, nextLocked, "Pet " + pet.NpcID);
 			}
 			return null;
 		}
@@ -2360,8 +2383,18 @@ namespace Server
 
 			double comboMult = (aliveTurns.Count >= 2) ? (1.0 + 0.20 * (aliveTurns.Count - 1)) : 1.0;
 			List<ComboActionBlock> blocks = new List<ComboActionBlock>(aliveTurns.Count);
+			MobFighter lastTarget = lockedPrimary;
 			for (int i = 0; i < aliveTurns.Count; i++)
 			{
+				if (lockedPrimary == null || lockedPrimary.CurHP <= 0)
+				{
+					lockedPrimary = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+					if (lockedPrimary == null)
+					{
+						break;
+					}
+					lastTarget = lockedPrimary;
+				}
 				ComboActionBlock block = PrepareSingleAttackBlock(
 					session, aliveTurns[i], comboMult, (aliveTurns.Count >= 2) ? lockedPrimary : null);
 				if (block != null)
@@ -2384,8 +2417,11 @@ namespace Server
 				{
 					BroadcastSession(session, comboPkt);
 				}
-				Log(string.Format("[COMBO x{0}] mult={1:F2} target=({2},{3}) mob={4} remHP={5}",
-					blocks.Count, comboMult, lockedPrimary.GridX, lockedPrimary.GridY, lockedPrimary.ID, lockedPrimary.CurHP));
+				if (lastTarget != null)
+				{
+					Log(string.Format("[COMBO x{0}] mult={1:F2} target=({2},{3}) mob={4} remHP={5}",
+						blocks.Count, comboMult, lastTarget.GridX, lastTarget.GridY, lastTarget.ID, lastTarget.CurHP));
+				}
 			}
 			return blocks.Count;
 		}
@@ -2491,6 +2527,10 @@ namespace Server
 		{
 			if (session == null || session.Ended) return;
 			session.Ended = true;
+			session.WaitingForAction = false;
+			session.WaitingForAnim = false;
+			session.PendingEnd = false;
+			session.TurnQueue.Clear();
 			ClearAllSessionStatuses(session);
 			for (int i = 0; i < session.Participants.Count; i++)
 			{
@@ -2861,9 +2901,10 @@ namespace Server
 						BattleParticipant ownerPart = null;
 						for (int i = 0; i < session.Participants.Count; i++)
 						{
-							if (session.Participants[i] != null && session.Participants[i].Pet == petTarget)
+							BattleParticipant candOwner = session.Participants[i];
+							if (candOwner != null && !candOwner.Fled && candOwner.Player != null && !candOwner.Player.isDisconnected() && candOwner.Pet == petTarget)
 							{
-								ownerPart = session.Participants[i];
+								ownerPart = candOwner;
 								break;
 							}
 						}
@@ -3762,9 +3803,18 @@ namespace Server
 					{
 						FinishBattle(session, false, false);
 					}
+					else if (session.Mobs.Count > 0 && session.Mobs.All(m => m.CurHP <= 0) && !session.PendingEnd && !session.WaitingForAnim)
+					{
+						FinishBattle(session, true, false);
+					}
 					else if (session.WaitingForAnim && now >= session.AnimDeadline)
 					{
 						AdvanceAfterAnim(session);
+					}
+					else if (session.WaitingForAction && AllParticipantsReady(session))
+					{
+						session.WaitingForAction = false;
+						ResolveRoundFromPending(session);
 					}
 					else if (session.WaitingForAction && now >= session.RoundDeadline)
 					{

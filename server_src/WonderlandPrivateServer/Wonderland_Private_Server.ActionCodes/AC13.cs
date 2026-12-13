@@ -15,15 +15,18 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
-			if (r == null || p == null) return;
+			if (r == null || r.CharID == 0 || p == null || p.Buffer == null) return;
 			try
 			{
+				if (p.GetPtr() + 1 > p.Count) return;
 				byte sub = p.Unpack8();
 				switch (sub)
 				{
 				case 1:
 				{
+					if (p.GetPtr() + 4 > p.Count) return;
 					uint targetId = p.Unpack32();
+					if (targetId == 0) return;
 					Player target = (cGlobal.gCharacterDataBase != null) ? cGlobal.gCharacterDataBase.GetOnlinePlayer(targetId) : null;
 					string msg;
 					PartyManager.Invite(r, target, out msg);
@@ -31,6 +34,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 3:
 				{
+					if (p.GetPtr() + 5 > p.Count) return;
 					byte resp = p.Unpack8();
 					uint leaderId = p.Unpack32();
 					if (resp == 1)
@@ -46,7 +50,19 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 4:
 				{
-					uint targetId = (p.GetPtr() + 4 <= p.Count) ? p.Unpack32() : r.CharID;
+					uint targetId;
+					if (p.GetPtr() == p.Count)
+					{
+						targetId = r.CharID;
+					}
+					else if (p.GetPtr() + 4 <= p.Count)
+					{
+						targetId = p.Unpack32();
+					}
+					else
+					{
+						return;
+					}
 					if (!PartyManager.IsLeader(r.CharID) || targetId == r.CharID || targetId == 0)
 					{
 						PartyManager.Leave(r);
@@ -59,7 +75,9 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 5:
 				{
+					if (p.GetPtr() + 4 > p.Count) return;
 					uint newLeaderId = p.Unpack32();
+					if (newLeaderId == 0) return;
 					PartyManager.TransferLeader(r, newLeaderId);
 					break;
 				}

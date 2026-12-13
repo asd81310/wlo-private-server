@@ -174,6 +174,7 @@ namespace Server
 
 		public void CommenceLogin(Player src)
 		{
+			if (src == null) return;
 			src.Flags.Add(PlayerFlag.Logging_into_Map);
 			src.Send(Tools.FromFormat("bb", 20, 8));
 			src.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)183, (byte)0));
@@ -186,8 +187,9 @@ namespace Server
 			src.Send(Tools.FromFormat("bbb", 14, 13, 3));
 			src.Send(AC75.CatalogPacket());
 			src.Send(Tools.FromFormat("bbb", 75, 7, 1));
-			src.Send(AC75.BalancePacket(3, src.UserAcc.IM));
-			src.Send(AC75.BalancePacket(9, src.UserAcc.IM));
+			int im = (src.UserAcc != null) ? src.UserAcc.IM : 0;
+			src.Send(AC75.BalancePacket(3, im));
+			src.Send(AC75.BalancePacket(9, im));
 			src.Send(Tools.FromFormat("bbw", 75, 8, 0));
 			SendPacket src2 = new SendPacket(new byte[45]
 			{
@@ -198,8 +200,8 @@ namespace Server
 				133, 1, 88, 133, 1
 			});
 			src.Send(src2);
-			cGlobal.gCharacterDataBase.FlushAndReplaceOnline(src);
-			cGlobal.gGameDataBase.LoadFinalData(src);
+			if (cGlobal.gCharacterDataBase != null) cGlobal.gCharacterDataBase.FlushAndReplaceOnline(src);
+			if (cGlobal.gGameDataBase != null) cGlobal.gGameDataBase.LoadFinalData(src);
 			if (src.SkillCount == 0 && DataFiles.SkillDatLoader.Loaded)
 			{
 				ushort[] starters = DataFiles.SkillDatLoader.GetStarterSkills(src.Element);
@@ -209,8 +211,11 @@ namespace Server
 				}
 			}
 			src.SendCharacterData();
-			cGlobal.gCharacterDataBase.SendOnlineCharacters(src);
-			cGlobal.gCharacterDataBase.OnCharacterJoin(src);
+			if (cGlobal.gCharacterDataBase != null)
+			{
+				cGlobal.gCharacterDataBase.SendOnlineCharacters(src);
+				cGlobal.gCharacterDataBase.OnCharacterJoin(src);
+			}
 			src.Disconnected -= OnPlayerDisconnected;
 			src.Disconnected += OnPlayerDisconnected;
 			src.Send_5_3();
@@ -220,7 +225,8 @@ namespace Server
 			src.Send(new SendPacket(src.Inv.GetAC23_5()));
 			src.Send(new SendPacket(src._23_11Data));
 			src.Send(Tools.FromFormat("bbd", 26, 4, src.Gold));
-			src.Send(new SendPacket(src.Settings.ToArray()));
+			try { AC29.SendBankBalance(src); } catch { }
+			if (src.Settings != null) src.Send(new SendPacket(src.Settings.ToArray()));
 			GameMap gameMap = null;
 			if ((gameMap = GetMap(src.LoginMap)) == null)
 			{
@@ -280,27 +286,28 @@ namespace Server
 			src.Send(Tools.FromFormat("bbbbbb", 90, 1, 0, 2, 2, 3));
 			src.Send(Tools.FromFormat("bb", 5, 4));
 			src.Flags.Add(PlayerFlag.InMap);
-			try
-			{
-				AC14.SendFriendListOnLogin(src);
-				AC14.NotifyOnlineStatus(src, true);
-			}
-			catch
-			{
-			}
+			try { AC14.SendFriendListOnLogin(src); } catch { }
+			try { AC14.NotifyOnlineStatus(src, true); } catch { }
 		}
 
 		private void OnPlayerDisconnected(Player p)
 		{
+			CleanupDisconnectedPlayer(p);
+		}
+
+		public static void CleanupDisconnectedPlayer(Player p)
+		{
 			if (p == null) return;
-			try { QuestEventEngine.ClearPlayerState(p.CharID); } catch { }
-			try { BattleManager.ForceClear(p.CharID); } catch { }
-			try { BattleManager.CleanupPlayer(p.CharID); } catch { }
-			try { AC20.CleanupPlayer(p.CharID); } catch { }
-			try { AC23.CleanupPlayer(p.CharID); } catch { }
-			try { AC32.CleanupPlayer(p.CharID); } catch { }
-			try { PartyManager.OnPlayerDisconnect(p.CharID); } catch { }
-			try { TradeManager.OnPlayerDisconnect(p.CharID); } catch { }
+			uint charId = p.CharID;
+			try { if (charId > 0) QuestEventEngine.ClearPlayerState(charId); } catch { }
+			try { if (charId > 0) BattleManager.ForceClear(charId); } catch { }
+			try { if (charId > 0) BattleManager.CleanupPlayer(charId); } catch { }
+			try { if (charId > 0) AC20.CleanupPlayer(charId); } catch { }
+			try { if (charId > 0) AC23.CleanupPlayer(charId); } catch { }
+			try { if (charId > 0) AC31.CleanupPlayer(charId); } catch { }
+			try { if (charId > 0) AC32.CleanupPlayer(charId); } catch { }
+			try { if (charId > 0) PartyManager.OnPlayerDisconnect(charId); } catch { }
+			try { if (charId > 0) TradeManager.OnPlayerDisconnect(charId); } catch { }
 			try { if (p.Tent != null) p.Tent.Close(); } catch { }
 			try { AC14.NotifyOnlineStatus(p, false); } catch { }
 			try
@@ -309,7 +316,7 @@ namespace Server
 				if (gm != null) gm.RemovePlayer(p);
 			}
 			catch { }
-			try { cGlobal.gCharacterDataBase.OnCharacterLeave(p); } catch { }
+			try { if (cGlobal.gCharacterDataBase != null) cGlobal.gCharacterDataBase.OnCharacterLeave(p); } catch { }
 		}
 	}
 }

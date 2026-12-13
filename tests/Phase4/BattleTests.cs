@@ -1194,4 +1194,410 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p2);
 		}
 	}
+
+	private static List<byte[]> ExtractAC50Targets(List<byte[]> pkts)
+	{
+		List<byte[]> coords = new List<byte[]>();
+		if (pkts == null) return coords;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b == null || b.Length < 16 || b[4] != 50 || b[5] != 1) continue;
+			int off = 6;
+			while (off + 2 <= b.Length)
+			{
+				int blockLen = b[off] | (b[off + 1] << 8);
+				off += 2;
+				if (blockLen <= 0 || off + blockLen > b.Length) break;
+				int blockEnd = off + blockLen;
+				if (off + 6 <= blockEnd)
+				{
+					byte targetCount = b[off + 5];
+					int cur = off + 6;
+					for (int t = 0; t < targetCount && cur + 5 <= blockEnd; t++)
+					{
+						coords.Add(new byte[] { b[cur], b[cur + 1] });
+						byte effCount = b[cur + 4];
+						cur += 5 + effCount * 6;
+					}
+				}
+				off = blockEnd;
+			}
+		}
+		return coords;
+	}
+
+	private static void SetTestPlayerDisconnected(Player pl, bool disconnected)
+	{
+		if (pl == null) return;
+		BindingFlags bf = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+		object sock = typeof(Player).GetField("m_socket", bf).GetValue(pl);
+		Type c3 = typeof(SocketClient).BaseType;
+		FieldInfo dcField = c3.GetField("m_Disconnected", bf);
+		if (dcField != null) dcField.SetValue(sock, disconnected);
+	}
+
+	public static void T66_Battle_StatusInteractionsComboRetargetAndDisconnectFlow(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 66] Battle Status Interactions (Sleep/Poison/Confuse), Combo Retarget & Party Disconnect Flow");
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1, cid2 = c.Cid2;
+		GameMap sharedMap = c.Map;
+
+		FieldInfo skillsField = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skillDict = (Dictionary<ushort, SkillInfo>)skillsField.GetValue(null);
+		byte prevActivePet = p1.ActivePetSlot;
+
+		PetData pet1 = PetHelper.CreateByNpcId(14162);
+		pet1.Level = 15;
+		pet1.Str = 40;
+		pet1.Con = 10;
+		pet1.Int = 15;
+		pet1.Wis = 15;
+		pet1.Agi = 30;
+		pet1.Amity = 5;
+		pet1.FullRestore();
+		Assert(p1.AddPet(pet1, false), "Added pet1 for T66");
+
+		try
+		{
+			// Verify preserved GetAnimWaitMs bounds
+			Assert(BattleManager.GetAnimWaitMs(10001, false) == 2200 &&
+				BattleManager.GetAnimWaitMs(11016, false) == 3200 &&
+				BattleManager.GetAnimWaitMs(10001, true) == 3000 &&
+				BattleManager.GetAnimWaitMs(11016, true) == 3800,
+				"GetAnimWaitMs preserved exact bounds (2200/3200/3000/3800ms)");
+
+			SkillInfo skSingle = new SkillInfo();
+			skSingle.SkillID = 65066;
+			skSingle.Name = "T66SingleStrike";
+			skSingle.EffectType = 1;
+			skSingle.Power = 2.0;
+			skSingle.SpCost = 5;
+			skSingle.TargetCount = 1;
+			skillDict[65066] = skSingle;
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			MethodInfo tryGetMi = sessDict.GetType().GetMethod("TryGetValue");
+			MethodInfo getMobStatusMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo startRoundMi = typeof(BattleManager).GetMethod("StartRound", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo invokeCbMi = typeof(BattleManager).GetMethod("InvokePendingFinishCallback", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo dispatchNextMi = typeof(BattleManager).GetMethod("DispatchNextTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execSkillMi = typeof(BattleManager).GetMethod("ExecutePlayerSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execConfMi = typeof(BattleManager).GetMethod("ExecuteConfusedTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+
+			// 66a. Sleep wakes immediately on > 0 damage and does NOT skip the next turn
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.SetActivePet(0, false);
+			p1.FillHP();
+			p1.FillSP();
+			p1.SetBaseStat((byte)28, (ushort)30);
+			p1.SetBaseStat((byte)30, (ushort)40);
+
+			NpcInfo sleepMob = new NpcInfo();
+			sleepMob.NpcID = 17001; sleepMob.Name = "SleepDummy"; sleepMob.Level = 5;
+			sleepMob.HP = 5000; sleepMob.SP = 50; sleepMob.STR = 80; sleepMob.CON = 1; sleepMob.AGI = 5;
+			List<NpcInfo> sleepList = new List<NpcInfo>();
+			sleepList.Add(sleepMob);
+			Assert(BattleManager.StartWildBattle(p1, sleepList, 140), "66a: Started battle for sleep wake-up check");
+			DrainOutgoingPackets(p1);
+
+			object[] args66a = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, args66a) && args66a[1] != null, "66a: Retrieved BattleSession");
+			object sessA = args66a[1];
+			Type sessType = sessA.GetType();
+			List<Game.Battle.MobFighter> mobsA = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sessA);
+			Game.Battle.MobFighter mobA0 = mobsA[0];
+			object mobA0Status = getMobStatusMi.Invoke(null, new object[] { sessA, mobA0 });
+			MethodInfo stApply = mobA0Status.GetType().GetMethod("Apply");
+			MethodInfo stHas = mobA0Status.GetType().GetMethod("Has");
+
+			stApply.Invoke(mobA0Status, new object[] { BattleStatusType.Sleep, 3 });
+			Assert((bool)stHas.Invoke(mobA0Status, new object[] { BattleStatusType.Sleep }), "66a: Applied Sleep(3) to mob");
+			BattleManager.OnPlayerAction(p1, 4, 2, mobA0.GridX, mobA0.GridY, 10001);
+			DrainOutgoingPackets(p1);
+			Assert(!(bool)stHas.Invoke(mobA0Status, new object[] { BattleStatusType.Sleep }), "66a: >0 damage immediately removed Sleep");
+
+			// Advance mob's queued turn -> woken mob MUST act (damage p1) and NOT skip with EffectCodeSleep
+			int p1HpBeforeWakeAct = p1.CurHP;
+			sessType.GetField("WaitingForAnim").SetValue(sessA, false);
+			dispatchNextMi.Invoke(null, new object[] { sessA });
+			List<byte[]> wakeActPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurHP < p1HpBeforeWakeAct && !HasAC50EffectCode(wakeActPkts, BattleManager.EffectCodeSleep),
+				"66a: Woken mob acted without skipping turn (p1HP=" + p1HpBeforeWakeAct + " -> " + p1.CurHP + ")");
+			BattleManager.ForceClear(cid1);
+
+			// 66b-1. Lethal poison at round start kills last mob -> FinishBattle(win) immediately without hanging
+			p1.FillHP();
+			p1.FillSP();
+			bool poisonWinCbFired = false;
+			bool poisonWinCbResult = false;
+			NpcInfo pWinMob = new NpcInfo();
+			pWinMob.NpcID = 17001; pWinMob.Name = "PoisonWinMob"; pWinMob.Level = 3;
+			pWinMob.HP = 200; pWinMob.SP = 10; pWinMob.STR = 5; pWinMob.CON = 1; pWinMob.AGI = 5;
+			List<NpcInfo> pWinList = new List<NpcInfo>();
+			pWinList.Add(pWinMob);
+			Assert(BattleManager.StartWildBattle(p1, pWinList, 140, delegate(Player pl, bool won)
+			{
+				poisonWinCbFired = true;
+				poisonWinCbResult = won;
+			}, eBattleType.quest), "66b-1: Started battle for lethal poison win test");
+			DrainOutgoingPackets(p1);
+
+			object[] argsWin = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, argsWin) && argsWin[1] != null, "66b-1: Retrieved poison-win session");
+			object sessWin = argsWin[1];
+			List<Game.Battle.MobFighter> winMobs = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sessWin);
+			winMobs[0].CurHP = 1;
+			object winMobStatus = getMobStatusMi.Invoke(null, new object[] { sessWin, winMobs[0] });
+			stApply.Invoke(winMobStatus, new object[] { BattleStatusType.Poison, 2 });
+			startRoundMi.Invoke(null, new object[] { sessWin, true });
+			invokeCbMi.Invoke(null, new object[] { sessWin });
+			List<byte[]> pWinPkts = DrainOutgoingPackets(p1);
+			bool winEnded = (bool)sessType.GetField("Ended").GetValue(sessWin);
+			bool winWaiting = (bool)sessType.GetField("WaitingForAction").GetValue(sessWin);
+			bool sawWinExit = pWinPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 11 && b[5] == 0; });
+			Assert(winEnded && !winWaiting && !BattleManager.IsInBattle(cid1) && sawWinExit && poisonWinCbFired && poisonWinCbResult,
+				"66b-1: Round-start lethal poison on last mob immediately finished battle as Victory");
+
+			// 66b-2. Lethal poison at round start wipes player & pet -> FinishBattle(defeat), pet Amity deducted once
+			p1.FillHP();
+			p1.FillSP();
+			pet1.Amity = 5;
+			pet1.FullRestore();
+			p1.SetActivePet(pet1.Slot, false);
+			bool poisonLossCbFired = false;
+			bool poisonLossCbResult = true;
+			NpcInfo pLossMob = new NpcInfo();
+			pLossMob.NpcID = 17001; pLossMob.Name = "PoisonLossMob"; pLossMob.Level = 5;
+			pLossMob.HP = 5000; pLossMob.SP = 10; pLossMob.STR = 5; pLossMob.CON = 1; pLossMob.AGI = 5;
+			List<NpcInfo> pLossList = new List<NpcInfo>();
+			pLossList.Add(pLossMob);
+			Assert(BattleManager.StartWildBattle(p1, pLossList, 140, delegate(Player pl, bool won)
+			{
+				poisonLossCbFired = true;
+				poisonLossCbResult = won;
+			}, eBattleType.quest), "66b-2: Started battle for lethal poison defeat & pet death test");
+			DrainOutgoingPackets(p1);
+
+			object[] argsLoss = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, argsLoss) && argsLoss[1] != null, "66b-2: Retrieved poison-loss session");
+			object sessLoss = argsLoss[1];
+			System.Collections.IList lossParts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sessLoss);
+			object lossPart0 = lossParts[0];
+			object lossPStatus = lossPart0.GetType().GetField("PlayerStatus").GetValue(lossPart0);
+			object lossPetStatus = lossPart0.GetType().GetField("PetStatus").GetValue(lossPart0);
+			p1.CurHP = 1;
+			pet1.CurHP = 1;
+			stApply.Invoke(lossPStatus, new object[] { BattleStatusType.Poison, 2 });
+			stApply.Invoke(lossPetStatus, new object[] { BattleStatusType.Poison, 2 });
+			startRoundMi.Invoke(null, new object[] { sessLoss, true });
+			invokeCbMi.Invoke(null, new object[] { sessLoss });
+			List<byte[]> pLossPkts = DrainOutgoingPackets(p1);
+			bool lossEnded = (bool)sessType.GetField("Ended").GetValue(sessLoss);
+			bool lossWaiting = (bool)sessType.GetField("WaitingForAction").GetValue(sessLoss);
+			bool sawLossExit = pLossPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 11 && b[5] == 0; });
+			Assert(lossEnded && !lossWaiting && !BattleManager.IsInBattle(cid1) && sawLossExit && poisonLossCbFired && !poisonLossCbResult,
+				"66b-2: Round-start lethal poison wipe immediately finished battle as Defeat");
+			Assert(pet1.Amity == 4, "66b-2: Pet poison death deducted Amity exactly once (5 -> 4, got " + pet1.Amity + ")");
+
+			// 66c. Confused target selection never hits dead units or fled teammates
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			p1.SetActivePet(0, false);
+			p1.CurMap = sharedMap;
+			p2.CurMap = sharedMap;
+			p1.FillHP(); p1.FillSP();
+			p2.FillHP(); p2.FillSP();
+			string partyMsg;
+			Assert(PartyManager.Invite(p1, p2, out partyMsg) && PartyManager.AcceptInvite(p2, cid1, out partyMsg),
+				"66c: Formed 2-player party for confused target filtering test");
+			NpcInfo cMob0 = new NpcInfo();
+			cMob0.NpcID = 17001; cMob0.Name = "DeadMob"; cMob0.Level = 5; cMob0.HP = 500; cMob0.SP = 10; cMob0.STR = 5; cMob0.CON = 1; cMob0.AGI = 5;
+			NpcInfo cMob1 = new NpcInfo();
+			cMob1.NpcID = 17002; cMob1.Name = "AliveMob"; cMob1.Level = 5; cMob1.HP = 5000; cMob1.SP = 10; cMob1.STR = 5; cMob1.CON = 1; cMob1.AGI = 5;
+			List<NpcInfo> confMobs = new List<NpcInfo>();
+			confMobs.Add(cMob0);
+			confMobs.Add(cMob1);
+			Assert(BattleManager.StartWildBattle(p1, confMobs, 140), "66c: Started 2-player 2-mob battle");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			object[] argsConf = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, argsConf) && argsConf[1] != null, "66c: Retrieved co-op session");
+			object sessConf = argsConf[1];
+			System.Collections.IList confParts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sessConf);
+			object confPart0 = confParts[0];
+			object confPart1 = confParts[1];
+			byte confP1Gx = (byte)confPart0.GetType().GetField("GridX").GetValue(confPart0);
+			byte confP1Gy = (byte)confPart0.GetType().GetField("GridY").GetValue(confPart0);
+			byte confP2Gx = (byte)confPart1.GetType().GetField("GridX").GetValue(confPart1);
+			byte confP2Gy = (byte)confPart1.GetType().GetField("GridY").GetValue(confPart1);
+			List<Game.Battle.MobFighter> confMobList = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sessConf);
+			confMobList[0].CurHP = 0; // dead mob
+			confPart1.GetType().GetField("Fled").SetValue(confPart1, true); // fled teammate
+			int p2HpBeforeConf = p2.CurHP;
+			int aliveMobHpBeforeConf = confMobList[1].CurHP;
+			bool hitInvalidTarget = false;
+			for (int iter = 0; iter < 12; iter++)
+			{
+				DrainOutgoingPackets(p1);
+				execConfMi.Invoke(null, new object[] { sessConf, confP1Gx, confP1Gy, 100, Affinity.Normal, 2, "Player " + cid1 });
+				List<byte[]> cPkts = DrainOutgoingPackets(p1);
+				List<byte[]> cTargets = ExtractAC50Targets(cPkts);
+				for (int ti = 0; ti < cTargets.Count; ti++)
+				{
+					byte tx = cTargets[ti][0], ty = cTargets[ti][1];
+					if ((tx == confP2Gx && ty == confP2Gy) || (tx == confMobList[0].GridX && ty == confMobList[0].GridY))
+					{
+						hitInvalidTarget = true;
+					}
+				}
+			}
+			Assert(!hitInvalidTarget && p2.CurHP == p2HpBeforeConf && confMobList[0].CurHP == 0 && confMobList[1].CurHP < aliveMobHpBeforeConf,
+				"66c: Confused attacks never hit dead mob or fled teammate (aliveMobHP=" + confMobList[1].CurHP + ")");
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+
+			// 66d. Combo retarget when primary target dies mid-combo & single-target skill retarget on dead target
+			p1.FillHP(); p1.FillSP();
+			p1.SetBaseStat((byte)28, (ushort)50);
+			p1.SetBaseStat((byte)30, (ushort)30);
+			pet1.FullRestore();
+			p1.SetActivePet(pet1.Slot, false);
+			NpcInfo comboM0 = new NpcInfo();
+			comboM0.NpcID = 17001; comboM0.Name = "LowHpPrimary"; comboM0.Level = 1; comboM0.HP = 1; comboM0.SP = 10; comboM0.STR = 1; comboM0.CON = 1; comboM0.AGI = 1;
+			NpcInfo comboM1 = new NpcInfo();
+			comboM1.NpcID = 17002; comboM1.Name = "SurvivorMob"; comboM1.Level = 5; comboM1.HP = 5000; comboM1.SP = 10; comboM1.STR = 1; comboM1.CON = 1; comboM1.AGI = 1;
+			List<NpcInfo> comboMobs = new List<NpcInfo>();
+			comboMobs.Add(comboM0);
+			comboMobs.Add(comboM1);
+			Assert(BattleManager.StartWildBattle(p1, comboMobs, 140), "66d: Started 2-mob battle for combo retarget test");
+			DrainOutgoingPackets(p1);
+
+			object[] argsCombo = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, argsCombo) && argsCombo[1] != null, "66d: Retrieved combo session");
+			object sessCombo = argsCombo[1];
+			List<Game.Battle.MobFighter> cMobList = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sessCombo);
+			Game.Battle.MobFighter cm0 = cMobList[0];
+			Game.Battle.MobFighter cm1 = cMobList[1];
+			cm0.CurHP = 1;
+			int cm1HpBefore = cm1.CurHP;
+
+			// Both player (4,2) and pet (3,2) target cm0 (1,2) -> 1st kills cm0, 2nd must retarget to cm1 (1,3)
+			BattleManager.OnPlayerAction(p1, 4, 2, cm0.GridX, cm0.GridY, 10001);
+			BattleManager.OnPlayerAction(p1, 3, 2, cm0.GridX, cm0.GridY, 10001);
+			List<byte[]> comboPkts = DrainOutgoingPackets(p1);
+			List<byte[]> comboTargets = ExtractAC50Targets(comboPkts);
+			Assert(cm0.CurHP == 0 && cm1.CurHP < cm1HpBefore && cm1.CurHP >= 0,
+				"66d: Combo killed primary (HP=0) and retargeted 2nd hit to survivor (" + cm1HpBefore + " -> " + cm1.CurHP + ")");
+			Assert(comboTargets.Count == 2 &&
+				comboTargets[0][0] == cm0.GridX && comboTargets[0][1] == cm0.GridY &&
+				comboTargets[1][0] == cm1.GridX && comboTargets[1][1] == cm1.GridY,
+				"66d: AC 50,1 combo blocks hit primary (1,2) then retargeted to survivor (1,3) without overkilling corpse");
+
+			// Single-target skill targeting already-dead cm0 (1,2) retargets to surviving cm1 (1,3)
+			int cm1HpBeforeSkill = cm1.CurHP;
+			object deadTargetTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(deadTargetTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(deadTargetTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(deadTargetTurn, cm0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(deadTargetTurn, cm0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(deadTargetTurn, (ushort)65066);
+			execSkillMi.Invoke(null, new object[] { sessCombo, p1, deadTargetTurn });
+			List<byte[]> singlePkts = DrainOutgoingPackets(p1);
+			List<byte[]> singleTargets = ExtractAC50Targets(singlePkts);
+			Assert(cm0.CurHP == 0 && cm1.CurHP < cm1HpBeforeSkill &&
+				singleTargets.Count == 1 && singleTargets[0][0] == cm1.GridX && singleTargets[0][1] == cm1.GridY,
+				"66d: Single-target skill on dead target retargeted to surviving mob (1,3)");
+			BattleManager.ForceClear(cid1);
+
+			// 66e. Party battle teammate disconnect / death does not stall round progression
+			p1.SetActivePet(0, false);
+			p2.SetActivePet(0, false);
+			p1.FillHP(); p1.FillSP();
+			p2.FillHP(); p2.FillSP();
+			Assert(PartyManager.Invite(p1, p2, out partyMsg) && PartyManager.AcceptInvite(p2, cid1, out partyMsg),
+				"66e: Formed 2-player party for disconnect/death flow test");
+			NpcInfo dcMob = new NpcInfo();
+			dcMob.NpcID = 17001; dcMob.Name = "PartyDummy"; dcMob.Level = 5; dcMob.HP = 5000; dcMob.SP = 10; dcMob.STR = 5; dcMob.CON = 1; dcMob.AGI = 1;
+			List<NpcInfo> dcList = new List<NpcInfo>();
+			dcList.Add(dcMob);
+			Assert(BattleManager.StartWildBattle(p1, dcList, 140), "66e: Started 2-player party battle");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			object[] argsDc = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, argsDc) && argsDc[1] != null, "66e: Retrieved party session");
+			object sessDc = argsDc[1];
+			System.Collections.IList dcParts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sessDc);
+			object dcPart0 = dcParts[0];
+			object dcPart1 = dcParts[1];
+			byte dcP1Gx = (byte)dcPart0.GetType().GetField("GridX").GetValue(dcPart0);
+			byte dcP1Gy = (byte)dcPart0.GetType().GetField("GridY").GetValue(dcPart0);
+			List<Game.Battle.MobFighter> dcMobs = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sessDc);
+			int dcMobHp0 = dcMobs[0].CurHP;
+
+			// 66e-1: p2 disconnects BEFORE p1 submits -> p1 submits -> round advances immediately
+			SetTestPlayerDisconnected(p2, true);
+			BattleManager.OnPlayerAction(p1, dcP1Gx, dcP1Gy, dcMobs[0].GridX, dcMobs[0].GridY, 10001);
+			bool dcWait1 = (bool)sessType.GetField("WaitingForAction").GetValue(sessDc);
+			Assert(!dcWait1 && dcMobs[0].CurHP < dcMobHp0,
+				"66e-1: Round advanced immediately when p1 submitted after p2 disconnected (mobHP=" + dcMobs[0].CurHP + ")");
+
+			// 66e-2: p1 submits FIRST while p2 connected, THEN p2 disconnects -> TickAll advances immediately without 21s timeout
+			SetTestPlayerDisconnected(p2, false);
+			sessType.GetField("WaitingForAnim").SetValue(sessDc, false);
+			sessType.GetField("WaitingForAction").SetValue(sessDc, true);
+			sessType.GetField("RoundDeadline").SetValue(sessDc, DateTime.Now.AddSeconds(20));
+			dcPart0.GetType().GetField("PendingPlayerCmd").SetValue(dcPart0, null);
+			dcPart1.GetType().GetField("PendingPlayerCmd").SetValue(dcPart1, null);
+			int dcMobHp1 = dcMobs[0].CurHP;
+			BattleManager.OnPlayerAction(p1, dcP1Gx, dcP1Gy, dcMobs[0].GridX, dcMobs[0].GridY, 10001);
+			Assert((bool)sessType.GetField("WaitingForAction").GetValue(sessDc),
+				"66e-2: Session waited for connected p2 before disconnect");
+			SetTestPlayerDisconnected(p2, true);
+			BattleManager.TickAll();
+			bool dcWait2 = (bool)sessType.GetField("WaitingForAction").GetValue(sessDc);
+			Assert(!dcWait2 && dcMobs[0].CurHP < dcMobHp1,
+				"66e-2: TickAll immediately advanced round after p2 disconnected mid-wait (mobHP=" + dcMobs[0].CurHP + ")");
+
+			// 66e-3: p2 is connected but dead (CurHP == 0) -> p1 submits -> round advances immediately
+			SetTestPlayerDisconnected(p2, false);
+			p2.CurHP = 0;
+			sessType.GetField("WaitingForAnim").SetValue(sessDc, false);
+			sessType.GetField("WaitingForAction").SetValue(sessDc, true);
+			sessType.GetField("RoundDeadline").SetValue(sessDc, DateTime.Now.AddSeconds(20));
+			dcPart0.GetType().GetField("PendingPlayerCmd").SetValue(dcPart0, null);
+			dcPart1.GetType().GetField("PendingPlayerCmd").SetValue(dcPart1, null);
+			int dcMobHp2 = dcMobs[0].CurHP;
+			BattleManager.OnPlayerAction(p1, dcP1Gx, dcP1Gy, dcMobs[0].GridX, dcMobs[0].GridY, 10001);
+			bool dcWait3 = (bool)sessType.GetField("WaitingForAction").GetValue(sessDc);
+			Assert(!dcWait3 && dcMobs[0].CurHP < dcMobHp2,
+				"66e-3: Round advanced immediately without waiting for dead teammate p2 (mobHP=" + dcMobs[0].CurHP + ")");
+		}
+		finally
+		{
+			skillDict.Remove(65066);
+			SetTestPlayerDisconnected(p2, false);
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			p2.FillHP();
+			p2.FillSP();
+			if (pet1 != null) pet1.FullRestore();
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
 }

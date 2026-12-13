@@ -544,4 +544,353 @@ static partial class Phase4Tests
 			CleanupAll(cdb, c.Cid1);
 		}
 	}
+	public static void T63_Account_ItemStorageBoundsAndEquipMetaPreservation(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 63] AC30 Item Storage Bounds, Battle/Trade Guards, Equip Meta, Vehicle Dismount, Anti-Evaporation & DB Round-Trip");
+
+		AC30 ac30 = new AC30();
+		Assert(ac30.ID == 30, "AC30.ID == 30");
+
+		Func<byte, byte[], RecievePacket> makeAc30Pkt = delegate(byte subCode, byte[] payload)
+		{
+			int dataLen = (payload != null) ? payload.Length : 0;
+			ushort bodyLen = (ushort)(2 + dataLen);
+			byte[] raw = new byte[4 + bodyLen];
+			raw[0] = 244;
+			raw[1] = 68;
+			raw[2] = (byte)(bodyLen & 0xFF);
+			raw[3] = (byte)(bodyLen >> 8);
+			raw[4] = 30;
+			raw[5] = subCode;
+			for (int i = 0; i < dataLen; i++)
+			{
+				raw[6 + i] = payload[i];
+			}
+			RecievePacket rp = new RecievePacket(raw);
+			rp.Unpack8();
+			return rp;
+		};
+
+		Func<List<byte[]>, bool> hasUnlockPair = delegate(List<byte[]> pkts)
+		{
+			bool has6 = pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 30 && b[5] == 6; });
+			bool has7 = pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 30 && b[5] == 7; });
+			return has6 && has7;
+		};
+
+		try
+		{
+			p1.Inv.RemoveAll(true);
+			p1.Storage.RemoveAll(true);
+
+			PhxItemInfo eqInfo = itemDat.GetItemByID(10002);
+			Assert(eqInfo != null && eqInfo.ItemID == 10002, "Item.dat has equip 10002");
+			PhxItemInfo appleInfo = itemDat.GetItemByID(41001);
+			Assert(appleInfo != null && appleInfo.ItemID == 41001, "Item.dat has stackable 41001");
+
+			// 1. Equip deposit (sub=4), move inside storage (sub=3), DB round-trip, and withdraw (sub=1) with full metadata
+			InvItem eq = new InvItem();
+			eq.CopyFrom(eqInfo);
+			eq.Ammt = 1;
+			eq.Damage = 14;
+			eq.Forge = 7;
+			eq.BombID = 3;
+			eq.SocketID = 61044;
+			eq.SewID = 22166;
+			Assert(p1.Inv.AddItem(eq, 1, false) == 1, "Placed forged/socketed equip 10002 in bag slot 1");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(4, new byte[] { 5, 1 }));
+			List<byte[]> depEqPkts = DrainOutgoingPackets(p1);
+			Assert(hasUnlockPair(depEqPkts), "AC30 sub=4 deposit emitted 30,6 + 30,7 unlock");
+			Assert(p1.Inv[1].ItemID == 0, "Bag slot 1 cleared after deposit");
+			Assert(p1.Storage[5].ItemID == 10002 && p1.Storage[5].Ammt == 1
+				&& p1.Storage[5].Damage == 14 && p1.Storage[5].Forge == 7 && p1.Storage[5].BombID == 3
+				&& p1.Storage[5].SocketID == 61044 && p1.Storage[5].SewID == 22166,
+				"Storage slot 5 preserved Damage/Forge/BombID/SocketID/SewID on deposit");
+
+			// Verify S->C 30,1 wire snapshot encodes metadata at exact offsets
+			bool sawEqWire = depEqPkts.Exists(delegate(byte[] b)
+			{
+				if (b == null || b.Length < 6 + 31 || b[4] != 30 || b[5] != 1) return false;
+				byte slot = b[6];
+				ushort iid = BitConverter.ToUInt16(b, 7);
+				byte amt = b[9];
+				byte dmg = b[10];
+				ushort sock = BitConverter.ToUInt16(b, 11 + 8);
+				byte forge = b[11 + 18];
+				byte bomb = b[11 + 19];
+				ushort sew = BitConverter.ToUInt16(b, 11 + 20);
+				return slot == 5 && iid == 10002 && amt == 1 && dmg == 14
+					&& sock == 61044 && forge == 7 && bomb == 3 && sew == 22166;
+			});
+			Assert(sawEqWire, "S->C 30,1 wire packet encoded equip Damage/Forge/BombID/SocketID/SewID");
+
+			// Move inside storage (sub=3: slot 5 -> slot 12) preserves metadata
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(3, new byte[] { 5, 12 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "AC30 sub=3 move emitted unlock");
+			Assert(p1.Storage[5].ItemID == 0 && p1.Storage[12].ItemID == 10002
+				&& p1.Storage[12].Damage == 14 && p1.Storage[12].Forge == 7 && p1.Storage[12].BombID == 3
+				&& p1.Storage[12].SocketID == 61044 && p1.Storage[12].SewID == 22166,
+				"MoveInStorage preserved all equip metadata");
+
+			// MariaDB round-trip for Storage[12] with full equip metadata
+			Assert(cdb.WriteNewPlayer(c.Cid1, p1), "WriteNewPlayer succeeded for AC30 DB round-trip");
+			Assert(cdb.WritePlayer(c.Cid1, p1), "WritePlayer persisted Storage[12]");
+			Player pReload = CreateTestPlayer(c.Cid1, "ReloadAc30", itemDat);
+			gdb.LoadFinalData(pReload);
+			Assert(pReload.Storage[12].ItemID == 10002 && pReload.Storage[12].Ammt == 1
+				&& pReload.Storage[12].Damage == 14 && pReload.Storage[12].Forge == 7 && pReload.Storage[12].BombID == 3
+				&& pReload.Storage[12].SocketID == 61044 && pReload.Storage[12].SewID == 22166,
+				"MariaDB round-trip restored Storage[12] with full equip metadata");
+
+			// Withdraw equip (sub=1: storage slot 12 -> bag) preserves metadata
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(1, new byte[] { 12 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "AC30 sub=1 withdraw emitted unlock");
+			byte eqBagSlot = 0;
+			Assert(p1.Storage[12].ItemID == 0 && p1.Inv.ContainsItem(10002, out eqBagSlot),
+				"Equip 10002 withdrawn from storage slot 12 to bag slot " + eqBagSlot);
+			Assert(p1.Inv[eqBagSlot].Damage == 14 && p1.Inv[eqBagSlot].Forge == 7 && p1.Inv[eqBagSlot].BombID == 3
+				&& p1.Inv[eqBagSlot].SocketID == 61044 && p1.Inv[eqBagSlot].SewID == 22166,
+				"Withdrawn equip in bag preserved Damage/Forge/BombID/SocketID/SewID");
+
+			// 2. Stack cap (<= 50) & Parent anchor resolution (both bag and storage)
+			p1.Inv.RemoveAll(true);
+			p1.Storage.RemoveAll(true);
+			InvItem bagApples = new InvItem();
+			bagApples.CopyFrom(appleInfo);
+			bagApples.Ammt = 40;
+			Assert(p1.Inv.AddItem(bagApples, 2, false) == 40, "Added 41001 x40 to bag slot 2");
+			InvItem storApples = new InvItem();
+			storApples.CopyFrom(appleInfo);
+			storApples.Ammt = 30;
+			p1.Storage[3].CopyFrom(storApples);
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(4, new byte[] { 3, 2 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Stack-capped sub=4 emitted unlock");
+			Assert(p1.Storage[3].Ammt == 50 && p1.Inv[2].Ammt == 20,
+				"Deposit into stackable slot capped at 50 and left 20 in bag (no evaporation)");
+
+			// Depositing again into full 50-stack slot must be safely rejected
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(4, new byte[] { 3, 2 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Full-stack sub=4 emitted unlock");
+			Assert(p1.Storage[3].Ammt == 50 && p1.Inv[2].Ammt == 20,
+				"Full-stack storage slot rejected extra deposit without loss");
+
+			// Multi-cell Parent resolution in bag (sub=2 using child slot 7 -> parent slot 2)
+			p1.Inv[7].Clear();
+			p1.Inv[7].Parent = 2;
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(2, new byte[] { 7 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Parent-resolved sub=2 emitted unlock");
+			Assert(p1.Inv[2].ItemID == 0 && p1.Storage[1].ItemID == 41001 && p1.Storage[1].Ammt == 20,
+				"Bag child slot Parent=2 resolved to anchor and deposited 41001 x20 into Storage[1]");
+
+			// Multi-cell Parent resolution in storage (sub=1 using child slot 22 -> parent slot 1)
+			p1.Storage[22].Clear();
+			p1.Storage[22].Parent = 1;
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(1, new byte[] { 22 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Storage Parent-resolved sub=1 emitted unlock");
+			Assert(p1.Storage[1].ItemID == 0 && p1.Inv.ContainsItem(41001),
+				"Storage child slot Parent=1 resolved to anchor and withdrew 41001 x20");
+
+			// 3. Battle guard & Trade guard reject storage access and emit unlock
+			p1.Inv.RemoveAll(true);
+			p1.Storage.RemoveAll(true);
+			Assert(p1.Inv.AddItem(41001, 5) == 5, "Added 41001 x5 to bag for battle/trade guard test");
+			p1.Storage[4].CopyFrom(storApples);
+			p1.Storage[4].Ammt = 10;
+
+			NpcInfo guardMob = new NpcInfo();
+			guardMob.NpcID = 17001;
+			guardMob.Name = "AC30GuardMob";
+			guardMob.Level = 1;
+			guardMob.HP = 500;
+			guardMob.SP = 10;
+			guardMob.STR = 1;
+			guardMob.CON = 1;
+			guardMob.AGI = 1;
+			List<NpcInfo> mobList = new List<NpcInfo>();
+			mobList.Add(guardMob);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "Started battle for AC30 battle guard");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(2, new byte[] { 1 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Battle-guarded AC30 deposit emitted 30,6 + 30,7 unlock");
+			Assert(p1.Inv[1].ItemID == 41001 && p1.Inv[1].Ammt == 5 && p1.Storage[1].ItemID == 0,
+				"Battle-guarded deposit did not move item");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(1, new byte[] { 4 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Battle-guarded AC30 withdraw emitted 30,6 + 30,7 unlock");
+			Assert(p1.Storage[4].ItemID == 41001 && p1.Storage[4].Ammt == 10,
+				"Battle-guarded withdraw did not move item");
+
+			BattleManager.ForceClear(c.Cid1);
+			Assert(!BattleManager.IsInBattle(c.Cid1), "Cleared battle state");
+
+			string tradeMsg;
+			Assert(TradeManager.RequestTrade(p1, p2, out tradeMsg) && TradeManager.IsInTrade(c.Cid1),
+				"Started trade for AC30 trade guard");
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(2, new byte[] { 1 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Trade-guarded AC30 deposit emitted 30,6 + 30,7 unlock");
+			Assert(p1.Inv[1].ItemID == 41001 && p1.Inv[1].Ammt == 5 && p1.Storage[1].ItemID == 0,
+				"Trade-guarded deposit did not move item");
+			TradeManager.CancelTrade(p1);
+			Assert(!TradeManager.IsInTrade(c.Cid1), "Cleared trade state");
+
+			// 4. Truncated packets, invalid bounds, unknown subcode, and null safety
+			ac30.ProcessPkt(null, null);
+			ac30.ProcessPkt(p1, null);
+
+			DrainOutgoingPackets(p1);
+			RecievePacket truncHdr = new RecievePacket(new byte[] { 244, 68, 1, 0, 30 });
+			truncHdr.Unpack8();
+			ac30.ProcessPkt(p1, truncHdr);
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Truncated AC30 header (<6B) safely unlocked");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(1, new byte[0]));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Empty sub=1 payload safely unlocked");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(2, new byte[0]));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Empty sub=2 payload safely unlocked");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(3, new byte[] { 1 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Truncated sub=3 (1B) safely unlocked");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(3, new byte[] { 4, 4 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "sub=3 same-slot (4->4) safely unlocked");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(4, new byte[] { 0, 51 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "sub=4 out-of-range slots (0, 51) safely unlocked");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(5, new byte[] { 51, 255 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "sub=5 out-of-range slots (51, 255) safely unlocked");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(99, new byte[] { 1, 2 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Unknown sub=99 safely unlocked");
+
+			Assert(p1.Inv[1].ItemID == 41001 && p1.Inv[1].Ammt == 5
+				&& p1.Storage[4].ItemID == 41001 && p1.Storage[4].Ammt == 10,
+				"All malformed/out-of-bounds packets left bag and storage intact");
+
+			// 5. Full-bag withdraw anti-evaporation (equip with metadata & stackable with bag full at 50/slot)
+			p1.Inv.RemoveAll(true);
+			p1.Storage.RemoveAll(true);
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem fill = new InvItem();
+				fill.CopyFrom(appleInfo);
+				fill.Ammt = 50;
+				p1.Inv[s].CopyFrom(fill);
+			}
+			InvItem storedEq = new InvItem();
+			storedEq.CopyFrom(eqInfo);
+			storedEq.Ammt = 1;
+			storedEq.Damage = 9;
+			storedEq.Forge = 4;
+			storedEq.BombID = 2;
+			storedEq.SocketID = 61026;
+			storedEq.SewID = 22166;
+			p1.Storage[10].CopyFrom(storedEq);
+
+			InvItem storedStack = new InvItem();
+			storedStack.CopyFrom(appleInfo);
+			storedStack.Ammt = 12;
+			p1.Storage[11].CopyFrom(storedStack);
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(1, new byte[] { 10 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Full-bag sub=1 withdraw emitted unlock");
+			Assert(p1.Storage[10].ItemID == 10002 && p1.Storage[10].Ammt == 1
+				&& p1.Storage[10].Damage == 9 && p1.Storage[10].Forge == 4 && p1.Storage[10].BombID == 2
+				&& p1.Storage[10].SocketID == 61026 && p1.Storage[10].SewID == 22166,
+				"Full-bag sub=1 withdraw did not evaporate equip or lose metadata");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(5, new byte[] { 1, 10 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Full-bag sub=5 withdraw emitted unlock");
+			Assert(p1.Storage[10].ItemID == 10002 && p1.Storage[10].Forge == 4 && p1.Storage[10].SocketID == 61026,
+				"Full-bag sub=5 withdraw did not evaporate equip");
+
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(1, new byte[] { 11 }));
+			Assert(hasUnlockPair(DrainOutgoingPackets(p1)), "Full-bag stackable withdraw emitted unlock");
+			Assert(p1.Storage[11].ItemID == 41001 && p1.Storage[11].Ammt == 12 && p1.Inv[1].Ammt == 50,
+				"Full-bag stackable withdraw did not overflow >50 or evaporate");
+
+			// 6. Mounted vehicle capsule deposit (48061 -> ActiveVehicleId 48044) safely dismounts without ghost riding
+			if (Player.ResolveVehicleIdFunc == null || Player.ResolveVehicleIdFunc(48061) != 48044)
+			{
+				TrafficDatLoader.Load(Path.Combine(SrvDir, "Data", "TrafficSetting.txt"));
+				Player.ResolveVehicleIdFunc = TrafficDatLoader.ResolveVehicleId;
+			}
+			Assert(Player.ResolveVehicleIdFunc != null && Player.ResolveVehicleIdFunc(48061) == 48044,
+				"Capsule 48061 resolves to vehicle 48044 via ResolveVehicleIdFunc");
+
+			p1.Inv.RemoveAll(true);
+			p1.Storage.RemoveAll(true);
+			PhxItemInfo capInfo = itemDat.GetItemByID(48061);
+			if (capInfo == null) { capInfo = new PhxItemInfo(); capInfo.ItemID = 48061; }
+			InvItem capMounted = new InvItem();
+			capMounted.CopyFrom(capInfo);
+			capMounted.Ammt = 1;
+			Assert(p1.Inv.AddItem(capMounted, 1, false) == 1, "Placed capsule 48061 in bag slot 1");
+
+			InvItem capSpare = new InvItem();
+			capSpare.CopyFrom(capInfo);
+			capSpare.Ammt = 1;
+			Assert(p1.Inv.AddItem(capSpare, 26, false) == 1, "Placed spare capsule 48061 in bag slot 26");
+
+			Assert(p1.MountVehicle(48044, true, 1), "Mounted vehicle 48044 from capsule 48061 at slot 1");
+			Assert(p1.ActiveVehicleId == 48044 && p1.ActiveVehicleItemId == 48061 && p1.ActiveVehicleSlot == 1,
+				"ActiveVehicleId=48044, ActiveVehicleItemId=48061, ActiveVehicleSlot=1");
+
+			// Depositing spare capsule at slot 26 must NOT dismount active slot 1
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(2, new byte[] { 26 }));
+			Assert(p1.Inv[26].ItemID == 0 && p1.Storage[1].ItemID == 48061 && p1.ActiveVehicleId == 48044 && p1.ActiveVehicleSlot == 1,
+				"Depositing spare capsule in slot 26 kept mounted vehicle active");
+
+			// Move mounted capsule 1 -> 36 (stale ActiveVehicleSlot=1), then deposit slot 36 via sub=4
+			p1.Inv.MoveItem(1, 36, 1);
+			Assert(p1.Inv[1].ItemID == 0 && p1.Inv[36].ItemID == 48061 && p1.ActiveVehicleId == 48044,
+				"Moved mounted capsule to slot 36 with stale ActiveVehicleSlot=1");
+			DrainOutgoingPackets(p1);
+			ac30.ProcessPkt(p1, makeAc30Pkt(4, new byte[] { 20, 36 }));
+			List<byte[]> capDepPkts = DrainOutgoingPackets(p1);
+			Assert(p1.ActiveVehicleId == 0 && p1.ActiveVehicleSlot == 0 && p1.Inv[36].ItemID == 0 && p1.Storage[20].ItemID == 48061,
+				"Depositing moved mounted capsule safely dismounted via MatchesVehicleItem/ResolveVehicleIdFunc");
+			bool sawDismountPkt = capDepPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 11 && b[4] == 15 && b[5] == 11 && BitConverter.ToUInt32(b, 7) == c.Cid1;
+			});
+			Assert(sawDismountPkt && hasUnlockPair(capDepPkts),
+				"Mounted capsule deposit emitted RECV AC 15,11 dismount + AC 30,6/7 unlock");
+		}
+		finally
+		{
+			BattleManager.ForceClear(c.Cid1);
+			TradeManager.CancelTrade(p1);
+			CleanupAll(cdb, c.Cid1);
+		}
+	}
 }

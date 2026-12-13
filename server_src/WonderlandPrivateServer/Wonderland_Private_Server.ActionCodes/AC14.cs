@@ -8,9 +8,24 @@ namespace Wonderland_Private_Server.ActionCodes
 {
 	public class AC14 : AC
 	{
+		public const int MaxFriends = 50;
+
 		public override int ID
 		{
 			get { return 14; }
+		}
+
+		private static bool IsPlayerConnected(Player p)
+		{
+			if (p == null) return false;
+			try
+			{
+				return !p.isDisconnected();
+			}
+			catch
+			{
+				return false;
+			}
 		}
 
 		public override void ProcessPkt(Player r, RecievePacket p)
@@ -18,6 +33,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (r == null || p == null) return;
 			try
 			{
+				if (p.GetPtr() >= p.Count) return;
 				byte sub = p.Unpack8();
 				switch (sub)
 				{
@@ -30,26 +46,14 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					if (p.GetPtr() + 4 > p.Count) break;
 					uint targetId = p.Unpack32();
-					if (targetId == 0 || targetId == r.CharID) break;
-					if (r.AddFriend(targetId))
-					{
-						SendFriendEntry(r, targetId);
-					}
+					TryAddFriend(r, targetId);
 					break;
 				}
 				case 4:
 				{
 					if (p.GetPtr() + 4 > p.Count) break;
 					uint targetId = p.Unpack32();
-					if (targetId == 0 || targetId == r.CharID) break;
-					if (r.RemoveFriend(targetId))
-					{
-						SendPacket del = new SendPacket(17652);
-						del.Pack8(14);
-						del.Pack8(4);
-						del.Pack32(targetId);
-						r.Send(del);
-					}
+					TryRemoveFriend(r, targetId);
 					break;
 				}
 					default:
@@ -62,13 +66,53 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		public static bool TryAddFriend(Player r, uint targetId)
+		{
+			if (r == null || r.CharID == 0) return false;
+			if (targetId == 0 || targetId == r.CharID) return false;
+			if (r.HasFriend(targetId)) return false;
+			List<uint> snap = r.GetFriendsSnapshot();
+			if (snap != null && snap.Count >= MaxFriends) return false;
+			if (!r.AddFriend(targetId)) return false;
+			SendFriendEntry(r, targetId);
+			return true;
+		}
+
+		public static bool TryRemoveFriend(Player r, uint targetId)
+		{
+			if (r == null || r.CharID == 0) return false;
+			if (targetId == 0 || targetId == r.CharID) return false;
+			if (!r.HasFriend(targetId)) return false;
+			if (!r.RemoveFriend(targetId)) return false;
+			if (IsPlayerConnected(r))
+			{
+				SendPacket del = new SendPacket(17652);
+				del.Pack8(14);
+				del.Pack8(4);
+				del.Pack32(targetId);
+				r.Send(del);
+			}
+			return true;
+		}
+
 		public static void SendFriendListOnLogin(Player p)
 		{
 			if (p == null) return;
 			List<uint> list = p.GetFriendsSnapshot();
-			for (int i = 0; i < list.Count; i++)
+			if (list == null) return;
+			int sent = 0;
+			for (int i = 0; i < list.Count && sent < MaxFriends; i++)
 			{
-				SendFriendEntry(p, list[i]);
+				uint fid = list[i];
+				if (fid == 0 || fid == p.CharID) continue;
+				try
+				{
+					SendFriendEntry(p, fid);
+				}
+				catch
+				{
+				}
+				sent++;
 			}
 		}
 
@@ -79,16 +123,23 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public static void SendFriendEntry(Player p, uint friendCharId, int onlineOverride)
 		{
-			if (p == null || friendCharId == 0) return;
+			if (p == null || friendCharId == 0 || friendCharId == p.CharID) return;
 			Player online = (cGlobal.gCharacterDataBase != null) ? cGlobal.gCharacterDataBase.GetOnlinePlayer(friendCharId) : null;
-			string name = (online != null && !string.IsNullOrEmpty(online.CharName)) ? online.CharName : ("ID:" + friendCharId);
-			byte lv = (online != null) ? online.Level : (byte)1;
-			byte elem = (online != null) ? (byte)online.Element : (byte)0;
-			byte body = (online != null) ? (byte)online.Body : (byte)1;
-			byte head = (online != null) ? online.Head : (byte)1;
+			SendFriendEntryInternal(p, friendCharId, online, onlineOverride);
+		}
+
+		private static void SendFriendEntryInternal(Player p, uint friendCharId, Player friendObj, int onlineOverride)
+		{
+			if (p == null || friendCharId == 0 || friendCharId == p.CharID) return;
+			if (!IsPlayerConnected(p)) return;
+			string name = (friendObj != null && !string.IsNullOrEmpty(friendObj.CharName)) ? friendObj.CharName : ("ID:" + friendCharId);
+			byte lv = (friendObj != null) ? friendObj.Level : (byte)1;
+			byte elem = (friendObj != null) ? (byte)friendObj.Element : (byte)0;
+			byte body = (friendObj != null) ? (byte)friendObj.Body : (byte)1;
+			byte head = (friendObj != null) ? friendObj.Head : (byte)1;
 			byte isOnline = (onlineOverride >= 0)
 				? (byte)((onlineOverride > 0) ? 1 : 0)
-				: (byte)((online != null && !online.isDisconnected()) ? 1 : 0);
+				: (byte)(IsPlayerConnected(friendObj) ? 1 : 0);
 
 			SendPacket pkt = new SendPacket(17652);
 			pkt.Pack8(14);
@@ -111,13 +162,32 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			if (p == null || p.CharID == 0 || cGlobal.gCharacterDataBase == null) return;
 			List<Player> all = cGlobal.gCharacterDataBase.GetAllOnlinePlayers();
+			if (all == null) return;
+			bool selfConnected = online && IsPlayerConnected(p);
 			for (int i = 0; i < all.Count; i++)
 			{
 				Player other = all[i];
-				if (other == null || other.CharID == p.CharID) continue;
+				if (other == null || other.CharID == 0 || other.CharID == p.CharID) continue;
+				if (!IsPlayerConnected(other)) continue;
 				if (other.HasFriend(p.CharID))
 				{
-					SendFriendEntry(other, p.CharID, online ? 1 : 0);
+					try
+					{
+						SendFriendEntryInternal(other, p.CharID, p, online ? 1 : 0);
+					}
+					catch
+					{
+					}
+				}
+				if (selfConnected && p.HasFriend(other.CharID))
+				{
+					try
+					{
+						SendFriendEntryInternal(p, other.CharID, other, 1);
+					}
+					catch
+					{
+					}
 				}
 			}
 		}

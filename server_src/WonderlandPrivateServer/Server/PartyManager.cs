@@ -15,6 +15,8 @@ namespace Server
 
 	public static class PartyManager
 	{
+		public const int MaxPartySize = 4;
+
 		private static readonly object _sync = new object();
 		private static readonly Dictionary<uint, PartyGroup> _byMember = new Dictionary<uint, PartyGroup>();
 		private static readonly Dictionary<uint, uint> _pendingInvites = new Dictionary<uint, uint>(); // targetId -> leaderId
@@ -25,9 +27,71 @@ namespace Server
 			return cGlobal.gCharacterDataBase.GetOnlinePlayer(charId);
 		}
 
+		private static bool IsOnlineAndConnected(Player p)
+		{
+			if (p == null || p.CharID == 0 || p.isDisconnected()) return false;
+			if (cGlobal.gCharacterDataBase != null && GetOnline(p.CharID) == null) return false;
+			return true;
+		}
+
+		private static bool IsOnlineAndConnected(uint charId)
+		{
+			if (charId == 0) return false;
+			if (cGlobal.gCharacterDataBase == null) return true;
+			Player p = GetOnline(charId);
+			return p != null && !p.isDisconnected();
+		}
+
+		private static bool IsSameMap(Player a, Player b)
+		{
+			if (a == null || b == null || a.CurMap == null || b.CurMap == null) return false;
+			if (object.ReferenceEquals(a.CurMap, b.CurMap)) return true;
+			return a.CurMap.MapID > 0 && a.CurMap.MapID == b.CurMap.MapID;
+		}
+
+		private static bool AnyMemberInBattleLocked(PartyGroup grp)
+		{
+			if (grp == null) return false;
+			for (int i = 0; i < grp.Members.Count; i++)
+			{
+				if (BattleManager.IsInBattle(grp.Members[i])) return true;
+			}
+			return false;
+		}
+
+		private static void ClearPendingInvitesFromLeaderLocked(uint leaderId)
+		{
+			if (leaderId == 0 || _pendingInvites.Count == 0) return;
+			List<uint> staleTargets = new List<uint>();
+			foreach (KeyValuePair<uint, uint> kv in _pendingInvites)
+			{
+				if (kv.Value == leaderId)
+				{
+					staleTargets.Add(kv.Key);
+				}
+			}
+			for (int i = 0; i < staleTargets.Count; i++)
+			{
+				_pendingInvites.Remove(staleTargets[i]);
+			}
+		}
+
+		private static uint SelectNextLeaderLocked(PartyGroup grp)
+		{
+			if (grp == null || grp.Members.Count == 0) return 0;
+			for (int i = 0; i < grp.Members.Count; i++)
+			{
+				if (IsOnlineAndConnected(grp.Members[i]))
+				{
+					return grp.Members[i];
+				}
+			}
+			return grp.Members[0];
+		}
+
 		private static void SendNotice(Player p, string msg)
 		{
-			if (p == null || string.IsNullOrEmpty(msg)) return;
+			if (p == null || p.isDisconnected() || string.IsNullOrEmpty(msg)) return;
 			try
 			{
 				SendPacket pkt = new SendPacket(17652);
@@ -49,7 +113,7 @@ namespace Server
 			for (int i = 0; i < memberIds.Length; i++)
 			{
 				Player m = GetOnline(memberIds[i]);
-				if (m != null)
+				if (m != null && !m.isDisconnected())
 				{
 					m.Send(pkt);
 				}
@@ -111,13 +175,23 @@ namespace Server
 				msg = "無法邀請自己";
 				return false;
 			}
-			if (BattleManager.IsInBattle(leader.CharID) || BattleManager.IsInBattle(target.CharID))
+			if (!IsOnlineAndConnected(leader) || !IsOnlineAndConnected(target))
 			{
-				msg = "戰鬥中無法組隊";
+				msg = "目標玩家已離線";
+				return false;
+			}
+			if (!IsSameMap(leader, target))
+			{
+				msg = "必須在同一地圖才能邀請組隊";
 				return false;
 			}
 			lock (_sync)
 			{
+				if (BattleManager.IsInBattle(leader.CharID) || BattleManager.IsInBattle(target.CharID))
+				{
+					msg = "戰鬥中無法組隊";
+					return false;
+				}
 				PartyGroup targetGrp;
 				if (_byMember.TryGetValue(target.CharID, out targetGrp) && targetGrp != null)
 				{
@@ -132,7 +206,12 @@ namespace Server
 						msg = "只有隊長可以邀請成員";
 						return false;
 					}
-					if (leaderGrp.Members.Count >= 4)
+					if (AnyMemberInBattleLocked(leaderGrp))
+					{
+						msg = "隊伍戰鬥中無法邀請新成員";
+						return false;
+					}
+					if (leaderGrp.Members.Count >= MaxPartySize)
 					{
 						msg = "隊伍人數已達上限 (4人)";
 						return false;
@@ -154,7 +233,7 @@ namespace Server
 		public static bool AcceptInvite(Player target, uint leaderId, out string msg)
 		{
 			msg = "";
-			if (target == null || target.CharID == 0)
+			if (target == null || target.CharID == 0 || !IsOnlineAndConnected(target))
 			{
 				msg = "玩家無效";
 				return false;
@@ -176,16 +255,29 @@ namespace Server
 					msg = "組隊邀請已過期";
 					return false;
 				}
-				_pendingInvites.Remove(target.CharID);
-
-				if (_byMember.ContainsKey(target.CharID))
+				if (BattleManager.IsInBattle(target.CharID) || BattleManager.IsInBattle(resolvedLeader))
 				{
-					msg = "你已經在隊伍中";
+					msg = "戰鬥中無法加入隊伍";
 					return false;
 				}
-				if (GetOnline(resolvedLeader) == null)
+
+				Player leaderPlayer = GetOnline(resolvedLeader);
+				if (leaderPlayer == null || leaderPlayer.isDisconnected())
 				{
+					_pendingInvites.Remove(target.CharID);
 					msg = "隊長已離線";
+					return false;
+				}
+				if (!IsSameMap(leaderPlayer, target))
+				{
+					_pendingInvites.Remove(target.CharID);
+					msg = "與隊長不在同一地圖，無法加入隊伍";
+					return false;
+				}
+				if (_byMember.ContainsKey(target.CharID))
+				{
+					_pendingInvites.Remove(target.CharID);
+					msg = "你已經在隊伍中";
 					return false;
 				}
 
@@ -197,16 +289,34 @@ namespace Server
 					grp.Members.Add(resolvedLeader);
 					_byMember[resolvedLeader] = grp;
 				}
-				else if (grp.LeaderId != resolvedLeader)
+				else
 				{
-					msg = "對方已不再是隊長";
-					return false;
+					if (grp.LeaderId != resolvedLeader)
+					{
+						_pendingInvites.Remove(target.CharID);
+						msg = "對方已不再是隊長";
+						return false;
+					}
+					if (AnyMemberInBattleLocked(grp))
+					{
+						msg = "隊伍戰鬥中無法加入";
+						return false;
+					}
+					if (grp.Members.Count >= MaxPartySize)
+					{
+						_pendingInvites.Remove(target.CharID);
+						msg = "隊伍人數已滿";
+						return false;
+					}
+					if (grp.Members.Contains(target.CharID))
+					{
+						_pendingInvites.Remove(target.CharID);
+						msg = "你已經在隊伍中";
+						return false;
+					}
 				}
-				if (grp.Members.Count >= 4)
-				{
-					msg = "隊伍人數已滿";
-					return false;
-				}
+
+				_pendingInvites.Remove(target.CharID);
 				grp.Members.Add(target.CharID);
 				_byMember[target.CharID] = grp;
 				memberSnapshot = grp.Members.ToArray();
@@ -230,38 +340,52 @@ namespace Server
 
 		public static void DeclineInvite(Player target, uint leaderId)
 		{
-			if (target == null) return;
-			uint pending = 0;
+			if (target == null || target.CharID == 0) return;
+			uint notifyLeaderId = 0;
 			lock (_sync)
 			{
+				uint pending = 0;
 				if (_pendingInvites.TryGetValue(target.CharID, out pending))
 				{
 					if (leaderId == 0 || pending == leaderId)
 					{
 						_pendingInvites.Remove(target.CharID);
+						notifyLeaderId = pending;
 					}
 				}
 			}
-			if (pending > 0)
+			if (notifyLeaderId > 0)
 			{
-				Player lp = GetOnline(pending);
-				if (lp != null) SendNotice(lp, "[組隊] " + target.CharName + " 拒絕了你的組隊邀請");
+				Player lp = GetOnline(notifyLeaderId);
+				if (lp != null && !lp.isDisconnected()) SendNotice(lp, "[組隊] " + target.CharName + " 拒絕了你的組隊邀請");
 			}
 		}
 
 		public static bool Leave(Player p)
 		{
 			if (p == null || p.CharID == 0) return false;
-			return RemoveMemberInternal(p.CharID);
+			if (BattleManager.IsInBattle(p.CharID)) return false;
+			return RemoveMemberInternal(p.CharID, false);
 		}
 
 		public static bool Kick(Player leader, uint targetId)
 		{
-			if (leader == null || targetId == 0) return false;
+			if (leader == null || leader.CharID == 0 || targetId == 0 || leader.CharID == targetId) return false;
+			List<uint> notifyIds = new List<uint>();
+			uint newLeaderId = 0;
+			bool disbanded = false;
 			lock (_sync)
 			{
+				if (BattleManager.IsInBattle(leader.CharID) || BattleManager.IsInBattle(targetId))
+				{
+					return false;
+				}
 				PartyGroup grp;
 				if (!_byMember.TryGetValue(leader.CharID, out grp) || grp == null || grp.LeaderId != leader.CharID)
+				{
+					return false;
+				}
+				if (AnyMemberInBattleLocked(grp))
 				{
 					return false;
 				}
@@ -269,18 +393,31 @@ namespace Server
 				{
 					return false;
 				}
+				if (!RemoveMemberLocked(targetId, notifyIds, out newLeaderId, out disbanded))
+				{
+					return false;
+				}
 			}
-			return RemoveMemberInternal(targetId);
+			SendRemovalNotifications(targetId, notifyIds, newLeaderId, disbanded);
+			return true;
 		}
 
 		public static bool TransferLeader(Player leader, uint newLeaderId)
 		{
-			if (leader == null || newLeaderId == 0 || leader.CharID == newLeaderId) return false;
+			if (leader == null || leader.CharID == 0 || newLeaderId == 0 || leader.CharID == newLeaderId) return false;
 			uint[] memberSnapshot = null;
 			lock (_sync)
 			{
+				if (BattleManager.IsInBattle(leader.CharID) || BattleManager.IsInBattle(newLeaderId))
+				{
+					return false;
+				}
 				PartyGroup grp;
 				if (!_byMember.TryGetValue(leader.CharID, out grp) || grp == null || grp.LeaderId != leader.CharID)
+				{
+					return false;
+				}
+				if (AnyMemberInBattleLocked(grp))
 				{
 					return false;
 				}
@@ -288,7 +425,12 @@ namespace Server
 				{
 					return false;
 				}
+				if (!IsOnlineAndConnected(newLeaderId))
+				{
+					return false;
+				}
 				grp.LeaderId = newLeaderId;
+				ClearPendingInvitesFromLeaderLocked(leader.CharID);
 				memberSnapshot = grp.Members.ToArray();
 			}
 			SendPacket pkt = new SendPacket(17652);
@@ -302,57 +444,61 @@ namespace Server
 		public static void OnPlayerDisconnect(uint charId)
 		{
 			if (charId == 0) return;
-			lock (_sync)
-			{
-				_pendingInvites.Remove(charId);
-				List<uint> staleTargets = new List<uint>();
-				foreach (KeyValuePair<uint, uint> kv in _pendingInvites)
-				{
-					if (kv.Value == charId)
-					{
-						staleTargets.Add(kv.Key);
-					}
-				}
-				for (int i = 0; i < staleTargets.Count; i++)
-				{
-					_pendingInvites.Remove(staleTargets[i]);
-				}
-			}
-			RemoveMemberInternal(charId);
-		}
-
-		private static bool RemoveMemberInternal(uint charId)
-		{
 			List<uint> notifyIds = new List<uint>();
 			uint newLeaderId = 0;
 			bool disbanded = false;
+			bool removed = false;
 			lock (_sync)
 			{
-				PartyGroup grp;
-				if (!_byMember.TryGetValue(charId, out grp) || grp == null)
-				{
-					return false;
-				}
-				notifyIds.AddRange(grp.Members);
-				grp.Members.Remove(charId);
-				_byMember.Remove(charId);
+				_pendingInvites.Remove(charId);
+				ClearPendingInvitesFromLeaderLocked(charId);
+				removed = RemoveMemberLocked(charId, notifyIds, out newLeaderId, out disbanded);
+			}
+			if (removed)
+			{
+				SendRemovalNotifications(charId, notifyIds, newLeaderId, disbanded);
+			}
+		}
 
-				if (grp.Members.Count <= 1)
-				{
-					disbanded = true;
-					for (int i = 0; i < grp.Members.Count; i++)
-					{
-						_byMember.Remove(grp.Members[i]);
-					}
-					grp.Members.Clear();
-				}
-				else if (grp.LeaderId == charId)
-				{
-					grp.LeaderId = grp.Members[0];
-					newLeaderId = grp.LeaderId;
-				}
+		private static bool RemoveMemberLocked(uint charId, List<uint> notifyIds, out uint newLeaderId, out bool disbanded)
+		{
+			newLeaderId = 0;
+			disbanded = false;
+			PartyGroup grp;
+			if (!_byMember.TryGetValue(charId, out grp) || grp == null)
+			{
+				return false;
+			}
+			notifyIds.AddRange(grp.Members);
+			grp.Members.Remove(charId);
+			_byMember.Remove(charId);
+
+			if (grp.LeaderId == charId)
+			{
+				ClearPendingInvitesFromLeaderLocked(charId);
 			}
 
+			if (grp.Members.Count <= 1)
+			{
+				disbanded = true;
+				for (int i = 0; i < grp.Members.Count; i++)
+				{
+					uint remainId = grp.Members[i];
+					_byMember.Remove(remainId);
+					ClearPendingInvitesFromLeaderLocked(remainId);
+				}
+				grp.Members.Clear();
+			}
+			else if (grp.LeaderId == charId)
+			{
+				grp.LeaderId = SelectNextLeaderLocked(grp);
+				newLeaderId = grp.LeaderId;
+			}
+			return true;
+		}
+
+		private static void SendRemovalNotifications(uint charId, List<uint> notifyIds, uint newLeaderId, bool disbanded)
+		{
 			SendPacket leavePkt = new SendPacket(17652);
 			leavePkt.Pack8(13);
 			leavePkt.Pack8(4);
@@ -360,7 +506,7 @@ namespace Server
 			for (int i = 0; i < notifyIds.Count; i++)
 			{
 				Player m = GetOnline(notifyIds[i]);
-				if (m != null) m.Send(leavePkt);
+				if (m != null && !m.isDisconnected()) m.Send(leavePkt);
 			}
 			if (!disbanded && newLeaderId > 0)
 			{
@@ -372,27 +518,51 @@ namespace Server
 				{
 					if (notifyIds[i] == charId) continue;
 					Player m = GetOnline(notifyIds[i]);
-					if (m != null) m.Send(leadPkt);
+					if (m != null && !m.isDisconnected()) m.Send(leadPkt);
 				}
 			}
+		}
+
+		private static bool RemoveMemberInternal(uint charId, bool allowInBattle)
+		{
+			List<uint> notifyIds = new List<uint>();
+			uint newLeaderId = 0;
+			bool disbanded = false;
+			lock (_sync)
+			{
+				if (!allowInBattle && BattleManager.IsInBattle(charId))
+				{
+					return false;
+				}
+				if (!RemoveMemberLocked(charId, notifyIds, out newLeaderId, out disbanded))
+				{
+					return false;
+				}
+			}
+			SendRemovalNotifications(charId, notifyIds, newLeaderId, disbanded);
 			return true;
 		}
 
 		public static void OnLeaderWarped(Player leader, ushort dstMap, ushort dstX, ushort dstY)
 		{
-			if (leader == null || leader.CurMap == null) return;
-			List<uint> members = GetPartyMembers(leader.CharID);
-			if (members.Count <= 1) return;
-			if (!IsLeader(leader.CharID)) return;
+			if (leader == null || leader.CurMap == null || leader.isDisconnected()) return;
+			uint[] members = null;
+			lock (_sync)
+			{
+				PartyGroup grp;
+				if (!_byMember.TryGetValue(leader.CharID, out grp) || grp == null) return;
+				if (grp.LeaderId != leader.CharID || grp.Members.Count <= 1) return;
+				members = grp.Members.ToArray();
+			}
 
 			ushort prevMap = (leader.PrevMap != null) ? leader.PrevMap.DstMap : (ushort)0;
 			List<Player> warpedMembers = new List<Player>();
-			for (int i = 0; i < members.Count; i++)
+			for (int i = 0; i < members.Length; i++)
 			{
 				uint mId = members[i];
 				if (mId == leader.CharID) continue;
 				Player m = GetOnline(mId);
-				if (m == null || m.CurMap == null) continue;
+				if (m == null || m.CurMap == null || m.isDisconnected()) continue;
 				if (BattleManager.IsInBattle(m.CharID)) continue;
 				if (prevMap == 0 || m.CurMap.MapID == prevMap)
 				{

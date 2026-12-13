@@ -15,16 +15,19 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
-			if (r == null || p == null) return;
+			if (r == null || r.CharID == 0 || p == null || p.Buffer == null) return;
 			try
 			{
+				if (p.GetPtr() + 1 > p.Count) return;
 				byte sub = p.Unpack8();
 				string msg;
 				switch (sub)
 				{
 				case 1:
 				{
+					if (p.GetPtr() + 4 > p.Count) return;
 					uint targetId = p.Unpack32();
+					if (targetId == 0) return;
 					Player target = (cGlobal.gCharacterDataBase != null) ? cGlobal.gCharacterDataBase.GetOnlinePlayer(targetId) : null;
 					TradeManager.RequestTrade(r, target, out msg);
 					break;
@@ -33,12 +36,14 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					// Client SEND AC=25 sub=2 (0x006c3a9a / 0x00759189):
 					// [4]=25, [5]=2, [6..9]=gold(4), [10..]=1 byte per offered invSlot (whole slot stack!)
+					if (p.GetPtr() + 4 > p.Count) return;
 					uint gold = p.Unpack32();
 					System.Collections.Generic.List<TradeOfferItem> items = new System.Collections.Generic.List<TradeOfferItem>();
-					if (p.Buffer != null && r.Inv != null)
+					if (r.Inv != null)
 					{
-						System.Collections.Generic.HashSet<byte> seenSlots = new System.Collections.Generic.HashSet<byte>();
-						for (int off = 10; off < p.Buffer.Length; off++)
+						int startOff = p.GetPtr();
+						int limit = Math.Min(p.Buffer.Length, p.Count);
+						for (int off = startOff; off < limit; off++)
 						{
 							byte slot = p.Buffer[off];
 							if (slot >= 1 && slot <= 50)
@@ -49,7 +54,7 @@ namespace Wonderland_Private_Server.ActionCodes
 									slot = inv.Parent;
 									inv = r.Inv[slot];
 								}
-								if (inv != null && inv.ItemID > 0 && inv.Ammt > 0 && seenSlots.Add(slot))
+								if (inv != null && inv.ItemID > 0 && inv.Ammt > 0)
 								{
 									TradeOfferItem oi = new TradeOfferItem();
 									oi.InvSlot = slot;
@@ -65,7 +70,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				case 3:
 				{
 					// Client SEND AC=25 sub=3 (0x006c3b59): [6]=flag(1): 1=Confirm trade, 2=Cancel trade
-					byte flag = (p.Buffer != null && p.Buffer.Length >= 7) ? p.Unpack8() : (byte)2;
+					byte flag = (p.GetPtr() + 1 <= p.Count) ? p.Unpack8() : (byte)2;
 					if (flag == 1)
 					{
 						TradeManager.ConfirmTrade(r, out msg);
@@ -93,12 +98,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 23:
 				{
-					if (p.GetPtr() + 1 <= p.Count)
-					{
-						byte slot = p.Unpack8();
-						byte qty = (p.GetPtr() + 1 <= p.Count) ? p.Unpack8() : (byte)1;
-						TradeManager.SetOfferItem(r, slot, qty, out msg);
-					}
+					if (p.GetPtr() + 1 > p.Count) return;
+					byte slot = p.Unpack8();
+					byte qty = (p.GetPtr() + 1 <= p.Count) ? p.Unpack8() : (byte)1;
+					TradeManager.SetOfferItem(r, slot, qty, out msg);
 					break;
 				}
 					default:
