@@ -1,0 +1,25 @@
+################################################################
+## ac 79 0
+################################################################
+AC 79 (0x4f): RECV(S->C)=0x006e23cd  SEND(C->S)=0x006cedef
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC79 @ 0x006e23cd (ceiling 0x006e2406, inside (no function)) -> PseudoDisassembler ===== */
+  006e23cd: MOV EAX,dword ptr [EBP + -0x8]
+  006e23d0: XOR EBX,EBX
+  006e23d2: MOV BL,byte ptr [EAX]
+  006e23d4: DEC EBX
+  006e23d5: JZ 0x006e23df
+  006e23d7: DEC EBX
+  006e23d8: JZ 0x006e23f2
+  006e23da: JMP 0x006e3362
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC79 @ 0x006cedef (ceiling 0x006cefcf, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006cedef: MOV AL,byte ptr [EBP + -0x6]
+  006cedf2: DEC AL
+  006cedf4: JZ 0x006cee03
+  006cedf6: DEC AL
+  006cedf8: JZ 0x006ceeab
+  006cedfe: JMP 0x006d15cd
+

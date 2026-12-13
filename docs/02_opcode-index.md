@@ -186,7 +186,7 @@
 | S→C | `2` | `0x006dda6f` → `RE_00822ec8` | `"bbD", 29, 2, amount` | **提款回執**：若 `amount <= Player+0x3aa4`，將 `Player+0x3aa4 -= amount` 並呼叫 `FUN_0069b308([0x008b5104])` 刷新 UI（`AC29.SendBankWithdrawAck`） |
 | S→C | `3` | `0x006ddb08` | `"bb", 29, 3` | 顯示 2000ms 系統提示 `0x6e5ad0` |
 | S→C | `4` | `0x006ddb37` → `RE_00823100` | `"bbD", 29, 4, bankGold` | **餘額同步**：直接寫入 `Player+0x3aa4 = bankGold` 並呼叫 `FUN_0069b308([0x008b5104])` 刷新 UI（`AC29.SendBankBalance`） |
-| S→C | `5` | `0x006ddb4b` | `"bb", 29, 5` | 呼叫 `[0x008b5104]->vtable+0x20` — **開啟錢莊／金幣銀行視窗**（已實作 `AC29.SendBankOpen`，由 `AC20.OpenShop d1=9` 接線） |
+| S→C | `5` | `0x006ddb4b` | `"bb", 29, 5` | 呼叫 `[0x008b5104]->vtable+0x20` — **開啟錢莊／金幣銀行視窗**（已實作 `AC29.SendBankOpen`，由 `AC20.OpenShop d1=6` 接線） |
 | S→C | `6` | `0x006ddb5c` | `"bb", 29, 6` | 呼叫 `[0x008b4e98]->vtable+0x20` — **開啟道具倉庫視窗**（已由 `AC30.SendStorageOpen` 使用） |
 | S→C | `7` / `8` | `0x006ddb6d` / `0x006ddb80` | `"bb", 29, 7` / `"bb", 29, 8` | 清除 `[0x008b5104]+0x11c = 0` / `+0x11d = 0` 解鎖錢莊 UI 等待旗標（`AC29.SendBankUnlock`） |
 
@@ -199,7 +199,7 @@
 | S→C | `4` | `0x006ddf9b` → `FUN_007a7c54` | `"bbb", 31, 4, storageSlot` | 清空寵物倉庫格 `storageSlot`（`NpcID = 0`）並刷新 UI（`AC31.SendPetClearSlot`） |
 | S→C | `5` | `0x006ddfb2` → `FUN_007a78dc` | `"bbbb", 31, 5, storageSlot, petSlot` | 將寵物倉庫 `storageSlot` 複製至隨身寵物 `petSlot (1..4)`、重載外觀並刷新 UI（`AC31.SendPetWithdrawAck`） |
 | S→C | `6` | `0x006ddfcf` → `FUN_007a7cbc` | `31, 6, [entry...]` | 整批載入寵物倉庫列表：每筆 `slot(1), npcId(2), u32(+0x2a46), u8(+0x2a45), u32(+0x2a35), 6*u16, 3*u8, u16, nameLen(1)+name, 3*5B skills, 6*u16 equips, 3*u8, u16` |
-| S→C | `7` | `0x006ddfe3` | `"bb", 31, 7` | 呼叫 `[0x008b4584]->vtable+0x20` — **開啟寵物倉庫／寄放視窗**（`AC31.SendPetStorageOpen`，由 `AC20.OpenShop d1=6` 接線） |
+| S→C | `7` | `0x006ddfe3` | `"bb", 31, 7` | 呼叫 `[0x008b4584]->vtable+0x20` — **開啟寵物倉庫／寄放視窗**（`AC31.SendPetStorageOpen`，由 `AC20.OpenShop d1=5` 接線） |
 | S→C | `8` / `9` | `0x006ddff4` / `0x006de012` | `"bb", 31, 8` / `"bb", 31, 9` | 清除 `[0x008b5220]+0x129/0x12a = 0` 與 `[0x008b54a8]+0x4 = 0` UI 鎖（`AC31.SendPetStorageUnlock`） |
 | S→C | `10` | `0x006de025` | `"bb", 31, 10` | 開啟附屬密碼／鎖定輸入對話框（`[0x008b5634]+0x144/+0x145=1`） |
 | S→C | `11` | `0x006de05c` → `FUN_007a81f4` | `"bbbb", 31, 11, storageSlot, petSlot` | 自 `[0x008b54a8] + storageSlot*0x4f + 5` 寫入隨身寵物 `petSlot` 並刷新 UI |
@@ -207,6 +207,21 @@
 | S→C | `13` / `14` | `0x006de0b6` / `0x006de0d8` | `"bb", 31, 13` / `"bb", 31, 14` | 顯示 2000ms 系統提示 `0x6e5bbc` / `0x6e5be8` |
 | S→C | `15` | `0x006de0fa` → `FUN_007a83ac` | `"bbbb", 31, 15, petSlot, storageSlot` | 交換隨身寵物 `petSlot (1..4)` 與倉庫 `storageSlot (1..10)`（注意參數順序與 `sub 3/5` 相反，`AC31.SendPetSwapAck`） |
 | C→S | `1..4` | `0x006c4ba1` (`0x006c4bc1` / `0x006c4c2b` / `0x006c4cd3` / `0x006c4d7b`) | *各分支體待匯出* | 僅確認分派頭 `sub = 1..4`；現 `AC31.ProcessPkt` 記錄並安全回覆 `31, 8` + `31, 9` + `31, 12` 解鎖 |
+
+### `AC = 44` 夥伴／寵物轉生（`OpenShop d1 = 27`，Client SEND `0x006c72e7` / RECV `0x006e0625`，`client_re/ac_handlers/AC44.txt`）
+| 方向 | Sub | Client 位址 / 函式 | Wire Format | 行為與驗證狀態 |
+| :-: | :-: | :--- | :--- | :--- |
+| S→C | `2` | `0x006e07ec` | `"bb", 44, 2` | 呼叫 `[0x008b54fc]->vtable+0x20` — **開啟夥伴／寵物轉生視窗**（對應 `12766 ev=1 sub=3` `OpenShop d1 = 27`） |
+| C→S | `1` | `0x006c72e7` | `"bbb", 44, 1, petSlot(1)` | 讀取 `[0x008b54fc]+0x159`（選擇之寵物槽位 `1..4`）送出夥伴轉生請求 |
+| S→C | `1` | `0x006e063b` | `"bbb", 44, 1, resultCode(1)` | 顯示 2000ms 系統提示：`0`=轉生成功、`1`=沒有所需的轉生信物、`2`=玩家身上沒有可以轉生的寵物、`3`=欲轉生的寵物等級小於30級、`4`=玩家不可重複擁有轉生後的寵物在客棧、`5`=玩家不可重複擁有轉生後的寵物在身上、`6`=所選的為不可成長的寵物、`7`=欲轉生的寵物友好度小於60、`8`=欲轉生的寵物裝備欄沒有清空、`255(0xFF)`=例外錯誤 |
+
+### `AC = 79` 人物轉職／入職與轉職魔鏡（`OpenShop d1 = 10`，Client SEND `0x006cedef` / RECV `0x006e23cd`，`client_re/ac_handlers/AC79.txt`）
+| 方向 | Sub | Client 位址 / 函式 | Wire Format | 行為與驗證狀態 |
+| :-: | :-: | :--- | :--- | :--- |
+| S→C | `1` | `0x006e23df` → `FUN_00835c94` | `"bb", 79, 1` | 依本機玩家 `STR(stat 28)` vs `INT(stat 27)` 開啟轉職視窗：`STR > INT` 開 `[0x008b4a8c]` 物理系（mode=1：殺手/武士/騎士）、`INT > STR` 開 `[0x008b4a8c]` 法術系（mode=2：智者/牧師/先知）、`STR == INT` 開 `[0x008b4884]` 自選物法（對應 `12625 ev=3/4` `OpenShop d1 = 10`） |
+| S→C | `2` | `0x006e23f2` → `FUN_0059ec40` | `"bbb", 79, 2, code(1)` | `code == 1` 時顯示 3000ms 提示 `"物品欄不足無法完成加入職業"`（`0x0059ecb0`） |
+| C→S | `1` | `0x006cee03` | `"bbb", 79, 1, jobId(1)` | 讀取 `[0x008b4a8c]+0x190`（`RebornJob`：`1=Killer, 2=Warrior, 3=Knight, 4=Wit, 5=Priest, 6=Seer`）送出初次轉職／入職請求 |
+| C→S | `2` | `0x006ceeab` | `"bbbbb", 79, 2, jobId(1), mirrorSlot(1), extra(1)` | 讀取 `+0x190` / `+0x1a1` / `+0x1a0`，使用背包中「轉職魔鏡」切換已轉生職業 |
 
 ---
 

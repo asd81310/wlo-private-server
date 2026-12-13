@@ -1,0 +1,167 @@
+################################################################
+## ac 44 0
+################################################################
+AC 44 (0x2c): RECV(S->C)=0x006e0625  SEND(C->S)=0x006c72e7
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC44 @ 0x006e0625 (ceiling 0x006e07fd, inside (no function)) -> PseudoDisassembler ===== */
+  006e0625: MOV EAX,dword ptr [EBP + -0x8]
+  006e0628: XOR EBX,EBX
+  006e062a: MOV BL,byte ptr [EAX]
+  006e062c: DEC EBX
+  006e062d: JZ 0x006e063b
+  006e062f: DEC EBX
+  006e0630: JZ 0x006e07ec
+  006e0636: JMP 0x006e3362
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC44 @ 0x006c72e7 (ceiling 0x006c739a, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006c72e7: MOV AL,byte ptr [EBP + -0x6]
+  006c72ea: DEC AL
+  006c72ec: JNZ 0x006d15cd
+  006c72f2: LEA EAX,[EBP + 0xfffffed0]
+  006c72f8: MOV DL,byte ptr [EBP + -0x5]
+  006c72fb: MOV byte ptr [EAX + 0x1],DL
+  006c72fe: MOV byte ptr [EAX],0x1
+  006c7301: LEA EDX,[EBP + 0xfffffed0]
+  006c7307: LEA EAX,[EBP + 0xfffffecc]
+  006c730d: CALL 0x00402bd0
+  006c7312: LEA EAX,[EBP + 0xfffffec8]
+  006c7318: MOV DL,byte ptr [EBP + -0x6]
+  006c731b: MOV byte ptr [EAX + 0x1],DL
+  006c731e: MOV byte ptr [EAX],0x1
+  006c7321: LEA EDX,[EBP + 0xfffffec8]
+  006c7327: LEA EAX,[EBP + 0xfffffecc]
+  006c732d: MOV CL,0x2
+  006c732f: CALL 0x00402ba0
+  006c7334: LEA EDX,[EBP + 0xfffffecc]
+  006c733a: LEA EAX,[EBP + 0xfffffe78]
+  006c7340: CALL 0x00402bd0
+  006c7345: LEA EAX,[EBP + 0xfffffec8]
+  006c734b: MOV EDX,dword ptr [0x008b54fc]
+  006c7351: MOV EDX,dword ptr [EDX]
+  006c7353: MOV DL,byte ptr [EDX + 0x159]
+  006c7359: MOV byte ptr [EAX + 0x1],DL
+  006c735c: MOV byte ptr [EAX],0x1
+  006c735f: LEA EDX,[EBP + 0xfffffec8]
+  006c7365: LEA EAX,[EBP + 0xfffffe78]
+  006c736b: MOV CL,0x3
+  006c736d: CALL 0x00402ba0
+  006c7372: LEA EDX,[EBP + 0xfffffe78]
+  006c7378: LEA EAX,[EBP + 0xfffff4a0]
+  006c737e: CALL 0x004040c8
+  006c7383: MOV EDX,dword ptr [EBP + 0xfffff4a0]
+  006c7389: MOV EAX,[0x008b5464]
+  006c738e: MOV EAX,dword ptr [EAX]
+  006c7390: CALL 0x0088f6a8
+  006c7395: JMP 0x006d15cd
+
+/* --- Standalone callees from SEND AC44 --- */
+/* ===== SEND AC44 callee FUN_00402bd0 @ 00402bd0 ===== */
+
+void FUN_00402bd0(byte *param_1,byte *param_2)
+
+{
+  uint uVar1;
+  uint uVar2;
+  
+  uVar1 = *param_2 + 1 & 3;
+  uVar2 = *param_2 + 1 >> 2;
+  for (; uVar2 != 0; uVar2 = uVar2 - 1) {
+    *(undefined4 *)param_1 = *(undefined4 *)param_2;
+    param_2 = param_2 + 4;
+    param_1 = param_1 + 4;
+  }
+  for (; uVar1 != 0; uVar1 = uVar1 - 1) {
+    *param_1 = *param_2;
+    param_2 = param_2 + 1;
+    param_1 = param_1 + 1;
+  }
+  return;
+}
+
+
+/* ===== SEND AC44 callee FUN_00402ba0 @ 00402ba0 ===== */
+
+void FUN_00402ba0(byte *param_1,byte *param_2,byte param_3)
+
+{
+  byte bVar1;
+  byte bVar2;
+  byte bVar3;
+  uint uVar4;
+  byte *pbVar5;
+  
+  bVar3 = *param_2;
+  bVar2 = *param_1 + bVar3;
+  if (((!CARRY1(*param_1,bVar3)) && (bVar2 <= param_3)) ||
+     (bVar3 = param_3 - *param_1, bVar2 = param_3, *param_1 <= param_3 && bVar3 != 0)) {
+    bVar1 = *param_1;
+    *param_1 = bVar2;
+    pbVar5 = param_1 + bVar1 + 1;
+    for (uVar4 = (uint)bVar3; param_2 = param_2 + 1, uVar4 != 0; uVar4 = uVar4 - 1) {
+      *pbVar5 = *param_2;
+      pbVar5 = pbVar5 + 1;
+    }
+  }
+  return;
+}
+
+
+/* ===== SEND AC44 callee FUN_004040c8 @ 004040c8 ===== */
+
+void FUN_004040c8(undefined4 param_1,undefined1 *param_2)
+
+{
+  FUN_00403f8c(param_1,param_2 + 1,*param_2);
+  return;
+}
+
+
+/* ===== SEND AC44 callee FUN_0088f6a8 @ 0088f6a8 ===== */
+
+void FUN_0088f6a8(int param_1,undefined4 param_2)
+
+{
+  int iVar1;
+  char cVar2;
+  undefined4 uVar3;
+  undefined4 *in_FS_OFFSET;
+  undefined4 uVar4;
+  undefined *puVar5;
+  undefined4 uStack_20;
+  undefined1 *puStack_1c;
+  undefined1 *puStack_18;
+  undefined4 local_10;
+  undefined4 local_c;
+  undefined4 local_8;
+  
+  local_c = 0;
+  local_10 = 0;
+  puStack_18 = (undefined1 *)0x88f6bf;
+  local_8 = param_2;
+  FUN_004042d8(param_2);
+  puStack_1c = &LAB_0088f753;
+  uStack_20 = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_20;
+  puVar5 = &DAT_0088f768;
+  puStack_18 = (undefined1 *)((int)register0x00000010 + -4);
+  uVar3 = FUN_00404124(local_8);
+  FUN_005049a4(DAT_00c130d4,uVar3,&local_10);
+  uVar3 = local_8;
+  uVar4 = local_10;
+  FUN_004041e4(&local_c,3);
+  FUN_00412ae8(DAT_00c13aa0,local_c);
+  cVar2 = (**(code **)(**(int **)(param_1 + 0x42c) + 0xb4))();
+  if (cVar2 != '\0') {
+    FUN_00403ef8(&DAT_00c25cfc,local_8);
+    iVar1 = **(int **)(param_1 + 0x42c);
+    (**(code **)(iVar1 + 0xb8))(*(int **)(param_1 + 0x42c),0,iVar1,uVar3,uVar4);
+  }
+  *in_FS_OFFSET = uVar3;
+  FUN_00403ec8(&local_10,3,puVar5,&LAB_0088f75a);
+  return;
+}
+
+
+
