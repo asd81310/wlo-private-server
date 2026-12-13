@@ -728,24 +728,24 @@ namespace Server
 		private static readonly Dictionary<byte, TownDest> _teleportTowns = new Dictionary<byte, TownDest>
 		{
 			{ 1,  new TownDest(12000, 1634, 1526, "克蘭村") },
-			{ 2,  new TownDest(12050, 1000, 1000, "威靈村") },
-			{ 3,  new TownDest(11003, 1000, 1000, "基督村") },
-			{ 4,  new TownDest(12100, 1000, 1000, "中國漁村") },
-			{ 5,  new TownDest(12150, 1000, 1000, "瑪雅部落") },
-			{ 6,  new TownDest(12200, 1000, 1000, "復活島長耳部落") },
-			{ 7,  new TownDest(12250, 1000, 1000, "京都") },
-			{ 8,  new TownDest(12300, 1000, 1000, "印度加爾喀達") },
-			{ 9,  new TownDest(12350, 1000, 1000, "南極企鵝村") },
-			{ 10, new TownDest(12450, 1000, 1000, "仁川") },
-			{ 11, new TownDest(12500, 1000, 1000, "開羅") },
-			{ 12, new TownDest(12600, 1000, 1000, "曼谷") },
-			{ 13, new TownDest(12650, 1000, 1000, "印加") },
-			{ 14, new TownDest(12850, 1000, 1000, "邪馬台國") },
-			{ 15, new TownDest(12800, 1000, 1000, "雅典城") },
-			{ 16, new TownDest(13150, 1000, 1000, "康沃爾") },
-			{ 17, new TownDest(13250, 1000, 1000, "棟雷米") },
-			{ 18, new TownDest(13100, 1000, 1000, "波斯") },
-			{ 19, new TownDest(13200, 1000, 1000, "羅馬") }
+			{ 2,  new TownDest(12050, 1376, 689,  "威靈村") },
+			{ 3,  new TownDest(11003, 209,  1476, "基督村") },
+			{ 4,  new TownDest(12100, 1739, 1265, "中國漁村") },
+			{ 5,  new TownDest(12150, 3391, 2224, "瑪雅部落") },
+			{ 6,  new TownDest(12200, 566,  1329, "復活島長耳部落") },
+			{ 7,  new TownDest(12250, 1555, 1886, "京都") },
+			{ 8,  new TownDest(12300, 797,  981,  "印度加爾喀達") },
+			{ 9,  new TownDest(12350, 710,  563,  "南極企鵝村") },
+			{ 10, new TownDest(12450, 403,  427,  "仁川") },
+			{ 11, new TownDest(12500, 3135, 1860, "開羅") },
+			{ 12, new TownDest(12600, 2629, 1358, "曼谷") },
+			{ 13, new TownDest(12650, 673,  3792, "印加") },
+			{ 14, new TownDest(12850, 738,  457,  "邪馬台國") },
+			{ 15, new TownDest(12800, 1695, 1799, "雅典城") },
+			{ 16, new TownDest(13150, 1794, 205,  "康沃爾") },
+			{ 17, new TownDest(13250, 1277, 1476, "棟雷米") },
+			{ 18, new TownDest(13100, 920,  1930, "波斯") },
+			{ 19, new TownDest(13200, 2339, 1340, "羅馬") }
 		};
 
 		public static bool TryUseTeleportScroll(Player r, byte slot, byte destId)
@@ -950,8 +950,8 @@ namespace Server
 					AC23._lastTeleport[r.CharID] = DateTime.Now;
 					WarpData warpData = new WarpData();
 					warpData.DstMap = 13050;
-					warpData.DstX_Axis = 1000;
-					warpData.DstY_Axis = 1000;
+					warpData.DstX_Axis = 1945;
+					warpData.DstY_Axis = 958;
 					try { r.CurMap.Teleport(TeleportType.CmD, r, 0, warpData); } catch { }
 				}
 				r.Send(Tools.FromFormat("bb", 23, 15));

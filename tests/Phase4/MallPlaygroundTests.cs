@@ -909,6 +909,34 @@ static partial class Phase4Tests
 		for (byte s = 1; s <= 50; s++) p.Inv[s].Clear();
 	}
 
+	public static void T51_World_TrainingIslandPassSpawnLand(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 51] 練功島招待卷 (34181) spawns on walkable land 13050 (1945, 958), not sea (1000, 1000)");
+		Type cgType = typeof(WorldServer).Assembly.GetType("System.cGlobal");
+		FieldInfo gWorldF = cgType.GetField("gWorld", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevWorld = gWorldF.GetValue(null);
+		WorldServer ws = (WorldServer)global::System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(WorldServer));
+		FieldInfo mlF = typeof(WorldServer).GetField("MapList", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		if (mlF != null) mlF.SetValue(ws, new global::System.Collections.Concurrent.ConcurrentDictionary<ushort, GameMap>());
+		gWorldF.SetValue(null, ws);
+		try
+		{
+			GameMap m12000 = ws.GetMap(12000);
+			m12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1634, DstY_Axis = 1526 }, 0);
+			p1.Inv.AddItem(34181, 1);
+			byte slot = FindSlot(p1, 34181);
+			Assert(slot > 0, "Added 34181 to bag slot " + slot);
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, slot, 0), "TryUseFunctionalItem(34181) succeeded");
+			Assert(p1.CurMap != null && p1.CurMap.MapID == 13050 && p1.CurX == 1945 && p1.CurY == 958,
+				"34181 warped to 13050 (1945, 958) (got map=" + (p1.CurMap != null ? p1.CurMap.MapID : 0) + " x=" + p1.CurX + " y=" + p1.CurY + ")");
+		}
+		finally
+		{
+			gWorldF.SetValue(null, prevWorld);
+		}
+	}
+
 	private static byte FindSlot(Player p, ushort itemId)
 	{
 		for (byte s = 1; s <= 50; s++)
