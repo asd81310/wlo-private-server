@@ -1311,4 +1311,294 @@ static partial class Phase4Tests
 			p2.LoadFriends("");
 		}
 	}
+
+	public static void T69_World_AC02ChatBoundsAndCommandParsingSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1, cid2 = c.Cid2;
+		Type cgType = typeof(ServerBootstrap).Assembly.GetType("System.cGlobal");
+		FieldInfo fiCdb = (cgType != null) ? cgType.GetField("gCharacterDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
+		CharacterDataBase origCdb = (fiCdb != null) ? (CharacterDataBase)fiCdb.GetValue(null) : c.Cdb;
+		System.Text.Encoding big5 = System.Text.Encoding.GetEncoding(950);
+		Console.WriteLine("[Test 69] AC02 Chat Channel Bounds & Command Parsing Safety");
+
+		Network.ActionCodes.AC02 ac02 = new Network.ActionCodes.AC02();
+		Assert(ac02.ID == 2, "AC02.ID == 2");
+
+		Func<byte, byte[], RecievePacket> makeAc2 = delegate(byte sub, byte[] payload)
+		{
+			int bodyLen = 2 + (payload != null ? payload.Length : 0);
+			byte[] buf = new byte[4 + bodyLen];
+			buf[0] = 244;
+			buf[1] = 68;
+			buf[2] = (byte)(bodyLen & 0xFF);
+			buf[3] = (byte)((bodyLen >> 8) & 0xFF);
+			buf[4] = 2;
+			buf[5] = sub;
+			if (payload != null && payload.Length > 0)
+			{
+				Buffer.BlockCopy(payload, 0, buf, 6, payload.Length);
+			}
+			RecievePacket rp = new RecievePacket(buf);
+			rp.Unpack8(); // consume AC=2 like dispatcher
+			return rp;
+		};
+
+		Action<Player, string> sendCmd = delegate(Player pl, string cmdText)
+		{
+			ac02.ProcessPkt(pl, makeAc2(2, big5.GetBytes(cmdText)));
+		};
+
+		Func<List<byte[]>, byte, uint, bool> hasChannelPkt = delegate(List<byte[]> pkts, byte sub, uint expectedSender)
+		{
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				if (b.Length >= 10 && b[4] == 2 && b[5] == sub && BitConverter.ToUInt32(b, 6) == expectedSender)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		FieldInfo uf = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		byte origSlot = p1.Slot;
+		IMap origMap1 = p1.CurMap;
+		IMap origMap2 = p2.CurMap;
+
+		try
+		{
+			// Ensure p1 & p2 are on the same GenericMap so map chat broadcast works cleanly
+			GenericMap chatMap = new GenericMap(12000);
+			chatMap.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+			chatMap.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 520, DstY_Axis = 500 }, 0);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			// 1. Null player / null packet / truncated AC-only packet / unknown subcode
+			ac02.ProcessPkt(null, null);
+			ac02.ProcessPkt(p1, null);
+			RecievePacket onlyAc = new RecievePacket(new byte[] { 244, 68, 1, 0, 2 });
+			onlyAc.Unpack8();
+			ac02.ProcessPkt(p1, onlyAc);
+			ac02.ProcessPkt(p1, makeAc2(99, new byte[0]));
+			Assert(DrainOutgoingPackets(p1).Count == 0 && DrainOutgoingPackets(p2).Count == 0,
+				"AC02 safely ignored null, truncated, and unknown subcode packets");
+
+			// 2. Truncated / empty / whitespace / overlong chat packets across channels (sub 1, 2, 3, 5)
+			// Sub 1 truncated targetId (only 2 bytes instead of 4)
+			ac02.ProcessPkt(p1, makeAc2(1, new byte[] { 1, 2 }));
+			// Sub 1 valid targetId but empty / whitespace message
+			byte[] cid2Bytes = BitConverter.GetBytes(cid2);
+			ac02.ProcessPkt(p1, makeAc2(1, cid2Bytes));
+			byte[] wsWhisper = new byte[4 + 3];
+			Buffer.BlockCopy(cid2Bytes, 0, wsWhisper, 0, 4);
+			wsWhisper[4] = 0x20; wsWhisper[5] = 0x20; wsWhisper[6] = 0x00;
+			ac02.ProcessPkt(p1, makeAc2(1, wsWhisper));
+			// Sub 2 / 3 / 5 empty & whitespace
+			ac02.ProcessPkt(p1, makeAc2(2, new byte[0]));
+			ac02.ProcessPkt(p1, makeAc2(2, big5.GetBytes("   ")));
+			ac02.ProcessPkt(p1, makeAc2(3, new byte[0]));
+			ac02.ProcessPkt(p1, makeAc2(5, new byte[0]));
+			Assert(DrainOutgoingPackets(p1).Count == 0 && DrainOutgoingPackets(p2).Count == 0,
+				"AC02 safely ignored truncated, empty, and whitespace-only chat packets");
+
+			// Overlong messages (> MaxChatBytes) must NOT broadcast and must notify sender safely
+			byte[] hugePayload = new byte[Network.ActionCodes.AC02.MaxChatBytes + 64];
+			for (int i = 0; i < hugePayload.Length; i++) hugePayload[i] = (byte)'A';
+			byte[] hugeWhisper = new byte[4 + hugePayload.Length];
+			Buffer.BlockCopy(cid2Bytes, 0, hugeWhisper, 0, 4);
+			Buffer.BlockCopy(hugePayload, 0, hugeWhisper, 4, hugePayload.Length);
+
+			ac02.ProcessPkt(p1, makeAc2(1, hugeWhisper));
+			ac02.ProcessPkt(p1, makeAc2(2, hugePayload));
+			ac02.ProcessPkt(p1, makeAc2(3, hugePayload));
+			ac02.ProcessPkt(p1, makeAc2(5, hugePayload));
+			List<byte[]> p1Over = DrainOutgoingPackets(p1);
+			List<byte[]> p2Over = DrainOutgoingPackets(p2);
+			Assert(p1Over.Count == 4 && hasChannelPkt(p1Over, 2, cid1) && p2Over.Count == 0,
+				"AC02 rejected overlong messages on sub 1/2/3/5 with local notice and zero broadcast to p2");
+
+			// 3. Offline / invalid whisper (sub 1) & valid whisper
+			byte[] offlineBytes = BitConverter.GetBytes(8888888u);
+			byte[] hiBytes = big5.GetBytes("hello");
+			byte[] offWhisper = new byte[4 + hiBytes.Length];
+			Buffer.BlockCopy(offlineBytes, 0, offWhisper, 0, 4);
+			Buffer.BlockCopy(hiBytes, 0, offWhisper, 4, hiBytes.Length);
+			ac02.ProcessPkt(p1, makeAc2(1, offWhisper));
+			List<byte[]> p1OffWhisp = DrainOutgoingPackets(p1);
+			Assert(hasChannelPkt(p1OffWhisp, 2, cid1) && DrainOutgoingPackets(p2).Count == 0,
+				"Whisper to offline CharID emitted local notice without throwing");
+
+			byte[] zeroWhisper = new byte[4 + hiBytes.Length];
+			Buffer.BlockCopy(hiBytes, 0, zeroWhisper, 4, hiBytes.Length);
+			ac02.ProcessPkt(p1, makeAc2(1, zeroWhisper));
+			Assert(hasChannelPkt(DrainOutgoingPackets(p1), 2, cid1),
+				"Whisper to CharID=0 emitted local notice without throwing");
+
+			byte[] okWhisper = new byte[4 + hiBytes.Length];
+			Buffer.BlockCopy(cid2Bytes, 0, okWhisper, 0, 4);
+			Buffer.BlockCopy(hiBytes, 0, okWhisper, 4, hiBytes.Length);
+			ac02.ProcessPkt(p1, makeAc2(1, okWhisper));
+			Assert(hasChannelPkt(DrainOutgoingPackets(p2), 1, cid1),
+				"Valid whisper delivered AC 2,1 to online target p2");
+			DrainOutgoingPackets(p1);
+
+			// 4. Party chat (sub 3): unpartied safely notifies; partied delivers to teammate
+			ac02.ProcessPkt(p1, makeAc2(3, hiBytes));
+			Assert(hasChannelPkt(DrainOutgoingPackets(p1), 2, cid1) && DrainOutgoingPackets(p2).Count == 0,
+				"Party chat while unpartied emitted local notice without throwing");
+
+			string partyMsg;
+			PartyManager.Invite(p1, p2, out partyMsg);
+			PartyManager.AcceptInvite(p2, 0, out partyMsg);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			ac02.ProcessPkt(p1, makeAc2(3, hiBytes));
+			Assert(hasChannelPkt(DrainOutgoingPackets(p2), 3, cid1) && DrainOutgoingPackets(p1).Count == 0,
+				"Party chat while in party delivered AC 2,3 to teammate p2");
+			PartyManager.Leave(p1);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			// 5. World chat (sub 5) & null CurMap / null gCharacterDataBase safety
+			ac02.ProcessPkt(p1, makeAc2(5, hiBytes));
+			Assert(hasChannelPkt(DrainOutgoingPackets(p2), 5, cid1),
+				"World chat (sub 5) delivered AC 2,5 to online player p2");
+			DrainOutgoingPackets(p1);
+
+			p1.CurMap = null;
+			if (fiCdb != null) fiCdb.SetValue(null, null);
+			ac02.ProcessPkt(p1, makeAc2(1, okWhisper));
+			ac02.ProcessPkt(p1, makeAc2(2, hiBytes));
+			ac02.ProcessPkt(p1, makeAc2(3, hiBytes));
+			ac02.ProcessPkt(p1, makeAc2(5, hiBytes));
+			if (fiCdb != null) fiCdb.SetValue(null, origCdb);
+			p1.CurMap = chatMap;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			Assert(true, "AC02 handled CurMap == null and gCharacterDataBase == null safely across sub 1/2/3/5");
+
+			// 6. Command parsing safety (with GMlvl == 0 preserved for single-player testing!)
+			User testUsr = new User();
+			testUsr.DataBaseID = cid1 - 10000u;
+			testUsr.UserName = "__t69_ac02";
+			testUsr.IM = 500;
+			testUsr.GMlvl = 0;
+			p1.Slot = 1;
+			if (uf != null) uf.SetValue(p1, testUsr);
+
+			// 6a. :im invalid args (negative / zero / overflow / non-numeric) must NOT mutate IM
+			int imBefore = testUsr.IM;
+			DrainOutgoingPackets(p1);
+			sendCmd(p1, ":im -100");
+			sendCmd(p1, ":im 0");
+			sendCmd(p1, ":im 9999999999");
+			sendCmd(p1, ":im 2000000");
+			sendCmd(p1, ":im abc");
+			List<byte[]> imBadOut = DrainOutgoingPackets(p1);
+			Assert(testUsr.IM == imBefore && imBadOut.Count == 5 && hasChannelPkt(imBadOut, 2, cid1),
+				":im rejected negative/zero/overflow/non-numeric args with notice and preserved IM=" + imBefore);
+
+			// 6b. :item invalid args (missing / itemId=0 / overflow / negative / qty=999999 / non-numeric) must NOT add items
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+			sendCmd(p1, ":item");
+			sendCmd(p1, ":item add");
+			sendCmd(p1, ":item add 0 1");
+			sendCmd(p1, ":item add -5 1");
+			sendCmd(p1, ":item add 99999 1");
+			sendCmd(p1, ":item add abc 1");
+			sendCmd(p1, ":item add 41001 0");
+			sendCmd(p1, ":item add 41001 -2");
+			sendCmd(p1, ":item add 41001 999999");
+			sendCmd(p1, ":item add 41001 xyz");
+			List<byte[]> itemBadOut = DrainOutgoingPackets(p1);
+			bool anyBagItem = false;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID != 0) { anyBagItem = true; break; } }
+			Assert(!anyBagItem && itemBadOut.Count == 10 && hasChannelPkt(itemBadOut, 2, cid1),
+				":item rejected all malformed/overflow/negative/zero args without mutating inventory");
+
+			// Single-player command usability check: GMlvl == 0 can still run valid :item add
+			sendCmd(p1, ":item add 41001 2");
+			Assert(p1.Inv.ContainsItem(41001),
+				"Single-player test command ':item add 41001 2' still works with GMlvl == 0");
+			DrainOutgoingPackets(p1);
+
+			// 6c. :warp invalid args (missing / mapId=0 / mapId=99999 / negative / non-numeric / CurMap==null)
+			ushort origX = p1.CurX, origY = p1.CurY;
+			IMap mapBeforeWarp = p1.CurMap;
+			DrainOutgoingPackets(p1);
+			sendCmd(p1, ":warp");
+			sendCmd(p1, ":warp 12000 500");
+			sendCmd(p1, ":warp 0 500 500");
+			sendCmd(p1, ":warp 99999 500 500");
+			sendCmd(p1, ":warp -1 500 500");
+			sendCmd(p1, ":warp abc 500 500");
+			sendCmd(p1, ":warp 12000 -10 500");
+			sendCmd(p1, ":warp 12000 500 99999");
+			p1.CurMap = null;
+			sendCmd(p1, ":warp 12000 500 500");
+			p1.CurMap = chatMap;
+			List<byte[]> warpBadOut = DrainOutgoingPackets(p1);
+			Assert(p1.CurMap == mapBeforeWarp && p1.CurX == origX && p1.CurY == origY
+				&& warpBadOut.Count == 9 && hasChannelPkt(warpBadOut, 2, cid1),
+				":warp rejected missing/zero/overflow/negative/non-numeric/null-map args safely");
+
+			// 6d. :pet invalid args (missing / npcId=0 / overflow / negative / slot out of 1..4 / non-numeric)
+			int petCountBefore = p1.GetPetsSnapshot().Count;
+			DrainOutgoingPackets(p1);
+			sendCmd(p1, ":pet add");
+			sendCmd(p1, ":pet add 0");
+			sendCmd(p1, ":pet add -1");
+			sendCmd(p1, ":pet add 99999");
+			sendCmd(p1, ":pet add abc");
+			sendCmd(p1, ":pet active");
+			sendCmd(p1, ":pet active 0");
+			sendCmd(p1, ":pet active -1");
+			sendCmd(p1, ":pet active 5");
+			sendCmd(p1, ":pet active 999");
+			sendCmd(p1, ":pet active abc");
+			sendCmd(p1, ":pet del");
+			sendCmd(p1, ":pet del 0");
+			sendCmd(p1, ":pet del -1");
+			sendCmd(p1, ":pet del 9");
+			sendCmd(p1, ":pet del abc");
+			List<byte[]> petBadOut = DrainOutgoingPackets(p1);
+			Assert(p1.GetPetsSnapshot().Count == petCountBefore && petBadOut.Count == 16 && hasChannelPkt(petBadOut, 2, cid1),
+				":pet rejected all malformed/overflow/negative/out-of-range args safely");
+
+			// 6e. :tent invalid args (missing / negative / overflow / non-numeric / enter with CurMap==null)
+			ushort origFloor = p1.Tent.FloorColor;
+			ushort origWall = p1.Tent.WallColor;
+			DrainOutgoingPackets(p1);
+			sendCmd(p1, ":tent floor");
+			sendCmd(p1, ":tent floor -1");
+			sendCmd(p1, ":tent floor 99999");
+			sendCmd(p1, ":tent floor abc");
+			sendCmd(p1, ":tent wall");
+			sendCmd(p1, ":tent wall -5");
+			sendCmd(p1, ":tent wall 99999");
+			sendCmd(p1, ":tent wall xyz");
+			p1.CurMap = null;
+			sendCmd(p1, ":tent enter");
+			sendCmd(p1, ":tent exit");
+			p1.CurMap = chatMap;
+			List<byte[]> tentBadOut = DrainOutgoingPackets(p1);
+			Assert(p1.Tent.FloorColor == origFloor && p1.Tent.WallColor == origWall
+				&& tentBadOut.Count == 10 && hasChannelPkt(tentBadOut, 2, cid1),
+				":tent rejected missing/negative/overflow/non-numeric/null-map args without corrupting floor/wall");
+		}
+		finally
+		{
+			if (fiCdb != null) fiCdb.SetValue(null, origCdb);
+			if (uf != null) uf.SetValue(p1, null);
+			p1.Slot = origSlot;
+			p1.CurMap = origMap1;
+			p2.CurMap = origMap2;
+			PartyManager.OnPlayerDisconnect(cid1);
+			PartyManager.OnPlayerDisconnect(cid2);
+		}
+	}
 }

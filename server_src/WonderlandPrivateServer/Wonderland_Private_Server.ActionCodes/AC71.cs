@@ -5,6 +5,7 @@ using Game;
 using Game.Code;
 using Network;
 using Network.ActionCodes;
+using Server;
 
 namespace Wonderland_Private_Server.ActionCodes
 {
@@ -91,14 +92,44 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private static bool IsPlayerBusy(Player r)
+		{
+			if (r == null) return true;
+			if (r.MyBattle != null) return true;
+			if (r.CharID > 0 && BattleManager.IsInBattle(r.CharID)) return true;
+			if (r.CharID > 0 && TradeManager.IsInTrade(r.CharID)) return true;
+			return false;
+		}
+
+		private static bool IsKnownMachineSub(byte sub)
+		{
+			return sub == 6 || sub == 7 || sub == 8 || sub == 9 || sub == 22;
+		}
+
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
-			if (r == null || p == null || p.GetPtr() >= p.Count)
+			if (r == null || p == null || p.Buffer == null)
 			{
 				return;
 			}
+			if (p.GetPtr() >= p.Count)
+			{
+				r.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
 			byte sub = p.Unpack8();
-			byte payMode = (p.GetPtr() < p.Count) ? p.Unpack8() : (byte)1;
+			if (!IsKnownMachineSub(sub))
+			{
+				PacketTrace.Unhandled(r, p, "AC71 unhandled sub");
+				r.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			if (p.GetPtr() >= p.Count)
+			{
+				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
+				return;
+			}
+			byte payMode = p.Unpack8();
 			try
 			{
 				File.AppendAllText(System.ServerLog.LogPath("_playground_debug.log"),
@@ -106,6 +137,11 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			catch
 			{
+			}
+			if (r.Inv == null || IsPlayerBusy(r) || (payMode != 1 && payMode != 2))
+			{
+				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
+				return;
 			}
 			switch (sub)
 			{
@@ -122,9 +158,6 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 9:
 				HandleBoxing(r, payMode);
 				return;
-			default:
-				PacketTrace.Unhandled(r, p, "AC71 unhandled sub");
-				return;
 			}
 		}
 
@@ -138,7 +171,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private static bool TryPay(Player r, byte payMode, int imCost, byte tokenCost)
 		{
-			if (r == null || r.Inv == null)
+			if (r == null || r.Inv == null || imCost < 0)
 			{
 				return false;
 			}
@@ -162,20 +195,34 @@ namespace Wonderland_Private_Server.ActionCodes
 					return false;
 				}
 				int rem = tokenCost;
+				int removedTotal = 0;
 				for (byte s = 1; s <= 50 && rem > 0; s++)
 				{
 					InvItem it = r.Inv[s];
 					if (it != null && it.ItemID == PlaygroundTokenItemId && it.Ammt > 0)
 					{
 						byte take = (byte)Math.Min(rem, (int)it.Ammt);
-						r.Inv.RemoveItem(s, take, true);
-						rem -= take;
+						InvItem removed = r.Inv.RemoveItem(s, take, true);
+						if (removed != null && removed.ItemID == PlaygroundTokenItemId && removed.Ammt > 0)
+						{
+							removedTotal += removed.Ammt;
+							rem -= removed.Ammt;
+						}
 					}
+				}
+				if (rem > 0)
+				{
+					if (removedTotal > 0)
+					{
+						r.Inv.AddItem(PlaygroundTokenItemId, (byte)Math.Min(removedTotal, 255));
+					}
+					return false;
 				}
 				return true;
 			}
 			if (payMode == 1)
 			{
+				if (r.UserAcc == null) return false;
 				return AC75.DeductIM(r, imCost);
 			}
 			return false;
@@ -246,7 +293,16 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
-			if (r.Inv.AddItem(itemId, 1) <= 0)
+			int added = 0;
+			try
+			{
+				added = r.Inv.AddItem(itemId, 1);
+			}
+			catch
+			{
+				added = 0;
+			}
+			if (added <= 0)
 			{
 				RefundPayment(r, payMode, 15, 1);
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
@@ -283,7 +339,16 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 8, 2));
 				return;
 			}
-			if (r.Inv.AddItem(itemId, 1) <= 0)
+			int added = 0;
+			try
+			{
+				added = r.Inv.AddItem(itemId, 1);
+			}
+			catch
+			{
+				added = 0;
+			}
+			if (added <= 0)
 			{
 				RefundPayment(r, payMode, 10, 1);
 				r.Send(Tools.FromFormat("bbb", 71, 8, 2));
@@ -325,7 +390,16 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 7, 2));
 				return;
 			}
-			if (r.Inv.AddItem(itemId, 1) <= 0)
+			int added = 0;
+			try
+			{
+				added = r.Inv.AddItem(itemId, 1);
+			}
+			catch
+			{
+				added = 0;
+			}
+			if (added <= 0)
 			{
 				RefundPayment(r, payMode, 10, 1);
 				r.Send(Tools.FromFormat("bbb", 71, 7, 2));
@@ -348,7 +422,16 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 9, 2));
 				return;
 			}
-			if (r.Inv.AddItem(itemId, 1) <= 0)
+			int added = 0;
+			try
+			{
+				added = r.Inv.AddItem(itemId, 1);
+			}
+			catch
+			{
+				added = 0;
+			}
+			if (added <= 0)
 			{
 				RefundPayment(r, payMode, 10, 1);
 				r.Send(Tools.FromFormat("bbb", 71, 9, 2));

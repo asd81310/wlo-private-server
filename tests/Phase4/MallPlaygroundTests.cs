@@ -975,4 +975,362 @@ static partial class Phase4Tests
 			if (p.Inv[s].ItemID == itemId) total += p.Inv[s].Ammt;
 		return total;
 	}
+
+	private static byte[] BuildAC75BuyBytes(byte rows, ushort itemId, byte cat, byte qty, ushort order)
+	{
+		byte[] raw = new byte[7 + rows * 6];
+		ushort bodyLen = (ushort)(raw.Length - 4);
+		raw[0] = 244;
+		raw[1] = 68;
+		raw[2] = (byte)(bodyLen & 0xFF);
+		raw[3] = (byte)(bodyLen >> 8);
+		raw[4] = 75;
+		raw[5] = 1;
+		raw[6] = rows;
+		for (int i = 0; i < rows; i++)
+		{
+			int off = 7 + i * 6;
+			raw[off] = (byte)(itemId & 0xFF);
+			raw[off + 1] = (byte)(itemId >> 8);
+			raw[off + 2] = cat;
+			raw[off + 3] = qty;
+			raw[off + 4] = (byte)(order & 0xFF);
+			raw[off + 5] = (byte)(order >> 8);
+		}
+		return raw;
+	}
+
+	private static void DispatchRawAC75(AC75 ac75, Player p, byte[] raw)
+	{
+		RecievePacket rp = new RecievePacket(raw);
+		rp.Unpack8();
+		ac75.ProcessPkt(p, rp);
+	}
+
+	private static void DispatchRawAC71(AC71 ac71, Player p, byte[] raw)
+	{
+		RecievePacket rp = new RecievePacket(raw);
+		rp.Unpack8();
+		ac71.ProcessPkt(p, rp);
+	}
+
+	private static void DispatchRawAC91(AC91 ac91, Player p, byte[] raw)
+	{
+		RecievePacket rp = new RecievePacket(raw);
+		rp.Unpack8();
+		ac91.ProcessPkt(p, rp);
+	}
+
+	private static bool HasAC75Receipt(List<byte[]> pkts, byte expectedSuccess)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 13 && b[4] == 75 && b[5] == 4 && b[12] == expectedSuccess)
+				return true;
+		}
+		return false;
+	}
+
+	private static bool HasAC71Reply(List<byte[]> pkts, byte sub, byte code)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 7 && b[4] == 71 && b[5] == sub && b[6] == code)
+				return true;
+		}
+		return false;
+	}
+
+	public static void T67_Mall_AC75AndAC71BoundsAndRollbackSafety(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 67] Mall (AC75), Playground (AC71) & Lucky Bag Preview (AC91) Bounds, Battle/Trade & Rollback Safety");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		ClearBag(p1);
+		ClearBag(p2);
+
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		fiUdb.SetValue(null, udb);
+
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		FieldInfo fiInv = typeof(Player).GetField("m_inv", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+
+		User testUsr = new User();
+		testUsr.DataBaseID = cid1 - 10000u;
+		testUsr.UserName = "phase4_t67_mall";
+		testUsr.IM = 500;
+		fiUa.SetValue(p1, testUsr);
+		p1.Slot = 1;
+		Assert(p1.CharID == cid1, "67.0 Injected User preserves p1.CharID == cid1 (" + p1.CharID + ")");
+
+		AC75 ac75 = new AC75();
+		AC71 ac71 = new AC71();
+		AC91 ac91 = new AC91();
+
+		try
+		{
+			// 67a. AC75 null & truncated packets safety
+			ac75.ProcessPkt(null, null);
+			ac75.ProcessPkt(p1, null);
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, new byte[] { 244, 68, 1, 0, 75 }); // missing sub
+			Assert(p1.UserAcc.IM == 500, "67a AC75 missing sub did not throw or change IM");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, new byte[] { 244, 68, 2, 0, 75, 1 }); // missing rows
+			Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8) && p1.UserAcc.IM == 500,
+				"67a AC75 truncated buy (missing rows) unlocked with 20,8 and kept IM=500");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, new byte[] { 244, 68, 6, 0, 75, 1, 1, 0xD7, 0x84, 3 }); // truncated row (<6B)
+			Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8) && p1.UserAcc.IM == 500,
+				"67a AC75 truncated buy row (<6B) unlocked with 20,8 and kept IM=500");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, new byte[] { 244, 68, 3, 0, 75, 1, 0 }); // rows=0
+			DispatchRawAC75(ac75, p1, new byte[] { 244, 68, 3, 0, 75, 1, 8 }); // rows=8 (>7)
+			Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8) && p1.UserAcc.IM == 500,
+				"67a AC75 invalid rows (0 and 8) rejected cleanly");
+
+			// UserAcc == null & Inv == null guards
+			byte[] validBuy34007 = BuildAC75BuyBytes(1, 34007, 3, 1, 339);
+			fiUa.SetValue(p1, null);
+			try
+			{
+				DrainOutgoingPackets(p1);
+				DispatchRawAC75(ac75, p1, validBuy34007);
+				Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8) && CountItem(p1, 34007) == 0,
+					"67a AC75 buy with UserAcc==null rejected cleanly without adding items");
+			}
+			finally
+			{
+				fiUa.SetValue(p1, testUsr);
+			}
+
+			if (fiInv != null)
+			{
+				object savedInv = fiInv.GetValue(p1);
+				fiInv.SetValue(p1, null);
+				try
+				{
+					DrainOutgoingPackets(p1);
+					DispatchRawAC75(ac75, p1, validBuy34007);
+					Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8) && p1.UserAcc.IM == 500,
+						"67a AC75 buy with Inv==null rejected cleanly without deducting IM");
+				}
+				finally
+				{
+					fiInv.SetValue(p1, savedInv);
+				}
+			}
+
+			// 67b. AC75 zero quantity, over-limit quantity (>50), overflow & insufficient IM / non-negative IM
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, BuildAC75BuyBytes(1, 34007, 3, 0, 339));
+			Assert(HasAC75Receipt(DrainOutgoingPackets(p1), 0) && p1.UserAcc.IM == 500 && CountItem(p1, 34007) == 0,
+				"67b AC75 qty=0 rejected with 75,4 success=0 and IM unchanged");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, BuildAC75BuyBytes(1, 34007, 3, 51, 339));
+			Assert(HasAC75Receipt(DrainOutgoingPackets(p1), 0) && p1.UserAcc.IM == 500 && CountItem(p1, 34007) == 0,
+				"67b AC75 qty=51 (>50 cap) rejected with 75,4 success=0 and IM unchanged");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, BuildAC75BuyBytes(1, 34007, 3, 255, 339));
+			Assert(HasAC75Receipt(DrainOutgoingPackets(p1), 0) && p1.UserAcc.IM == 500 && CountItem(p1, 34007) == 0,
+				"67b AC75 qty=255 rejected with 75,4 success=0 and IM unchanged");
+
+			// Large multi-row total (7 rows x qty 50 x cost 285 = 99,750 IM) computed in long -> rejected on IM=500
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, BuildAC75BuyBytes(7, 35103, 3, 50, 338));
+			Assert(HasAC75Receipt(DrainOutgoingPackets(p1), 0) && p1.UserAcc.IM == 500 && CountItem(p1, 35103) == 0,
+				"67b AC75 large multi-row total (99,750 IM) rejected without overflow or deduction");
+
+			// Insufficient IM (49 < 50) & IM=0 never becomes negative
+			p1.UserAcc.IM = 49;
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, validBuy34007);
+			Assert(HasAC75Receipt(DrainOutgoingPackets(p1), 0) && p1.UserAcc.IM == 49 && CountItem(p1, 34007) == 0,
+				"67b AC75 insufficient IM (49 < 50) rejected without going negative");
+
+			MethodInfo miDeduct = typeof(AC75).GetMethod("DeductIM", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			if (miDeduct != null)
+			{
+				bool negCostOk = (bool)miDeduct.Invoke(null, new object[] { p1, -1 });
+				Assert(!negCostOk && p1.UserAcc.IM == 49, "67b AC75.DeductIM rejected negative cost");
+			}
+			p1.UserAcc.IM = 500;
+
+			// 67c. AC75 In-Battle & In-Trade guards
+			List<NpcInfo> mobs67 = new List<NpcInfo>();
+			NpcInfo m67 = NpcDatLoader.Get(17003);
+			if (m67 == null) { m67 = new NpcInfo { NpcID = 17003, Name = "Slime", Level = 1, HP = 40, SP = 10 }; }
+			mobs67.Add(m67);
+			Assert(BattleManager.StartWildBattle(p1, mobs67, 140), "67c Started battle for AC75/AC71 in-battle guard");
+			try
+			{
+				Assert(BattleManager.IsInBattle(p1.CharID), "67c BattleManager.IsInBattle(p1.CharID) is true");
+				DrainOutgoingPackets(p1);
+				DispatchRawAC75(ac75, p1, validBuy34007);
+				List<byte[]> batBuyOut = DrainOutgoingPackets(p1);
+				Assert(HasAC75Receipt(batBuyOut, 0) && HasPacket(batBuyOut, 20, 8) && p1.UserAcc.IM == 500 && CountItem(p1, 34007) == 0,
+					"67c AC75 buy blocked in battle without deducting IM");
+
+				// AC71 blocked in battle (both token and IM) with 71,sub,2 unlock
+				p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 3);
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 6, 2 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), 6, 2) && CountItem(p1, 34007) == 3 && p1.UserAcc.IM == 500,
+					"67c AC71 gacha (token) blocked in battle with 71,6,2 unlock");
+
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 6, 1 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), 6, 2) && CountItem(p1, 34007) == 3 && p1.UserAcc.IM == 500,
+					"67c AC71 gacha (IM) blocked in battle with 71,6,2 unlock");
+			}
+			finally
+			{
+				BattleManager.ForceClear(cid1);
+			}
+
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 3);
+			string tradeMsg;
+			Assert(TradeManager.RequestTrade(p1, p2, out tradeMsg) && TradeManager.IsInTrade(p1.CharID),
+				"67c Opened trade session for AC75/AC71 in-trade guard");
+			try
+			{
+				DrainOutgoingPackets(p1);
+				DispatchRawAC75(ac75, p1, validBuy34007);
+				List<byte[]> trdBuyOut = DrainOutgoingPackets(p1);
+				Assert(HasAC75Receipt(trdBuyOut, 0) && HasPacket(trdBuyOut, 20, 8) && p1.UserAcc.IM == 500 && CountItem(p1, 34007) == 3,
+					"67c AC75 buy blocked in trade without deducting IM");
+
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 6, 2 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), 6, 2) && CountItem(p1, 34007) == 3 && p1.UserAcc.IM == 500,
+					"67c AC71 gacha (token) blocked in trade with 71,6,2 unlock");
+
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 6, 1 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), 6, 2) && CountItem(p1, 34007) == 3 && p1.UserAcc.IM == 500,
+					"67c AC71 gacha (IM) blocked in trade with 71,6,2 unlock");
+			}
+			finally
+			{
+				TradeManager.CancelTrade(p1);
+				TradeManager.OnPlayerDisconnect(cid1);
+				TradeManager.OnPlayerDisconnect(cid2);
+			}
+
+			// 67d. AC75 Full Bag (50/50) & Insufficient Partial Space -> MUST NOT deduct IM
+			ClearBag(p1);
+			for (byte s = 1; s <= 50; s++) p1.Inv.AddItem((ushort)34163, 1);
+			Assert(p1.Inv.unFilledCount == 0, "67d Bag filled 50/50 with non-stackable 34163");
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, validBuy34007);
+			Assert(HasAC75Receipt(DrainOutgoingPackets(p1), 0) && p1.UserAcc.IM == 500 && CountItem(p1, 34007) == 0,
+				"67d AC75 full bag rejected without deducting IM");
+
+			// 1 free slot left, try buying 2x non-stackable 34163 (needs 2 slots) -> rejected cleanly with no partial add
+			p1.Inv[50].Clear();
+			Assert(p1.Inv.unFilledCount == 1, "67d Bag has exactly 1 free slot");
+			DrainOutgoingPackets(p1);
+			DispatchRawAC75(ac75, p1, BuildAC75BuyBytes(1, 34163, 3, 2, 308));
+			Assert(HasAC75Receipt(DrainOutgoingPackets(p1), 0) && p1.UserAcc.IM == 500 && p1.Inv[50].ItemID == 0,
+				"67d AC75 insufficient slots for 2x non-stackable rejected with no IM deduction and no partial item");
+
+			// 67e. AC71 truncated packets, insufficient token 34007, full-bag no-deduct & unlock packets
+			ac71.ProcessPkt(null, null);
+			ac71.ProcessPkt(p1, null);
+
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 1, 0, 71 }); // missing sub
+			Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8) && p1.UserAcc.IM == 500,
+				"67e AC71 missing sub unlocked with 20,8 and kept IM=500");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 2, 0, 71, 6 }); // truncated missing payMode
+			Assert(HasAC71Reply(DrainOutgoingPackets(p1), 6, 2) && p1.UserAcc.IM == 500,
+				"67e AC71 truncated (missing payMode) rejected with 71,6,2 unlock and kept IM=500");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 6, 99 }); // invalid payMode
+			Assert(HasAC71Reply(DrainOutgoingPackets(p1), 6, 2) && p1.UserAcc.IM == 500,
+				"67e AC71 invalid payMode=99 rejected with 71,6,2 unlock");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 99, 1 }); // unknown sub
+			Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8) && p1.UserAcc.IM == 500,
+				"67e AC71 unknown sub=99 unlocked with 20,8");
+
+			// Insufficient token 34007 (0 tokens)
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 6, 2 });
+			Assert(HasAC71Reply(DrainOutgoingPackets(p1), 6, 2) && CountItem(p1, 34007) == 0 && p1.UserAcc.IM == 500,
+				"67e AC71 insufficient token 34007 rejected with 71,6,2 unlock");
+
+			// Full bag (49x 34163 + slot 50 has full stack 34007x50) -> none of the 5 machines may deduct 34007 or IM
+			ClearBag(p1);
+			for (byte s = 1; s <= 49; s++) p1.Inv.AddItem((ushort)34163, 1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 50);
+			Assert(p1.Inv.unFilledCount == 0 && CountItem(p1, 34007) == 50,
+				"67e Bag full 50/50 with full stack 50x token 34007 in slot 50");
+
+			byte[] machines = new byte[] { 6, 22, 7, 8, 9 };
+			for (int mi = 0; mi < machines.Length; mi++)
+			{
+				byte msub = machines[mi];
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 2 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), msub, 2) && CountItem(p1, 34007) == 50,
+					"67e AC71 sub=" + msub + " full bag did not deduct 34007 and emitted 71," + msub + ",2");
+			}
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 6, 1 });
+			Assert(HasAC71Reply(DrainOutgoingPackets(p1), 6, 2) && p1.UserAcc.IM == 500,
+				"67e AC71 full bag payMode=1 did not deduct IM and emitted 71,6,2");
+
+			// 67f. AC91 null, truncated & unknown itemId safety
+			ac91.ProcessPkt(null, null);
+			ac91.ProcessPkt(p1, null);
+			Assert(!AC91.SendPreview(null, 56479), "67f AC91.SendPreview(null, 56479) returned false");
+			Assert(!AC91.SendPreview(p1, 0), "67f AC91.SendPreview(p1, 0) returned false");
+			Assert(!AC91.SendPreview(p1, 65535), "67f AC91.SendPreview(p1, 65535) returned false");
+			Assert(!AC91.SendPreview(p1, 34007), "67f AC91.SendPreview(p1, 34007 non-bag) returned false");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC91(ac91, p1, new byte[] { 244, 68, 1, 0, 91 }); // missing sub
+			DispatchRawAC91(ac91, p1, new byte[] { 244, 68, 2, 0, 91, 1 }); // missing bagItemId
+			DispatchRawAC91(ac91, p1, new byte[] { 244, 68, 3, 0, 91, 1, 0x9F }); // 1-byte truncated bagItemId
+			DispatchRawAC91(ac91, p1, new byte[] { 244, 68, 5, 0, 91, 1, 0, 0, 0 }); // bagItemId=0
+			DispatchRawAC91(ac91, p1, new byte[] { 244, 68, 5, 0, 91, 1, 0xFF, 0xFF, 0 }); // unknown bagItemId=65535
+			DispatchRawAC91(ac91, p1, new byte[] { 244, 68, 5, 0, 91, 99, 0x9F, 0xDC, 0 }); // unknown sub=99
+			Assert(DrainOutgoingPackets(p1).Count == 0, "67f AC91 truncated/unknown/invalid inputs emitted 0 packets and did not throw");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			TradeManager.OnPlayerDisconnect(cid1);
+			TradeManager.OnPlayerDisconnect(cid2);
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
+		}
+	}
 }

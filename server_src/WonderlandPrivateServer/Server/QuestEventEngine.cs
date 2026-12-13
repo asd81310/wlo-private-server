@@ -196,149 +196,163 @@ namespace Server
 			}
 		}
 
+		private static ushort SafeMapId(Player p)
+		{
+			if (p == null || p.CurMap == null) return 0;
+			uint id = p.CurMap.MapID;
+			return (id > 0u && id <= (uint)ushort.MaxValue) ? (ushort)id : (ushort)0;
+		}
+
 		public static bool EvaluateCondition(Player p, EvSub cond)
 		{
-			ushort mapId = (p != null && p.CurMap != null) ? (ushort)p.CurMap.MapID : (ushort)0;
-			return EvaluateCondition(p, cond, mapId, true);
+			return EvaluateCondition(p, cond, SafeMapId(p), true);
 		}
 
 		public static bool EvaluateCondition(Player p, EvSub cond, ushort mapId, bool evalPropState)
 		{
 			if (p == null || cond == null || cond.words == null || cond.words.Length < 4)
 			{
-				return true;
+				return false;
 			}
-			ushort w0 = cond.words[0];
-			ushort w1 = cond.words[1];
-			ushort w2 = cond.words[2];
-			ushort w3 = cond.words[3];
-			int op = w3 & 0xFF;
-			int target = w3 >> 8;
-
-			if (w0 == 0 || (w0 < 1000 && w1 >= 30 && w1 <= 45))
+			try
 			{
-				return true;
-			}
+				ushort w0 = cond.words[0];
+				ushort w1 = cond.words[1];
+				ushort w2 = cond.words[2];
+				ushort w3 = cond.words[3];
+				int op = w3 & 0xFF;
+				int target = (w3 >> 8) & 0xFF;
 
-			if (w0 < 1000 && w1 == 3)
-			{
-				if (!evalPropState) return true;
-				int propVal = (int)GetPropState(p, mapId, w0);
-				return CompareOp(propVal, op, target);
-			}
+				if (w0 == 0 || (w0 < 1000 && w1 >= 30 && w1 <= 45))
+				{
+					return true;
+				}
 
-			if (w0 >= 1000)
-			{
-				if (w1 == 2)
+				// Pitfall #4: MUST include w0 == 1 and w0 == 2 for breakable quest props (e.g. map 12002 clickId=1 jar)
+				if (w0 < 1000 && w1 == 3)
 				{
-					return !p.HasQuestFlag(w0);
+					if (!evalPropState) return true;
+					int propVal = (int)GetPropState(p, mapId, w0);
+					return CompareOp(propVal, op, target);
 				}
-				if (w1 == 1 || w1 == 5)
-				{
-					int curVal = p.GetQuestFlag(w0);
-					return CompareOp(curVal, op, target);
-				}
-				return true;
-			}
 
-			if (w0 == 1)
-			{
-				if (w1 == 0 && w2 == 0)
+				if (w0 >= 1000)
 				{
-					if (op == 0) return true;
-					int freeSlots = (p.Inv != null) ? p.Inv.unFilledCount : 0;
-					return CompareOp(freeSlots, op, target);
-				}
-				if (w1 == 1 && w2 >= 10000)
-				{
-					int count = CountInventoryItem(p, w2);
-					return CompareOp(count, op, target);
-				}
-				if (w1 == 2)
-				{
-					if (cond.words.Length >= 5 && cond.words[4] == 117)
+					if (w1 == 2)
 					{
-						return true;
+						return !p.HasQuestFlag(w0);
 					}
-					if (op == 0) return true;
-					return CompareOp((int)p.Level, op, target);
+					if (w1 == 1 || w1 == 5)
+					{
+						int curVal = p.GetQuestFlag(w0);
+						return CompareOp(curVal, op, target);
+					}
+					return true;
 				}
-				if (w1 == 4 && w2 >= 10000)
+
+				if (w0 == 1)
 				{
-					bool hasVeh = (p.ActiveVehicleId == w2) || (CountInventoryItem(p, w2) > 0);
-					if (op == 4) return !hasVeh;
-					if (op == 5 || op == 0) return hasVeh;
-					return CompareOp(hasVeh ? 1 : 0, op, target);
+					if (w1 == 0 && w2 == 0)
+					{
+						if (op == 0) return true;
+						int freeSlots = (p.Inv != null) ? p.Inv.unFilledCount : 0;
+						return CompareOp(freeSlots, op, target);
+					}
+					if (w1 == 1 && w2 >= 10000)
+					{
+						int count = CountInventoryItem(p, w2);
+						return CompareOp(count, op, target);
+					}
+					if (w1 == 2)
+					{
+						if (cond.words.Length >= 5 && cond.words[4] == 117)
+						{
+							return true;
+						}
+						if (op == 0) return true;
+						return CompareOp((int)p.Level, op, target);
+					}
+					if (w1 == 4 && w2 >= 10000)
+					{
+						bool hasVeh = (p.ActiveVehicleId == w2) || (CountInventoryItem(p, w2) > 0);
+						if (op == 4) return !hasVeh;
+						if (op == 5 || op == 0) return hasVeh;
+						return CompareOp(hasVeh ? 1 : 0, op, target);
+					}
+					return true;
 				}
+
+				if (w0 == 2)
+				{
+					if (w1 == 5)
+					{
+						if (op == 0) return true;
+						int freeTeamSlots = p.FreePetSlots;
+						return CompareOp(freeTeamSlots, op, target);
+					}
+					if (w1 == 1)
+					{
+						if (w2 >= 10000)
+						{
+							bool hasPet = p.HasPet(w2);
+							if (op == 0) return hasPet;
+							return CompareOp(hasPet ? 1 : 0, op, target);
+						}
+						if (op == 0) return true;
+						return CompareOp(p.PetCount, op, target);
+					}
+					if (w1 == 2)
+					{
+						if (w2 >= 10000)
+						{
+							bool notHasPet = !p.HasPet(w2);
+							if (op == 0) return notHasPet;
+							return CompareOp(notHasPet ? 1 : 0, op, target);
+						}
+						if (op == 0) return true;
+						int hasActive = (p.GetActivePet() != null) ? 1 : 0;
+						return CompareOp(hasActive, op, target);
+					}
+					if (w1 == 6)
+					{
+						if (op == 0) return true;
+						PetData targetPet = (w2 >= 10000) ? p.GetPetByNpcId(w2) : p.GetActivePet();
+						int amity = (targetPet != null) ? (int)targetPet.Amity : 0;
+						return CompareOp(amity, op, target);
+					}
+					if (w1 == 9)
+					{
+						if (w2 >= 10000)
+						{
+							PetData act = p.GetActivePet();
+							bool hasComp = (act != null && act.NpcID == w2) || p.HasPet(w2);
+							if (op == 0) return hasComp;
+							return CompareOp(hasComp ? 1 : 0, op, target);
+						}
+						if (op == 0) return true;
+						int hasActive = (p.GetActivePet() != null) ? 1 : 0;
+						return CompareOp(hasActive, op, target);
+					}
+					return true;
+				}
+
 				return true;
 			}
-
-			if (w0 == 2)
+			catch (Exception ex)
 			{
-				if (w1 == 5)
-				{
-					if (op == 0) return true;
-					int freeTeamSlots = p.FreePetSlots;
-					return CompareOp(freeTeamSlots, op, target);
-				}
-				if (w1 == 1)
-				{
-					if (w2 >= 10000)
-					{
-						bool hasPet = p.HasPet(w2);
-						if (op == 0) return hasPet;
-						return CompareOp(hasPet ? 1 : 0, op, target);
-					}
-					if (op == 0) return true;
-					return CompareOp(p.PetCount, op, target);
-				}
-				if (w1 == 2)
-				{
-					if (w2 >= 10000)
-					{
-						bool notHasPet = !p.HasPet(w2);
-						if (op == 0) return notHasPet;
-						return CompareOp(notHasPet ? 1 : 0, op, target);
-					}
-					if (op == 0) return true;
-					int hasActive = (p.GetActivePet() != null) ? 1 : 0;
-					return CompareOp(hasActive, op, target);
-				}
-				if (w1 == 6)
-				{
-					if (op == 0) return true;
-					PetData targetPet = (w2 >= 10000) ? p.GetPetByNpcId(w2) : p.GetActivePet();
-					int amity = (targetPet != null) ? (int)targetPet.Amity : 0;
-					return CompareOp(amity, op, target);
-				}
-				if (w1 == 9)
-				{
-					if (w2 >= 10000)
-					{
-						PetData act = p.GetActivePet();
-						bool hasComp = (act != null && act.NpcID == w2) || p.HasPet(w2);
-						if (op == 0) return hasComp;
-						return CompareOp(hasComp ? 1 : 0, op, target);
-					}
-					if (op == 0) return true;
-					int hasActive = (p.GetActivePet() != null) ? 1 : 0;
-					return CompareOp(hasActive, op, target);
-				}
-				return true;
+				Log("EvaluateCondition error: " + ex.Message);
+				return false;
 			}
-
-			return true;
 		}
 
 		public static bool EvaluateBranchConditions(Player p, EvBranch branch)
 		{
-			ushort mapId = (p != null && p.CurMap != null) ? (ushort)p.CurMap.MapID : (ushort)0;
-			return EvaluateBranchConditions(p, branch, mapId, true);
+			return EvaluateBranchConditions(p, branch, SafeMapId(p), true);
 		}
 
 		public static bool EvaluateBranchConditions(Player p, EvBranch branch, ushort mapId, bool evalPropState)
 		{
-			if (branch == null || branch.Conditions == null) return false;
+			if (p == null || branch == null || branch.Conditions == null) return false;
 			for (int i = 0; i < branch.Conditions.Count; i++)
 			{
 				if (!EvaluateCondition(p, branch.Conditions[i], mapId, evalPropState))
@@ -358,7 +372,7 @@ namespace Server
 				if (b == null || b.Actions == null) continue;
 				for (int j = 0; j < b.Actions.Count; j++)
 				{
-					if (b.Actions[j].dialogPtr == 4)
+					if (b.Actions[j] != null && b.Actions[j].dialogPtr == 4)
 					{
 						return true;
 					}
@@ -393,7 +407,7 @@ namespace Server
 			for (int i = 0; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
-				if (b.IsChoiceBranch) continue;
+				if (b == null || b.IsChoiceBranch) continue;
 				if (hasBattle)
 				{
 					bool dummyWin;
@@ -442,7 +456,7 @@ namespace Server
 			for (int i = 0; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
-				if (!b.IsChoiceBranch || b.ChoiceByte != choiceByte) continue;
+				if (b == null || !b.IsChoiceBranch || b.ChoiceByte != choiceByte) continue;
 				if (!EvaluateBranchConditions(p, b)) continue;
 				if (menuGroupId != 0 && b.ChoiceGroupId == menuGroupId)
 				{
@@ -462,17 +476,63 @@ namespace Server
 			_sessions.TryRemove(charId, out removed);
 		}
 
+		private static void SafeUnlockDialog(Player p)
+		{
+			if (p == null) return;
+			try
+			{
+				ClearSession(p.CharID);
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				AC32._lastDialog[p.CharID] = DateTime.Now;
+			}
+			catch (Exception ex)
+			{
+				Log("SafeUnlockDialog error: " + ex.Message);
+			}
+		}
+
+		private static void SafeUnlockDialogPreservingBattle(Player p)
+		{
+			if (p == null) return;
+			try
+			{
+				EventSession existing;
+				if (_sessions.TryGetValue(p.CharID, out existing) && existing != null && !existing.WaitingBattle)
+				{
+					ClearSession(p.CharID);
+				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				AC32._lastDialog[p.CharID] = DateTime.Now;
+			}
+			catch (Exception ex)
+			{
+				Log("SafeUnlockDialogPreservingBattle error: " + ex.Message);
+			}
+		}
+
 		public static void ClearPlayerState(uint charId)
 		{
 			ClearSession(charId);
 			string prefix = charId + ":";
 			foreach (string key in _propStates.Keys)
 			{
-				if (key.StartsWith(prefix, StringComparison.Ordinal))
+				if (key != null && key.StartsWith(prefix, StringComparison.Ordinal))
 				{
 					byte dummy;
 					_propStates.TryRemove(key, out dummy);
 				}
+			}
+			try
+			{
+				ushort dGroup;
+				AC20._lastShopGroupId.TryRemove(charId, out dGroup);
+				byte dKind;
+				AC20._lastShopKind.TryRemove(charId, out dKind);
+				DateTime dDt;
+				AC32._lastDialog.TryRemove(charId, out dDt);
+			}
+			catch
+			{
 			}
 		}
 
@@ -596,131 +656,220 @@ namespace Server
 		public static void SendInitialPropStates(Player p, ushort mapId)
 		{
 			if (p == null || mapId == 0) return;
-			EvMap evMap = EveEventLoader.GetMap(mapId);
-			if (evMap == null || evMap.npcs == null) return;
-			foreach (EvNpc npc in evMap.npcs.Values)
+			try
 			{
-				if (npc == null || npc.clickId == 0) continue;
-				NpcInfo info = NpcDatLoader.Get(npc.npcId);
-				if (info == null || !IsStatefulPropType(info.Type)) continue;
-				byte state = GetPropState(p, mapId, npc.clickId);
-				SendPropState(p, npc.clickId, state);
+				EvMap evMap = EveEventLoader.GetMap(mapId);
+				if (evMap == null || evMap.npcs == null) return;
+				foreach (EvNpc npc in evMap.npcs.Values)
+				{
+					if (npc == null || npc.clickId == 0) continue;
+					NpcInfo info = NpcDatLoader.Get(npc.npcId);
+					if (info == null || !IsStatefulPropType(info.Type)) continue;
+					byte state = GetPropState(p, mapId, npc.clickId);
+					SendPropState(p, npc.clickId, state);
+				}
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("SendInitialPropStates error map={0}: {1}", mapId, ex.Message));
 			}
 		}
 
 		public static void ApplyPreEvents(Player p, ushort mapId)
 		{
 			if (p == null || mapId == 0) return;
-			List<EvEvent> preEvents = EveEventLoader.GetPreEvents(mapId);
-			if (preEvents == null || preEvents.Count == 0) return;
-
-			for (int i = 0; i < preEvents.Count; i++)
+			try
 			{
-				EvEvent ev = preEvents[i];
-				if (ev == null || ev.subs == null) continue;
-				List<EvBranch> branches = ParseBranches(ev);
-				for (int bIdx = 0; bIdx < branches.Count; bIdx++)
-				{
-					EvBranch b = branches[bIdx];
-					if (b == null || b.IsChoiceBranch || b.Actions == null) continue;
-					if (!EvaluateBranchConditions(p, b, mapId, true)) continue;
+				List<EvEvent> preEvents = EveEventLoader.GetPreEvents(mapId);
+				if (preEvents == null || preEvents.Count == 0) return;
 
-					for (int aIdx = 0; aIdx < b.Actions.Count; aIdx++)
+				for (int i = 0; i < preEvents.Count; i++)
+				{
+					try
 					{
-						EvSubSub ss = b.Actions[aIdx];
-						if (ss == null) continue;
-						if (ss.dialogPtr == 2 && (ss.d2 == 2 || ss.d2 == 3) && ss.d1 > 0)
+						EvEvent ev = preEvents[i];
+						if (ev == null || ev.subs == null) continue;
+						List<EvBranch> branches = ParseBranches(ev);
+						for (int bIdx = 0; bIdx < branches.Count; bIdx++)
 						{
-							bool show = (ss.d2 == 3);
-							ushort sec = (((short)ss.d4 >> 8) < 0 || ss.d3 == 0) ? (ushort)0xFFFF : ss.d3;
-							SendPropVisibility(p, ss.d1, show, sec);
-						}
-						else if (ss.dialogPtr == 2 && ss.d2 == 5 && ss.d1 > 0)
-						{
-							byte propState = (byte)((ss.d4 >> 8) & 0xFF);
-							SetPropState(p, mapId, ss.d1, propState);
-							SendPropState(p, ss.d1, propState);
+							EvBranch b = branches[bIdx];
+							if (b == null || b.IsChoiceBranch || b.Actions == null) continue;
+							if (!EvaluateBranchConditions(p, b, mapId, true)) continue;
+
+							for (int aIdx = 0; aIdx < b.Actions.Count; aIdx++)
+							{
+								EvSubSub ss = b.Actions[aIdx];
+								if (ss == null) continue;
+								if (ss.dialogPtr == 2 && (ss.d2 == 2 || ss.d2 == 3) && ss.d1 > 0)
+								{
+									bool show = (ss.d2 == 3);
+									ushort sec = (((short)ss.d4 >> 8) < 0 || ss.d3 == 0) ? (ushort)0xFFFF : ss.d3;
+									SendPropVisibility(p, ss.d1, show, sec);
+								}
+								else if (ss.dialogPtr == 2 && ss.d2 == 5 && ss.d1 > 0)
+								{
+									byte propState = (byte)((ss.d4 >> 8) & 0xFF);
+									SetPropState(p, mapId, ss.d1, propState);
+									SendPropState(p, ss.d1, propState);
+								}
+							}
 						}
 					}
+					catch (Exception evEx)
+					{
+						Log(string.Format("ApplyPreEvents item error map={0} idx={1}: {2}", mapId, i, evEx.Message));
+					}
 				}
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("ApplyPreEvents error map={0}: {1}", mapId, ex.Message));
+			}
+		}
+
+		public static bool StartDoorInteraction(Player p, ushort mapId, ushort doorId)
+		{
+			if (p == null) return false;
+			try
+			{
+				if (BattleManager.IsInBattle(p.CharID))
+				{
+					Log(string.Format("StartDoor blocked (in battle) char={0} map={1} door={2}", p.CharID, mapId, doorId));
+					SafeUnlockDialogPreservingBattle(p);
+					return false;
+				}
+				if (mapId == 0 || doorId == 0)
+				{
+					SafeUnlockDialog(p);
+					return false;
+				}
+				EvNpc door = EveEventLoader.GetDoor(mapId, doorId);
+				if (door == null || door.ev == null || door.ev.Count == 0)
+				{
+					Log(string.Format("StartDoor map={0} door={1} -> door/ev missing -> 20,8", mapId, doorId));
+					SafeUnlockDialog(p);
+					return false;
+				}
+				return StartNpcInteraction(p, mapId, doorId, door);
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("StartDoor error char={0} map={1} door={2}: {3}", p.CharID, mapId, doorId, ex.Message));
+				SafeUnlockDialog(p);
+				return false;
 			}
 		}
 
 		public static bool StartNpcInteraction(Player p, ushort mapId, ushort clickId, EvNpc npc)
 		{
-			if (p == null || npc == null || npc.ev == null || npc.ev.Count == 0)
+			if (p == null) return false;
+			try
 			{
-				return false;
-			}
-
-			EvEvent chosenEvent = null;
-			List<EvBranch> chosenBranches = null;
-			EvBranch chosenBranch = null;
-
-			for (int i = 0; i < npc.ev.Count; i++)
-			{
-				EvEvent ev = EveEventLoader.GetEvent(mapId, npc.ev[i]);
-				if (ev == null || ev.subs == null || ev.subs.Count == 0)
+				if (BattleManager.IsInBattle(p.CharID))
 				{
-					continue;
+					Log(string.Format("Start blocked (in battle) char={0} map={1} click={2}", p.CharID, mapId, clickId));
+					SafeUnlockDialogPreservingBattle(p);
+					return false;
 				}
-				List<EvBranch> branches = ParseBranches(ev);
-				EvBranch match = FindMatchingClickBranch(p, branches);
-				if (match != null)
+				if (npc == null || npc.ev == null || npc.ev.Count == 0)
 				{
-					chosenEvent = ev;
-					chosenBranches = branches;
-					chosenBranch = match;
-					break;
+					Log(string.Format("Start map={0} click={1} -> npc/ev missing -> 20,8", mapId, clickId));
+					SafeUnlockDialog(p);
+					return false;
 				}
-			}
 
-			if (chosenBranch == null)
-			{
-				Log(string.Format("Start map={0} click={1} npc={2} -> no matching branch (evCount={3})", mapId, clickId, npc.npcId, npc.ev.Count));
-				ClearSession(p.CharID);
-				p.Send(Tools.FromFormat("bb", 20, 8));
-				AC32._lastDialog[p.CharID] = DateTime.Now;
+				EvEvent chosenEvent = null;
+				List<EvBranch> chosenBranches = null;
+				EvBranch chosenBranch = null;
+
+				for (int i = 0; i < npc.ev.Count; i++)
+				{
+					EvEvent ev = EveEventLoader.GetEvent(mapId, npc.ev[i]);
+					if (ev == null || ev.subs == null || ev.subs.Count == 0)
+					{
+						continue;
+					}
+					List<EvBranch> branches = ParseBranches(ev);
+					EvBranch match = FindMatchingClickBranch(p, branches);
+					if (match != null)
+					{
+						chosenEvent = ev;
+						chosenBranches = branches;
+						chosenBranch = match;
+						break;
+					}
+				}
+
+				if (chosenBranch == null || chosenBranch.Actions == null || chosenBranch.Actions.Count == 0)
+				{
+					Log(string.Format("Start map={0} click={1} npc={2} -> no matching branch (evCount={3})", mapId, clickId, npc.npcId, npc.ev.Count));
+					SafeUnlockDialog(p);
+					return true;
+				}
+
+				EventSession session = new EventSession();
+				session.MapId = mapId;
+				session.ClickId = clickId;
+				session.Npc = npc;
+				session.Event = chosenEvent;
+				session.Branches = chosenBranches;
+				session.ActiveBranch = chosenBranch;
+				session.ActionIndex = 0;
+				session.PendingMenuGroupId = 0;
+				session.WaitingDialog = false;
+				session.WaitingMenu = false;
+				session.UpdatedAt = DateTime.Now;
+				_sessions[p.CharID] = session;
+
+				Log(string.Format("Start map={0} click={1} ev={2} branchSub=#{3} actions={4}",
+					mapId, clickId,
+					chosenEvent != null ? chosenEvent.clickID : (ushort)0,
+					chosenBranch.Head != null ? chosenBranch.Head.subIndex : 0,
+					chosenBranch.Actions.Count));
+
+				AdvanceSession(p, session);
 				return true;
 			}
-
-			EventSession session = new EventSession();
-			session.MapId = mapId;
-			session.ClickId = clickId;
-			session.Npc = npc;
-			session.Event = chosenEvent;
-			session.Branches = chosenBranches;
-			session.ActiveBranch = chosenBranch;
-			session.ActionIndex = 0;
-			session.PendingMenuGroupId = 0;
-			session.WaitingDialog = false;
-			session.WaitingMenu = false;
-			session.UpdatedAt = DateTime.Now;
-			_sessions[p.CharID] = session;
-
-			Log(string.Format("Start map={0} click={1} ev={2} branchSub=#{3} actions={4}",
-				mapId, clickId, chosenEvent.clickID, chosenBranch.Head.subIndex, chosenBranch.Actions.Count));
-
-			AdvanceSession(p, session);
-			return true;
+			catch (Exception ex)
+			{
+				Log(string.Format("StartNpcInteraction error char={0} map={1} click={2}: {3}", p.CharID, mapId, clickId, ex.Message));
+				SafeUnlockDialog(p);
+				return false;
+			}
 		}
 
 		public static bool OnDialogNext(Player p)
 		{
 			if (p == null) return false;
-			EventSession session;
-			if (!_sessions.TryGetValue(p.CharID, out session) || session == null)
+			try
 			{
+				EventSession session;
+				if (!_sessions.TryGetValue(p.CharID, out session) || session == null)
+				{
+					SafeUnlockDialog(p);
+					return false;
+				}
+				if (session.WaitingBattle)
+				{
+					return false;
+				}
+				if (!session.WaitingDialog)
+				{
+					Log(string.Format("OnDialogNext invalid state char={0} waitingMenu={1} -> 20,8", p.CharID, session.WaitingMenu));
+					SafeUnlockDialog(p);
+					return false;
+				}
+				session.WaitingDialog = false;
+				session.UpdatedAt = DateTime.Now;
+				AdvanceSession(p, session);
+				return true;
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("OnDialogNext error char={0}: {1}", p.CharID, ex.Message));
+				SafeUnlockDialog(p);
 				return false;
 			}
-			if (!session.WaitingDialog)
-			{
-				return false;
-			}
-			session.WaitingDialog = false;
-			session.UpdatedAt = DateTime.Now;
-			AdvanceSession(p, session);
-			return true;
 		}
 
 		public static bool GetSessionState(uint charId, out bool waitingDialog, out bool waitingMenu, out int actionIndex)
@@ -742,49 +891,66 @@ namespace Server
 		public static bool OnMenuChoice(Player p, byte choiceByte)
 		{
 			if (p == null) return false;
-			EventSession session;
-			if (!_sessions.TryGetValue(p.CharID, out session) || session == null)
+			try
 			{
-				return false;
-			}
-			if (session.WaitingBattle)
-			{
-				return false;
-			}
-			if (session.WaitingDialog && !session.WaitingMenu && choiceByte == 40)
-			{
-				return OnDialogNext(p);
-			}
+				EventSession session;
+				if (!_sessions.TryGetValue(p.CharID, out session) || session == null)
+				{
+					SafeUnlockDialog(p);
+					return false;
+				}
+				if (session.WaitingBattle)
+				{
+					return false;
+				}
+				if (session.WaitingDialog && !session.WaitingMenu && choiceByte == 40)
+				{
+					return OnDialogNext(p);
+				}
+				if (!session.WaitingMenu)
+				{
+					Log(string.Format("OnMenuChoice invalid state char={0} choice={1} waitingDialog={2} -> 20,8",
+						p.CharID, choiceByte, session.WaitingDialog));
+					SafeUnlockDialog(p);
+					return false;
+				}
 
-			ushort groupId = session.PendingMenuGroupId;
-			if (groupId == 0)
-			{
-				AC20._lastShopGroupId.TryGetValue(p.CharID, out groupId);
-			}
+				ushort groupId = session.PendingMenuGroupId;
+				if (groupId == 0)
+				{
+					AC20._lastShopGroupId.TryGetValue(p.CharID, out groupId);
+				}
 
-			EvBranch nextBranch = FindMatchingChoiceBranch(p, session.Branches, groupId, choiceByte);
-			if (nextBranch == null)
-			{
-				Log(string.Format("Choice map={0} click={1} group={2} choice={3} -> no branch match -> 20,8",
-					session.MapId, session.ClickId, groupId, choiceByte));
-				ClearSession(p.CharID);
-				p.Send(Tools.FromFormat("bb", 20, 8));
-				AC32._lastDialog[p.CharID] = DateTime.Now;
+				EvBranch nextBranch = FindMatchingChoiceBranch(p, session.Branches, groupId, choiceByte);
+				if (nextBranch == null || nextBranch.Actions == null || nextBranch.Actions.Count == 0)
+				{
+					Log(string.Format("Choice map={0} click={1} group={2} choice={3} -> no branch match -> 20,8",
+						session.MapId, session.ClickId, groupId, choiceByte));
+					SafeUnlockDialog(p);
+					return true;
+				}
+
+				session.ActiveBranch = nextBranch;
+				session.ActionIndex = 0;
+				session.PendingMenuGroupId = 0;
+				session.WaitingDialog = false;
+				session.WaitingMenu = false;
+				session.UpdatedAt = DateTime.Now;
+
+				Log(string.Format("Choice map={0} click={1} group={2} choice={3} -> branchSub=#{4} actions={5}",
+					session.MapId, session.ClickId, groupId, choiceByte,
+					nextBranch.Head != null ? nextBranch.Head.subIndex : 0,
+					nextBranch.Actions.Count));
+
+				AdvanceSession(p, session);
 				return true;
 			}
-
-			session.ActiveBranch = nextBranch;
-			session.ActionIndex = 0;
-			session.PendingMenuGroupId = 0;
-			session.WaitingDialog = false;
-			session.WaitingMenu = false;
-			session.UpdatedAt = DateTime.Now;
-
-			Log(string.Format("Choice map={0} click={1} group={2} choice={3} -> branchSub=#{4} actions={5}",
-				session.MapId, session.ClickId, groupId, choiceByte, nextBranch.Head.subIndex, nextBranch.Actions.Count));
-
-			AdvanceSession(p, session);
-			return true;
+			catch (Exception ex)
+			{
+				Log(string.Format("OnMenuChoice error char={0} choice={1}: {2}", p.CharID, choiceByte, ex.Message));
+				SafeUnlockDialog(p);
+				return false;
+			}
 		}
 
 		private static bool IsBuyStoreGroup(ushort mapId, ushort groupId)
@@ -805,6 +971,7 @@ namespace Server
 
 		private static void UpdateShopTracking(Player p, ushort mapId, ushort groupId)
 		{
+			if (p == null) return;
 			AC20._lastShopGroupId[p.CharID] = groupId;
 			List<EvShopGroup> mapShops = EveEventLoader.GetShops(mapId);
 			if (mapShops != null)
@@ -830,24 +997,24 @@ namespace Server
 				p.AddUnlock(session.MapId, evId);
 				if (cGlobal.gCharacterDataBase != null)
 				{
-					cGlobal.gCharacterDataBase.SaveUnlock(p.CharID, session.MapId, evId);
+					try { cGlobal.gCharacterDataBase.SaveUnlock(p.CharID, session.MapId, evId); }
+					catch (Exception ex) { Log("SaveUnlock error: " + ex.Message); }
 				}
 			}
 		}
 
 		private static void AdvanceSession(Player p, EventSession session)
 		{
-			if (p == null || session == null || session.ActiveBranch == null || session.ActiveBranch.Actions == null)
+			if (p == null) return;
+			if (session == null || session.ActiveBranch == null || session.ActiveBranch.Actions == null)
 			{
-				if (p != null)
-				{
-					ClearSession(p.CharID);
-					p.Send(Tools.FromFormat("bb", 20, 8));
-					AC32._lastDialog[p.CharID] = DateTime.Now;
-				}
+				SafeUnlockDialog(p);
 				return;
 			}
 
+			try
+			{
+			if (session.ActionIndex < 0) session.ActionIndex = 0;
 			List<EvSubSub> actions = session.ActiveBranch.Actions;
 			while (session.ActionIndex < actions.Count)
 			{
@@ -866,7 +1033,10 @@ namespace Server
 					{
 						int step = ((short)ss.d4) >> 8;
 						if (step == 0) step = 1;
-						newVal = Math.Max(0, p.GetQuestFlag(ss.d1) + step);
+						long sum = (long)p.GetQuestFlag(ss.d1) + (long)step;
+						if (sum < 0) newVal = 0;
+						else if (sum > int.MaxValue) newVal = int.MaxValue;
+						else newVal = (int)sum;
 					}
 					else
 					{
@@ -877,7 +1047,8 @@ namespace Server
 					session.MutatedState = true;
 					if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
 					{
-						cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, ss.d1, newVal);
+						try { cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, ss.d1, newVal); }
+						catch (Exception dbEx) { Log("SaveQuestFlag error: " + dbEx.Message); }
 					}
 					RecordUnlockIfNeeded(p, session);
 					if (prevVal == 0 && newVal > 0 && p.Inv != null)
@@ -917,12 +1088,14 @@ namespace Server
 				{
 					if (ss.d2 > 0)
 					{
-						UpdateShopTracking(p, session.MapId, ss.d2);
-						SendPacket menuPkt = AC20.BuildDialog(session.Event, ss);
-						if (menuPkt != null)
+						SendPacket menuPkt = (session.Event != null) ? AC20.BuildDialog(session.Event, ss) : null;
+						if (menuPkt == null)
 						{
-							p.Send(menuPkt);
+							Log(string.Format("PlayerMenuSkip (null pkt/event) map={0} click={1} group={2}", session.MapId, session.ClickId, ss.d2));
+							continue;
 						}
+						UpdateShopTracking(p, session.MapId, ss.d2);
+						p.Send(menuPkt);
 						AC32._lastDialog[p.CharID] = DateTime.Now;
 						if (IsBuyStoreGroup(session.MapId, ss.d2))
 						{
@@ -963,7 +1136,8 @@ namespace Server
 						session.MutatedState = true;
 						if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
 						{
-							cGlobal.gCharacterDataBase.UpdateRecordPoint(p.CharID, recMap, p.CurX, p.CurY);
+							try { cGlobal.gCharacterDataBase.UpdateRecordPoint(p.CharID, recMap, p.CurX, p.CurY); }
+							catch (Exception dbEx) { Log("UpdateRecordPoint error: " + dbEx.Message); }
 						}
 						if (Player.OnPlayerDirty != null && p.CharID > 0)
 						{
@@ -1022,6 +1196,11 @@ namespace Server
 					session.UpdatedAt = DateTime.Now;
 					Log(string.Format("StartBattle map={0} click={1} npc={2} grp={3}", session.MapId, session.ClickId, session.Npc != null ? session.Npc.npcId : (ushort)0, ss.d2));
 					AC20.StartEventBattle(p, session.MapId, session.Npc, ss.d2, OnBattleResult);
+					if (!BattleManager.IsInBattle(p.CharID))
+					{
+						Log(string.Format("StartBattle failed to enter battle char={0} map={1} click={2} -> 20,8", p.CharID, session.MapId, session.ClickId));
+						SafeUnlockDialog(p);
+					}
 					return;
 				}
 
@@ -1036,12 +1215,14 @@ namespace Server
 
 				if (ss.dialogPtr == 2 && ss.d2 == 6 && ss.d3 > 0)
 				{
-					UpdateShopTracking(p, session.MapId, ss.d3);
-					SendPacket menuPkt = AC20.BuildDialog(session.Event, ss);
-					if (menuPkt != null)
+					SendPacket menuPkt = (session.Event != null) ? AC20.BuildDialog(session.Event, ss) : null;
+					if (menuPkt == null)
 					{
-						p.Send(menuPkt);
+						Log(string.Format("NpcMenuSkip (null pkt/event) map={0} click={1} group={2}", session.MapId, session.ClickId, ss.d3));
+						continue;
 					}
+					UpdateShopTracking(p, session.MapId, ss.d3);
+					p.Send(menuPkt);
 					AC32._lastDialog[p.CharID] = DateTime.Now;
 					if (IsBuyStoreGroup(session.MapId, ss.d3))
 					{
@@ -1121,10 +1302,11 @@ namespace Server
 				{
 					if (ss.d1 >= 6 && ss.d1 <= 22)
 					{
+						session.ShowedInteraction = true;
 						p.Send(Tools.FromFormat("bbbWb", 57, 1, (byte)ss.d1, ss.d2, (byte)ss.d3));
 						Log(string.Format("OpenMiniGame char={0} type={1} param={2} flag={3}", p.CharID, ss.d1, ss.d2, ss.d3));
-						EventSession removedMini;
-						_sessions.TryRemove(p.CharID, out removedMini);
+						ClearSession(p.CharID);
+						AC32._lastDialog[p.CharID] = DateTime.Now;
 						return;
 					}
 					Log(string.Format("Skip emote dp={0} d1={1} d2={2}", ss.dialogPtr, ss.d1, ss.d2));
@@ -1196,7 +1378,7 @@ namespace Server
 					continue;
 				}
 
-				if (ss.dialogPtr == 1 || ss.dialogPtr == 2)
+				if ((ss.dialogPtr == 1 || ss.dialogPtr == 2) && session.Event != null)
 				{
 					SendPacket dlgPkt = AC20.BuildDialog(session.Event, ss);
 					if (dlgPkt != null)
@@ -1214,7 +1396,7 @@ namespace Server
 			if (!session.ShowedInteraction && session.MutatedState && session.ChainDepth < 3)
 			{
 				EvBranch chained = FindMatchingClickBranch(p, session.Branches);
-				if (chained != null && chained != session.ActiveBranch)
+				if (chained != null && chained != session.ActiveBranch && chained.Actions != null && chained.Actions.Count > 0)
 				{
 					session.ActiveBranch = chained;
 					session.ActionIndex = 0;
@@ -1253,44 +1435,57 @@ namespace Server
 				}
 			}
 
-			ClearSession(p.CharID);
-			p.Send(Tools.FromFormat("bb", 20, 8));
-			AC32._lastDialog[p.CharID] = DateTime.Now;
+			SafeUnlockDialog(p);
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("AdvanceSession error char={0} map={1} click={2}: {3}",
+					p.CharID, session.MapId, session.ClickId, ex.Message));
+				SafeUnlockDialog(p);
+			}
 		}
 
 		public static void OnBattleResult(Player p, bool won)
 		{
 			if (p == null) return;
-			EventSession session;
-			if (!_sessions.TryGetValue(p.CharID, out session) || session == null)
+			try
 			{
-				return;
+				EventSession session;
+				if (!_sessions.TryGetValue(p.CharID, out session) || session == null)
+				{
+					return;
+				}
+				if (!session.WaitingBattle)
+				{
+					return;
+				}
+				session.WaitingBattle = false;
+				session.WaitingDialog = false;
+				session.WaitingMenu = false;
+				session.UpdatedAt = DateTime.Now;
+
+				EvBranch resultBranch = FindMatchingBattleResultBranch(p, session.Branches, won);
+				if (resultBranch == null || resultBranch.Actions == null || resultBranch.Actions.Count == 0)
+				{
+					Log(string.Format("BattleResult map={0} click={1} won={2} -> no matching branch", session.MapId, session.ClickId, won));
+					ClearSession(p.CharID);
+					return;
+				}
+
+				session.ActiveBranch = resultBranch;
+				session.ActionIndex = 0;
+				Log(string.Format("BattleResult map={0} click={1} won={2} -> branchSub=#{3} actions={4}",
+					session.MapId, session.ClickId, won,
+					resultBranch.Head != null ? resultBranch.Head.subIndex : 0,
+					resultBranch.Actions.Count));
+
+				AdvanceSession(p, session);
 			}
-			if (!session.WaitingBattle)
+			catch (Exception ex)
 			{
-				return;
+				Log(string.Format("OnBattleResult error char={0}: {1}", p.CharID, ex.Message));
+				SafeUnlockDialog(p);
 			}
-			session.WaitingBattle = false;
-			session.WaitingDialog = false;
-			session.WaitingMenu = false;
-			session.UpdatedAt = DateTime.Now;
-
-			EvBranch resultBranch = FindMatchingBattleResultBranch(p, session.Branches, won);
-			if (resultBranch == null)
-			{
-				Log(string.Format("BattleResult map={0} click={1} won={2} -> no matching branch", session.MapId, session.ClickId, won));
-				ClearSession(p.CharID);
-				return;
-			}
-
-			session.ActiveBranch = resultBranch;
-			session.ActionIndex = 0;
-			Log(string.Format("BattleResult map={0} click={1} won={2} -> branchSub=#{3} actions={4}",
-				session.MapId, session.ClickId, won,
-				resultBranch.Head != null ? resultBranch.Head.subIndex : 0,
-				resultBranch.Actions != null ? resultBranch.Actions.Count : 0));
-
-			AdvanceSession(p, session);
 		}
 	}
 }

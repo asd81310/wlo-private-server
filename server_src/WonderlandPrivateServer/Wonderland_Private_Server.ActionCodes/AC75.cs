@@ -6,6 +6,7 @@ using Game;
 using Game.Code;
 using Network;
 using Network.ActionCodes;
+using Server;
 
 namespace Wonderland_Private_Server.ActionCodes
 {
@@ -82,7 +83,18 @@ namespace Wonderland_Private_Server.ActionCodes
 			new MallItem { ItemID = 39122, Count = 1,   Cost = 95,  Discount = 0, Tag = 1, Category = 5, Order = 504 }  // 大型瓦斯儲存槽
 		};
 
+		private const byte MaxBuyQtyPerRow = 50;
+
 		private static MallItem[] MallItems = DefaultMallItems;
+
+		private static bool IsPlayerBusy(Player r)
+		{
+			if (r == null) return true;
+			if (r.MyBattle != null) return true;
+			if (r.CharID > 0 && BattleManager.IsInBattle(r.CharID)) return true;
+			if (r.CharID > 0 && TradeManager.IsInTrade(r.CharID)) return true;
+			return false;
+		}
 
 		public static int CatalogCount
 		{
@@ -164,6 +176,10 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
+			if (r == null || p == null || p.Buffer == null || p.GetPtr() >= p.Count)
+			{
+				return;
+			}
 			byte b = p.Unpack8();
 			try
 			{
@@ -197,8 +213,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			SendPacket sendPacket = new SendPacket(17652);
 			sendPacket.Pack8(75);
 			sendPacket.Pack8(1);
-			sendPacket.Pack16((ushort)MallItems.Length);
-			MallItem[] mallItems = MallItems;
+			MallItem[] mallItems = MallItems ?? DefaultMallItems;
+			sendPacket.Pack16((ushort)mallItems.Length);
 			foreach (MallItem mallItem in mallItems)
 			{
 				// FUN_00631378 reads 10-byte record:
@@ -228,6 +244,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static void SendCatalogAndBalance(Player r)
 		{
+			if (r == null) return;
 			r.Send(CatalogPacket());
 			r.Send(Tools.FromFormat("bbb", 75, 7, 1));
 			SendBalance(r);
@@ -235,6 +252,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static void SendBalance(Player r)
 		{
+			if (r == null) return;
 			int num = 0;
 			try
 			{
@@ -257,7 +275,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			lock (r.UserAcc)
 			{
 				int cur = r.UserAcc.IM;
-				if (cur < cost)
+				if (cur < 0 || cur < cost)
 				{
 					SendBalance(r);
 					return false;
@@ -332,9 +350,14 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return;
 			}
-			if (p == null || p.GetPtr() >= p.Count)
+			if (p == null || p.Buffer == null || p.GetPtr() >= p.Count)
 			{
 				SendBalance(r);
+				return;
+			}
+			if (IsPlayerBusy(r))
+			{
+				r.Send(Tools.FromFormat("bbb", 75, 6, 7));
 				return;
 			}
 			byte slot = p.Unpack8();
@@ -484,19 +507,23 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void Buy(Player r, RecievePacket p)
 		{
-			if (r == null || r.UserAcc == null || r.Inv == null)
+			if (r == null || p == null || p.Buffer == null)
 			{
 				return;
 			}
-			byte b = 0;
-			try
+			if (r.UserAcc == null || r.Inv == null)
 			{
-				b = p.Unpack8();
+				r.Send(Tools.FromFormat("bb", 20, 8));
+				SendBalance(r);
+				return;
 			}
-			catch
+			if (p.GetPtr() >= p.Count)
 			{
+				r.Send(Tools.FromFormat("bb", 20, 8));
+				return;
 			}
-			if (b < 1 || b > 7 || p.GetPtr() + b * 6 > p.Count)
+			byte b = p.Unpack8();
+			if (b < 1 || b > 7 || (long)p.GetPtr() + (long)b * 6L > (long)p.Count)
 			{
 				try
 				{
@@ -508,8 +535,39 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bb", 20, 8));
 				return;
 			}
+			if (IsPlayerBusy(r))
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy reject busy char={1}\r\n", DateTime.Now.ToString("HH:mm:ss"), r.CharID));
+				}
+				catch
+				{
+				}
+				for (int i = 0; i < b; i++)
+				{
+					ushort rItem = p.Unpack16();
+					byte rCat = p.Unpack8();
+					byte rQty = p.Unpack8();
+					ushort rOrder = p.Unpack16();
+					SendPacket failPkt = new SendPacket(17652);
+					failPkt.Pack8(75);
+					failPkt.Pack8(4);
+					failPkt.Pack16(rItem);
+					failPkt.Pack8(rCat);
+					failPkt.Pack8(rQty);
+					failPkt.Pack16(rOrder);
+					failPkt.Pack8(0);
+					r.Send(failPkt);
+				}
+				SendMallNotice(r, "[商城] 戰鬥或交易中無法購買商城商品！");
+				SendBalance(r);
+				r.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
 			List<Tuple<MallItem, byte>> list = new List<Tuple<MallItem, byte>>();
 			long num = 0L;
+			MallItem[] mallItems = MallItems ?? DefaultMallItems;
 			for (int i = 0; i < b; i++)
 			{
 				ushort num2 = p.Unpack16();
@@ -517,7 +575,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				byte b3 = p.Unpack8();
 				ushort num3 = p.Unpack16();
 				MallItem mallItem = null;
-				MallItem[] mallItems = MallItems;
 				foreach (MallItem mallItem2 in mallItems)
 				{
 					if (mallItem2.ItemID == num2)
@@ -526,11 +583,11 @@ namespace Wonderland_Private_Server.ActionCodes
 						break;
 					}
 				}
-				if (mallItem == null || b3 == 0)
+				if (mallItem == null || b3 == 0 || b3 > MaxBuyQtyPerRow)
 				{
 					try
 					{
-						File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy reject unknown item={1} cat={2} qty={3} order={4}\r\n", DateTime.Now.ToString("HH:mm:ss"), num2, b2, b3, num3));
+						File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"), string.Format("[{0}] buy reject invalid item={1} cat={2} qty={3} order={4}\r\n", DateTime.Now.ToString("HH:mm:ss"), num2, b2, b3, num3));
 					}
 					catch
 					{
@@ -560,7 +617,15 @@ namespace Wonderland_Private_Server.ActionCodes
 					unitCost = (unitCost * (long)mallItem.Discount) / 100L;
 					if (unitCost < 1L) unitCost = 1L;
 				}
-				num += unitCost * (long)b3;
+				long lineCost = unitCost * (long)b3;
+				if (unitCost < 0L || lineCost < 0L || num > long.MaxValue - lineCost)
+				{
+					SendMallNotice(r, "[商城] 商品總價異常，無法購買！");
+					Receipt(r, list, false);
+					SendBalance(r);
+					return;
+				}
+				num += lineCost;
 				list.Add(Tuple.Create(mallItem, b3));
 			}
 			int num4 = 0;
@@ -572,7 +637,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				num4 = 0;
 			}
-			if (num4 < num || num > int.MaxValue)
+			if (num4 < 0 || num < 0L || num > (long)int.MaxValue || (long)num4 < num)
 			{
 				try
 				{
@@ -592,7 +657,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				PhxItemInfo phxItemInfo = null;
 				try
 				{
-					phxItemInfo = cGlobal.ItemDatManager.GetItemByID(item.Item1.ItemID);
+					phxItemInfo = (cGlobal.ItemDatManager != null) ? cGlobal.ItemDatManager.GetItemByID(item.Item1.ItemID) : null;
 				}
 				catch
 				{
@@ -608,10 +673,18 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 					}
 					Receipt(r, list, false);
+					SendBalance(r);
 					return;
 				}
-				int grantCount = Math.Max(1, (int)item.Item1.Count) * (int)item.Item2;
-				batch.Add(new KeyValuePair<ushort, int>(item.Item1.ItemID, grantCount));
+				long grantCountLong = (long)Math.Max(1, (int)item.Item1.Count) * (long)item.Item2;
+				if (grantCountLong <= 0L || grantCountLong > 2500L)
+				{
+					SendMallNotice(r, "[商城] 購買數量超過背包容量上限！");
+					Receipt(r, list, false);
+					SendBalance(r);
+					return;
+				}
+				batch.Add(new KeyValuePair<ushort, int>(item.Item1.ItemID, (int)grantCountLong));
 			}
 			if (!r.Inv.CanAddBatch(batch))
 			{
@@ -658,21 +731,28 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 			}
 			bool addFailed = false;
-			foreach (KeyValuePair<ushort, int> grant in batch)
+			try
 			{
-				int rem = grant.Value;
-				while (rem > 0)
+				foreach (KeyValuePair<ushort, int> grant in batch)
 				{
-					byte chunk = (byte)Math.Min(rem, 255);
-					int placed = r.Inv.AddItem(grant.Key, chunk);
-					if (placed < chunk)
+					int rem = grant.Value;
+					while (rem > 0)
 					{
-						addFailed = true;
-						break;
+						byte chunk = (byte)Math.Min(rem, 255);
+						int placed = r.Inv.AddItem(grant.Key, chunk);
+						if (placed <= 0 || placed < chunk)
+						{
+							addFailed = true;
+							break;
+						}
+						rem -= placed;
 					}
-					rem -= placed;
+					if (addFailed) break;
 				}
-				if (addFailed) break;
+			}
+			catch
+			{
+				addFailed = true;
 			}
 			if (addFailed)
 			{
@@ -689,7 +769,10 @@ namespace Wonderland_Private_Server.ActionCodes
 						r.Inv.RemoveItem(s, (byte)(cur.Ammt - beforeAmt[s]), true);
 					}
 				}
-				AddIM(r, (int)num);
+				if (num > 0L)
+				{
+					AddIM(r, (int)num);
+				}
 				SendMallNotice(r, "[商城] 背包空間不足，購買已取消並退還點數！");
 				Receipt(r, list, false);
 				SendBalance(r);
@@ -705,6 +788,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void Receipt(Player r, List<Tuple<MallItem, byte>> cart, bool success)
 		{
+			if (r == null || cart == null) return;
 			byte nVal = (byte)(success ? 1u : 0u);
 			foreach (Tuple<MallItem, byte> item in cart)
 			{

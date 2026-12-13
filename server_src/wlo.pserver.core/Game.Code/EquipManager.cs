@@ -1379,10 +1379,18 @@ namespace Game.Code
 
 		public void LoadStats(List<long[]> src)
 		{
+			if (src == null)
+			{
+				return;
+			}
 			lock (m_Lock)
 			{
 				foreach (long[] item in src)
 				{
+					if (item == null || item.Length < 2)
+					{
+						continue;
+					}
 					long num = item[0];
 					if (num <= 38 && num >= 25)
 					{
@@ -1428,25 +1436,106 @@ namespace Game.Code
 
 		public void LoadStats(string s)
 		{
-			string[] array = s.Split(' ');
-			CurHP = int.Parse(array[0]);
-			CurSP = int.Parse(array[1]);
-			job = (RebornJob)int.Parse(array[2]);
-			element = (Affinity)int.Parse(array[3]);
-			m_skillpoint = int.Parse(array[4]);
-			TotalExp = long.Parse(array[10]);
-			SyncCurExpFromTotalExp();
-			Str = ushort.Parse(array[5]);
-			Int = ushort.Parse(array[6]);
-			Wis = ushort.Parse(array[7]);
-			Con = ushort.Parse(array[8]);
-			Agi = ushort.Parse(array[9]);
-			m_potential = int.Parse(array[11]);
+			if (string.IsNullOrEmpty(s))
+			{
+				return;
+			}
+			string[] array = s.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+			if (array.Length < 12)
+			{
+				return;
+			}
+			int curHp;
+			int curSp;
+			int jobVal;
+			int elemVal;
+			int skillPts;
+			ushort strVal;
+			ushort intVal;
+			ushort wisVal;
+			ushort conVal;
+			ushort agiVal;
+			long totalExp;
+			int potVal;
+			if (!int.TryParse(array[0], out curHp)
+				|| !int.TryParse(array[1], out curSp)
+				|| !int.TryParse(array[2], out jobVal)
+				|| !int.TryParse(array[3], out elemVal)
+				|| !int.TryParse(array[4], out skillPts)
+				|| !ushort.TryParse(array[5], out strVal)
+				|| !ushort.TryParse(array[6], out intVal)
+				|| !ushort.TryParse(array[7], out wisVal)
+				|| !ushort.TryParse(array[8], out conVal)
+				|| !ushort.TryParse(array[9], out agiVal)
+				|| !long.TryParse(array[10], out totalExp)
+				|| !int.TryParse(array[11], out potVal))
+			{
+				return;
+			}
+			if (curHp < 0) curHp = 0;
+			if (curSp < 0) curSp = 0;
+			if (skillPts < 0) skillPts = 0;
+			else if (skillPts > ushort.MaxValue) skillPts = ushort.MaxValue;
+			if (potVal < 0) potVal = 0;
+			else if (potVal > ushort.MaxValue) potVal = ushort.MaxValue;
+			if (totalExp < 0L) totalExp = 0L;
+			lock (m_Lock)
+			{
+				CurHP = curHp;
+				CurSP = curSp;
+				job = (RebornJob)jobVal;
+				element = (Affinity)elemVal;
+				m_skillpoint = skillPts;
+				TotalExp = totalExp;
+				SyncCurExpFromTotalExp();
+				Str = strVal;
+				Int = intVal;
+				Wis = wisVal;
+				Con = conVal;
+				Agi = agiVal;
+				m_potential = potVal;
+			}
+		}
+
+		private bool RestoreItemToBag(Player src, Item item, byte preferredSlot)
+		{
+			if (item == null || item.ItemID == 0 || onEquip_Remove == null)
+			{
+				return false;
+			}
+			if (item.Ammt == 0)
+			{
+				item.Ammt = 1;
+			}
+			if (preferredSlot >= 1 && preferredSlot <= 50 && onEquip_Remove(item, preferredSlot, false))
+			{
+				return true;
+			}
+			if (src != null && src.Inv != null)
+			{
+				for (byte cand = 1; cand <= 50; cand++)
+				{
+					if (src.Inv[cand] != null && src.Inv[cand].ItemID == 0 && src.Inv[cand].Parent == 0
+						&& onEquip_Remove(item, cand, false))
+					{
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 
 		public virtual void ProcessSocket(Player src, RecievePacket p)
 		{
+			if (src == null || p == null)
+			{
+				return;
+			}
 			p.SetPtr();
+			if (p.GetPtr() + 2 > p.Count)
+			{
+				return;
+			}
 			byte b = p.Unpack8();
 			byte b2 = p.Unpack8();
 			byte b3 = b;
@@ -1454,16 +1543,24 @@ namespace Game.Code
 			{
 				return;
 			}
+			if (src.MyBattle != null)
+			{
+				return;
+			}
 			switch (b2)
 			{
 			case 11:
 			{
+				if (p.GetPtr() + 1 > p.Count)
+				{
+					break;
+				}
 				byte b4 = p.Unpack8();
 				if (b4 < 1 || b4 > 50 || onWearEquip == null || onEquip_Remove == null)
 				{
 					break;
 				}
-				if (src != null && src.Inv != null && src.Inv[b4].ItemID == 0 && src.Inv[b4].Parent >= 1 && src.Inv[b4].Parent <= 50)
+				if (src.Inv != null && src.Inv[b4] != null && src.Inv[b4].ItemID == 0 && src.Inv[b4].Parent >= 1 && src.Inv[b4].Parent <= 50)
 				{
 					b4 = src.Inv[b4].Parent;
 				}
@@ -1472,26 +1569,34 @@ namespace Game.Code
 				{
 					break;
 				}
+				if (item2.Ammt == 0)
+				{
+					item2.Ammt = 1;
+				}
 				byte wearAt = (byte)item2.Wear_At;
 				if (wearAt < 1 || wearAt > 6)
 				{
-					onEquip_Remove(item2, b4, false);
+					RestoreItemToBag(src, item2, b4);
 					break;
 				}
-				Item oldEq = Wear(item2);
+				Item oldEq = Wear(wearAt, item2);
 				byte dstSlot = b4;
 				if (oldEq != null && oldEq.ItemID > 0)
 				{
+					if (oldEq.Ammt == 0)
+					{
+						oldEq.Ammt = 1;
+					}
 					byte s = 0;
 					if (onEquip_Remove(oldEq, b4, false))
 					{
 						s = b4;
 					}
-					else if (src != null && src.Inv != null)
+					else if (src.Inv != null)
 					{
 						for (byte cand = 1; cand <= 50; cand++)
 						{
-							if (src.Inv[cand].ItemID == 0 && src.Inv[cand].Parent == 0 && onEquip_Remove(oldEq, cand, false))
+							if (src.Inv[cand] != null && src.Inv[cand].ItemID == 0 && src.Inv[cand].Parent == 0 && onEquip_Remove(oldEq, cand, false))
 							{
 								s = cand;
 								break;
@@ -1501,7 +1606,7 @@ namespace Game.Code
 					if (s == 0)
 					{
 						Wear(wearAt, oldEq);
-						onEquip_Remove(item2, b4, false);
+						RestoreItemToBag(src, item2, b4);
 						break;
 					}
 					dstSlot = s;
@@ -1513,7 +1618,7 @@ namespace Game.Code
 				ackPkt.Pack8(b4);
 				ackPkt.Pack8(dstSlot);
 				if (Send != null) Send(ackPkt);
-				if (src != null && src.CurMap != null)
+				if (src.CurMap != null)
 				{
 					SendPacket eqPkt = new SendPacket(17652);
 					eqPkt.Pack8(5);
@@ -1522,7 +1627,7 @@ namespace Game.Code
 					eqPkt.Pack16(item2.ItemID);
 					src.CurMap.Broadcast(eqPkt, "Ex", src.CharID);
 				}
-				if (src != null && Player.OnPlayerDirty != null)
+				if (Player.OnPlayerDirty != null)
 				{
 					try { Player.OnPlayerDirty(src.CharID, src); } catch { }
 				}
@@ -1530,6 +1635,10 @@ namespace Game.Code
 			}
 			case 12:
 			{
+				if (p.GetPtr() + 2 > p.Count)
+				{
+					break;
+				}
 				byte b4 = p.Unpack8();
 				byte b5 = p.Unpack8();
 				if (b4 < 1 || b4 > 6 || b5 < 1 || b5 > 50 || onEquip_Remove == null)
@@ -1539,13 +1648,17 @@ namespace Game.Code
 				Item item = unWear(b4);
 				if (item != null && item.ItemID > 0)
 				{
+					if (item.Ammt == 0)
+					{
+						item.Ammt = 1;
+					}
 					byte dstSlot = b5;
 					bool placed = onEquip_Remove(item, dstSlot, false);
-					if (!placed && src != null && src.Inv != null)
+					if (!placed && src.Inv != null)
 					{
 						for (byte s = 1; s <= 50; s++)
 						{
-							if (src.Inv[s].ItemID == 0 && src.Inv[s].Parent == 0)
+							if (src.Inv[s] != null && src.Inv[s].ItemID == 0 && src.Inv[s].Parent == 0)
 							{
 								placed = onEquip_Remove(item, s, false);
 								if (placed)
@@ -1568,7 +1681,7 @@ namespace Game.Code
 					ackPkt.Pack8(b4);
 					ackPkt.Pack8(dstSlot);
 					if (Send != null) Send(ackPkt);
-					if (src != null && src.CurMap != null)
+					if (src.CurMap != null)
 					{
 						SendPacket eqPkt = new SendPacket(17652);
 						eqPkt.Pack8(5);
@@ -1577,7 +1690,7 @@ namespace Game.Code
 						eqPkt.Pack16(item.ItemID);
 						src.CurMap.Broadcast(eqPkt, "Ex", src.CharID);
 					}
-					if (src != null && Player.OnPlayerDirty != null)
+					if (Player.OnPlayerDirty != null)
 					{
 						try { Player.OnPlayerDirty(src.CharID, src); } catch { }
 					}
@@ -1867,36 +1980,36 @@ namespace Game.Code
 			}
 			lock (m_Lock)
 			{
-				int total = 0;
+				long total = 0L;
 				foreach (KeyValuePair<byte, ushort> kv in deltas)
 				{
-					if (kv.Value == 0)
+					if (kv.Value == 0 || kv.Value > 30000)
 					{
 						return false;
 					}
 					switch (kv.Key)
 					{
 					case 27:
-						if ((int)baseInt + kv.Value > 30000) return false;
+						if ((long)baseInt + (long)kv.Value > 30000L) return false;
 						break;
 					case 28:
-						if ((int)baseStr + kv.Value > 30000) return false;
+						if ((long)baseStr + (long)kv.Value > 30000L) return false;
 						break;
 					case 29:
-						if ((int)baseCon + kv.Value > 30000) return false;
+						if ((long)baseCon + (long)kv.Value > 30000L) return false;
 						break;
 					case 30:
-						if ((int)baseAgi + kv.Value > 30000) return false;
+						if ((long)baseAgi + (long)kv.Value > 30000L) return false;
 						break;
 					case 33:
-						if ((int)baseWis + kv.Value > 30000) return false;
+						if ((long)baseWis + (long)kv.Value > 30000L) return false;
 						break;
 					default:
 						return false;
 					}
-					total += kv.Value;
+					total += (long)kv.Value;
 				}
-				if (total <= 0 || total > m_skillpoint)
+				if (total <= 0L || total > (long)m_skillpoint)
 				{
 					return false;
 				}
@@ -1921,10 +2034,14 @@ namespace Game.Code
 						break;
 					}
 				}
-				m_skillpoint -= total;
+				m_skillpoint -= (int)total;
 				if (m_curhp > FullHP)
 				{
 					m_curhp = FullHP;
+				}
+				if (m_cursp > FullSP)
+				{
+					m_cursp = FullSP;
 				}
 				return true;
 			}

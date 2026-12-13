@@ -1,6 +1,7 @@
 using System;
 using DataFiles;
 using Game;
+using Game.Code;
 using Game.Maps;
 using Network;
 
@@ -8,29 +9,84 @@ namespace Server
 {
 	public static class VehicleHelper
 	{
+		private static bool IsInBattleOrTrade(Player p)
+		{
+			if (p == null) return true;
+			if (p.MyBattle != null) return true;
+			if (p.CharID > 0 && BattleManager.IsInBattle(p.CharID)) return true;
+			if (p.CharID > 0 && TradeManager.IsInTrade(p.CharID)) return true;
+			return false;
+		}
+
+		public static ushort ResolveVehicleId(ushort itemId)
+		{
+			if (itemId == 0) return 0;
+			ushort resolved = (Player.ResolveVehicleIdFunc != null) ? Player.ResolveVehicleIdFunc(itemId) : (ushort)0;
+			if (resolved == 0 && TrafficDatLoader.Loaded)
+			{
+				resolved = TrafficDatLoader.ResolveVehicleId(itemId);
+			}
+			return resolved;
+		}
+
+		private static byte ResolveAnchorInvSlot(Player p, byte invSlot)
+		{
+			if (p == null || p.Inv == null || invSlot < 1 || invSlot > 50) return 0;
+			InvItem raw = p.Inv[invSlot];
+			if (raw == null) return 0;
+			if (raw.ItemID == 0 && raw.Parent >= 1 && raw.Parent <= 50)
+			{
+				invSlot = raw.Parent;
+				raw = p.Inv[invSlot];
+				if (raw == null) return 0;
+			}
+			return invSlot;
+		}
+
 		public static bool UseVehicleItem(Player p, byte invSlot, ushort itemId)
 		{
-			if (p == null || itemId == 0) return false;
-			if (BattleManager.IsInBattle(p.CharID)) return false;
+			if (p == null || p.Inv == null || itemId == 0 || invSlot > 50) return false;
+			if (IsInBattleOrTrade(p)) return false;
 
-			ushort resolved = TrafficDatLoader.ResolveVehicleId(itemId);
+			ushort resolved = ResolveVehicleId(itemId);
 			if (resolved == 0) return false;
 
-			if (p.ActiveVehicleId == resolved)
+			byte targetSlot = (invSlot >= 1) ? ResolveAnchorInvSlot(p, invSlot) : (byte)0;
+			bool hasItem = false;
+			if (targetSlot >= 1 && targetSlot <= 50 && p.MatchesVehicleItem(targetSlot, resolved))
 			{
-				p.DismountVehicle(true, invSlot);
+				hasItem = true;
+			}
+			else
+			{
+				for (byte s = 1; s <= 50; s++)
+				{
+					if (p.MatchesVehicleItem(s, resolved))
+					{
+						targetSlot = s;
+						hasItem = true;
+						break;
+					}
+				}
+			}
+			if (!hasItem) return false;
+
+			if (p.ActiveVehicleId != 0 && (p.ActiveVehicleId == resolved || p.MatchesVehicleItem(targetSlot, p.ActiveVehicleId)))
+			{
+				p.DismountVehicle(true, targetSlot);
 				return true;
 			}
-			return p.MountVehicle(resolved, true, invSlot);
+			return p.MountVehicle(resolved, true, targetSlot);
 		}
 
 		public static uint ResolveMaxFuelTicks(ushort itemId)
 		{
-			ItemPriceInfo info = ItemDatLoader.Get(itemId);
+			if (itemId == 0) return 10800u;
+			ItemPriceInfo info = ItemDatLoader.Loaded ? ItemDatLoader.Get(itemId) : null;
 			if (info == null || info.Rank == 0)
 			{
-				ushort resolved = TrafficDatLoader.ResolveVehicleId(itemId);
-				if (resolved != 0 && resolved != itemId)
+				ushort resolved = ResolveVehicleId(itemId);
+				if (resolved != 0 && resolved != itemId && ItemDatLoader.Loaded)
 				{
 					info = ItemDatLoader.Get(resolved);
 				}
@@ -55,6 +111,8 @@ namespace Server
 
 		public static bool IsDisposableRaft(ushort itemId)
 		{
+			ushort resolved = ResolveVehicleId(itemId);
+			if (resolved != 0) itemId = resolved;
 			return itemId == 48016 || itemId == 48010;
 		}
 
@@ -97,17 +155,23 @@ namespace Server
 		public static void OnVehicleBroken(Player p, byte invSlot, ushort vehId)
 		{
 			if (p == null) return;
-			bool disposable = IsDisposableRaft(vehId);
-			if (disposable && p.Inv != null && invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null && p.Inv[invSlot].ItemID > 0)
+			ushort resolvedVehId = ResolveVehicleId(vehId);
+			if (resolvedVehId == 0) resolvedVehId = vehId;
+			bool disposable = IsDisposableRaft(resolvedVehId);
+			if (disposable && p.Inv != null && invSlot >= 1 && invSlot <= 50)
 			{
-				ushort removedId = p.Inv[invSlot].ItemID;
-				SendPacket toast = new SendPacket(17652);
-				toast.Pack8(23);
-				toast.Pack8(26);
-				toast.Pack16(removedId);
-				toast.Pack8(1);
-				p.Send(toast);
-				p.Inv.RemoveItem(invSlot, 1, true);
+				byte targetSlot = ResolveAnchorInvSlot(p, invSlot);
+				if (targetSlot >= 1 && p.MatchesVehicleItem(targetSlot, resolvedVehId))
+				{
+					ushort removedId = p.Inv[targetSlot].ItemID;
+					SendPacket toast = new SendPacket(17652);
+					toast.Pack8(23);
+					toast.Pack8(26);
+					toast.Pack16(removedId);
+					toast.Pack8(1);
+					p.Send(toast);
+					p.Inv.RemoveItem(targetSlot, 1, true);
+				}
 			}
 
 			ushort curMapId = (p.CurMap != null) ? (ushort)p.CurMap.MapID : (ushort)0;

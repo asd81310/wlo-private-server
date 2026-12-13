@@ -1,9 +1,12 @@
 #pragma warning disable 168
 using System;
 using System.Collections.Generic;
+using System.Text;
 using DataBase;
 using DataFiles;
 using Game;
+using Game.Battle;
+using Game.Code;
 using Network;
 using Server;
 using Wonderland_Private_Server.ActionCodes;
@@ -534,6 +537,226 @@ static partial class Phase4Tests
 			BattleManager.ForceClear(c.Cid1);
 			AC31.CleanupPlayer(c.Cid1);
 			cdb.SavePetStorage(c.Cid1, null);
+		}
+	}
+
+	private static RecievePacket BuildRawClientPacket(byte ac, params byte[] body)
+	{
+		int bodyLen = 1 + (body != null ? body.Length : 0);
+		byte[] raw = new byte[4 + bodyLen];
+		raw[0] = 244;
+		raw[1] = 68;
+		raw[2] = (byte)(bodyLen & 0xFF);
+		raw[3] = (byte)((bodyLen >> 8) & 0xFF);
+		raw[4] = ac;
+		if (body != null && body.Length > 0)
+		{
+			Buffer.BlockCopy(body, 0, raw, 5, body.Length);
+		}
+		RecievePacket rp = new RecievePacket(raw);
+		rp.Unpack8();
+		return rp;
+	}
+
+	private static RecievePacket BuildAc15RenamePacket(byte slot, string name)
+	{
+		byte[] nameBytes = string.IsNullOrEmpty(name) ? new byte[0] : Encoding.GetEncoding(950).GetBytes(name);
+		byte[] body = new byte[2 + nameBytes.Length];
+		body[0] = 6;
+		body[1] = slot;
+		if (nameBytes.Length > 0)
+		{
+			Buffer.BlockCopy(nameBytes, 0, body, 2, nameBytes.Length);
+		}
+		return BuildRawClientPacket(15, body);
+	}
+
+	public static void T71_Pet_AC15AC19BoundsAndBattleVehicleGuards(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2;
+		Console.WriteLine("[Test 71] AC15/AC19 Bounds, Battle/Trade Guards, Safe Release Dismount, Rename Big5 Filter & PetHelper/VehicleHelper Fallbacks");
+
+		AC15 ac15 = new AC15();
+		AC19 ac19 = new AC19();
+
+		try
+		{
+			// Prepare 2 pets + vehicle capsule 48061 (-> 48044) in slot 1
+			PetData pet1 = PetHelper.CreateByNpcId(14162);
+			if (pet1.EquipIds != null)
+			{
+				for (int i = 0; i < pet1.EquipIds.Length; i++) pet1.EquipIds[i] = 0;
+			}
+			pet1.Name = "LokaInit";
+			pet1.CurHP = pet1.FullHP;
+			pet1.CurSP = pet1.FullSP;
+
+			PetData pet2 = new PetData { NpcID = 12178, Name = "BackupPet", Level = 10, Con = 10, Wis = 10 };
+			pet2.CurHP = pet2.FullHP;
+			pet2.CurSP = pet2.FullSP;
+
+			Assert(p1.AddPet(pet1, false), "Added pet1 (14162) to slot 1");
+			Assert(p1.AddPet(pet2, false), "Added pet2 (12178) to slot 2");
+			Assert(p1.SetActivePet(1, false) && p1.ActivePetSlot == 1, "Set pet1 active in slot 1");
+
+			InvItem cap = new InvItem();
+			PhxItemInfo capInfo = c.ItemDat.GetItemByID(48061);
+			if (capInfo == null) { capInfo = new PhxItemInfo(); capInfo.ItemID = 48061; }
+			cap.CopyFrom(capInfo);
+			cap.Ammt = 1;
+			cap.Damage = 0;
+			p1.Inv.AddItem(cap, 1, false);
+
+			// 1. Null, truncated, and out-of-bounds packets for AC15 & AC19
+			DrainOutgoingPackets(p1);
+			ac15.ProcessPkt(null, BuildRawClientPacket(15, 2, 1));
+			ac15.ProcessPkt(p1, null);
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15));          // missing sub
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 2));       // truncated release
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 2, 0));    // slot 0 OOB
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 2, 5));    // slot 5 OOB
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 6));       // truncated rename
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 6, 1));    // missing rename text
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 9));       // truncated vehicle mount
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 9, 51));   // invSlot 51 OOB
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 10, 51));  // dismount invSlot 51 OOB
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 11));      // truncated mount pet
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 11, 5));   // petSlot 5 OOB
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 14, 255)); // dismount invSlot 255 OOB
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 15, 51));  // sub 15 invSlot 51 OOB
+
+			ac19.ProcessPkt(null, BuildRawClientPacket(19, 2));
+			ac19.ProcessPkt(p1, null);
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19));              // missing sub
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19, 1, 1, 2));     // truncated 2B npcId
+			byte[] overflowNpc = BitConverter.GetBytes(0x00013752u);    // > ushort.MaxValue (low16 == 14162)
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19, 1, overflowNpc[0], overflowNpc[1], overflowNpc[2], overflowNpc[3]));
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19, 4));           // truncated slot
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19, 4, 0));        // slot 0 OOB
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19, 4, 5));        // slot 5 OOB
+
+			List<byte[]> oobPkts = DrainOutgoingPackets(p1);
+			Assert(p1.PetCount == 2 && p1.ActivePetSlot == 1 && p1.MountedPetSlot == 0 && p1.ActiveVehicleId == 0 && oobPkts.Count == 0,
+				"Null, truncated & OOB AC15/AC19 packets safely ignored without side effects");
+
+			// 2. BattleManager.IsInBattle guard blocks release, rename, pet mount, vehicle mount/dismount
+			NpcInfo guardMob = new NpcInfo { NpcID = 17001, Name = "GuardMob", Level = 1, HP = 500, SP = 10, STR = 1, CON = 1, AGI = 1 };
+			List<NpcInfo> mobList = new List<NpcInfo>();
+			mobList.Add(guardMob);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "Started battle for AC15/VehicleHelper battle guard check");
+			DrainOutgoingPackets(p1);
+
+			byte[] veh48044 = BitConverter.GetBytes((ushort)48044);
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 2, 1));
+			ac15.ProcessPkt(p1, BuildAc15RenamePacket(1, "NewName"));
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 9, 1, veh48044[0], veh48044[1]));
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 11, 1));
+			Assert(!VehicleHelper.UseVehicleItem(p1, 1, 48061), "VehicleHelper.UseVehicleItem blocked during BattleManager battle");
+			Assert(p1.PetCount == 2 && pet1.Name == "LokaInit" && p1.MountedPetSlot == 0 && p1.ActiveVehicleId == 0,
+				"BattleManager.IsInBattle blocked AC15 release, rename, pet mount & vehicle mount");
+			BattleManager.ForceClear(c.Cid1);
+
+			// 3. MyBattle != null guard blocks AC15, AC19 out-of-battle switch, and VehicleHelper
+			p1.MyBattle = new BattleScene(BattleRole.Attacking, null);
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 2, 1));
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 9, 1, veh48044[0], veh48044[1]));
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19, 2));
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19, 4, 2));
+			Assert(!VehicleHelper.UseVehicleItem(p1, 1, 48061), "VehicleHelper.UseVehicleItem blocked when MyBattle != null");
+			Assert(p1.PetCount == 2 && p1.ActivePetSlot == 1 && p1.ActiveVehicleId == 0,
+				"MyBattle != null blocked AC15 release/mount and AC19 out-of-battle switching");
+			p1.MyBattle = null;
+
+			// 4. TradeManager.IsInTrade guard blocks AC15, AC19, and VehicleHelper
+			string tradeMsg;
+			Assert(TradeManager.RequestTrade(p1, p2, out tradeMsg) && TradeManager.IsInTrade(c.Cid1),
+				"Entered trade session for AC15/AC19/VehicleHelper trade guard check");
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 2, 1));
+			ac15.ProcessPkt(p1, BuildAc15RenamePacket(1, "TradeName"));
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 9, 1, veh48044[0], veh48044[1]));
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 11, 1));
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19, 2));
+			ac19.ProcessPkt(p1, BuildRawClientPacket(19, 4, 2));
+			Assert(!VehicleHelper.UseVehicleItem(p1, 1, 48061), "VehicleHelper.UseVehicleItem blocked during trade");
+			Assert(p1.PetCount == 2 && pet1.Name == "LokaInit" && p1.ActivePetSlot == 1 && p1.MountedPetSlot == 0 && p1.ActiveVehicleId == 0,
+				"TradeManager.IsInTrade blocked AC15/AC19 state changes and vehicle mount");
+			TradeManager.CancelTrade(p1);
+			Assert(!TradeManager.IsInTrade(c.Cid1), "Exited trade session");
+
+			// 5. Pet rename filter: reject empty/whitespace, control chars, > 10 Big5 bytes; accept <= 10 Big5 bytes
+			Assert(!AC15.IsValidPetName(null) && !AC15.IsValidPetName("") && !AC15.IsValidPetName("   "),
+				"IsValidPetName rejected null/empty/whitespace");
+			Assert(!AC15.IsValidPetName("Ab\0c") && !AC15.IsValidPetName("Ab\nc") && !AC15.IsValidPetName("Ab\tc"),
+				"IsValidPetName rejected control characters");
+			Assert(!AC15.IsValidPetName("12345678901") && !AC15.IsValidPetName("一二三四五六"),
+				"IsValidPetName rejected names exceeding 10 Big5 bytes");
+			Assert(AC15.IsValidPetName("一二三四五") && AC15.IsValidPetName("Loka01"),
+				"IsValidPetName accepted valid <= 10 Big5 byte names");
+
+			ac15.ProcessPkt(p1, BuildAc15RenamePacket(1, "   "));
+			ac15.ProcessPkt(p1, BuildAc15RenamePacket(1, "Bad\nName"));
+			ac15.ProcessPkt(p1, BuildAc15RenamePacket(1, "一二三四五六"));
+			Assert(pet1.Name == "LokaInit", "AC15 sub=6 rejected invalid pet names");
+
+			ac15.ProcessPkt(p1, BuildAc15RenamePacket(1, "小可愛"));
+			Assert(pet1.Name == "小可愛", "AC15 sub=6 updated pet name to valid Big5 string (6 bytes)");
+
+			// 6. Releasing an active + mounted pet safely dismounts & rests before removal
+			Assert(p1.MountPet(1, false) && p1.MountedPetSlot == 1 && p1.ActivePetSlot == 1,
+				"Mounted active pet1 in slot 1");
+			DrainOutgoingPackets(p1);
+			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 2, 1));
+			List<byte[]> relPkts = DrainOutgoingPackets(p1);
+			Assert(p1.MountedPetSlot == 0 && p1.ActivePetSlot == 0 && p1.PetCount == 1 && p1.GetPet(1).NpcID == 12178,
+				"AC15 sub=2 safely dismounted, rested, and removed mounted+active pet1");
+			int idxDismount = relPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 15 && b[5] == 17; });
+			int idxRest = relPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 19 && b[5] == 2; });
+			int idxRemove = relPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 1; });
+			Assert(idxDismount >= 0 && idxRest >= 0 && idxRemove >= 0 && idxDismount < idxRemove && idxRest < idxRemove,
+				"Release emitted dismount (15,17) and rest (19,2) before remove (15,2)");
+
+			// 7. PetHelper & VehicleHelper unknown ID / null player / capsule resolution safety
+			Assert(PetHelper.CreateFromNpc(null) == null && PetHelper.CreateFromNpc(new NpcInfo { NpcID = 0 }) == null,
+				"PetHelper.CreateFromNpc returned null on null/zero NpcInfo");
+			Assert(PetHelper.CreateByNpcId(0) == null && PetHelper.CreateByNpcId(65534) == null,
+				"PetHelper.CreateByNpcId returned null on unknown/zero NpcID");
+			PetHelper.HydrateLoadedPets(null);
+			PetHelper.RecalcPetEquipBonuses(null, null);
+
+			PetData unknownPet = new PetData { NpcID = 65534, Name = null, SkillIDs = null, SkillLvs = null, SkillExps = null, EquipIds = null, EquipDamages = null };
+			unknownPet.CurHP = unknownPet.FullHP + 50;
+			Assert(p1.AddPet(unknownPet, false), "Added unknown-NpcID pet to test HydrateLoadedPets");
+			PetHelper.HydrateLoadedPets(p1);
+			Assert(unknownPet.Name != null && unknownPet.SkillIDs != null && unknownPet.SkillIDs.Length == 3
+				&& unknownPet.EquipIds != null && unknownPet.EquipIds.Length == 6 && unknownPet.CurHP == unknownPet.FullHP,
+				"PetHelper.HydrateLoadedPets & RecalcPetEquipBonuses safely initialized null arrays and clamped HP for unknown NpcID");
+
+			Assert(VehicleHelper.ResolveVehicleId(0) == 0 && VehicleHelper.ResolveVehicleId(65534) == 0
+				&& VehicleHelper.ResolveVehicleId(48061) == 48044,
+				"VehicleHelper.ResolveVehicleId resolved capsule 48061 -> 48044 and returned 0 for unknown IDs");
+			Assert(VehicleHelper.ResolveMaxFuelTicks(0) == 10800u && VehicleHelper.ResolveMaxFuelTicks(65534) == 10800u
+				&& VehicleHelper.ComputeFuelTicks(65534, 150) == 10800u,
+				"VehicleHelper fuel helpers safely fell back to Rank 5 default on unknown/zero IDs");
+			Assert(!VehicleHelper.UseVehicleItem(null, 1, 48061)
+				&& !VehicleHelper.UseVehicleItem(p1, 51, 48061)
+				&& !VehicleHelper.UseVehicleItem(p1, 1, 0)
+				&& !VehicleHelper.UseVehicleItem(p1, 1, 65534),
+				"VehicleHelper.UseVehicleItem rejected null player, OOB slot & unknown itemId");
+			VehicleHelper.OnVehicleBroken(null, 1, 48016);
+
+			// Capsule mount & toggle dismount via ResolveVehicleId / MatchesVehicleItem
+			Assert(VehicleHelper.UseVehicleItem(p1, 1, 48061) && p1.ActiveVehicleId == 48044 && p1.ActiveVehicleItemId == 48061,
+				"VehicleHelper.UseVehicleItem mounted capsule 48061 as vehicle 48044");
+			Assert(VehicleHelper.UseVehicleItem(p1, 1, 48061) && p1.ActiveVehicleId == 0,
+				"VehicleHelper.UseVehicleItem toggled dismount for capsule 48061 via resolved ID");
+		}
+		finally
+		{
+			BattleManager.ForceClear(c.Cid1);
+			p1.MyBattle = null;
+			TradeManager.OnPlayerDisconnect(c.Cid1);
+			TradeManager.OnPlayerDisconnect(c.Cid2);
+			p1.DismountVehicle(false);
 		}
 	}
 }

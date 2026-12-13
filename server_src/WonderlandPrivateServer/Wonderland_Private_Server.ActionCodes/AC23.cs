@@ -96,8 +96,106 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private static bool HasBytes(RecievePacket p, int needed)
+		{
+			return p != null && p.Buffer != null && needed >= 0 && (p.GetPtr() + needed) <= p.Count;
+		}
+
+		private static bool IsPlayerBusy(Player p)
+		{
+			if (p == null) return true;
+			if (p.MyBattle != null) return true;
+			if (p.CharID > 0 && BattleManager.IsInBattle(p.CharID)) return true;
+			if (p.CharID > 0 && TradeManager.IsInTrade(p.CharID)) return true;
+			return false;
+		}
+
+		private static byte ResolveAnchorSlot(Inventory inv, byte slot)
+		{
+			if (inv == null || slot < 1 || slot > 50)
+			{
+				return 0;
+			}
+			InvItem raw = inv[slot];
+			if (raw == null)
+			{
+				return 0;
+			}
+			if (raw.ItemID == 0 && raw.Parent >= 1 && raw.Parent <= 50)
+			{
+				slot = raw.Parent;
+			}
+			return slot;
+		}
+
+		private static bool MatchesActiveVehicleSlot(Player p, byte slot)
+		{
+			if (p == null || p.ActiveVehicleId == 0 || slot < 1 || slot > 50)
+			{
+				return false;
+			}
+			if (p.MatchesVehicleItem(slot, p.ActiveVehicleId))
+			{
+				return true;
+			}
+			return p.ActiveVehicleItemId != 0 && p.MatchesVehicleItem(slot, p.ActiveVehicleItemId);
+		}
+
+		private static bool IsMountedVehicleSlot(Player p, byte slot)
+		{
+			if (!MatchesActiveVehicleSlot(p, slot))
+			{
+				return false;
+			}
+			if (p.ActiveVehicleSlot == slot)
+			{
+				return true;
+			}
+			if (p.ActiveVehicleSlot >= 1 && p.ActiveVehicleSlot <= 50 && MatchesActiveVehicleSlot(p, p.ActiveVehicleSlot))
+			{
+				return false;
+			}
+			return true;
+		}
+
+		private static void SuppressDownstream(RecievePacket p)
+		{
+			if (p != null && p.Buffer != null && p.Buffer.Length > 4)
+			{
+				p.Buffer[4] = 0;
+			}
+		}
+
+		private static void SendUnlock15(Player p)
+		{
+			if (p != null)
+			{
+				p.Send(Tools.FromFormat("bb", 23, 15));
+			}
+		}
+
+		private static void SendCompoundReject(Player p, bool alsoUnlock15)
+		{
+			if (p == null) return;
+			p.Send(Tools.FromFormat("bb", 23, 13));
+			if (alsoUnlock15)
+			{
+				p.Send(Tools.FromFormat("bb", 23, 15));
+			}
+		}
+
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
+			if (r == null || p == null || p.Buffer == null)
+			{
+				return;
+			}
+			if (!HasBytes(p, 1))
+			{
+				SuppressDownstream(p);
+				SendUnlock15(r);
+				return;
+			}
 			byte b = p.Unpack8();
 			try
 			{
@@ -111,10 +209,17 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 2:
 				Recv2(r, p);
 				break;
+			case 3:
+			case 124:
+				GuardDropItem(r, p);
+				break;
 			case 14:
 			case 87:
 			case 115:
 				RecvCompound(r, p);
+				break;
+			case 15:
+				GuardUseItem(r, p);
 				break;
 			case 17:
 				RecvPetEquip(r, p);
@@ -141,16 +246,60 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private void GuardDropItem(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 2))
+			{
+				SuppressDownstream(p);
+				SendUnlock15(r);
+				return;
+			}
+			byte rawSlot = p.Unpack8();
+			byte qty = p.Unpack8();
+			byte slot = ResolveAnchorSlot(r.Inv, rawSlot);
+			if (slot < 1 || slot > 50 || qty == 0 || r.Inv[slot] == null || r.Inv[slot].ItemID == 0 || r.Inv[slot].Ammt == 0)
+			{
+				SuppressDownstream(p);
+				SendUnlock15(r);
+				return;
+			}
+		}
+
+		private void GuardUseItem(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+			{
+				SuppressDownstream(p);
+				SendUnlock15(r);
+				return;
+			}
+			byte rawSlot = p.Unpack8();
+			byte slot = ResolveAnchorSlot(r.Inv, rawSlot);
+			if (slot < 1 || slot > 50 || r.Inv[slot] == null || r.Inv[slot].ItemID == 0 || r.Inv[slot].Ammt == 0)
+			{
+				SuppressDownstream(p);
+				SendUnlock15(r);
+				return;
+			}
+		}
+
 		private void Recv2(Player p, RecievePacket r)
 		{
 			try
 			{
-				if (p == null || p.CurMap == null || p.Inv == null)
+				if (p == null || p.CurMap == null || p.Inv == null || r == null)
 				{
 					return;
 				}
+				if (IsPlayerBusy(p) || !HasBytes(r, 1))
+				{
+					SendUnlock15(p);
+					return;
+				}
 				byte b = r.Unpack8();
-				byte b2 = r.Unpack8();
+				byte b2 = HasBytes(r, 1) ? r.Unpack8() : (byte)0;
 				ushort clickU16 = (ushort)(b | (b2 << 8));
 				ushort num = (ushort)p.CurMap.MapID;
 				EvGroundItem evGroundItem = null;
@@ -211,6 +360,7 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			try
 			{
+				if (p == null) return;
 				DateTime now = DateTime.Now;
 				DateTime value;
 				if (!_lastWarp.TryGetValue(p.CharID, out value) || !((now - value).TotalSeconds < 5.0))
@@ -229,22 +379,40 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			try
 			{
-				if (p == null || p.Inv == null) return;
-				byte cnt = r.Unpack8();
-				List<byte> slots = new List<byte>();
-				for (int i = 0; i < cnt && r.GetPtr() < r.Count; i++)
+				if (p == null || p.Inv == null || r == null) return;
+				if (IsPlayerBusy(p))
 				{
-					byte s = r.Unpack8();
-					if (s >= 1 && s <= 50 && !slots.Contains(s))
+					SendCompoundReject(p, true);
+					return;
+				}
+				if (!HasBytes(r, 1))
+				{
+					SendCompoundReject(p, true);
+					return;
+				}
+				byte cnt = r.Unpack8();
+				if (cnt < 2 || cnt > 50 || !HasBytes(r, cnt))
+				{
+					SendCompoundReject(p, true);
+					return;
+				}
+				List<byte> slots = new List<byte>(cnt);
+				for (int i = 0; i < cnt; i++)
+				{
+					byte rawSlot = r.Unpack8();
+					byte anchor = ResolveAnchorSlot(p.Inv, rawSlot);
+					if (anchor < 1 || anchor > 50 || slots.Contains(anchor))
 					{
-						slots.Add(s);
+						SendCompoundReject(p, true);
+						return;
 					}
+					slots.Add(anchor);
 				}
 				ProcessCompound(p, slots);
 			}
 			catch (Exception ex)
 			{
-				if (p != null) p.Send(Tools.FromFormat("bb", 23, 13));
+				SendCompoundReject(p, true);
 				Log(string.Format("[{0}] RecvCompound EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
 			}
 		}
@@ -267,19 +435,21 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private static bool TryHandleSpecialCompoundPair(Player p, byte slotA, byte slotB)
 		{
+			if (p == null || p.Inv == null || slotA == slotB || slotA < 1 || slotA > 50 || slotB < 1 || slotB > 50) return false;
 			InvItem a = p.Inv[slotA];
 			InvItem b = p.Inv[slotB];
-			if (a == null || b == null || a.ItemID == 0 || b.ItemID == 0) return false;
+			if (a == null || b == null || a.ItemID == 0 || b.ItemID == 0 || a.Ammt == 0 || b.Ammt == 0) return false;
 
 			// 1. Un-socketing: 34155 (拆卸小鉗子) + Equipment with SocketID != 0
 			if (a.ItemID == 34155 || b.ItemID == 34155)
 			{
 				byte plierSlot = (a.ItemID == 34155) ? slotA : slotB;
 				byte eqSlot = (a.ItemID == 34155) ? slotB : slotA;
+				InvItem plier = p.Inv[plierSlot];
 				InvItem eq = p.Inv[eqSlot];
-				if (eq == null || (byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6 || eq.SocketID == 0)
+				if (plier == null || plier.ItemID != 34155 || plier.Ammt == 0 || eq == null || eq.Ammt == 0 || (byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6 || eq.SocketID == 0)
 				{
-					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendCompoundReject(p, true);
 					SendChatNotice(p, "[煉金] 請放入已鑲嵌寶石的裝備與拆卸小鉗子");
 					return true;
 				}
@@ -287,15 +457,27 @@ namespace Wonderland_Private_Server.ActionCodes
 				gemBatch.Add(new KeyValuePair<ushort, int>(eq.SocketID, 1));
 				if (!p.Inv.CanAddBatch(gemBatch))
 				{
-					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendCompoundReject(p, true);
 					SendChatNotice(p, "[煉金] 背包空間不足，無法拆下寶石");
 					return true;
 				}
 				ushort removedGem = eq.SocketID;
 				ushort eqItemId = eq.ItemID;
+				InvItem removedPlier = p.Inv.RemoveItem(plierSlot, 1, true);
+				if (removedPlier == null || removedPlier.ItemID == 0)
+				{
+					SendCompoundReject(p, true);
+					return true;
+				}
+				int gemAdded = p.Inv.AddItem(removedGem, 1);
+				if (gemAdded <= 0)
+				{
+					p.Inv.AddItem(removedPlier, plierSlot, true);
+					SendCompoundReject(p, true);
+					SendChatNotice(p, "[煉金] 背包空間不足，無法拆下寶石");
+					return true;
+				}
 				eq.SocketID = 0;
-				p.Inv.RemoveItem(plierSlot, 1, true);
-				p.Inv.AddItem(removedGem, 1);
 				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
 				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
 				PersistPlayer(p);
@@ -317,9 +499,9 @@ namespace Wonderland_Private_Server.ActionCodes
 				byte gemSlot = aEq ? slotB : slotA;
 				InvItem eq = p.Inv[eqSlot];
 				InvItem gem = p.Inv[gemSlot];
-				if (eq.SocketID != 0)
+				if (eq == null || gem == null || eq.Ammt == 0 || gem.Ammt == 0 || eq.SocketID != 0)
 				{
-					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendCompoundReject(p, true);
 					SendChatNotice(p, "[煉金] 該裝備已鑲嵌寶石，請先使用拆卸小鉗子拆下");
 					return true;
 				}
@@ -327,7 +509,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				ushort gemId = gem.ItemID;
 				string gemName = !string.IsNullOrEmpty(gem.Name) ? gem.Name : gemId.ToString();
 				string eqName = !string.IsNullOrEmpty(eq.Name) ? eq.Name : eqItemId.ToString();
-				p.Inv.RemoveItem(gemSlot, 1, true);
+				InvItem removedGemItem = p.Inv.RemoveItem(gemSlot, 1, true);
+				if (removedGemItem == null || removedGemItem.ItemID == 0)
+				{
+					SendCompoundReject(p, true);
+					return true;
+				}
 				eq.SocketID = gemId;
 				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
 				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
@@ -346,9 +533,9 @@ namespace Wonderland_Private_Server.ActionCodes
 				byte scrollSlot = aEq ? slotB : slotA;
 				InvItem eq = p.Inv[eqSlot];
 				InvItem scroll = p.Inv[scrollSlot];
-				if (eq.Forge >= 200)
+				if (eq == null || scroll == null || eq.Ammt == 0 || scroll.Ammt == 0 || eq.Forge >= 200)
 				{
-					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendCompoundReject(p, true);
 					SendChatNotice(p, "[鍛造] 該裝備已達最高鍛造等級 (+200)");
 					return true;
 				}
@@ -383,7 +570,12 @@ namespace Wonderland_Private_Server.ActionCodes
 
 				ushort eqItemId = eq.ItemID;
 				string eqName = !string.IsNullOrEmpty(eq.Name) ? eq.Name : eqItemId.ToString();
-				p.Inv.RemoveItem(scrollSlot, 1, true);
+				InvItem removedScroll = p.Inv.RemoveItem(scrollSlot, 1, true);
+				if (removedScroll == null || removedScroll.ItemID == 0)
+				{
+					SendCompoundReject(p, true);
+					return true;
+				}
 				int roll;
 				lock (_rngLock)
 				{
@@ -416,31 +608,53 @@ namespace Wonderland_Private_Server.ActionCodes
 		public static bool ProcessCompound(Player p, List<byte> slots)
 		{
 			if (p == null || p.Inv == null) return false;
-			if (slots == null || slots.Count < 2)
+			if (IsPlayerBusy(p))
 			{
-				p.Send(Tools.FromFormat("bb", 23, 13));
+				SendCompoundReject(p, true);
 				return false;
 			}
-			List<ItemPriceInfo> inputs = new List<ItemPriceInfo>();
-			List<byte> validSlots = new List<byte>();
+			if (slots == null || slots.Count < 2 || slots.Count > 50)
+			{
+				SendCompoundReject(p, true);
+				return false;
+			}
+			List<ItemPriceInfo> inputs = new List<ItemPriceInfo>(slots.Count);
+			List<byte> validSlots = new List<byte>(slots.Count);
 			for (int i = 0; i < slots.Count; i++)
 			{
-				byte s = slots[i];
-				if (s < 1 || s > 50) continue;
+				byte rawSlot = slots[i];
+				byte s = ResolveAnchorSlot(p.Inv, rawSlot);
+				if (s < 1 || s > 50 || validSlots.Contains(s))
+				{
+					SendCompoundReject(p, true);
+					return false;
+				}
 				InvItem inv = p.Inv[s];
-				if (inv == null || inv.ItemID == 0 || inv.Ammt == 0) continue;
-				ItemPriceInfo info = ItemDatLoader.Get(inv.ItemID);
-				if (info == null) continue;
-				inputs.Add(info);
+				if (inv == null || inv.ItemID == 0 || inv.Ammt == 0)
+				{
+					SendCompoundReject(p, true);
+					return false;
+				}
+				if (IsMountedVehicleSlot(p, s))
+				{
+					SendCompoundReject(p, true);
+					SendChatNotice(p, "[煉金] 騎乘中的載具無法作為煉金材料");
+					return false;
+				}
 				validSlots.Add(s);
+				ItemPriceInfo info = ItemDatLoader.Get(inv.ItemID);
+				if (info != null)
+				{
+					inputs.Add(info);
+				}
 			}
 			if (validSlots.Count == 2 && TryHandleSpecialCompoundPair(p, validSlots[0], validSlots[1]))
 			{
 				return true;
 			}
-			if (!CompoundDatLoader.Loaded || inputs.Count < 2)
+			if (!CompoundDatLoader.Loaded || inputs.Count < 2 || inputs.Count != validSlots.Count)
 			{
-				p.Send(Tools.FromFormat("bb", 23, 13));
+				SendCompoundReject(p, true);
 				return false;
 			}
 			ushort resultId;
@@ -482,10 +696,16 @@ namespace Wonderland_Private_Server.ActionCodes
 			for (int i = 0; i < validSlots.Count; i++)
 			{
 				InvItem remItem = p.Inv.RemoveItem(validSlots[i], 1, true);
-				if (remItem != null && remItem.ItemID != 0)
+				if (remItem == null || remItem.ItemID == 0)
 				{
-					consumed.Add(remItem);
+					for (int j = 0; j < consumed.Count; j++)
+					{
+						p.Inv.AddItem(consumed[j], 0, true);
+					}
+					SendCompoundReject(p, true);
+					return false;
 				}
+				consumed.Add(remItem);
 			}
 			byte[] prevAmmt = new byte[51];
 			ushort[] prevIds = new ushort[51];
@@ -528,12 +748,18 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			try
 			{
+				if (p == null || r == null || !HasBytes(r, 2))
+				{
+					SendUnlock15(p);
+					return;
+				}
 				byte petSlot = r.Unpack8();
 				byte bagSlot = r.Unpack8();
 				ProcessPetEquip(p, petSlot, bagSlot);
 			}
 			catch (Exception ex)
 			{
+				SendUnlock15(p);
 				Log(string.Format("[{0}] RecvPetEquip EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
 			}
 		}
@@ -541,13 +767,16 @@ namespace Wonderland_Private_Server.ActionCodes
 		public static bool ProcessPetEquip(Player p, byte petSlot, byte bagSlot)
 		{
 			if (p == null || p.Inv == null) return false;
+			if (IsPlayerBusy(p))
+			{
+				SendUnlock15(p);
+				return false;
+			}
 			if (petSlot < 1 || petSlot > 4 || bagSlot < 1 || bagSlot > 50) return false;
 			PetData pet = p.GetPet(petSlot);
 			if (pet == null || pet.NpcID == 0) return false;
-			if (p.Inv[bagSlot].ItemID == 0 && p.Inv[bagSlot].Parent >= 1 && p.Inv[bagSlot].Parent <= 50)
-			{
-				bagSlot = p.Inv[bagSlot].Parent;
-			}
+			bagSlot = ResolveAnchorSlot(p.Inv, bagSlot);
+			if (bagSlot < 1 || bagSlot > 50 || IsMountedVehicleSlot(p, bagSlot)) return false;
 			InvItem bagItem = p.Inv[bagSlot];
 			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0) return false;
 			byte wearAt = (byte)bagItem.Wear_At;
@@ -593,6 +822,11 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			try
 			{
+				if (p == null || r == null || !HasBytes(r, 3))
+				{
+					SendUnlock15(p);
+					return;
+				}
 				byte petSlot = r.Unpack8();
 				byte eqSlot = r.Unpack8();
 				byte bagSlot = r.Unpack8();
@@ -600,6 +834,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			catch (Exception ex)
 			{
+				SendUnlock15(p);
 				Log(string.Format("[{0}] RecvPetUnequip EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
 			}
 		}
@@ -607,6 +842,11 @@ namespace Wonderland_Private_Server.ActionCodes
 		public static bool ProcessPetUnequip(Player p, byte petSlot, byte eqSlot, byte bagSlot)
 		{
 			if (p == null || p.Inv == null) return false;
+			if (IsPlayerBusy(p))
+			{
+				SendUnlock15(p);
+				return false;
+			}
 			if (petSlot < 1 || petSlot > 4 || eqSlot < 1 || eqSlot > 6 || bagSlot < 1 || bagSlot > 50)
 			{
 				Log(string.Format("[{0}] PetUnequip FAIL invalid args char={1} petSlot={2} eqSlot={3} bagSlot={4}",
@@ -614,7 +854,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				return false;
 			}
 			PetData pet = p.GetPet(petSlot);
-			if (pet == null || pet.NpcID == 0 || pet.EquipIds == null)
+			if (pet == null || pet.NpcID == 0 || pet.EquipIds == null || pet.EquipIds.Length < eqSlot)
 			{
 				Log(string.Format("[{0}] PetUnequip FAIL pet null char={1} petSlot={2}",
 					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot));
@@ -711,54 +951,74 @@ namespace Wonderland_Private_Server.ActionCodes
 		private void RecvOpenLuckyBag(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
-			byte slot = p.Unpack8();
-			if (!MallBoxHelper.TryOpenBox(r, slot, 0, false))
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			if (slot < 1 || slot > 50 || !MallBoxHelper.TryOpenBox(r, slot, 0, false))
 			{
 				ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
 				byte ammt = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].Ammt : (byte)0;
 				Log(string.Format("[{0}] RecvOpenLuckyBag FAIL char={1} slot={2} item={3} ammt={4}",
 					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, iid, ammt));
-				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendUnlock15(r);
 			}
 		}
 
 		private void RecvTeleportScroll(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
-			byte slot = p.Unpack8();
-			byte destId = (p.GetPtr() < p.Count) ? p.Unpack8() : (byte)0;
-			if (!MallBoxHelper.TryUseTeleportScroll(r, slot, destId))
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 2))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			byte destId = p.Unpack8();
+			if (slot < 1 || slot > 50 || !MallBoxHelper.TryUseTeleportScroll(r, slot, destId))
 			{
 				Log(string.Format("[{0}] RecvTeleportScroll FAIL char={1} slot={2} dest={3}",
 					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, destId));
-				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendUnlock15(r);
 			}
 		}
 
 		private void RecvUseExchangeTicket(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
-			byte slot = p.Unpack8();
-			if (!MallBoxHelper.TryUseExchangeTicket(r, slot, 0))
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			if (slot < 1 || slot > 50 || !MallBoxHelper.TryUseExchangeTicket(r, slot, 0))
 			{
 				ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
 				Log(string.Format("[{0}] RecvUseExchangeTicket FAIL char={1} slot={2} item={3}",
 					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, iid));
-				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendUnlock15(r);
 			}
 		}
 
 		private void RecvUsePotentialPill(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
-			byte slot = p.Unpack8();
-			byte target = (p.GetPtr() < p.Count) ? p.Unpack8() : (byte)0;
-			if (!MallBoxHelper.TryUsePotentialPill(r, slot, target))
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			byte target = HasBytes(p, 1) ? p.Unpack8() : (byte)0;
+			if (slot < 1 || slot > 50 || !MallBoxHelper.TryUsePotentialPill(r, slot, target))
 			{
 				ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
 				Log(string.Format("[{0}] RecvUsePotentialPill FAIL char={1} slot={2} target={3} item={4}",
 					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, target, iid));
-				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendUnlock15(r);
 			}
 		}
 

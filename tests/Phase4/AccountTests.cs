@@ -893,4 +893,375 @@ static partial class Phase4Tests
 			CleanupAll(cdb, c.Cid1);
 		}
 	}
+
+	public static void T70_Account_EquipManagerAndAC08StatBoundsSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		CharacterDataBase cdb = c.Cdb;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 70] EquipManager ProcessSocket/AllocateStatPoints/LoadStats & AC08 Stat Bounds Safety");
+
+		Action<uint, Player> prevDirty = Player.OnPlayerDirty;
+		Action<uint, List<PetData>> prevPetsSaved = Player.OnPetsSaved;
+		bool dirtyCalled = false;
+		uint dirtyCid = 0u;
+		bool petsSavedCalled = false;
+		uint petsSavedCid = 0u;
+
+		Player.OnPlayerDirty = delegate(uint cid, Player pl)
+		{
+			dirtyCalled = true;
+			dirtyCid = cid;
+		};
+		Player.OnPetsSaved = delegate(uint cid, List<PetData> list)
+		{
+			petsSavedCalled = true;
+			petsSavedCid = cid;
+		};
+
+		Func<byte, byte[], RecievePacket> makeAc23Pkt = delegate(byte subCode, byte[] payload)
+		{
+			int dataLen = (payload != null) ? payload.Length : 0;
+			ushort bodyLen = (ushort)(2 + dataLen);
+			byte[] raw = new byte[4 + bodyLen];
+			raw[0] = 244;
+			raw[1] = 68;
+			raw[2] = (byte)(bodyLen & 0xFF);
+			raw[3] = (byte)(bodyLen >> 8);
+			raw[4] = 23;
+			raw[5] = subCode;
+			for (int i = 0; i < dataLen; i++)
+			{
+				raw[6 + i] = payload[i];
+			}
+			return new RecievePacket(raw);
+		};
+
+		Func<byte, byte[], RecievePacket> makeAc08Pkt = delegate(byte subCode, byte[] payload)
+		{
+			int dataLen = (payload != null) ? payload.Length : 0;
+			ushort bodyLen = (ushort)(2 + dataLen);
+			byte[] raw = new byte[4 + bodyLen];
+			raw[0] = 244;
+			raw[1] = 68;
+			raw[2] = (byte)(bodyLen & 0xFF);
+			raw[3] = (byte)(bodyLen >> 8);
+			raw[4] = 8;
+			raw[5] = subCode;
+			for (int i = 0; i < dataLen; i++)
+			{
+				raw[6 + i] = payload[i];
+			}
+			RecievePacket rp = new RecievePacket(raw);
+			rp.Unpack8();
+			return rp;
+		};
+
+		Func<byte, byte, KeyValuePair<byte, uint>[], RecievePacket> makeAc08Alloc = delegate(byte target, byte count, KeyValuePair<byte, uint>[] entries)
+		{
+			int entryCount = (entries != null) ? entries.Length : 0;
+			byte[] payload = new byte[2 + entryCount * 5];
+			payload[0] = target;
+			payload[1] = count;
+			for (int i = 0; i < entryCount; i++)
+			{
+				int off = 2 + i * 5;
+				payload[off] = entries[i].Key;
+				byte[] valBytes = BitConverter.GetBytes(entries[i].Value);
+				payload[off + 1] = valBytes[0];
+				payload[off + 2] = valBytes[1];
+				payload[off + 3] = valBytes[2];
+				payload[off + 4] = valBytes[3];
+			}
+			return makeAc08Pkt(1, payload);
+		};
+
+		try
+		{
+			p1.Inv.RemoveAll(true);
+			for (byte eqSlot = 1; eqSlot <= 6; eqSlot++)
+			{
+				p1.unWear(eqSlot);
+			}
+
+			// 1. EquipManager.ProcessSocket: null, truncated packets, out-of-range slots, battle guard
+			PhxItemInfo bigEqInfo = new PhxItemInfo();
+			bigEqInfo.ItemID = 10002;
+			bigEqInfo.ItemType = (byte)eItemType.Sword;
+			bigEqInfo.Equippos = 1;
+			bigEqInfo.cellwidth = 2;
+			bigEqInfo.cellheight = 2;
+
+			PhxItemInfo smallEqInfo = new PhxItemInfo();
+			smallEqInfo.ItemID = 10003;
+			smallEqInfo.ItemType = (byte)eItemType.Sword;
+			smallEqInfo.Equippos = 1;
+			smallEqInfo.cellwidth = 1;
+			smallEqInfo.cellheight = 1;
+
+			PhxItemInfo appleInfo = itemDat.GetItemByID(41001);
+			if (appleInfo == null)
+			{
+				appleInfo = new PhxItemInfo();
+				appleInfo.ItemID = 41001;
+				appleInfo.ItemType = (byte)eItemType.Item;
+				appleInfo.cellwidth = 1;
+				appleInfo.cellheight = 1;
+			}
+
+			Item bigEq = new Item(bigEqInfo);
+			bigEq.Ammt = 1;
+			bigEq.Damage = 11;
+			bigEq.Forge = 5;
+			bigEq.BombID = 2;
+			bigEq.SocketID = 61026;
+			bigEq.SewID = 22166;
+			p1.Wear(1, bigEq);
+
+			InvItem smallEq = new InvItem();
+			smallEq.CopyFrom(smallEqInfo);
+			smallEq.Ammt = 1;
+			smallEq.Damage = 3;
+			smallEq.Forge = 2;
+			smallEq.SocketID = 61044;
+			Assert(p1.Inv.AddItem(smallEq, 1, false) == 1, "Placed 1x1 equip 10003 in bag slot 1");
+
+			// Fill remaining bag slots 2..50 so bag is 50/50 full
+			for (byte s = 2; s <= 50; s++)
+			{
+				InvItem filler = new InvItem();
+				filler.CopyFrom(appleInfo);
+				filler.Ammt = 50;
+				p1.Inv[s].CopyFrom(filler);
+			}
+
+			// Null & truncated packets must not throw or mutate state
+			DrainOutgoingPackets(p1);
+			p1.ProcessSocket(null, makeAc23Pkt(11, new byte[] { 1 }));
+			p1.ProcessSocket(p1, null);
+			p1.ProcessSocket(p1, new RecievePacket(new byte[] { 244, 68, 1, 0, 23 }));
+			p1.ProcessSocket(p1, makeAc23Pkt(11, new byte[0]));
+			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[0]));
+			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 1 }));
+			p1.ProcessSocket(p1, makeAc23Pkt(11, new byte[] { 0 }));
+			p1.ProcessSocket(p1, makeAc23Pkt(11, new byte[] { 51 }));
+			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 0, 1 }));
+			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 7, 1 }));
+			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 1, 0 }));
+			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 1, 51 }));
+			Assert(DrainOutgoingPackets(p1).Count == 0, "Null/truncated/OOB AC 23,11/12 emitted zero packets");
+			Assert(p1[1].ItemID == 10002 && p1.Inv[1].ItemID == 10003,
+				"Null/truncated/OOB AC 23,11/12 preserved worn and bag equips");
+
+			// 2. Full-bag unequip (AC 23,12) atomic rollback: worn 2x2 equip must stay equipped with full metadata
+			dirtyCalled = false;
+			DrainOutgoingPackets(p1);
+			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 1, 1 }));
+			List<byte[]> unwearFullPkts = DrainOutgoingPackets(p1);
+			Assert(unwearFullPkts.Count == 0 && !dirtyCalled, "Full-bag unequip emitted no ack and did not mark dirty");
+			Assert(p1[1].ItemID == 10002 && p1[1].Damage == 11 && p1[1].Forge == 5
+				&& p1[1].BombID == 2 && p1[1].SocketID == 61026 && p1[1].SewID == 22166,
+				"Full-bag unequip atomically restored worn 10002 with all metadata");
+			Assert(p1.Inv[1].ItemID == 10003 && p1.Inv[1].Forge == 2 && p1.Inv[1].SocketID == 61044,
+				"Full-bag unequip left bag slot 1 equip 10003 intact");
+
+			// 3. Full-bag swap (AC 23,11: 1x1 bag equip vs 2x2 worn equip) atomic rollback: zero item loss
+			dirtyCalled = false;
+			DrainOutgoingPackets(p1);
+			p1.ProcessSocket(p1, makeAc23Pkt(11, new byte[] { 1 }));
+			List<byte[]> swapFullPkts = DrainOutgoingPackets(p1);
+			Assert(swapFullPkts.Count == 0 && !dirtyCalled, "Full-bag 1x1/2x2 swap rollback emitted no ack and did not mark dirty");
+			Assert(p1[1].ItemID == 10002 && p1[1].Damage == 11 && p1[1].Forge == 5
+				&& p1[1].BombID == 2 && p1[1].SocketID == 61026 && p1[1].SewID == 22166,
+				"Full-bag swap rollback restored worn 2x2 equip 10002 with all metadata");
+			Assert(p1.Inv[1].ItemID == 10003 && p1.Inv[1].Ammt == 1 && p1.Inv[1].Damage == 3
+				&& p1.Inv[1].Forge == 2 && p1.Inv[1].SocketID == 61044,
+				"Full-bag swap rollback restored bag 1x1 equip 10003 with all metadata");
+
+			// 4. Battle guard (MyBattle != null) blocks wear/unwear even when bag has plenty of space
+			p1.Inv.RemoveAll(true);
+			Assert(p1.Inv.AddItem(smallEq, 1, false) == 1, "Re-placed 10003 in slot 1 with empty bag");
+			p1.MyBattle = new Game.Battle.BattleScene(BattleRole.Defending, null);
+			DrainOutgoingPackets(p1);
+			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 1, 2 }));
+			p1.ProcessSocket(p1, makeAc23Pkt(11, new byte[] { 1 }));
+			Assert(DrainOutgoingPackets(p1).Count == 0 && p1[1].ItemID == 10002 && p1.Inv[1].ItemID == 10003,
+				"MyBattle != null blocked AC 23,11 and AC 23,12 without mutating equips");
+			p1.MyBattle = null;
+
+			// 5. AllocateStatPoints: null/empty, delta==0, unknown stat, >30000 cap, >SkillPoints, and CurHP/CurSP clamp
+			p1.TotalExp = 0L;
+			p1.Str = 20;
+			p1.Con = 20;
+			p1.Int = 20;
+			p1.Wis = 20;
+			p1.Agi = 20;
+			p1.SkillPoints = 10;
+
+			Assert(!p1.AllocateStatPoints(null), "AllocateStatPoints(null) rejected");
+			Assert(!p1.AllocateStatPoints(new Dictionary<byte, ushort>()), "AllocateStatPoints(empty) rejected");
+
+			Dictionary<byte, ushort> badZero = new Dictionary<byte, ushort>();
+			badZero.Add(28, 0);
+			Assert(!p1.AllocateStatPoints(badZero), "AllocateStatPoints(delta=0) rejected");
+
+			Dictionary<byte, ushort> badStat = new Dictionary<byte, ushort>();
+			badStat.Add(99, 1);
+			Assert(!p1.AllocateStatPoints(badStat), "AllocateStatPoints(unknown statId=99) rejected");
+
+			Dictionary<byte, ushort> overSingle = new Dictionary<byte, ushort>();
+			overSingle.Add(28, 30001);
+			p1.SkillPoints = 40000;
+			Assert(!p1.AllocateStatPoints(overSingle) && p1.SkillPoints == 40000,
+				"AllocateStatPoints(delta=30001 > 30000) rejected without deducting SkillPoints");
+
+			p1.Str = 29995;
+			Dictionary<byte, ushort> overCap = new Dictionary<byte, ushort>();
+			overCap.Add(28, 10);
+			Assert(!p1.AllocateStatPoints(overCap) && p1.SkillPoints == 40000,
+				"AllocateStatPoints(baseStr+delta > 30000) rejected");
+
+			p1.Str = 20;
+			p1.SkillPoints = 10;
+			Dictionary<byte, ushort> overPool = new Dictionary<byte, ushort>();
+			overPool.Add(28, 6);
+			overPool.Add(29, 5);
+			Assert(!p1.AllocateStatPoints(overPool) && p1.SkillPoints == 10 && p1.Str == 20 && p1.Con == 20,
+				"AllocateStatPoints(total 11 > SkillPoints 10) rejected atomically");
+
+			p1.CurHP = p1.FullHP + 500;
+			p1.CurSP = p1.FullSP + 500;
+			Dictionary<byte, ushort> goodAlloc = new Dictionary<byte, ushort>();
+			goodAlloc.Add(28, 3);
+			goodAlloc.Add(33, 2);
+			Assert(p1.AllocateStatPoints(goodAlloc), "Valid AllocateStatPoints(Str+3, Wis+2) succeeded");
+			Assert(p1.SkillPoints == 5 && p1.Str == 23 && p1.Wis == 22,
+				"AllocateStatPoints updated SkillPoints and stats accurately");
+			Assert(p1.CurHP <= p1.FullHP && p1.CurSP <= p1.FullSP,
+				"AllocateStatPoints clamped both CurHP <= FullHP and CurSP <= FullSP");
+
+			// 6. AC08 player & pet allocation bounds, Send8_1/SendPetAllStats sync, OnPlayerDirty/SavePetsNow hooks
+			AC08 ac08 = new AC08();
+			Assert(ac08.ID == 8, "AC08.ID == 8");
+
+			for (int slotIdx = 1; slotIdx <= 4; slotIdx++)
+			{
+				PetData existing = p1.GetPet((byte)slotIdx);
+				if (existing != null) p1.RemovePetByNpcId(existing.NpcID, false);
+			}
+			PetData pet = PetHelper.CreateByNpcId(17216);
+			Assert(pet != null, "PetHelper.CreateByNpcId(17216) created test pet");
+			p1.AddPet(pet, false);
+			pet.SkillPoints = 10;
+			ushort petStr0 = pet.Str;
+			ushort petAgi0 = pet.Agi;
+
+			// Null, truncated header/body, illegal target, empty pet slot, unknown statId, delta==0, >SkillPoints
+			dirtyCalled = false;
+			petsSavedCalled = false;
+			DrainOutgoingPackets(p1);
+			ac08.ProcessPkt(null, null);
+			ac08.ProcessPkt(p1, null);
+			RecievePacket ac08TruncHdr = new RecievePacket(new byte[] { 244, 68, 1, 0, 8 });
+			ac08TruncHdr.Unpack8();
+			ac08.ProcessPkt(p1, ac08TruncHdr);
+			ac08.ProcessPkt(p1, makeAc08Pkt(1, new byte[0]));
+			ac08.ProcessPkt(p1, makeAc08Pkt(1, new byte[] { 0 }));
+			ac08.ProcessPkt(p1, makeAc08Pkt(1, new byte[] { 0, 1, 28, 1, 0 }));
+			ac08.ProcessPkt(p1, makeAc08Alloc(5, 1, new KeyValuePair<byte, uint>[] { new KeyValuePair<byte, uint>(28, 1u) }));
+			ac08.ProcessPkt(p1, makeAc08Alloc(255, 1, new KeyValuePair<byte, uint>[] { new KeyValuePair<byte, uint>(28, 1u) }));
+			ac08.ProcessPkt(p1, makeAc08Alloc(2, 1, new KeyValuePair<byte, uint>[] { new KeyValuePair<byte, uint>(28, 1u) }));
+			ac08.ProcessPkt(p1, makeAc08Alloc(0, 1, new KeyValuePair<byte, uint>[] { new KeyValuePair<byte, uint>(99, 1u) }));
+			ac08.ProcessPkt(p1, makeAc08Alloc(0, 1, new KeyValuePair<byte, uint>[] { new KeyValuePair<byte, uint>(28, 0u) }));
+			ac08.ProcessPkt(p1, makeAc08Alloc(0, 1, new KeyValuePair<byte, uint>[] { new KeyValuePair<byte, uint>(28, 99u) }));
+			ac08.ProcessPkt(p1, makeAc08Alloc(pet.Slot, 1, new KeyValuePair<byte, uint>[] { new KeyValuePair<byte, uint>(28, 11u) }));
+			ac08.ProcessPkt(p1, makeAc08Alloc(pet.Slot, 1, new KeyValuePair<byte, uint>[] { new KeyValuePair<byte, uint>(28, 0u) }));
+			Assert(DrainOutgoingPackets(p1).Count == 0 && !dirtyCalled && !petsSavedCalled,
+				"All malformed/OOB/over-budget AC08 packets rejected with zero packets and no dirty/save");
+			Assert(p1.SkillPoints == 5 && pet.SkillPoints == 10 && pet.Str == petStr0,
+				"Rejected AC08 packets left player and pet SkillPoints/stats untouched");
+
+			// Valid AC08 player allocation (target=0): syncs Send8_1 and triggers OnPlayerDirty
+			dirtyCalled = false;
+			dirtyCid = 0u;
+			DrainOutgoingPackets(p1);
+			ac08.ProcessPkt(p1, makeAc08Alloc(0, 2, new KeyValuePair<byte, uint>[] {
+				new KeyValuePair<byte, uint>(28, 2u),
+				new KeyValuePair<byte, uint>(30, 1u)
+			}));
+			List<byte[]> playerAllocPkts = DrainOutgoingPackets(p1);
+			Assert(p1.SkillPoints == 2 && p1.Str == 25 && p1.Agi == 21,
+				"AC08 player allocation updated Str(+2), Agi(+1), SkillPoints(5->2)");
+			Assert(playerAllocPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 8 && b[5] == 1; }),
+				"AC08 player allocation emitted Send8_1 (8,1)");
+			Assert(dirtyCalled && dirtyCid == c.Cid1,
+				"AC08 player allocation triggered Player.OnPlayerDirty");
+
+			// Pet allocation blocked while MyBattle != null
+			p1.MyBattle = new Game.Battle.BattleScene(BattleRole.Defending, null);
+			petsSavedCalled = false;
+			DrainOutgoingPackets(p1);
+			ac08.ProcessPkt(p1, makeAc08Alloc(pet.Slot, 1, new KeyValuePair<byte, uint>[] { new KeyValuePair<byte, uint>(28, 1u) }));
+			Assert(DrainOutgoingPackets(p1).Count == 0 && !petsSavedCalled && pet.SkillPoints == 10,
+				"AC08 pet allocation blocked when MyBattle != null");
+			p1.MyBattle = null;
+
+			// Valid AC08 pet allocation (target=pet.Slot): syncs SendPetAllStats and triggers SavePetsNow
+			petsSavedCalled = false;
+			petsSavedCid = 0u;
+			DrainOutgoingPackets(p1);
+			ac08.ProcessPkt(p1, makeAc08Alloc(pet.Slot, 2, new KeyValuePair<byte, uint>[] {
+				new KeyValuePair<byte, uint>(28, 2u),
+				new KeyValuePair<byte, uint>(30, 1u)
+			}));
+			List<byte[]> petAllocPkts = DrainOutgoingPackets(p1);
+			Assert(pet.SkillPoints == 7 && pet.Str == (ushort)(petStr0 + 2) && pet.Agi == (ushort)(petAgi0 + 1),
+				"AC08 pet allocation updated pet Str(+2), Agi(+1), SkillPoints(10->7)");
+			Assert(petAllocPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 8 && b[5] == 2; }),
+				"AC08 pet allocation emitted SendPetAllStats (8,2)");
+			Assert(petsSavedCalled && petsSavedCid == c.Cid1,
+				"AC08 pet allocation triggered SavePetsNow / OnPetsSaved");
+
+			// 7. LoadStats(string) bad-data resilience & valid round-trip
+			p1.CurHP = 321;
+			p1.CurSP = 123;
+			p1.SkillPoints = 7;
+			p1.TotalExp = 1000L;
+			p1.Str = 25;
+			p1.Int = 15;
+			p1.Wis = 14;
+			p1.Con = 18;
+			p1.Agi = 16;
+			p1.Potential = 3;
+			string goodSnap = p1.StatString;
+
+			p1.LoadStats((string)null);
+			p1.LoadStats("");
+			p1.LoadStats("   ");
+			p1.LoadStats("100 50 0 1 2");
+			p1.LoadStats("notanint 50 0 1 2 10 10 10 10 10 100 0");
+			p1.LoadStats("100 50 0 1 2 -5 10 10 10 10 100 0");
+			p1.LoadStats((List<long[]>)null);
+			Assert(p1.CurHP == 321 && p1.CurSP == 123 && p1.SkillPoints == 7 && p1.Str == 25 && p1.TotalExp == 1000L,
+				"Malformed LoadStats inputs ignored safely without throwing or corrupting stats");
+
+			p1.CurHP = 1;
+			p1.CurSP = 1;
+			p1.SkillPoints = 0;
+			p1.Str = 1;
+			p1.LoadStats(goodSnap);
+			Assert(p1.CurHP == 321 && p1.CurSP == 123 && p1.SkillPoints == 7 && p1.Str == 25
+				&& p1.Int == 15 && p1.Wis == 14 && p1.Con == 18 && p1.Agi == 16
+				&& p1.TotalExp == 1000L && p1.Potential == 3,
+				"Valid StatString -> LoadStats round-trip restored all 12 fields accurately");
+		}
+		finally
+		{
+			p1.MyBattle = null;
+			BattleManager.ForceClear(c.Cid1);
+			Player.OnPlayerDirty = prevDirty;
+			Player.OnPetsSaved = prevPetsSaved;
+			CleanupAll(cdb, c.Cid1);
+		}
+	}
 }

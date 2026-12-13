@@ -826,4 +826,218 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T72_Quest_EventEngineAntiSoftlockAndConditionBounds(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		Console.WriteLine("[Test 72] QuestEventEngine Anti-Softlock, In-Battle Guard, Condition Bounds, Safe Skip & ClearPlayerState");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		Func<List<byte[]>, bool> hasAc20_8 = delegate(List<byte[]> pkts)
+		{
+			return pkts != null && pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+		};
+		try
+		{
+			bool wDlg, wMenu;
+			int actIdx;
+
+			// 1. Invalid dialog / menu with no active session -> returns false and safely emits AC 20,8 unlock
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.OnDialogNext(p1), "OnDialogNext without session returns false");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "OnDialogNext without session emitted safe AC 20,8 unlock");
+
+			DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.OnMenuChoice(p1, 30), "OnMenuChoice without session returns false");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "OnMenuChoice without session emitted safe AC 20,8 unlock");
+
+			// Null/empty NPC or missing door -> returns false and safely emits AC 20,8 unlock
+			DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.StartNpcInteraction(p1, 65506, 1, null), "StartNpcInteraction(null npc) returns false");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "StartNpcInteraction(null npc) emitted safe AC 20,8 unlock");
+
+			EvNpc emptyNpc = new EvNpc { clickId = 1, npcId = 9994 };
+			DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.StartNpcInteraction(p1, 65506, 1, emptyNpc), "StartNpcInteraction(empty ev) returns false");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "StartNpcInteraction(empty ev) emitted safe AC 20,8 unlock");
+
+			DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.StartDoorInteraction(p1, 65506, 99), "StartDoorInteraction(missing map/door) returns false");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "StartDoorInteraction(missing map/door) emitted safe AC 20,8 unlock");
+
+			// Build synthetic map 65506 with:
+			//   ev=1: menu branch (dp=1,d1=4,d2=1) + choice 30 dialog
+			//   ev=2: high-freq skip actions (dp=11,12,13,15,16,17, dp=1 d1=6/7) + trailing dp=5 flag 19997=1
+			//   ev=3: quest flag overflow test (dp=5, d1=19998, d2=1, d4=256 => +1)
+			EvMap synMap = new EvMap();
+
+			EvEvent evMenu = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub subMenu = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subMenu.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 4, d2 = 1 });
+			evMenu.subs.Add(subMenu);
+			EvSub subChoice30 = new EvSub { subIndex = 2, words = new ushort[6] { 1, 30, 0, 0, 0, (ushort)(1 << 8) } };
+			subChoice30.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 5, d1 = 19996, d2 = 0, d3 = 1 });
+			evMenu.subs.Add(subChoice30);
+			synMap.events[1] = evMenu;
+
+			EvEvent evSkip = new EvEvent { clickID = 2, ubyte1 = 1 };
+			EvSub subSkip = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subSkip.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 11, d1 = 1, d2 = 2 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 12, d1 = 1, d2 = 2 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 13, d1 = 1, d2 = 3, d3 = 1, dw1 = 50331648u });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 15, d1 = 1, d2 = 2 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 16, d1 = 1, d2 = 2 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 6, dialogPtr = 17, d1 = 1, d2 = 1, d4 = 256 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 7, dialogPtr = 1, d1 = 6, d2 = 1, d3 = 4 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 8, dialogPtr = 1, d1 = 7, d2 = 2, d3 = 1 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 9, dialogPtr = 5, d1 = 19997, d2 = 1, d4 = 256 });
+			evSkip.subs.Add(subSkip);
+			synMap.events[2] = evSkip;
+
+			EvEvent evOverflow = new EvEvent { clickID = 3, ubyte1 = 1 };
+			EvSub subOverflow = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subOverflow.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 5, d1 = 19998, d2 = 1, d4 = 256 });
+			evOverflow.subs.Add(subOverflow);
+			synMap.events[3] = evOverflow;
+
+			EvNpc menuNpc = new EvNpc { clickId = 1, npcId = 9994 };
+			menuNpc.ev.Add((byte)1);
+			synMap.doors[1] = menuNpc;
+
+			EvNpc skipNpc = new EvNpc { clickId = 2, npcId = 9994 };
+			skipNpc.ev.Add((byte)2);
+
+			EvNpc overflowNpc = new EvNpc { clickId = 3, npcId = 9994 };
+			overflowNpc.ev.Add((byte)3);
+
+			mapsDict[65506] = synMap;
+
+			// Invalid menu choice byte (99) while WaitingMenu -> safely clears session and sends AC 20,8
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65506, 1, menuNpc), "Started synthetic menu interaction");
+			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wMenu && !wDlg,
+				"Session entered WaitingMenu state");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 99), "Invalid menu choice 99 handled safely");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "Invalid menu choice 99 emitted AC 20,8 unlock");
+			Assert(!QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx), "Session cleared after invalid menu choice");
+
+			// Unexpected OnDialogNext while WaitingMenu -> safely clears session and sends AC 20,8
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65506, 1, menuNpc), "Restarted menu interaction");
+			DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.OnDialogNext(p1), "OnDialogNext while WaitingMenu returns false");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "OnDialogNext while WaitingMenu emitted AC 20,8 unlock");
+			Assert(!QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx), "Stuck WaitingMenu session cleared on invalid OnDialogNext");
+
+			// 2. In-battle interaction guard: StartNpcInteraction & StartDoorInteraction must block and emit AC 20,8
+			NpcInfo guardMob = new NpcInfo();
+			guardMob.NpcID = 17001;
+			guardMob.Name = "QuestGuardMob";
+			guardMob.Level = 1;
+			guardMob.HP = 500;
+			guardMob.SP = 10;
+			guardMob.STR = 1;
+			guardMob.CON = 1;
+			guardMob.AGI = 1;
+			List<NpcInfo> mobList = new List<NpcInfo>();
+			mobList.Add(guardMob);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "Started wild battle for in-battle interaction guard");
+			Assert(BattleManager.IsInBattle(cid1), "Player is in battle");
+
+			DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.StartNpcInteraction(p1, 65506, 1, menuNpc), "StartNpcInteraction blocked during battle");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "In-battle StartNpcInteraction emitted safe AC 20,8 unlock");
+			Assert(!QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx), "No quest session created during battle");
+
+			DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.StartDoorInteraction(p1, 65506, 1), "StartDoorInteraction blocked during battle");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "In-battle StartDoorInteraction emitted safe AC 20,8 unlock");
+			Assert(BattleManager.IsInBattle(cid1), "Battle state preserved after blocked quest interactions");
+			BattleManager.ForceClear(cid1);
+
+			// 3. EvaluateCondition short array, null & arithmetic overflow protection
+			EvSub validCond = new EvSub { words = new ushort[6] { 0, 0, 0, 0, 0, 256 } };
+			Assert(!QuestEventEngine.EvaluateCondition(null, validCond), "EvaluateCondition(null player) returns false safely");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, null), "EvaluateCondition(null cond) returns false safely");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, new EvSub { words = null }), "EvaluateCondition(null words) returns false safely");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, new EvSub { words = new ushort[0] }), "EvaluateCondition(len 0) returns false safely");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, new EvSub { words = new ushort[3] { 1, 2, 0 } }), "EvaluateCondition(len 3) returns false safely");
+			Assert(!QuestEventEngine.EvaluateBranchConditions(null, new QuestEventEngine.EvBranch()), "EvaluateBranchConditions(null player) returns false safely");
+
+			// Length-4 array hitting w0==1, w1==2 (level check that optionally inspects words[4]) must not throw
+			EvSub shortLvlCond = new EvSub { words = new ushort[4] { 1, 2, 0, (ushort)((1 << 8) | 6) } };
+			bool lvlOk = QuestEventEngine.EvaluateCondition(p1, shortLvlCond);
+			Assert(lvlOk == (p1.Level >= 1), "EvaluateCondition(len 4, w0=1 w1=2) evaluated safely without IndexOutOfRangeException");
+
+			// Quest flag arithmetic overflow protection (int.MaxValue + 1 clamps to int.MaxValue, never wraps to 0)
+			p1.SetQuestFlag(19998, int.MaxValue);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65506, 3, overflowNpc), "Started overflow guard event");
+			Assert(p1.GetQuestFlag(19998) == int.MaxValue, "dp=5 flag increment clamped at int.MaxValue without overflow");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "Overflow guard event finished with AC 20,8 unlock");
+
+			// 4. High-frequency unimplemented actions (dp=11/12/13/15/16/17, dp=1 d1=6/7) skip safely without softlock
+			p1.SetQuestFlag(19997, 0);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65506, 2, skipNpc), "Started dp=11/12/13/15/16/17 & dp=1 d1=6/7 skip event");
+			Assert(p1.GetQuestFlag(19997) == 1, "Trailing dp=5 flag executed after skipping dp=11/12/13/15/16/17 & dp=1 d1=6/7");
+			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "Skip-action branch finished cleanly with AC 20,8 unlock");
+			Assert(!QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx), "No lingering session after skip-action branch");
+
+			// 5. Pitfall #4 regression guard: w0==1 and w0==2 with w1==3 MUST evaluate breakable prop states
+			EvSub prop1Intact = new EvSub { words = new ushort[6] { 1, 3, 0, 5, 0, 256 } };
+			EvSub prop2Intact = new EvSub { words = new ushort[6] { 2, 3, 0, 5, 0, 256 } };
+			QuestEventEngine.SetPropState(p1, 65506, 1, 0);
+			QuestEventEngine.SetPropState(p1, 65506, 2, 0);
+			Assert(QuestEventEngine.EvaluateCondition(p1, prop1Intact, 65506, true), "Pitfall #4: (w0=1, w1=3) intact prop == 0");
+			Assert(QuestEventEngine.EvaluateCondition(p1, prop2Intact, 65506, true), "Pitfall #4: (w0=2, w1=3) intact prop == 0");
+			QuestEventEngine.SetPropState(p1, 65506, 1, 1);
+			QuestEventEngine.SetPropState(p1, 65506, 2, 1);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, prop1Intact, 65506, true), "Pitfall #4: (w0=1, w1=3) broken prop != 0");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, prop2Intact, 65506, true), "Pitfall #4: (w0=2, w1=3) broken prop != 0");
+
+			// 6. ClearPlayerState(cid1) releases all sessions and temp dictionaries for cid1 without affecting cid2
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65506, 1, menuNpc), "Created active menu session for ClearPlayerState test");
+			QuestEventEngine.SetPropState(p1, 65506, 1, 1);
+			QuestEventEngine.SetPropState(p1, 65506, 2, 1);
+			QuestEventEngine.SetPropState(p2, 65506, 1, 1);
+			Wonderland_Private_Server.ActionCodes.AC32._lastDialog[cid1] = DateTime.Now;
+
+			QuestEventEngine.ClearPlayerState(cid1);
+
+			Assert(!QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx), "ClearPlayerState removed cid1 session");
+			FieldInfo fiProps = typeof(QuestEventEngine).GetField("_propStates", BindingFlags.NonPublic | BindingFlags.Static);
+			global::System.Collections.Concurrent.ConcurrentDictionary<string, byte> propDict =
+				(global::System.Collections.Concurrent.ConcurrentDictionary<string, byte>)fiProps.GetValue(null);
+			string cid1Prefix = cid1 + ":";
+			bool cid1HasProps = false;
+			foreach (string k in propDict.Keys)
+			{
+				if (k != null && k.StartsWith(cid1Prefix, StringComparison.Ordinal))
+				{
+					cid1HasProps = true;
+					break;
+				}
+			}
+			Assert(!cid1HasProps, "ClearPlayerState removed all _propStates entries for cid1");
+			Assert(propDict.ContainsKey(cid2 + ":65506:1"), "ClearPlayerState(cid1) preserved cid2 prop state");
+
+			FieldInfo fiShopGrp = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetField("_lastShopGroupId", BindingFlags.NonPublic | BindingFlags.Static);
+			global::System.Collections.Concurrent.ConcurrentDictionary<uint, ushort> shopGrpDict =
+				(global::System.Collections.Concurrent.ConcurrentDictionary<uint, ushort>)fiShopGrp.GetValue(null);
+			Assert(!shopGrpDict.ContainsKey(cid1), "ClearPlayerState cleared AC20._lastShopGroupId for cid1");
+			Assert(!Wonderland_Private_Server.ActionCodes.AC32._lastDialog.ContainsKey(cid1), "ClearPlayerState cleared AC32._lastDialog for cid1");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			mapsDict.Remove(65506);
+			QuestEventEngine.ClearPlayerState(cid1);
+			QuestEventEngine.ClearPlayerState(cid2);
+		}
+	}
+
 }

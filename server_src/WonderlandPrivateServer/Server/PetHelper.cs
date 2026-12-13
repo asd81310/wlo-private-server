@@ -42,6 +42,7 @@ namespace Server
 
 			pet.SkillIDs = new ushort[3];
 			pet.SkillLvs = new byte[3] { 1, 1, 1 };
+			pet.SkillExps = new uint[3] { 0, 0, 0 };
 			if (info.SkillIDs != null)
 			{
 				int n = Math.Min(3, info.SkillIDs.Length);
@@ -55,12 +56,12 @@ namespace Server
 
 		public static PetData CreateByNpcId(ushort npcId, byte overrideLevel = 0)
 		{
-			if (!NpcDatLoader.Loaded || npcId == 0)
+			if (!NpcDatLoader.Loaded || NpcDatLoader.Count <= 0 || npcId == 0)
 			{
 				return null;
 			}
 			NpcInfo info = NpcDatLoader.Get(npcId);
-			if (info == null)
+			if (info == null || info.NpcID == 0)
 			{
 				return null;
 			}
@@ -69,21 +70,21 @@ namespace Server
 
 		public static void HydrateLoadedPets(Player p)
 		{
-			if (p == null || !NpcDatLoader.Loaded)
+			if (p == null)
 			{
 				return;
 			}
 			List<PetData> snap = p.GetPetsSnapshot();
+			if (snap == null || snap.Count == 0)
+			{
+				return;
+			}
+			bool hasNpcTable = NpcDatLoader.Loaded && NpcDatLoader.Count > 0;
 			for (int i = 0; i < snap.Count; i++)
 			{
 				PetData pet = snap[i];
 				if (pet == null || pet.NpcID == 0) continue;
-				NpcInfo info = NpcDatLoader.Get(pet.NpcID);
-				if (info == null) continue;
-				if (string.IsNullOrEmpty(pet.Name) && !string.IsNullOrEmpty(info.Name))
-				{
-					pet.Name = info.Name;
-				}
+				if (pet.Name == null) pet.Name = "";
 				if (pet.SkillIDs == null || pet.SkillIDs.Length < 3)
 				{
 					pet.SkillIDs = new ushort[3];
@@ -92,13 +93,33 @@ namespace Server
 				{
 					pet.SkillLvs = new byte[3] { 1, 1, 1 };
 				}
-				bool allZero = (pet.SkillIDs[0] == 0 && pet.SkillIDs[1] == 0 && pet.SkillIDs[2] == 0);
-				if (allZero && info.SkillIDs != null)
+				if (pet.SkillExps == null || pet.SkillExps.Length < 3)
 				{
-					int n = Math.Min(3, info.SkillIDs.Length);
-					for (int j = 0; j < n; j++)
+					pet.SkillExps = new uint[3] { 0, 0, 0 };
+				}
+				if (pet.EquipIds == null || pet.EquipIds.Length < 6)
+				{
+					pet.EquipIds = new ushort[6];
+				}
+				if (pet.EquipDamages == null || pet.EquipDamages.Length < 6)
+				{
+					pet.EquipDamages = new byte[6];
+				}
+				NpcInfo info = hasNpcTable ? NpcDatLoader.Get(pet.NpcID) : null;
+				if (info != null)
+				{
+					if (string.IsNullOrEmpty(pet.Name) && !string.IsNullOrEmpty(info.Name))
 					{
-						pet.SkillIDs[j] = info.SkillIDs[j];
+						pet.Name = info.Name;
+					}
+					bool allZero = (pet.SkillIDs[0] == 0 && pet.SkillIDs[1] == 0 && pet.SkillIDs[2] == 0);
+					if (allZero && info.SkillIDs != null)
+					{
+						int n = Math.Min(3, info.SkillIDs.Length);
+						for (int j = 0; j < n; j++)
+						{
+							pet.SkillIDs[j] = info.SkillIDs[j];
+						}
 					}
 				}
 				RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
@@ -115,27 +136,30 @@ namespace Server
 			pet.EquipMatk = 0;
 			pet.EquipMdef = 0;
 			pet.EquipSpd = 0;
-			if (itemDat == null || pet.EquipIds == null) return;
 
-			for (int i = 0; i < pet.EquipIds.Length; i++)
+			if (itemDat != null && itemDat.Count > 0 && pet.EquipIds != null)
 			{
-				ushort iid = pet.EquipIds[i];
-				if (iid == 0) continue;
-				PhxItemInfo info = itemDat.GetItemByID(iid);
-				if (info == null || info.StatusType == null || info.StatusUp == null) continue;
-				for (int j = 0; j < 2 && j < info.StatusType.Length && j < info.StatusUp.Length; j++)
+				int equipCount = Math.Min(6, pet.EquipIds.Length);
+				for (int i = 0; i < equipCount; i++)
 				{
-					if (info.StatusUp[j] <= 0) continue;
-					int bonus = info.StatusUp[j] - 100;
-					switch (info.StatusType[j])
+					ushort iid = pet.EquipIds[i];
+					if (iid == 0) continue;
+					PhxItemInfo info = itemDat.GetItemByID(iid);
+					if (info == null || info.ItemID == 0 || info.StatusType == null || info.StatusUp == null) continue;
+					for (int j = 0; j < 2 && j < info.StatusType.Length && j < info.StatusUp.Length; j++)
 					{
-						case 207: pet.EquipMaxHP += bonus; break;
-						case 208: pet.EquipMaxSP += bonus; break;
-						case 210: pet.EquipAtk += bonus; break;
-						case 211: pet.EquipDef += bonus; break;
-						case 214: pet.EquipSpd += bonus; break;
-						case 215: pet.EquipMatk += bonus; break;
-						case 216: pet.EquipMdef += bonus; break;
+						if (info.StatusUp[j] <= 0) continue;
+						int bonus = info.StatusUp[j] - 100;
+						switch (info.StatusType[j])
+						{
+							case 207: pet.EquipMaxHP += bonus; break;
+							case 208: pet.EquipMaxSP += bonus; break;
+							case 210: pet.EquipAtk += bonus; break;
+							case 211: pet.EquipDef += bonus; break;
+							case 214: pet.EquipSpd += bonus; break;
+							case 215: pet.EquipMatk += bonus; break;
+							case 216: pet.EquipMdef += bonus; break;
+						}
 					}
 				}
 			}
