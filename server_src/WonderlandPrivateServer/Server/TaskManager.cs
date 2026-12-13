@@ -6,6 +6,8 @@ namespace Server
 {
 	public class TaskManager
 	{
+		public static bool AlwaysAllowScheduledEvents = true;
+
 		private readonly object _taskLock = new object();
 
 		public BindingList<taskItem> TaskItems;

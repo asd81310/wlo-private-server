@@ -537,7 +537,7 @@ static partial class Phase4Tests
 	public static void T50_Quest_OpenShopInnRestAndPendingFallback(Phase4Ctx c)
 	{
 		Player p1 = c.P1;
-		Console.WriteLine("[Test 50] AC20.OpenShop d1=7 Inn Rest & Pending RE d1=13,21,23,24,25 Safe Unlock");
+		Console.WriteLine("[Test 50] AC20.OpenShop d1=7 Inn Rest & Pending RE d1=13,21,23,24 Safe Unlock");
 		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
 		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
 		try
@@ -556,7 +556,7 @@ static partial class Phase4Tests
 			pet2.CurSP = 1;
 
 			EvMap synMap = new EvMap();
-			ushort[] d1List = new ushort[] { 7, 13, 21, 23, 24, 25 };
+			ushort[] d1List = new ushort[] { 7, 13, 21, 23, 24 };
 			for (int i = 0; i < d1List.Length; i++)
 			{
 				ushort evId = (ushort)(i + 1);
@@ -581,7 +581,7 @@ static partial class Phase4Tests
 			bool gotAc20_8 = innPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
 			Assert(gotAc8_1 && gotAc8_2 && gotAc20_8, "OpenShop d1=7 emitted AC 8,1 + AC 8,2 + AC 20,8");
 
-			// 2. Pending-RE d1 values (13, 21, 23, 24, 25) must unlock safely with ONLY AC 20,8 (d1=5/6/9/10/27 are now wired)
+			// 2. Pending-RE d1 values (13, 21, 23, 24) must unlock safely with ONLY AC 20,8 (d1=5/6/9/10/25/27 are now wired)
 			for (int i = 1; i < d1List.Length; i++)
 			{
 				ushort evId = (ushort)(i + 1);
@@ -778,13 +778,13 @@ static partial class Phase4Tests
 	public static void T57_Quest_OpenShopBankAndPetStorageWiring(Phase4Ctx c)
 	{
 		Player p1 = c.P1;
-		Console.WriteLine("[Test 57] AC20.OpenShop Confirmed Wiring (d1=5 Pet Storage, d1=6 Gold Bank, d1=9 Item Storage, d1=10/27 Rebirth) & Unconfirmed Guard (d1=13,21,24,25)");
+		Console.WriteLine("[Test 57] AC20.OpenShop Confirmed Wiring (d1=5 Pet Storage, d1=6 Gold Bank, d1=9 Item Storage, d1=10/27 Rebirth) & Unconfirmed Guard (d1=13,21,24)");
 		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
 		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
 		try
 		{
 			EvMap synMap = new EvMap();
-			ushort[] wiredAndPending = new ushort[] { 5, 6, 9, 10, 27, 13, 21, 24, 25 };
+			ushort[] wiredAndPending = new ushort[] { 5, 6, 9, 10, 27, 13, 21, 24 };
 			for (int i = 0; i < wiredAndPending.Length; i++)
 			{
 				ushort evId = (ushort)(i + 1);
@@ -868,7 +868,7 @@ static partial class Phase4Tests
 				&& petRebornPkts[1].Length == 6 && petRebornPkts[1][4] == 20 && petRebornPkts[1][5] == 8,
 				"OpenShop d1=27 emitted AC 44,2 + 20,8 (pet rebirth)");
 
-			// 6. Unconfirmed d1=13, 21, 24, 25 must stay safe AC 20,8 only
+			// 6. Unconfirmed d1=13, 21, 24 must stay safe AC 20,8 only (d1=25 is now wired and tested by T126)
 			for (int i = 5; i < wiredAndPending.Length; i++)
 			{
 				ushort evId = (ushort)(i + 1);
@@ -1766,6 +1766,233 @@ static partial class Phase4Tests
 		{
 			mapsDict.Remove(65508);
 			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
+	}
+
+	public static void T126_Quest_Q03_SoloDungeonEntryAndGolden12Switch(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 126] Q-03: AC20 OpenShop d1=25 Solo 20-Stage Entry & Golden 12 Houses (MarkID 50359) Always-On Switch");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		bool origAlways = TaskManager.AlwaysAllowScheduledEvents;
+		try
+		{
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+			QuestEventEngine.SetDungeonVar(c.Cid1, 10180, 3, 7);
+			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 10180, 3) == 7, "T126 pre-seeded dungeon var before d1=25");
+
+			EvMap synMap = new EvMap();
+			EvEvent ev = new EvEvent { clickID = 1 };
+			EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 7, d1 = 25 });
+			ev.subs.Add(sub);
+			synMap.events[1] = ev;
+			mapsDict[65526] = synMap;
+
+			EvNpc npc = new EvNpc { clickId = 1, npcId = 14183 };
+			npc.ev.Add((byte)1);
+
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65526, 1, npc), "T126 OpenShop d1=25 succeeded without gWorld crash");
+			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 10180, 3) == 0, "T126 OpenShop d1=25 cleared player dungeon vars");
+
+			List<byte[]> pkts = DrainOutgoingPackets(p1);
+			bool hasNotice = pkts.Exists(delegate(byte[] b) { return b.Length > 10 && b[4] == 2 && b[5] == 2; });
+			bool hasUnlock = pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(hasNotice, "T126 OpenShop d1=25 emitted AC 2,2 registration success chat notice");
+			Assert(hasUnlock, "T126 OpenShop d1=25 emitted safe AC 20,8 unlock");
+
+			// Golden 12 Houses MarkID 50359 switch
+			p1.SetQuestFlag(50359, 0);
+			EvSub cond50359Eq1 = new EvSub { words = new ushort[6] { 50359, 1, 0, (ushort)((1 << 8) | 5), 0, 256 } };
+			EvSub cond50359NotSet = new EvSub { words = new ushort[6] { 50359, 2, 0, 0, 0, 256 } };
+
+			TaskManager.AlwaysAllowScheduledEvents = true;
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond50359Eq1), "T126 MarkID 50359 == 1 passes when AlwaysAllowScheduledEvents=true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond50359NotSet), "T126 MarkID 50359 w1=2 (!HasQuestFlag) returns false when AlwaysAllowScheduledEvents=true");
+
+			TaskManager.AlwaysAllowScheduledEvents = false;
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond50359Eq1), "T126 MarkID 50359 == 1 fails when AlwaysAllowScheduledEvents=false and flag=0");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond50359NotSet), "T126 MarkID 50359 w1=2 returns true when AlwaysAllowScheduledEvents=false and flag=0");
+
+			p1.SetQuestFlag(50359, 1);
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond50359Eq1), "T126 MarkID 50359 == 1 passes when AlwaysAllowScheduledEvents=false and flag=1");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond50359NotSet), "T126 MarkID 50359 w1=2 returns false when AlwaysAllowScheduledEvents=false and flag=1");
+		}
+		finally
+		{
+			TaskManager.AlwaysAllowScheduledEvents = origAlways;
+			p1.SetQuestFlag(50359, 0);
+			mapsDict.Remove(65526);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
+	}
+
+	public static void T127_Quest_Q01_DungeonVarsAndDp17Conditions(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 127] Q-01: QuestEventEngine DungeonVar Helpers, dp=17 Execution & w0=3..999 Condition Compatibility");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		try
+		{
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+
+			// 1. Uninitialized w0=3..999 must return true for backward compatibility
+			EvSub cond3Ge5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 6), 0, 256 } };
+			EvSub cond3Eq5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 5), 0, 256 } };
+			EvSub cond3Lt5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 1), 0, 256 } };
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 uninitialized w0=3 falls back to true");
+
+			// 2. Set / Increment / Clear helpers + strict comparison when initialized
+			QuestEventEngine.SetDungeonVar(c.Cid1, 30000, 3, 2);
+			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 30000, 3) == 2, "T127 SetDungeonVar stored 2");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 w0=3 >= 5 is false when val=2");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond3Eq5, 30000, true), "T127 w0=3 == 5 is false when val=2");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Lt5, 30000, true), "T127 w0=3 < 5 is true when val=2");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30001, true), "T127 other map 30001 remains uninitialized -> true");
+
+			int afterInc = QuestEventEngine.IncrementDungeonVar(c.Cid1, 30000, 3, 3);
+			Assert(afterInc == 5 && QuestEventEngine.GetDungeonVar(c.Cid1, 30000, 3) == 5, "T127 IncrementDungeonVar advanced 2 -> 5");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 w0=3 >= 5 is true when val=5");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Eq5, 30000, true), "T127 w0=3 == 5 is true when val=5");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond3Lt5, 30000, true), "T127 w0=3 < 5 is false when val=5");
+
+			QuestEventEngine.ClearDungeonVars(c.Cid1);
+			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 30000, 3) == 0, "T127 ClearDungeonVars cleared map 30000 var 3");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 after ClearDungeonVars w0=3 falls back to true");
+
+			// 3. dp=17 actions (d1=1 set, d1=2 inc, d1=3 reset, unknown d1=99 safe)
+			EvMap synMap = new EvMap();
+			EvEvent evMut = new EvEvent { clickID = 1 };
+			EvSub subMut = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subMut.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 17, d1 = 1, d2 = 4, d3 = 2 });
+			subMut.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 17, d1 = 2, d2 = 4, d3 = 3 });
+			subMut.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 17, d1 = 99, d2 = 4, d3 = 1 });
+			evMut.subs.Add(subMut);
+			synMap.events[1] = evMut;
+
+			EvEvent evReset = new EvEvent { clickID = 2 };
+			EvSub subReset = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subReset.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 17, d1 = 3, d2 = 4, d3 = 0 });
+			evReset.subs.Add(subReset);
+			synMap.events[2] = evReset;
+			mapsDict[65527] = synMap;
+
+			EvNpc npc1 = new EvNpc { clickId = 1, npcId = 9991 };
+			npc1.ev.Add((byte)1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65527, 1, npc1), "T127 dp=17 set+inc+unknown executed safely");
+			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 65527, 4) == 5, "T127 dp=17 set(2)+inc(3) produced 5");
+			List<byte[]> pkts1 = DrainOutgoingPackets(p1);
+			Assert(pkts1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "T127 dp=17 unlocked with AC 20,8");
+
+			EvNpc npc2 = new EvNpc { clickId = 2, npcId = 9991 };
+			npc2.ev.Add((byte)2);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65527, 2, npc2), "T127 dp=17 d1=3 reset executed safely");
+			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 65527, 4) == 0, "T127 dp=17 d1=3 reset var 4 to 0");
+			EvSub cond4Ge1 = new EvSub { words = new ushort[6] { 4, 1, 0, (ushort)((1 << 8) | 6), 0, 256 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond4Ge1, 65527, true), "T127 var 4 explicitly reset to 0 fails >= 1");
+		}
+		finally
+		{
+			mapsDict.Remove(65527);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
+	}
+
+	public static void T128_Quest_Pitfall4_BreakablePropW0Eq1And2Regression(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 128] Pitfall #4 Regression: w0==1,w1==3 & w0==2,w1==3 Breakable Prop State Evaluation");
+		try
+		{
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+			ushort testMap = 65528;
+
+			// Even if dungeon vars 1/2 are mutated, w1==3 MUST strictly evaluate GetPropState
+			QuestEventEngine.SetDungeonVar(c.Cid1, testMap, 1, 99);
+			QuestEventEngine.SetDungeonVar(c.Cid1, testMap, 2, 99);
+
+			EvSub condProp1Intact = new EvSub { words = new ushort[6] { 1, 3, 0, (ushort)((0 << 8) | 5), 0, 256 } };
+			EvSub condProp1Broken = new EvSub { words = new ushort[6] { 1, 3, 0, (ushort)((1 << 8) | 5), 0, 256 } };
+			EvSub condProp2Intact = new EvSub { words = new ushort[6] { 2, 3, 0, (ushort)((0 << 8) | 5), 0, 256 } };
+			EvSub condProp2Broken = new EvSub { words = new ushort[6] { 2, 3, 0, (ushort)((1 << 8) | 5), 0, 256 } };
+
+			QuestEventEngine.SetPropState(p1, testMap, 1, 0);
+			QuestEventEngine.SetPropState(p1, testMap, 2, 0);
+			Assert(QuestEventEngine.EvaluateCondition(p1, condProp1Intact, testMap, true), "T128 w0=1,w1=3 intact == 0 true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condProp1Broken, testMap, true), "T128 w0=1,w1=3 broken == 1 false when intact");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condProp2Intact, testMap, true), "T128 w0=2,w1=3 intact == 0 true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condProp2Broken, testMap, true), "T128 w0=2,w1=3 broken == 1 false when intact");
+
+			QuestEventEngine.SetPropState(p1, testMap, 1, 1);
+			QuestEventEngine.SetPropState(p1, testMap, 2, 1);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condProp1Intact, testMap, true), "T128 w0=1,w1=3 intact == 0 false when broken");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condProp1Broken, testMap, true), "T128 w0=1,w1=3 broken == 1 true when broken");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condProp2Intact, testMap, true), "T128 w0=2,w1=3 intact == 0 false when broken");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condProp2Broken, testMap, true), "T128 w0=2,w1=3 broken == 1 true when broken");
+
+			Assert(QuestEventEngine.EvaluateCondition(p1, condProp1Intact, testMap, false), "T128 w0=1,w1=3 evalPropState=false returns true");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condProp2Intact, testMap, false), "T128 w0=2,w1=3 evalPropState=false returns true");
+		}
+		finally
+		{
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
+	}
+
+	public static void T129_Quest_Q02_PlayerRebornGoldAndLevelConditions(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 129] Q-02: w0==1 Player Reborn (w1==6), Gold (w1==7), Level (w1==1) & Safe Fallback");
+		try
+		{
+			// 1. Reborn condition (w0=1, w1=6)
+			EvSub condRebornDefault = new EvSub { words = new ushort[6] { 1, 6, 0, 0, 0, 256 } };
+			EvSub condRebornEq1 = new EvSub { words = new ushort[6] { 1, 6, 0, (ushort)((1 << 8) | 5), 0, 256 } };
+			EvSub condRebornEq0 = new EvSub { words = new ushort[6] { 1, 6, 0, (ushort)((0 << 8) | 5), 0, 256 } };
+
+			p1.Reborn = false;
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condRebornDefault), "T129 w0=1,w1=6 op=0 false when not reborn");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condRebornEq1), "T129 w0=1,w1=6 ==1 false when not reborn");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condRebornEq0), "T129 w0=1,w1=6 ==0 true when not reborn");
+
+			p1.Reborn = true;
+			Assert(QuestEventEngine.EvaluateCondition(p1, condRebornDefault), "T129 w0=1,w1=6 op=0 true when reborn");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condRebornEq1), "T129 w0=1,w1=6 ==1 true when reborn");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condRebornEq0), "T129 w0=1,w1=6 ==0 false when reborn");
+
+			// 2. Gold condition (w0=1, w1=7)
+			EvSub condGold1000Default = new EvSub { words = new ushort[6] { 1, 7, 1000, 0, 0, 256 } };
+			EvSub condGold1000Ge = new EvSub { words = new ushort[6] { 1, 7, 1000, 6, 0, 256 } };
+			EvSub condGoldUnspecified = new EvSub { words = new ushort[6] { 1, 7, 0, 0, 0, 256 } };
+
+			p1.SetGold(500);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condGold1000Default), "T129 w0=1,w1=7 gold=500 < 1000 (op=0) false");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condGold1000Ge), "T129 w0=1,w1=7 gold=500 < 1000 (op=6) false");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condGoldUnspecified), "T129 w0=1,w1=7 unspecified params fallback true");
+
+			p1.SetGold(2500);
+			Assert(QuestEventEngine.EvaluateCondition(p1, condGold1000Default), "T129 w0=1,w1=7 gold=2500 >= 1000 (op=0) true");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condGold1000Ge), "T129 w0=1,w1=7 gold=2500 >= 1000 (op=6) true");
+
+			// 3. Level condition (w0=1, w1=1, w2<10000) & w1=2 words[4]==117 preservation
+			EvSub condLvGe10 = new EvSub { words = new ushort[6] { 1, 1, 0, (ushort)((10 << 8) | 6), 0, 256 } };
+			EvSub condLvGe1 = new EvSub { words = new ushort[6] { 1, 1, 0, (ushort)((1 << 8) | 6), 0, 256 } };
+			EvSub condLvUnspecified = new EvSub { words = new ushort[6] { 1, 1, 0, 0, 0, 256 } };
+			EvSub condW1Eq2Bypass = new EvSub { words = new ushort[6] { 1, 2, 0, (ushort)((99 << 8) | 6), 117, 256 } };
+
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condLvGe10), "T129 w0=1,w1=1 Lv1 >= 10 false");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condLvGe1), "T129 w0=1,w1=1 Lv1 >= 1 true");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condLvUnspecified), "T129 w0=1,w1=1 unspecified fallback true");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condW1Eq2Bypass), "T129 w0=1,w1=2,words[4]==117 preserved true");
+		}
+		finally
+		{
+			p1.Reborn = false;
+			p1.SetGold(0);
 		}
 	}
 

@@ -61,6 +61,69 @@ namespace Server
 
 		private static readonly ConcurrentDictionary<uint, EventSession> _sessions = new ConcurrentDictionary<uint, EventSession>();
 		private static readonly ConcurrentDictionary<string, byte> _propStates = new ConcurrentDictionary<string, byte>();
+		private static readonly ConcurrentDictionary<uint, Dictionary<int, int>> _dungeonVars = new ConcurrentDictionary<uint, Dictionary<int, int>>();
+
+		private static int MakeDungeonVarKey(ushort mapId, int varId)
+		{
+			return (((int)mapId) << 16) | (varId & 0xFFFF);
+		}
+
+		public static bool TryGetDungeonVar(uint charId, ushort mapId, int varId, out int value)
+		{
+			value = 0;
+			if (charId == 0) return false;
+			Dictionary<int, int> vars;
+			if (!_dungeonVars.TryGetValue(charId, out vars) || vars == null)
+			{
+				return false;
+			}
+			lock (vars)
+			{
+				return vars.TryGetValue(MakeDungeonVarKey(mapId, varId), out value);
+			}
+		}
+
+		public static int GetDungeonVar(uint charId, ushort mapId, int varId)
+		{
+			int val;
+			return TryGetDungeonVar(charId, mapId, varId, out val) ? val : 0;
+		}
+
+		public static void SetDungeonVar(uint charId, ushort mapId, int varId, int value)
+		{
+			if (charId == 0) return;
+			Dictionary<int, int> vars = _dungeonVars.GetOrAdd(charId, delegate(uint k) { return new Dictionary<int, int>(); });
+			lock (vars)
+			{
+				vars[MakeDungeonVarKey(mapId, varId)] = value;
+			}
+		}
+
+		public static int IncrementDungeonVar(uint charId, ushort mapId, int varId, int delta = 1)
+		{
+			if (charId == 0) return 0;
+			Dictionary<int, int> vars = _dungeonVars.GetOrAdd(charId, delegate(uint k) { return new Dictionary<int, int>(); });
+			lock (vars)
+			{
+				int key = MakeDungeonVarKey(mapId, varId);
+				int cur;
+				vars.TryGetValue(key, out cur);
+				long sum = (long)cur + (long)delta;
+				int next;
+				if (sum < 0L) next = 0;
+				else if (sum > (long)int.MaxValue) next = int.MaxValue;
+				else next = (int)sum;
+				vars[key] = next;
+				return next;
+			}
+		}
+
+		public static void ClearDungeonVars(uint charId)
+		{
+			if (charId == 0) return;
+			Dictionary<int, int> removed;
+			_dungeonVars.TryRemove(charId, out removed);
+		}
 
 		private static readonly Dictionary<ushort, byte> _supplementalStarRewards = new Dictionary<ushort, byte>
 		{
@@ -238,6 +301,21 @@ namespace Server
 
 				if (w0 >= 1000)
 				{
+					// Q-03: Golden 12 Houses (MarkID 50359) solo always-on override
+					if (w0 == 50359 && TaskManager.AlwaysAllowScheduledEvents)
+					{
+						if (w1 == 2)
+						{
+							return false;
+						}
+						if (w1 == 1 || w1 == 5)
+						{
+							int effectiveVal = p.GetQuestFlag(w0);
+							if (effectiveVal == 0) effectiveVal = 1;
+							return CompareOp(effectiveVal, op, target);
+						}
+						return true;
+					}
 					if (w1 == 2)
 					{
 						return !p.HasQuestFlag(w0);
@@ -258,10 +336,23 @@ namespace Server
 						int freeSlots = (p.Inv != null) ? p.Inv.unFilledCount : 0;
 						return CompareOp(freeSlots, op, target);
 					}
-					if (w1 == 1 && w2 >= 10000)
+					if (w1 == 1)
 					{
-						int count = CountInventoryItem(p, w2);
-						return CompareOp(count, op, target);
+						if (w2 >= 10000)
+						{
+							int count = CountInventoryItem(p, w2);
+							return CompareOp(count, op, target);
+						}
+						// Q-02: explicit player level requirement when w2 < 10000
+						if (op != 0 && target > 0)
+						{
+							return CompareOp((int)p.Level, op, target);
+						}
+						if (w2 > 0 && w2 <= 255 && op == 0)
+						{
+							return (int)p.Level >= (int)w2;
+						}
+						return true;
 					}
 					if (w1 == 2)
 					{
@@ -278,6 +369,31 @@ namespace Server
 						if (op == 4) return !hasVeh;
 						if (op == 5 || op == 0) return hasVeh;
 						return CompareOp(hasVeh ? 1 : 0, op, target);
+					}
+					if (w1 == 6)
+					{
+						// Q-02: player reborn status check
+						int rebornVal = p.Reborn ? 1 : 0;
+						if (op == 0)
+						{
+							return p.Reborn;
+						}
+						return CompareOp(rebornVal, op, target);
+					}
+					if (w1 == 7)
+					{
+						// Q-02: player gold requirement check
+						int curGold = (p.Gold > (uint)int.MaxValue) ? int.MaxValue : (int)p.Gold;
+						if (w2 > 0)
+						{
+							if (op == 0) return p.Gold >= (uint)w2;
+							return CompareOp(curGold, op, (int)w2);
+						}
+						if (op != 0 && target > 0)
+						{
+							return CompareOp(curGold, op, target);
+						}
+						return true;
 					}
 					return true;
 				}
@@ -334,6 +450,17 @@ namespace Server
 						return CompareOp(hasActive, op, target);
 					}
 					return true;
+				}
+
+				// Q-01: dungeon counter condition (w0=3..999, w1!=3). Uninitialized falls back to true.
+				if (w0 >= 3 && w0 <= 999 && w1 != 3)
+				{
+					int varVal;
+					if (!TryGetDungeonVar(p.CharID, mapId, (int)w0, out varVal))
+					{
+						return true;
+					}
+					return CompareOp(varVal, op, target);
 				}
 
 				return true;
@@ -513,6 +640,7 @@ namespace Server
 		public static void ClearPlayerState(uint charId)
 		{
 			ClearSession(charId);
+			ClearDungeonVars(charId);
 			string prefix = charId + ":";
 			foreach (string key in _propStates.Keys)
 			{
@@ -1396,8 +1524,42 @@ namespace Server
 					continue;
 				}
 
+				if (ss.dialogPtr == 17)
+				{
+					// Q-01: dungeon counter mutation (d1=1 set, d1=2 increment, d1=3 reset to 0)
+					int varId = (int)ss.d2;
+					if (ss.d1 == 1)
+					{
+						int d4Val = ((short)ss.d4) >> 8;
+						int setVal = (ss.d3 > 0) ? (int)ss.d3 : (d4Val != 0 ? d4Val : 1);
+						SetDungeonVar(p.CharID, session.MapId, varId, setVal);
+						session.MutatedState = true;
+						Log(string.Format("DungeonVar set char={0} map={1} var={2} val={3}", p.CharID, session.MapId, varId, setVal));
+					}
+					else if (ss.d1 == 2)
+					{
+						int d4Step = ((short)ss.d4) >> 8;
+						int step = (ss.d3 > 0) ? (int)ss.d3 : (d4Step != 0 ? d4Step : 1);
+						int nextVal = IncrementDungeonVar(p.CharID, session.MapId, varId, step);
+						session.MutatedState = true;
+						Log(string.Format("DungeonVar inc char={0} map={1} var={2} step={3} -> {4}", p.CharID, session.MapId, varId, step, nextVal));
+					}
+					else if (ss.d1 == 3)
+					{
+						SetDungeonVar(p.CharID, session.MapId, varId, 0);
+						session.MutatedState = true;
+						Log(string.Format("DungeonVar reset char={0} map={1} var={2} -> 0", p.CharID, session.MapId, varId));
+					}
+					else
+					{
+						Log(string.Format("DungeonVar unknown sub dp=17 d1={0} map={1} click={2} d2={3} d3={4} d4={5} dw1={6}",
+							ss.d1, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4, ss.dw1));
+					}
+					continue;
+				}
+
 				if (ss.dialogPtr == 11 || ss.dialogPtr == 12 || ss.dialogPtr == 13
-					|| ss.dialogPtr == 15 || ss.dialogPtr == 16 || ss.dialogPtr == 17)
+					|| ss.dialogPtr == 15 || ss.dialogPtr == 16)
 				{
 					Log(string.Format("SkipAction dp={0} d1={1} map={2} click={3} d2={4} d3={5} d4={6} dw1={7}",
 						ss.dialogPtr, ss.d1, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4, ss.dw1));

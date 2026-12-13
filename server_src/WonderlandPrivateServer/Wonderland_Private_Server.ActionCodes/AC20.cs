@@ -53,6 +53,75 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private static void SendChatNotice(Player p, string msg)
+		{
+			if (p == null || string.IsNullOrEmpty(msg)) return;
+			try
+			{
+				SendPacket sp = new SendPacket(17652);
+				sp.Pack8(2);
+				sp.Pack8(2);
+				sp.Pack32(0);
+				byte[] bytes;
+				try
+				{
+					bytes = Encoding.GetEncoding(950).GetBytes(msg);
+				}
+				catch
+				{
+					bytes = Encoding.UTF8.GetBytes(msg);
+				}
+				if (bytes != null && bytes.Length > 0)
+				{
+					sp.PackArray(bytes);
+				}
+				p.Send(sp);
+			}
+			catch
+			{
+			}
+		}
+
+		private static bool SafeTeleportTo(Player p, ushort dstMap, ushort dstX, ushort dstY)
+		{
+			if (p == null || dstMap == 0 || cGlobal.gWorld == null)
+			{
+				return false;
+			}
+			try
+			{
+				AC23._lastTeleport[p.CharID] = DateTime.Now;
+				WarpData warpData = new WarpData();
+				warpData.DstMap = dstMap;
+				warpData.DstX_Axis = dstX;
+				warpData.DstY_Axis = dstY;
+
+				GameMap curGm = p.CurMap as GameMap;
+				if (curGm != null)
+				{
+					curGm.Teleport(TeleportType.CmD, p, 0, warpData);
+					return true;
+				}
+				GameMap dstGm = cGlobal.gWorld.GetMap(dstMap);
+				if (dstGm != null)
+				{
+					dstGm.Teleport(TeleportType.CmD, p, 0, warpData);
+					return true;
+				}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] SafeTeleportTo dst={1} EX: {2}\r\n", DateTime.Now.ToString("HH:mm:ss"), dstMap, ex.Message));
+				}
+				catch
+				{
+				}
+			}
+			return false;
+		}
+
 		public static void CleanupPlayer(uint charId)
 		{
 			if (charId == 0) return;
@@ -497,6 +566,32 @@ namespace Wonderland_Private_Server.ActionCodes
 				p.Send(Tools.FromFormat("bb", 79, 1));
 				p.Send(Tools.FromFormat("bb", 20, 8));
 				return;
+			case 25:
+			{
+				// Q-03: Solo 20-Stage Challenge (勇闖 20 關) registration entry (e.g. Map 12065 NpcID:14183)
+				if (BattleManager.IsInBattle(p.CharID) || TradeManager.IsInTrade(p.CharID))
+				{
+					SendChatNotice(p, "[活動] 戰鬥或交易中無法報名勇闖 20 關！");
+					SendUnlock(p);
+					return;
+				}
+				QuestEventEngine.ClearDungeonVars(p.CharID);
+				SendChatNotice(p, "[活動] 勇闖 20 關報名成功，已傳送至第一關！");
+				try
+				{
+					string curMapText = (p.CurMap == null) ? "NULL" : p.CurMap.MapID.ToString();
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=25 solo 20-stage entry char={1} curMap={2} gWorld={3} -> 10180 (500,500)\r\n", DateTime.Now.ToString("HH:mm:ss"), p.CharID, curMapText, cGlobal.gWorld != null));
+				}
+				catch
+				{
+				}
+				SendUnlock(p);
+				if (cGlobal.gWorld != null)
+				{
+					SafeTeleportTo(p, 10180, 500, 500);
+				}
+				return;
+			}
 			case 27:
 				// Confirmed via aLogin.exe AC44 RE (12766 ev=1 -> Pet Reborn UI: S->C 44,2 + 20,8)
 				try
