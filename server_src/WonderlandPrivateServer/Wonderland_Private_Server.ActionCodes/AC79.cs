@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using DataFiles;
 using Game;
 using Game.Code;
 using Network;
@@ -20,6 +21,17 @@ namespace Wonderland_Private_Server.ActionCodes
 	/// </summary>
 	public class AC79 : AC
 	{
+		static AC79()
+		{
+			if (Player.OnRebornCompleted == null)
+			{
+				Player.OnRebornCompleted = delegate(Player p, RebornJob job, bool isInitialReborn)
+				{
+					GrantRebornJobSkillsAndGoddess(p, job, false);
+				};
+			}
+		}
+
 		public override int ID
 		{
 			get
@@ -98,6 +110,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 
+			bool wasReborn = p.Reborn;
 			RebornJob targetJob = (RebornJob)jobId;
 			if (!p.PerformReborn(targetJob))
 			{
@@ -109,6 +122,20 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 
+			// Grant reborn job-exclusive skills + elemental goddess skill (idempotent via AddSkill)
+			int grantedSkills = GrantRebornJobSkillsAndGoddess(p, targetJob, true);
+
+			// Initial reborn (!wasReborn): grant corresponding job cloak if present in Item.dat and bag has space
+			if (!wasReborn)
+			{
+				TryGrantInitialRebornCloak(p, targetJob);
+			}
+
+			// Persist again if additional skills were granted after PerformReborn
+			if (grantedSkills > 0)
+			{
+				PersistPlayer(p);
+			}
 			// PerformReborn already syncs Send8_1(true), Send_5_3(), SendCharacterData() and triggers Player.OnPlayerDirty.
 			// Fallback to direct DB persistence only when OnPlayerDirty is not wired.
 			if (Player.OnPlayerDirty == null && global::System.cGlobal.gCharacterDataBase != null && p.CharID > 0)
@@ -197,6 +224,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				p.CurSP = p.FullSP;
 			}
+
+			// Grant new job's exclusive skills + goddess skill (without overwriting existing skills)
+			GrantRebornJobSkillsAndGoddess(p, targetJob, false);
 
 			p.Send8_1(false);
 			p.Send_5_3();
@@ -350,6 +380,138 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			p.Send(Tools.FromFormat("bbb", 79, 2, code));
+		}
+
+		/// <summary>
+		/// Grants the reborn job's exclusive skills and matching elemental goddess skill to the player
+		/// via AddSkill(id, 1) without overwriting already-learned skills, and syncs AC 5,3 when requested.
+		/// </summary>
+		public static int GrantRebornJobSkillsAndGoddess(Player p, RebornJob targetJob, bool syncClient)
+		{
+			if (p == null || targetJob == RebornJob.none || targetJob == RebornJob.NissRB)
+			{
+				return 0;
+			}
+			int added = 0;
+			ushort[] jobSkills = SkillDatLoader.GetRebornJobSkills(targetJob);
+			if (jobSkills != null)
+			{
+				for (int i = 0; i < jobSkills.Length; i++)
+				{
+					ushort sid = jobSkills[i];
+					if (sid != 0 && SkillDatLoader.Get(sid) != null && p.AddSkill(sid, 1, false))
+					{
+						added++;
+					}
+				}
+			}
+			ushort goddessSkill = SkillDatLoader.GetGoddessSkill(p.Element);
+			if (goddessSkill != 0 && SkillDatLoader.Get(goddessSkill) != null && p.AddSkill(goddessSkill, 1, false))
+			{
+				added++;
+			}
+			if (added > 0 && syncClient)
+			{
+				p.Send_5_3();
+			}
+			if (added > 0)
+			{
+				LogDebug(string.Format("Reborn skills granted CharID={0} job={1} elem={2} added={3}",
+					p.CharID, targetJob, p.Element, added));
+			}
+			return added;
+		}
+
+		/// <summary>
+		/// Resolves the initial reborn cloak ItemID for a given reborn job using Item.dat.
+		/// Returns 0 if no matching cloak exists in ItemDatLoader.
+		/// </summary>
+		public static ushort ResolveRebornJobCloakId(RebornJob job)
+		{
+			string cloakName = null;
+			ushort fallbackId = 0;
+			switch (job)
+			{
+				case RebornJob.Killer:
+					cloakName = "殺手披風";
+					fallbackId = 25231;
+					break;
+				case RebornJob.Warrior:
+					cloakName = "武士披風";
+					break;
+				case RebornJob.Knight:
+					cloakName = "騎士披風";
+					break;
+				case RebornJob.Wit:
+					cloakName = "智者披風";
+					break;
+				case RebornJob.Priest:
+					cloakName = "牧師披風";
+					break;
+				case RebornJob.Seer:
+					cloakName = "先知披風";
+					break;
+				default:
+					return 0;
+			}
+			if (!string.IsNullOrEmpty(cloakName))
+			{
+				ushort byName = ItemDatLoader.FindByName(cloakName);
+				if (byName != 0 && ItemDatLoader.Get(byName) != null)
+				{
+					return byName;
+				}
+			}
+			if (fallbackId != 0 && ItemDatLoader.Get(fallbackId) != null)
+			{
+				return fallbackId;
+			}
+			return 0;
+		}
+
+		private static void TryGrantInitialRebornCloak(Player p, RebornJob targetJob)
+		{
+			if (p == null) return;
+			ushort cloakId = ResolveRebornJobCloakId(targetJob);
+			if (cloakId == 0 || ItemDatLoader.Get(cloakId) == null)
+			{
+				return;
+			}
+			if (p.Inv == null)
+			{
+				SendChatNotice(p, "[轉職] 背包空間不足，未能發放職業披風");
+				return;
+			}
+			try
+			{
+				PhxItemInfo info = (global::System.cGlobal.ItemDatManager != null)
+					? global::System.cGlobal.ItemDatManager.GetItemByID(cloakId)
+					: null;
+				if (info == null)
+				{
+					info = new PhxItemInfo();
+					info.ItemID = cloakId;
+				}
+				InvItem cloakItem = new InvItem();
+				cloakItem.CopyFrom(info);
+				cloakItem.Ammt = 1;
+				int placed = p.Inv.AddItem(cloakItem, 0, true);
+				if (placed <= 0)
+				{
+					LogDebug(string.Format("Initial reborn cloak skipped (bag full) CharID={0} job={1} cloakId={2}",
+						p.CharID, targetJob, cloakId));
+					SendChatNotice(p, "[轉職] 背包空間不足，未能發放職業披風");
+				}
+				else
+				{
+					LogDebug(string.Format("Initial reborn cloak granted CharID={0} job={1} cloakId={2}",
+						p.CharID, targetJob, cloakId));
+				}
+			}
+			catch
+			{
+				SendChatNotice(p, "[轉職] 背包空間不足，未能發放職業披風");
+			}
 		}
 	}
 }

@@ -770,6 +770,15 @@ namespace Game
 			}
 		}
 
+		public bool AddSkill(ushort skillId, byte level = 1, bool notifyClient = false)
+		{
+			if (skillId == 0) return false;
+			if (HasSkill(skillId)) return false;
+			return LearnSkill(skillId, level, notifyClient);
+		}
+
+		public static Action<Player, RebornJob, bool> OnRebornCompleted;
+
 		public bool LearnSkill(ushort skillId, byte level = 1, bool notifyClient = false)
 		{
 			if (skillId == 0) return false;
@@ -2260,6 +2269,17 @@ namespace Game
 			SkillPoints = (nextSp > (long)ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
 			CurHP = FullHP;
 			CurSP = FullSP;
+			Action<Player, RebornJob, bool> rebornHook = OnRebornCompleted;
+			if (rebornHook != null)
+			{
+				try
+				{
+					rebornHook(this, targetJob, true);
+				}
+				catch
+				{
+				}
+			}
 			if (m_socket != null)
 			{
 				Send8_1(true);

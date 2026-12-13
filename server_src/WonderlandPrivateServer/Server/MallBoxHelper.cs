@@ -1155,6 +1155,8 @@ namespace Server
 				case 34335: case 34337: case 34336: case 34338: case 34340:
 				case 34330: case 34331: case 34281: case 34282: case 34283: case 34284:
 				case 34285: case 34286: case 34339:
+				// Core crafting & equipment processing items (D3-01)
+				case 34167: case 34170: case 34198: case 34179:
 				// Convenience & travel items
 				case 34181: case 34073: case 34164: case 34006: case 37257:
 				// Battle-only throwables (handled safely outside battle)
@@ -2708,6 +2710,264 @@ namespace Server
 				return true;
 			}
 
+			// 6f. Core crafting & equipment processing items (D3-01: 34179, 34198, 34167, 34170)
+			if (iid == 34179)
+			{
+				Item target = null;
+				string locLabel = null;
+				// Priority 1: equipped item with forge/socket/sew/bomb/damage
+				for (byte e = 1; e <= 6; e++)
+				{
+					Equip eq = r[e];
+					if (IsWearableEquipment(eq) && HasEquipModification(eq))
+					{
+						target = eq;
+						locLabel = "裝備欄(" + FormatWearSlotName(eq.Wear_At) + ")";
+						break;
+					}
+				}
+				// Priority 2: bag equipment with forge/socket/sew/bomb/damage
+				if (target == null)
+				{
+					for (byte s = 1; s <= 50; s++)
+					{
+						if (s == slot) continue;
+						InvItem cand = r.Inv[s];
+						if (IsWearableEquipment(cand) && HasEquipModification(cand))
+						{
+							target = cand;
+							locLabel = string.Format("背包第{0}格", s);
+							break;
+						}
+					}
+				}
+				// Fallback 1: first equipped item
+				if (target == null)
+				{
+					for (byte e = 1; e <= 6; e++)
+					{
+						Equip eq = r[e];
+						if (IsWearableEquipment(eq))
+						{
+							target = eq;
+							locLabel = "裝備欄(" + FormatWearSlotName(eq.Wear_At) + ")";
+							break;
+						}
+					}
+				}
+				// Fallback 2: first bag wearable equipment
+				if (target == null)
+				{
+					for (byte s = 1; s <= 50; s++)
+					{
+						if (s == slot) continue;
+						InvItem cand = r.Inv[s];
+						if (IsWearableEquipment(cand))
+						{
+							target = cand;
+							locLabel = string.Format("背包第{0}格", s);
+							break;
+						}
+					}
+				}
+				if (target == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[放大鏡] 身上與背包中沒有可鑑定的裝備！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				string report = BuildEquipmentInspectMessage(target, locLabel);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, report);
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			if (iid == 34198)
+			{
+				Item target = null;
+				bool isEquipped = false;
+				byte targetBagSlot = 0;
+				// Priority 1: SewID != 0 (equip 1..6 then bag 1..50)
+				for (byte e = 1; e <= 6; e++)
+				{
+					Equip eq = r[e];
+					if (IsWearableEquipment(eq) && eq.SewID != 0)
+					{
+						target = eq;
+						isEquipped = true;
+						break;
+					}
+				}
+				if (target == null)
+				{
+					for (byte s = 1; s <= 50; s++)
+					{
+						if (s == slot) continue;
+						InvItem cand = r.Inv[s];
+						if (IsWearableEquipment(cand) && cand.SewID != 0)
+						{
+							target = cand;
+							targetBagSlot = s;
+							break;
+						}
+					}
+				}
+				// Priority 2: Forge / Socket / Bomb modification (equip 1..6 then bag 1..50)
+				if (target == null)
+				{
+					for (byte e = 1; e <= 6; e++)
+					{
+						Equip eq = r[e];
+						if (IsWearableEquipment(eq) && (eq.Forge > 0 || eq.SocketID != 0 || eq.BombID != 0))
+						{
+							target = eq;
+							isEquipped = true;
+							break;
+						}
+					}
+				}
+				if (target == null)
+				{
+					for (byte s = 1; s <= 50; s++)
+					{
+						if (s == slot) continue;
+						InvItem cand = r.Inv[s];
+						if (IsWearableEquipment(cand) && (cand.Forge > 0 || cand.SocketID != 0 || cand.BombID != 0))
+						{
+							target = cand;
+							targetBagSlot = s;
+							break;
+						}
+					}
+				}
+				if (target == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[還原寶盒] 身上與背包中沒有可還原外觀或改造的裝備！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				string restoreNotice = RestoreEquipmentItem(target);
+				if (isEquipped)
+				{
+					SyncPlayerEquipState(r);
+				}
+				else if (targetBagSlot >= 1 && targetBagSlot <= 50)
+				{
+					r.Inv.SendSlotRefresh(targetBagSlot);
+				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, restoreNotice);
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			if (iid == 34167)
+			{
+				byte baseSlot = 0;
+				byte lookSlot = 0;
+				for (byte s1 = 1; s1 <= 50 && baseSlot == 0; s1++)
+				{
+					if (s1 == slot) continue;
+					InvItem cand1 = r.Inv[s1];
+					if (!IsWearableEquipment(cand1)) continue;
+					for (byte s2 = (byte)(s1 + 1); s2 <= 50; s2++)
+					{
+						if (s2 == slot) continue;
+						InvItem cand2 = r.Inv[s2];
+						if (!IsWearableEquipment(cand2)) continue;
+						if (cand1.Wear_At == cand2.Wear_At)
+						{
+							baseSlot = s1;
+							lookSlot = s2;
+							break;
+						}
+					}
+				}
+				if (baseSlot == 0 || lookSlot == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[針線包] 請在背包放入兩件同部位可穿戴裝備（第1件保留數值、第2件作為外觀素材並消耗），再使用針線包！");
+					return true;
+				}
+				InvItem baseItem = r.Inv[baseSlot];
+				InvItem lookItem = r.Inv[lookSlot];
+				ushort lookItemId = lookItem.ItemID;
+				string baseName = ResolveItemName(baseItem.ItemID);
+				string lookName = ResolveItemName(lookItemId);
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				if (r.Inv.RemoveItem(lookSlot, 1, true) == null)
+				{
+					r.Inv.AddItem(34167, 1);
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				baseItem.SewID = lookItemId;
+				r.Inv.SendSlotRefresh(baseSlot);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[針線包] 外觀縫合成功！{0} 已套用 {1} 的外觀（保留原數值）。", baseName, lookName));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			if (iid == 34170)
+			{
+				Item targetWeapon = null;
+				bool isEquipped = false;
+				byte weaponBagSlot = 0;
+				Equip eqWeapon = r[3];
+				if (eqWeapon != null && eqWeapon.ItemID != 0)
+				{
+					targetWeapon = eqWeapon;
+					isEquipped = true;
+				}
+				else
+				{
+					for (byte s = 1; s <= 50; s++)
+					{
+						if (s == slot) continue;
+						InvItem cand = r.Inv[s];
+						if (cand != null && cand.ItemID != 0 && (byte)cand.Wear_At == 3)
+						{
+							targetWeapon = cand;
+							weaponBagSlot = s;
+							break;
+						}
+					}
+				}
+				if (targetWeapon == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[武器鑄模] 身上與背包中沒有可強化的武器！");
+					return true;
+				}
+				string weaponName = ResolveItemName(targetWeapon.ItemID);
+				if (targetWeapon.Forge >= WeaponMoldMaxForge)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[武器鑄模] {0} 已達鑄模安全強化上限 (+{1})，無法繼續強化！", weaponName, WeaponMoldMaxForge));
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				targetWeapon.Damage = 0;
+				targetWeapon.Forge = (byte)(targetWeapon.Forge + 1);
+				if (isEquipped)
+				{
+					SyncPlayerEquipState(r);
+				}
+				else if (weaponBagSlot >= 1 && weaponBagSlot <= 50)
+				{
+					r.Inv.SendSlotRefresh(weaponBagSlot);
+					r.Send8_1(false);
+				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[武器鑄模] 強化成功！{0} 耐久已修復且鍛造提升至 +{1}。", weaponName, targetWeapon.Forge));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
 			// 7. Companion Rebirth Pills (20 verified pills)
 			PetRebornPillInfo pillInfo;
 			if (_petRebornPills.TryGetValue(iid, out pillInfo))
@@ -3155,6 +3415,107 @@ namespace Server
 			catch
 			{
 			}
+		}
+
+		public const byte WeaponMoldMaxForge = 10;
+
+		public static bool IsWearableEquipment(Item item)
+		{
+			return item != null && item.ItemID != 0 && (byte)item.Wear_At >= 1 && (byte)item.Wear_At <= 6;
+		}
+
+		private static bool HasEquipModification(Item item)
+		{
+			return item != null && (item.Forge > 0 || item.SocketID != 0 || item.SewID != 0 || item.BombID != 0 || item.Damage > 0);
+		}
+
+		private static string FormatWearSlotName(eWearSlot slot)
+		{
+			switch ((byte)slot)
+			{
+				case 1: return "頭部";
+				case 2: return "身體";
+				case 3: return "武器";
+				case 4: return "手部";
+				case 5: return "披風";
+				case 6: return "腳部";
+				default: return "裝備";
+			}
+		}
+
+		private static void SyncPlayerEquipState(Player r)
+		{
+			if (r == null) return;
+			if (r._23_11Data != null)
+			{
+				r.Send(new SendPacket(r._23_11Data));
+			}
+			r.Send8_1(false);
+		}
+
+		public static string BuildEquipmentInspectMessage(Item target, string locLabel)
+		{
+			if (target == null || target.ItemID == 0)
+			{
+				return "[放大鏡] 找不到可鑑定的裝備。";
+			}
+			Equip eqView = target as Equip;
+			if (eqView == null)
+			{
+				eqView = new Equip();
+				eqView.CopyFrom(target);
+			}
+			string itemName = ResolveItemName(target.ItemID);
+			string socketText = (target.SocketID != 0)
+				? string.Format("{0}(#{1})", ResolveItemName(target.SocketID), target.SocketID)
+				: "無";
+			string sewText = (target.SewID != 0)
+				? string.Format("{0}(#{1})", ResolveItemName(target.SewID), target.SewID)
+				: "原始外觀";
+			string durText = (target.Damage == 0)
+				? "耐久良好(損壞0)"
+				: string.Format("損壞度 {0}", target.Damage);
+			byte specialStatus = (Item.SpecialStatusResolver != null) ? Item.SpecialStatusResolver(target.ItemID) : (byte)0;
+			string passiveText;
+			if (specialStatus == 182)
+			{
+				passiveText = "鍛造生命加成(狀態182)";
+			}
+			else if (specialStatus > 0)
+			{
+				passiveText = "特殊狀態#" + specialStatus;
+			}
+			else if (target.BombID != 0)
+			{
+				passiveText = "爆破強化#" + target.BombID;
+			}
+			else
+			{
+				passiveText = "無";
+			}
+			string prefix = string.IsNullOrEmpty(locLabel) ? "" : (locLabel + " ");
+			return string.Format(
+				"[放大鏡] {0}{1}｜鍛造:+{2}｜鑲嵌:{3}｜縫合外觀:{4}｜{5}｜爆擊:{6}｜抗封印:{7}｜被動:{8}",
+				prefix, itemName, target.Forge, socketText, sewText, durText, eqView.Crit, eqView.Resist, passiveText);
+		}
+
+		public static string RestoreEquipmentItem(Item target)
+		{
+			if (target == null || target.ItemID == 0)
+			{
+				return "[還原寶盒] 找不到可還原的裝備。";
+			}
+			string itemName = ResolveItemName(target.ItemID);
+			if (target.SewID != 0)
+			{
+				ushort oldSew = target.SewID;
+				target.SewID = 0;
+				return string.Format("[還原寶盒] 已將 {0} 的縫合外觀(#{1})還原為原始外觀！", itemName, oldSew);
+			}
+			target.Forge = 0;
+			target.SocketID = 0;
+			target.BombID = 0;
+			return string.Format("[還原寶盒] 已清除 {0} 的鍛造／鑲嵌改造並恢復原始狀態！", itemName);
 		}
 	}
 }

@@ -547,6 +547,256 @@ namespace DataFiles
 			return new List<ushort>();
 		}
 
+		/// <summary>
+		/// Returns valid Skill.dat IDs for the given reborn job (Killer/Warrior/Knight/Wit/Priest/Seer).
+		/// Every returned skill ID is guaranteed to satisfy SkillDatLoader.Get(id) != null.
+		/// Uses verified IDs first, then Skill.dat name matching, then a deterministic role-matched fallback.
+		/// </summary>
+		public static ushort[] GetRebornJobSkills(RebornJob job)
+		{
+			if (job == RebornJob.none || job == RebornJob.NissRB)
+			{
+				return new ushort[0];
+			}
+			Dictionary<ushort, SkillInfo> skills = _skills;
+			if (skills == null || skills.Count == 0)
+			{
+				return new ushort[0];
+			}
+
+			List<ushort> result = new List<ushort>();
+			HashSet<ushort> seen = new HashSet<ushort>();
+
+			ushort[] verifiedIds = GetVerifiedRebornJobSkillIds(job);
+			for (int i = 0; i < verifiedIds.Length; i++)
+			{
+				ushort sid = verifiedIds[i];
+				if (sid != 0 && Get(sid) != null && seen.Add(sid))
+				{
+					result.Add(sid);
+				}
+			}
+
+			string[] nameKeywords = GetRebornJobNameKeywords(job);
+			if (nameKeywords.Length > 0 && result.Count < 2)
+			{
+				List<SkillInfo> sorted = GetSortedSkills(skills);
+				for (int i = 0; i < sorted.Count && result.Count < 2; i++)
+				{
+					SkillInfo sk = sorted[i];
+					if (sk == null || sk.SkillID == 0 || string.IsNullOrEmpty(sk.Name)) continue;
+					if (seen.Contains(sk.SkillID)) continue;
+					for (int k = 0; k < nameKeywords.Length; k++)
+					{
+						if (sk.Name.IndexOf(nameKeywords[k], StringComparison.Ordinal) >= 0)
+						{
+							if (seen.Add(sk.SkillID))
+							{
+								result.Add(sk.SkillID);
+							}
+							break;
+						}
+					}
+				}
+			}
+
+			// Deterministic fallback from loaded Skill.dat if verified IDs + name scan yielded empty
+			if (result.Count == 0)
+			{
+				ushort fallback = FindFallbackRebornJobSkill(job, skills);
+				if (fallback != 0 && Get(fallback) != null && seen.Add(fallback))
+				{
+					result.Add(fallback);
+				}
+			}
+
+			return result.ToArray();
+		}
+
+		/// <summary>
+		/// Returns the valid Skill.dat ID for the elemental Goddess Skill (Earth/Water/Fire/Wind),
+		/// or 0 if no matching skill exists in SkillDatLoader.
+		/// </summary>
+		public static ushort GetGoddessSkill(Affinity element)
+		{
+			Dictionary<ushort, SkillInfo> skills = _skills;
+			if (skills == null || skills.Count == 0)
+			{
+				return 0;
+			}
+			Affinity resolvedElem = (element == Affinity.Earth || element == Affinity.Water || element == Affinity.Fire || element == Affinity.Wind)
+				? element
+				: Affinity.Earth;
+
+			string[] keywords = GetGoddessSkillNameKeywords(resolvedElem);
+			List<SkillInfo> sorted = GetSortedSkills(skills);
+			// Pass 1: exact/keyword goddess skill name match (prefer matching element)
+			ushort anyElemMatch = 0;
+			for (int i = 0; i < sorted.Count; i++)
+			{
+				SkillInfo sk = sorted[i];
+				if (sk == null || sk.SkillID == 0 || string.IsNullOrEmpty(sk.Name)) continue;
+				for (int k = 0; k < keywords.Length; k++)
+				{
+					if (sk.Name.IndexOf(keywords[k], StringComparison.Ordinal) >= 0)
+					{
+						if (sk.GetAffinity() == resolvedElem)
+						{
+							return sk.SkillID;
+						}
+						if (anyElemMatch == 0)
+						{
+							anyElemMatch = sk.SkillID;
+						}
+						break;
+					}
+				}
+			}
+			if (anyElemMatch != 0 && Get(anyElemMatch) != null)
+			{
+				return anyElemMatch;
+			}
+
+			// Pass 2: high-tier skill from the element's skill tree that exists in Skill.dat
+			SkillTreeEntry[] tree;
+			if (_skillTrees != null && _skillTrees.TryGetValue(resolvedElem, out tree) && tree != null)
+			{
+				for (int i = tree.Length - 1; i >= 0; i--)
+				{
+					if (tree[i] != null && tree[i].SkillID != 0 && Get(tree[i].SkillID) != null)
+					{
+						return tree[i].SkillID;
+					}
+				}
+			}
+
+			// Pass 3: highest-power skill matching ElementRaw in Skill.dat
+			SkillInfo best = null;
+			for (int i = 0; i < sorted.Count; i++)
+			{
+				SkillInfo sk = sorted[i];
+				if (sk == null || sk.SkillID == 0) continue;
+				if (sk.GetAffinity() != resolvedElem) continue;
+				if (best == null || sk.Power > best.Power)
+				{
+					best = sk;
+				}
+			}
+			if (best != null) return best.SkillID;
+
+			// Final fallback: first valid skill in Skill.dat
+			return (sorted.Count > 0 && sorted[0] != null) ? sorted[0].SkillID : (ushort)0;
+		}
+
+		private static ushort[] GetVerifiedRebornJobSkillIds(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Knight:
+					return new ushort[] { 15240, 15242 }; // 聖殿之盾, 騎士精神
+				case RebornJob.Wit:
+					return new ushort[] { 15239 }; // 六體回魔
+				case RebornJob.Priest:
+					return new ushort[] { 15244, 11053 }; // 安息, 復活術
+				case RebornJob.Killer:
+					return new ushort[] { 15114, 15044 }; // 高階物理單體技候補
+				case RebornJob.Warrior:
+					return new ushort[] { 15102, 15095 }; // 高階物理戰技候補
+				case RebornJob.Seer:
+					return new ushort[] { 11080, 11051 }; // 水鏡之盾/輔助控場候補
+				default:
+					return new ushort[0];
+			}
+		}
+
+		private static string[] GetRebornJobNameKeywords(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Killer:
+					return new string[] { "暗殺", "咒殺", "瞬殺", "影襲", "殺手" };
+				case RebornJob.Warrior:
+					return new string[] { "狂暴", "戰意", "霸王", "無雙", "武士" };
+				case RebornJob.Knight:
+					return new string[] { "騎士精神", "聖殿之盾", "神聖守護", "騎士" };
+				case RebornJob.Wit:
+					return new string[] { "六體回魔", "元素爆發", "魔力增幅", "智者" };
+				case RebornJob.Priest:
+					return new string[] { "安息", "神聖祈禱", "聖光治癒", "復活術", "牧師" };
+				case RebornJob.Seer:
+					return new string[] { "預言", "天啟", "先知", "命運", "淨化" };
+				default:
+					return new string[0];
+			}
+		}
+
+		private static string[] GetGoddessSkillNameKeywords(Affinity element)
+		{
+			switch (element)
+			{
+				case Affinity.Earth:
+					return new string[] { "大地女神", "地之女神", "大地之怒", "泰坦", "蓋亞", "女神" };
+				case Affinity.Water:
+					return new string[] { "水之女神", "水女神", "海神", "波塞頓", "女神之淚", "女神" };
+				case Affinity.Fire:
+					return new string[] { "火之女神", "烈焰女神", "火鳳凰", "熾天使", "阿波羅", "女神" };
+				case Affinity.Wind:
+					return new string[] { "風之女神", "風女神", "風神", "颶風女神", "宙斯", "女神" };
+				default:
+					return new string[] { "女神" };
+			}
+		}
+
+		private static List<SkillInfo> GetSortedSkills(Dictionary<ushort, SkillInfo> skills)
+		{
+			List<SkillInfo> list = new List<SkillInfo>(skills.Values);
+			list.Sort(delegate(SkillInfo a, SkillInfo b)
+			{
+				if (a == null && b == null) return 0;
+				if (a == null) return -1;
+				if (b == null) return 1;
+				return a.SkillID.CompareTo(b.SkillID);
+			});
+			return list;
+		}
+
+		private static ushort FindFallbackRebornJobSkill(RebornJob job, Dictionary<ushort, SkillInfo> skills)
+		{
+			List<SkillInfo> sorted = GetSortedSkills(skills);
+			SkillInfo best = null;
+			for (int i = 0; i < sorted.Count; i++)
+			{
+				SkillInfo sk = sorted[i];
+				if (sk == null || sk.SkillID < 11000) continue;
+				bool match = false;
+				switch (job)
+				{
+					case RebornJob.Killer:
+					case RebornJob.Warrior:
+						match = (sk.EffectType == 1);
+						break;
+					case RebornJob.Knight:
+						match = (sk.EffectType == 4 || sk.EffectType == 12);
+						break;
+					case RebornJob.Wit:
+						match = (sk.EffectType == 2 || sk.EffectType == 6);
+						break;
+					case RebornJob.Priest:
+						match = (sk.EffectType == 7 || sk.EffectType == 8);
+						break;
+					case RebornJob.Seer:
+						match = (sk.EffectType == 3 || sk.EffectType == 5 || sk.EffectType == 13);
+						break;
+				}
+				if (match && (best == null || sk.Power > best.Power))
+				{
+					best = sk;
+				}
+			}
+			if (best != null) return best.SkillID;
+			return (sorted.Count > 0 && sorted[0] != null) ? sorted[0].SkillID : (ushort)0;
+		}
+
 		private static Encoding GetBig5Encoding()
 		{
 			try

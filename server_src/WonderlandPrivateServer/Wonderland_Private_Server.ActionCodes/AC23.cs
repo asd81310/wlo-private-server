@@ -602,7 +602,154 @@ namespace Wonderland_Private_Server.ActionCodes
 				return true;
 			}
 
+			// 4. Magnifier (34179): Equipment + 34179
+			if ((aEq && b.ItemID == 34179) || (bEq && a.ItemID == 34179))
+			{
+				byte eqSlot = aEq ? slotA : slotB;
+				byte magSlot = aEq ? slotB : slotA;
+				InvItem eq = p.Inv[eqSlot];
+				InvItem mag = p.Inv[magSlot];
+				if (eq == null || mag == null || eq.Ammt == 0 || mag.Ammt == 0)
+				{
+					SendCompoundReject(p, true);
+					return true;
+				}
+				ushort eqItemId = eq.ItemID;
+				if (p.Inv.RemoveItem(magSlot, 1, true) == null)
+				{
+					SendCompoundReject(p, true);
+					return true;
+				}
+				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
+				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
+				PersistPlayer(p);
+				SendChatNotice(p, MallBoxHelper.BuildEquipmentInspectMessage(eq, string.Format("背包第{0}格", newEqSlot)));
+				return true;
+			}
+
+			// 5. Restore Box (34198): Equipment + 34198
+			if ((aEq && b.ItemID == 34198) || (bEq && a.ItemID == 34198))
+			{
+				byte eqSlot = aEq ? slotA : slotB;
+				byte boxSlot = aEq ? slotB : slotA;
+				InvItem eq = p.Inv[eqSlot];
+				InvItem box = p.Inv[boxSlot];
+				if (eq == null || box == null || eq.Ammt == 0 || box.Ammt == 0 ||
+					(eq.SewID == 0 && eq.Forge == 0 && eq.SocketID == 0 && eq.BombID == 0))
+				{
+					SendCompoundReject(p, true);
+					SendChatNotice(p, "[還原寶盒] 該裝備沒有可還原的外觀縫合或改造狀態！");
+					return true;
+				}
+				ushort eqItemId = eq.ItemID;
+				if (p.Inv.RemoveItem(boxSlot, 1, true) == null)
+				{
+					SendCompoundReject(p, true);
+					return true;
+				}
+				string msg = MallBoxHelper.RestoreEquipmentItem(eq);
+				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
+				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
+				PersistPlayer(p);
+				SendChatNotice(p, msg);
+				return true;
+			}
+
+			// 6. Weapon Mold (34170): Weapon (Wear_At == 3) + 34170
+			if ((aEq && b.ItemID == 34170) || (bEq && a.ItemID == 34170))
+			{
+				byte eqSlot = aEq ? slotA : slotB;
+				byte moldSlot = aEq ? slotB : slotA;
+				InvItem eq = p.Inv[eqSlot];
+				InvItem mold = p.Inv[moldSlot];
+				if (eq == null || mold == null || eq.Ammt == 0 || mold.Ammt == 0 || (byte)eq.Wear_At != 3)
+				{
+					SendCompoundReject(p, true);
+					SendChatNotice(p, "[武器鑄模] 僅限對武器裝備使用！");
+					return true;
+				}
+				if (eq.Forge >= MallBoxHelper.WeaponMoldMaxForge)
+				{
+					SendCompoundReject(p, true);
+					SendChatNotice(p, string.Format("[武器鑄模] 該武器已達鑄模安全強化上限 (+{0})，無法繼續強化！", MallBoxHelper.WeaponMoldMaxForge));
+					return true;
+				}
+				ushort eqItemId = eq.ItemID;
+				string eqName = !string.IsNullOrEmpty(eq.Name) ? eq.Name : eqItemId.ToString();
+				if (p.Inv.RemoveItem(moldSlot, 1, true) == null)
+				{
+					SendCompoundReject(p, true);
+					return true;
+				}
+				eq.Damage = 0;
+				eq.Forge = (byte)(eq.Forge + 1);
+				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
+				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
+				p.Send8_1(false);
+				PersistPlayer(p);
+				SendChatNotice(p, string.Format("[武器鑄模] 強化成功！{0} 耐久已修復且鍛造提升至 +{1}。", eqName, eq.Forge));
+				return true;
+			}
+
 			return false;
+		}
+
+		private static bool TryHandleSpecialCompoundTriple(Player p, byte slotA, byte slotB, byte slotC)
+		{
+			byte[] slots = new byte[] { slotA, slotB, slotC };
+			int kitIndex = -1;
+			for (int i = 0; i < 3; i++)
+			{
+				InvItem it = p.Inv[slots[i]];
+				if (it != null && it.ItemID == 34167 && it.Ammt > 0)
+				{
+					kitIndex = i;
+					break;
+				}
+			}
+			if (kitIndex < 0)
+			{
+				return false;
+			}
+			byte kitSlot = slots[kitIndex];
+			byte baseSlot = 0;
+			byte lookSlot = 0;
+			for (int i = 0; i < 3; i++)
+			{
+				if (i == kitIndex) continue;
+				if (baseSlot == 0) baseSlot = slots[i];
+				else lookSlot = slots[i];
+			}
+			InvItem baseItem = p.Inv[baseSlot];
+			InvItem lookItem = p.Inv[lookSlot];
+			if (!MallBoxHelper.IsWearableEquipment(baseItem) || !MallBoxHelper.IsWearableEquipment(lookItem) ||
+				baseItem.Wear_At != lookItem.Wear_At)
+			{
+				SendCompoundReject(p, true);
+				SendChatNotice(p, "[針線包] 外觀縫合需要兩件同部位可穿戴裝備（第1件保留數值、第2件作為外觀素材）！");
+				return true;
+			}
+			ushort baseItemId = baseItem.ItemID;
+			ushort lookItemId = lookItem.ItemID;
+			string baseName = !string.IsNullOrEmpty(baseItem.Name) ? baseItem.Name : baseItemId.ToString();
+			string lookName = !string.IsNullOrEmpty(lookItem.Name) ? lookItem.Name : lookItemId.ToString();
+			if (p.Inv.RemoveItem(kitSlot, 1, true) == null)
+			{
+				SendCompoundReject(p, true);
+				return true;
+			}
+			if (p.Inv.RemoveItem(lookSlot, 1, true) == null)
+			{
+				p.Inv.AddItem(34167, 1);
+				SendCompoundReject(p, true);
+				return true;
+			}
+			baseItem.SewID = lookItemId;
+			byte newBaseSlot = p.Inv.SendSlotRefresh(baseSlot);
+			p.Send(Tools.FromFormat("bbWbb", 23, 13, baseItemId, (byte)1, newBaseSlot));
+			PersistPlayer(p);
+			SendChatNotice(p, string.Format("[針線包] 外觀縫合成功！{0} 已套用 {1} 的外觀（保留原數值）。", baseName, lookName));
+			return true;
 		}
 
 		private const uint AlchemyExpGainSuccess = 5u;
@@ -701,6 +848,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 			}
 			if (validSlots.Count == 2 && TryHandleSpecialCompoundPair(p, validSlots[0], validSlots[1]))
+			{
+				return true;
+			}
+			if (validSlots.Count == 3 && TryHandleSpecialCompoundTriple(p, validSlots[0], validSlots[1], validSlots[2]))
 			{
 				return true;
 			}

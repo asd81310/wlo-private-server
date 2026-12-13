@@ -733,6 +733,7 @@ namespace DataBase
 				EnsureSkillsTable();
 				EnsurePetsTable();
 				EnsureTentItemsTable();
+				EnsureTimedBuffColumns();
 				return;
 			}
 		}
@@ -750,10 +751,20 @@ namespace DataBase
 					{
 						SchemaMigrator.RunStep(this, true, "002_chartentitems_parentSlot");
 					}
+					DataTable dmgCols = GetDataTable("SHOW COLUMNS FROM chartentitems LIKE 'damage'");
+					if (dmgCols == null || dmgCols.Rows.Count == 0)
+					{
+						ExecuteNonQuery("ALTER TABLE chartentitems ADD COLUMN damage SMALLINT UNSIGNED NOT NULL DEFAULT 0;");
+					}
 				}
 				else
 				{
 					SchemaMigrator.RunStep(this, false, "002_chartentitems_parentSlot");
+					DataTable existing = GetDataTable("SELECT * FROM chartentitems LIMIT 1");
+					if (existing != null && !existing.Columns.Contains("damage"))
+					{
+						ExecuteNonQuery("ALTER TABLE chartentitems ADD COLUMN damage INTEGER NOT NULL DEFAULT 0;");
+					}
 				}
 			}
 			catch
@@ -840,6 +851,52 @@ namespace DataBase
 			if (!existing.Columns.Contains("bankGold"))
 			{
 				SchemaMigrator.RunStep(this, isMy, "014_characters_bank_gold");
+			}
+		}
+
+		public void EnsureTimedBuffColumns()
+		{
+			bool isMy = (ServType == DataBaseTypes.MySQl);
+			DataTable existing = GetDataTable("SELECT * FROM characters LIMIT 1");
+			if (existing == null)
+			{
+				return;
+			}
+			if (!existing.Columns.Contains("exp_boost_mult"))
+			{
+				try
+				{
+					ExecuteNonQuery(isMy
+						? "ALTER TABLE characters ADD COLUMN exp_boost_mult DOUBLE NOT NULL DEFAULT 0;"
+						: "ALTER TABLE characters ADD COLUMN exp_boost_mult REAL NOT NULL DEFAULT 0;");
+				}
+				catch
+				{
+				}
+			}
+			if (!existing.Columns.Contains("exp_boost_rem_sec"))
+			{
+				try
+				{
+					ExecuteNonQuery(isMy
+						? "ALTER TABLE characters ADD COLUMN exp_boost_rem_sec INT NOT NULL DEFAULT 0;"
+						: "ALTER TABLE characters ADD COLUMN exp_boost_rem_sec INTEGER NOT NULL DEFAULT 0;");
+				}
+				catch
+				{
+				}
+			}
+			if (!existing.Columns.Contains("peace_ramen_rem_sec"))
+			{
+				try
+				{
+					ExecuteNonQuery(isMy
+						? "ALTER TABLE characters ADD COLUMN peace_ramen_rem_sec INT NOT NULL DEFAULT 0;"
+						: "ALTER TABLE characters ADD COLUMN peace_ramen_rem_sec INTEGER NOT NULL DEFAULT 0;");
+				}
+				catch
+				{
+				}
 			}
 		}
 	}

@@ -1000,4 +1000,275 @@ static partial class Phase4Tests
 		p1.Tent.Close();
 		gm12000.RemovePlayer(p1);
 	}
+
+	private static PhxItemInfo FindFirstWearableBySlot(PhxItemDat itemDat, byte wearSlot, ushort excludeItemId)
+	{
+		if (itemDat == null) return null;
+		for (ushort id = 10001; id <= 30000; id++)
+		{
+			if (id == excludeItemId) continue;
+			PhxItemInfo info = itemDat.GetItemByID(id);
+			if (info != null && info.ItemID == id && info.Equippos == wearSlot)
+			{
+				return info;
+			}
+		}
+		return null;
+	}
+
+	private static List<string> ExtractBig5ChatNotices(List<byte[]> pkts)
+	{
+		List<string> msgs = new List<string>();
+		if (pkts == null) return msgs;
+		global::System.Text.Encoding big5 = global::System.Text.Encoding.GetEncoding(950);
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length > 10 && b[4] == 2 && b[5] == 2)
+			{
+				msgs.Add(big5.GetString(b, 10, b.Length - 10));
+			}
+		}
+		return msgs;
+	}
+
+	public static void T135_Craft_D301_MagnifierAndRestoreBox(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 135] D3-01 Magnifier (34179) & Restore Box (34198)");
+
+		Assert(MallBoxHelper.IsKnownFunctionalItem(34179), "135 IsKnownFunctionalItem(34179)");
+		Assert(MallBoxHelper.IsKnownFunctionalItem(34198), "135 IsKnownFunctionalItem(34198)");
+
+		PhxItemInfo wpnA = FindFirstWearableBySlot(itemDat, 3, 0);
+		PhxItemInfo wpnB = FindFirstWearableBySlot(itemDat, 3, (wpnA != null) ? wpnA.ItemID : (ushort)0);
+		Assert(wpnA != null && wpnB != null, "135 Resolved two wearable weapon PhxItemInfo entries");
+
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+		p1.Inv[1].CopyFrom(wpnA);
+		p1.Inv[1].Ammt = 1;
+		p1.Inv[1].Forge = 4;
+		p1.Inv[1].SocketID = 2001;
+		p1.Inv[1].SewID = wpnB.ItemID;
+		p1.Inv[1].Damage = 12;
+
+		Assert(p1.Inv.AddItem(34179, 1) == 1, "135 Added 1x Magnifier (34179)");
+		byte magSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34179) { magSlot = s; break; } }
+		Assert(magSlot >= 1, "135 Located Magnifier slot");
+
+		DrainOutgoingPackets(p1);
+		Assert(MallBoxHelper.TryUseFunctionalItem(p1, magSlot, 34179), "135 TryUseFunctionalItem(34179) handled");
+		List<byte[]> magPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv[magSlot].ItemID == 0, "135 Magnifier consumed 1");
+		Assert(magPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+			"135 Magnifier emitted AC 23,15 unlock");
+		List<string> magMsgs = ExtractBig5ChatNotices(magPkts);
+		Assert(magMsgs.Exists(delegate(string s)
+		{
+			return s.IndexOf("[放大鏡]", StringComparison.Ordinal) >= 0
+				&& s.IndexOf("+4", StringComparison.Ordinal) >= 0
+				&& s.IndexOf(wpnB.ItemID.ToString(), StringComparison.Ordinal) >= 0;
+		}), "135 Magnifier output detailed chat inspection");
+
+		// Restore Box (34198): clear SewID first, then guard when no restorable equip remains
+		Assert(p1.Inv.AddItem(34198, 2) == 2, "135 Added 2x Restore Box (34198)");
+		byte boxSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34198) { boxSlot = s; break; } }
+		Assert(boxSlot >= 1 && p1.Inv[boxSlot].Ammt == 2, "135 Located 2x Restore Box slot");
+
+		DrainOutgoingPackets(p1);
+		Assert(MallBoxHelper.TryUseFunctionalItem(p1, boxSlot, 34198), "135 TryUseFunctionalItem(34198) restored SewID");
+		List<byte[]> restorePkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv[1].SewID == 0, "135 Restore Box cleared SewID to 0");
+		Assert(p1.Inv[boxSlot].ItemID == 34198 && p1.Inv[boxSlot].Ammt == 1, "135 Restore Box consumed 1 (1 remaining)");
+		Assert(restorePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+			"135 Restore Box emitted AC 23,15 unlock");
+
+		// Clear remaining mods so no restorable equipment exists -> must NOT consume
+		p1.Inv[1].Forge = 0;
+		p1.Inv[1].SocketID = 0;
+		p1.Inv[1].BombID = 0;
+		DrainOutgoingPackets(p1);
+		Assert(MallBoxHelper.TryUseFunctionalItem(p1, boxSlot, 34198), "135 TryUseFunctionalItem(34198) handled when nothing to restore");
+		List<byte[]> noRestorePkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv[boxSlot].ItemID == 34198 && p1.Inv[boxSlot].Ammt == 1, "135 Restore Box NOT consumed when no restorable equip");
+		Assert(noRestorePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+			"135 Restore Box no-op still emitted AC 23,15 unlock");
+	}
+
+	public static void T136_Craft_D301_SewingKitAndWeaponMold(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 136] D3-01 Sewing Kit (34167) & Weapon Mold (34170)");
+
+		Assert(MallBoxHelper.IsKnownFunctionalItem(34167), "136 IsKnownFunctionalItem(34167)");
+		Assert(MallBoxHelper.IsKnownFunctionalItem(34170), "136 IsKnownFunctionalItem(34170)");
+
+		PhxItemInfo wpnA = FindFirstWearableBySlot(itemDat, 3, 0);
+		PhxItemInfo wpnB = FindFirstWearableBySlot(itemDat, 3, (wpnA != null) ? wpnA.ItemID : (ushort)0);
+		PhxItemInfo hatA = FindFirstWearableBySlot(itemDat, 1, 0);
+		Assert(wpnA != null && wpnB != null && hatA != null, "136 Resolved two weapons and one headgear");
+
+		// Guard: mismatched wear slots -> Sewing Kit must NOT consume
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+		p1.Inv[1].CopyFrom(wpnA);
+		p1.Inv[1].Ammt = 1;
+		p1.Inv[2].CopyFrom(hatA);
+		p1.Inv[2].Ammt = 1;
+		Assert(p1.Inv.AddItem(34167, 1) == 1, "136 Added 1x Sewing Kit (34167)");
+		byte kitSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34167) { kitSlot = s; break; } }
+		Assert(kitSlot >= 1, "136 Located Sewing Kit slot");
+
+		DrainOutgoingPackets(p1);
+		Assert(MallBoxHelper.TryUseFunctionalItem(p1, kitSlot, 34167), "136 Sewing Kit handled mismatched slots");
+		List<byte[]> mismatchPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv[kitSlot].ItemID == 34167 && p1.Inv[kitSlot].Ammt == 1, "136 Sewing Kit NOT consumed on mismatched slots");
+		Assert(p1.Inv[1].SewID == 0, "136 Base weapon SewID unchanged on guard");
+		Assert(mismatchPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+			"136 Sewing Kit guard emitted AC 23,15 unlock");
+
+		// Success: two same-slot weapons -> SewID set to wpnB.ItemID, consume wpnB & 34167
+		p1.Inv[2].CopyFrom(wpnB);
+		p1.Inv[2].Ammt = 1;
+		DrainOutgoingPackets(p1);
+		Assert(MallBoxHelper.TryUseFunctionalItem(p1, kitSlot, 34167), "136 Sewing Kit succeeded on same-slot weapons");
+		List<byte[]> sewPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv[1].SewID == wpnB.ItemID, "136 Base weapon SewID set to look weapon ItemID");
+		Assert(p1.Inv[2].ItemID == 0, "136 Look weapon consumed");
+		Assert(p1.Inv[kitSlot].ItemID == 0, "136 Sewing Kit consumed");
+		Assert(sewPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+			"136 Sewing Kit success emitted AC 23,15 unlock");
+
+		// Weapon Mold (34170): repair damage + safe Forge +1 up to cap 10, guard at +10
+		p1.Inv[1].Damage = 25;
+		p1.Inv[1].Forge = 9;
+		Assert(p1.Inv.AddItem(34170, 2) == 2, "136 Added 2x Weapon Mold (34170)");
+		byte moldSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34170) { moldSlot = s; break; } }
+		Assert(moldSlot >= 1 && p1.Inv[moldSlot].Ammt == 2, "136 Located 2x Weapon Mold slot");
+
+		DrainOutgoingPackets(p1);
+		Assert(MallBoxHelper.TryUseFunctionalItem(p1, moldSlot, 34170), "136 Weapon Mold enhanced weapon +9 -> +10");
+		List<byte[]> moldPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv[1].Damage == 0 && p1.Inv[1].Forge == 10, "136 Weapon repaired (Damage=0) and Forge raised to +10");
+		Assert(p1.Inv[moldSlot].ItemID == 34170 && p1.Inv[moldSlot].Ammt == 1, "136 Weapon Mold consumed 1 (1 remaining)");
+		Assert(moldPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+			"136 Weapon Mold emitted AC 23,15 unlock");
+
+		// Guard at cap (+10) -> must NOT consume
+		DrainOutgoingPackets(p1);
+		Assert(MallBoxHelper.TryUseFunctionalItem(p1, moldSlot, 34170), "136 Weapon Mold handled cap guard");
+		List<byte[]> capPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv[1].Forge == 10, "136 Weapon Forge stayed at +10");
+		Assert(p1.Inv[moldSlot].ItemID == 34170 && p1.Inv[moldSlot].Ammt == 1, "136 Weapon Mold NOT consumed at Forge +10 cap");
+		Assert(capPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+			"136 Weapon Mold cap guard emitted AC 23,15 unlock");
+	}
+
+	public static void T137_Tent_D104_FurnitureDamagePreservedOnPickupAndDb(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 137] D1-04 Tent furniture/tool damage preserved on DB round-trip & pickup");
+
+		// Idempotent schema check
+		cdb.EnsureTentItemsTable();
+		cdb.EnsureTentItemsTable();
+
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+		Assert(p1.Inv.AddItem(38007, 1) == 1, "137 Added furniture 38007 to bag");
+		byte furnBagSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38007) { furnBagSlot = s; break; } }
+		Assert(furnBagSlot >= 1, "137 Located 38007 in bag");
+		p1.Inv[furnBagSlot].Damage = 35;
+
+		TentItem placed;
+		Assert(p1.Tent.PlaceFurniture(p1, furnBagSlot, 36, 45, 1, 0, 0, out placed) && placed != null,
+			"137 Placed furniture 38007 in tent");
+		Assert(placed.Damage == 35, "137 Placed TentItem kept Damage=35");
+
+		Assert(cdb.SaveTent(cid1, p1.Tent), "137 SaveTent persisted chartentitems.damage");
+		DataTable dmgDt = cdb.GetDataTable("SELECT damage FROM chartentitems WHERE charID = @cid AND itemID = 38007;",
+			new RCLibrary.Core.DbParam("@cid", cid1));
+		Assert(dmgDt != null && dmgDt.Rows.Count == 1 && Convert.ToInt32(dmgDt.Rows[0]["damage"]) == 35,
+			"137 chartentitems.damage stored 35 in DB");
+
+		Player pReload = CreateTestPlayer(cid1, "P1TentDmgRel", itemDat);
+		Assert(cdb.LoadTent(cid1, pReload.Tent), "137 LoadTent reloaded tent from DB");
+		TentItem relItem = pReload.Tent.GetFurnitureByIndex(placed.index);
+		Assert(relItem != null && relItem.ItemID == 38007 && relItem.Damage == 35,
+			"137 Reloaded TentItem restored Damage=35");
+
+		for (byte s = 1; s <= 50; s++) pReload.Inv[s].Clear();
+		Assert(pReload.Tent.PickupFurniture(pReload, relItem.index), "137 PickupFurniture returned 38007 to bag");
+		byte retSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (pReload.Inv[s].ItemID == 38007) { retSlot = s; break; } }
+		Assert(retSlot >= 1 && pReload.Inv[retSlot].Damage == 35,
+			"137 Picked-up furniture retained Damage=35 in bag (not reset to 0)");
+
+		// Also verify DetachTool preserves attached tool Damage
+		TentItem wb;
+		Assert(pReload.Tent.AddFurnitureDirect(38049, 30, 30, 1, 0, 0, out wb) && wb != null,
+			"137 Added workbench 38049 for DetachTool check");
+		Assert(pReload.Inv.AddItem(38058, 1) == 1, "137 Added tool 38058 to bag");
+		byte toolBagSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (pReload.Inv[s].ItemID == 38058) { toolBagSlot = s; break; } }
+		pReload.Inv[toolBagSlot].Damage = 22;
+		TentItem attachedTool;
+		Assert(pReload.Tent.AttachTool(pReload, toolBagSlot, wb.index, out attachedTool) && attachedTool != null && attachedTool.Damage == 22,
+			"137 Attached tool 38058 retained Damage=22");
+		ushort detachedId;
+		Assert(pReload.Tent.DetachTool(pReload, attachedTool.index, wb.index, out detachedId) && detachedId == 38058,
+			"137 DetachTool returned 38058 to bag");
+		byte detSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (pReload.Inv[s].ItemID == 38058) { detSlot = s; break; } }
+		Assert(detSlot >= 1 && pReload.Inv[detSlot].Damage == 22,
+			"137 Detached tool retained Damage=22 in bag");
+	}
+
+	public static void T138_Account_D405_ExpBoostAndPeaceRamenPersistence(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 138] D4-05 ExpBoost & PeaceRamen timed buff persistence");
+
+		// Idempotent schema check
+		cdb.EnsureTimedBuffColumns();
+		cdb.EnsureTimedBuffColumns();
+
+		Assert(cdb.WriteNewPlayer(cid1, p1), "138 WriteNewPlayer created base character row");
+
+		p1.ExpBoostMultiplier = 2.0;
+		p1.ExpBoostUntil = DateTime.Now.AddSeconds(600);
+		p1.PeaceRamenUntilUtc = DateTime.UtcNow.AddSeconds(600);
+		Assert(cdb.WritePlayer(cid1, p1, true), "138 WritePlayer persisted active timed buffs");
+
+		Player pReload = CreateTestPlayer(cid1, "P1BuffRel", itemDat);
+		Assert(cdb.GetCharacterData(cid1, ref pReload), "138 GetCharacterData reloaded active timed buffs");
+		double expRem = (pReload.ExpBoostUntil - DateTime.Now).TotalSeconds;
+		double peaceRem = (pReload.PeaceRamenUntilUtc - DateTime.UtcNow).TotalSeconds;
+		Assert(Math.Abs(pReload.ExpBoostMultiplier - 2.0) < 0.001, "138 Restored ExpBoostMultiplier == 2.0");
+		Assert(expRem >= 580.0 && expRem <= 610.0, "138 Restored ExpBoostUntil ~600s remaining (actual=" + expRem.ToString("F1") + ")");
+		Assert(peaceRem >= 580.0 && peaceRem <= 610.0, "138 Restored PeaceRamenUntilUtc ~600s remaining (actual=" + peaceRem.ToString("F1") + ")");
+
+		// Expired buffs must persist as 0 and stay inactive after reload
+		p1.ExpBoostMultiplier = 2.0;
+		p1.ExpBoostUntil = DateTime.Now.AddSeconds(-60);
+		p1.PeaceRamenUntilUtc = DateTime.UtcNow.AddSeconds(-60);
+		Assert(cdb.WritePlayer(cid1, p1, true), "138 WritePlayer persisted expired timed buffs as 0");
+
+		Player pExpired = CreateTestPlayer(cid1, "P1BuffExp", itemDat);
+		Assert(cdb.GetCharacterData(cid1, ref pExpired), "138 GetCharacterData reloaded expired timed buffs");
+		Assert(pExpired.ExpBoostMultiplier == 0.0, "138 Expired ExpBoostMultiplier reset to 0");
+		Assert(pExpired.ExpBoostUntil <= DateTime.Now, "138 Expired ExpBoostUntil inactive");
+		Assert(pExpired.PeaceRamenUntilUtc <= DateTime.UtcNow, "138 Expired PeaceRamenUntilUtc inactive");
+	}
 }

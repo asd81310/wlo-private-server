@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Data.SQLite;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -296,6 +297,7 @@ namespace DataBase
 					byte rebVal = 0; byte.TryParse(row0["rebirth"].ToString(), out rebVal); t.Reborn = (rebVal != 0);
 				}
 				LoadPlayerRecordPointAndBankGold(dataTable, row0, t);
+				LoadPlayerTimedBuffs(dataTable, row0, t);
 
 				LoadCharacterStats(charID, t, true);
 				LoadCharacterEquipment(charID, t);
@@ -315,17 +317,22 @@ namespace DataBase
 			DataRow[] array = new DataRow[0];
 			EnsureRecordPointColumnsOnce();
 			EnsureBankGoldColumnOnce();
+			EnsureTimedBuffColumnsOnce();
 			string safeName = player.CharName ?? "";
 			string safeNick = player.NickName ?? "";
 			ushort recMap;
 			ushort recX;
 			ushort recY;
 			ExtractRecordPoint(player.RecordMap, out recMap, out recX, out recY);
+			double expBoostMult;
+			int expBoostRemSec;
+			int peaceRamenRemSec;
+			ExtractTimedBuffs(player, out expBoostMult, out expBoostRemSec, out peaceRamenRemSec);
 			try
 			{
 				ExecuteNonQuery(
-					"INSERT INTO characters (charID, slot, head, body, name, name_clean, nickname, location_map, location_x, location_y, record_map, record_x, record_y, haircolor, skincolor, clothingcolor, eyecolor, gold, bankGold, element, rebirth, job, online) " +
-					"VALUES (@cid, @slot, @head, @body, @name, @name_clean, @nick, @map, @x, @y, @rmap, @rx, @ry, @hc, @sc, @cc, @ec, @gold, @bankGold, @elem, @reb, @job, @online);",
+					"INSERT INTO characters (charID, slot, head, body, name, name_clean, nickname, location_map, location_x, location_y, record_map, record_x, record_y, haircolor, skincolor, clothingcolor, eyecolor, gold, bankGold, element, rebirth, job, online, exp_boost_mult, exp_boost_rem_sec, peace_ramen_rem_sec) " +
+					"VALUES (@cid, @slot, @head, @body, @name, @name_clean, @nick, @map, @x, @y, @rmap, @rx, @ry, @hc, @sc, @cc, @ec, @gold, @bankGold, @elem, @reb, @job, @online, @ebm, @ebr, @prr);",
 					new DbParam("@cid", player.CharID),
 					new DbParam("@slot", player.Slot),
 					new DbParam("@head", player.Head),
@@ -348,7 +355,10 @@ namespace DataBase
 					new DbParam("@elem", (byte)player.Element),
 					new DbParam("@reb", BitConverter.GetBytes(player.Reborn)[0]),
 					new DbParam("@job", (byte)player.Job),
-					new DbParam("@online", BitConverter.GetBytes(false)[0]));
+					new DbParam("@online", BitConverter.GetBytes(false)[0]),
+					new DbParam("@ebm", expBoostMult.ToString(CultureInfo.InvariantCulture)),
+					new DbParam("@ebr", expBoostRemSec),
+					new DbParam("@prr", peaceRamenRemSec));
 			}
 			catch (MySqlException ex)
 			{
@@ -434,14 +444,20 @@ namespace DataBase
 			}
 			EnsureRecordPointColumnsOnce();
 			EnsureBankGoldColumnOnce();
+			EnsureTimedBuffColumnsOnce();
 			ushort recMap;
 			ushort recX;
 			ushort recY;
 			ExtractRecordPoint(player.RecordMap, out recMap, out recX, out recY);
+			double expBoostMult;
+			int expBoostRemSec;
+			int peaceRamenRemSec;
+			ExtractTimedBuffs(player, out expBoostMult, out expBoostRemSec, out peaceRamenRemSec);
 			ExecuteNonQuery(
 				"UPDATE characters SET head = @head, body = @body, nickname = @nick, location_map = @map, location_x = @x, location_y = @y, " +
 				"record_map = @rmap, record_x = @rx, record_y = @ry, " +
-				"haircolor = @hc, skincolor = @sc, clothingcolor = @cc, eyecolor = @ec, gold = @gold, bankGold = @bankGold, element = @elem, rebirth = @reb, job = @job, online = @online " +
+				"haircolor = @hc, skincolor = @sc, clothingcolor = @cc, eyecolor = @ec, gold = @gold, bankGold = @bankGold, element = @elem, rebirth = @reb, job = @job, online = @online, " +
+				"exp_boost_mult = @ebm, exp_boost_rem_sec = @ebr, peace_ramen_rem_sec = @prr " +
 				"WHERE charID = @cid;",
 				new DbParam("@head", player.Head),
 				new DbParam("@body", (byte)player.Body),
@@ -462,6 +478,9 @@ namespace DataBase
 				new DbParam("@reb", BitConverter.GetBytes(player.Reborn)[0]),
 				new DbParam("@job", (byte)player.Job),
 				new DbParam("@online", isOffline ? 0 : 1),
+				new DbParam("@ebm", expBoostMult.ToString(CultureInfo.InvariantCulture)),
+				new DbParam("@ebr", expBoostRemSec),
+				new DbParam("@prr", peaceRamenRemSec),
 				new DbParam("@cid", charID));
 
 			SavePlayerInventory(charID, player);
@@ -816,6 +835,115 @@ namespace DataBase
 				catch
 				{
 				}
+			}
+		}
+
+		private bool _timedBuffColsEnsured;
+		private readonly object _timedBuffSchemaLock = new object();
+
+		private void EnsureTimedBuffColumnsOnce()
+		{
+			if (_timedBuffColsEnsured) return;
+			lock (_timedBuffSchemaLock)
+			{
+				if (_timedBuffColsEnsured) return;
+				try
+				{
+					EnsureTimedBuffColumns();
+					_timedBuffColsEnsured = true;
+				}
+				catch
+				{
+				}
+			}
+		}
+
+		private static void ExtractTimedBuffs(Player player, out double expBoostMult, out int expBoostRemSec, out int peaceRamenRemSec)
+		{
+			expBoostMult = 0.0;
+			expBoostRemSec = 0;
+			peaceRamenRemSec = 0;
+			if (player == null) return;
+
+			DateTime nowLocal = DateTime.Now;
+			if (player.ExpBoostMultiplier > 0.0 && player.ExpBoostUntil > nowLocal)
+			{
+				double remExp = (player.ExpBoostUntil - nowLocal).TotalSeconds;
+				if (remExp > 0.0)
+				{
+					expBoostMult = player.ExpBoostMultiplier;
+					expBoostRemSec = (remExp > (double)int.MaxValue) ? int.MaxValue : (int)Math.Ceiling(remExp);
+				}
+			}
+
+			DateTime nowUtc = DateTime.UtcNow;
+			if (player.PeaceRamenUntilUtc > nowUtc)
+			{
+				double remPeace = (player.PeaceRamenUntilUtc - nowUtc).TotalSeconds;
+				if (remPeace > 0.0)
+				{
+					peaceRamenRemSec = (remPeace > (double)int.MaxValue) ? int.MaxValue : (int)Math.Ceiling(remPeace);
+				}
+			}
+		}
+
+		public static void LoadPlayerTimedBuffs(DataTable dataTable, DataRow row0, Player t)
+		{
+			if (dataTable == null || row0 == null || t == null) return;
+			t.ExpBoostMultiplier = 0.0;
+			t.ExpBoostUntil = DateTime.MinValue;
+			t.PeaceRamenUntilUtc = DateTime.MinValue;
+
+			double multVal = 0.0;
+			if (dataTable.Columns.Contains("exp_boost_mult") && row0["exp_boost_mult"] != DBNull.Value)
+			{
+				string s = row0["exp_boost_mult"].ToString();
+				if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out multVal))
+				{
+					double.TryParse(s, out multVal);
+				}
+			}
+
+			int expRemSec = 0;
+			if (dataTable.Columns.Contains("exp_boost_rem_sec") && row0["exp_boost_rem_sec"] != DBNull.Value)
+			{
+				int.TryParse(row0["exp_boost_rem_sec"].ToString(), out expRemSec);
+			}
+
+			if (multVal > 0.0 && expRemSec > 0)
+			{
+				t.ExpBoostMultiplier = multVal;
+				t.ExpBoostUntil = DateTime.Now.AddSeconds(expRemSec);
+			}
+
+			int peaceRemSec = 0;
+			if (dataTable.Columns.Contains("peace_ramen_rem_sec") && row0["peace_ramen_rem_sec"] != DBNull.Value)
+			{
+				int.TryParse(row0["peace_ramen_rem_sec"].ToString(), out peaceRemSec);
+			}
+
+			if (peaceRemSec > 0)
+			{
+				t.PeaceRamenUntilUtc = DateTime.UtcNow.AddSeconds(peaceRemSec);
+			}
+		}
+
+		public bool LoadTimedBuffs(uint charID, Player t)
+		{
+			if (charID == 0 || t == null) return false;
+			try
+			{
+				EnsureTimedBuffColumnsOnce();
+				DataTable dt = GetDataTable(
+					"SELECT exp_boost_mult, exp_boost_rem_sec, peace_ramen_rem_sec FROM characters WHERE charID = @cid",
+					new DbParam("@cid", charID));
+				if (dt == null || dt.Rows.Count == 0) return false;
+				LoadPlayerTimedBuffs(dt, dt.Rows[0], t);
+				return true;
+			}
+			catch
+			{
+				return false;
 			}
 		}
 	}

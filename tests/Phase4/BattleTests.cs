@@ -3407,4 +3407,583 @@ static partial class Phase4Tests
 		}
 	}
 
+
+	public static void T130_Reborn_R02_JobSkillsAndGoddessSkillGranted(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 130] R-02 Six Reborn Jobs Exclusive Skills & Elemental Goddess Skill Granted + AC 5,3 Sync");
+
+		bool prevReborn = p1.Reborn;
+		RebornJob prevJob = p1.Job;
+		Affinity prevElem = p1.Element;
+		ushort prevSp = p1.SkillPoints;
+		long prevTotalExp = p1.TotalExp;
+		Wonderland_Private_Server.ActionCodes.AC79 ac79 = new Wonderland_Private_Server.ActionCodes.AC79();
+		try
+		{
+			BattleManager.ForceClear(cid1);
+
+			// 1. Verify SkillDatLoader lookup for all 6 reborn jobs and all 4 elements
+			RebornJob[] allJobs = new RebornJob[]
+			{
+				RebornJob.Killer, RebornJob.Warrior, RebornJob.Knight,
+				RebornJob.Wit, RebornJob.Priest, RebornJob.Seer
+			};
+			for (int i = 0; i < allJobs.Length; i++)
+			{
+				ushort[] jobSkills = SkillDatLoader.GetRebornJobSkills(allJobs[i]);
+				Assert(jobSkills != null && jobSkills.Length > 0,
+					"130a: GetRebornJobSkills(" + allJobs[i] + ") returned at least 1 skill");
+				for (int j = 0; j < jobSkills.Length; j++)
+				{
+					Assert(SkillDatLoader.Get(jobSkills[j]) != null,
+						"130a: SkillDatLoader.Get(" + jobSkills[j] + ") != null for " + allJobs[i]);
+				}
+			}
+
+			Affinity[] allElems = new Affinity[] { Affinity.Earth, Affinity.Water, Affinity.Fire, Affinity.Wind };
+			for (int i = 0; i < allElems.Length; i++)
+			{
+				ushort gSkill = SkillDatLoader.GetGoddessSkill(allElems[i]);
+				Assert(gSkill != 0 && SkillDatLoader.Get(gSkill) != null,
+					"130b: GetGoddessSkill(" + allElems[i] + ") returned valid skill " + gSkill);
+			}
+
+			// 2. Test AC79 sub=1 initial reborn on p1 (Fire -> Knight) and verify skills + AC 5,3
+			p1.Reborn = false;
+			p1.Job = RebornJob.none;
+			p1.Element = Affinity.Fire;
+			ushort[] knightSkills = SkillDatLoader.GetRebornJobSkills(RebornJob.Knight);
+			ushort fireGoddess = SkillDatLoader.GetGoddessSkill(Affinity.Fire);
+
+			// Pre-learn first skill at Lv5 to verify AddSkill does NOT overwrite existing skill level
+			if (knightSkills.Length > 0)
+			{
+				p1.SetSkill(knightSkills[0], 5, false);
+			}
+
+			DrainOutgoingPackets(p1);
+			ac79.ProcessPkt(p1, BuildRawClientPacket(79, 1, (byte)RebornJob.Knight));
+			List<byte[]> pkts = DrainOutgoingPackets(p1);
+
+			Assert(p1.Reborn && p1.Job == RebornJob.Knight, "130c: AC79 sub=1 reborned p1 to Knight");
+			for (int j = 0; j < knightSkills.Length; j++)
+			{
+				Assert(p1.HasSkill(knightSkills[j]), "130c: p1 learned Knight skill " + knightSkills[j]);
+			}
+			if (knightSkills.Length > 0)
+			{
+				Assert(p1.GetSkillLevel(knightSkills[0]) == 5,
+					"130c: Pre-learned skill " + knightSkills[0] + " preserved Lv5 (actual=" + p1.GetSkillLevel(knightSkills[0]) + ")");
+			}
+			Assert(p1.HasSkill(fireGoddess), "130c: p1 learned Fire goddess skill " + fireGoddess);
+			bool saw53 = pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 5 && b[5] == 3; });
+			Assert(saw53, "130d: AC79 sub=1 emitted AC 5,3 skill sync packet");
+
+			// 3. Verify PerformReborn grants job + goddess skills for each of the 6 reborn jobs
+			for (int i = 0; i < allJobs.Length; i++)
+			{
+				Player tp = CreateTestPlayer(99000u + (uint)i, "T130Job" + i, c.ItemDat);
+				tp.Element = allElems[i % allElems.Length];
+				Assert(tp.PerformReborn(allJobs[i]), "130e: PerformReborn succeeded for " + allJobs[i]);
+				ushort[] expectedJobSkills = SkillDatLoader.GetRebornJobSkills(allJobs[i]);
+				for (int j = 0; j < expectedJobSkills.Length; j++)
+				{
+					Assert(tp.HasSkill(expectedJobSkills[j]),
+						"130e: PerformReborn granted skill " + expectedJobSkills[j] + " for " + allJobs[i]);
+				}
+				ushort expectedGoddess = SkillDatLoader.GetGoddessSkill(tp.Element);
+				Assert(tp.HasSkill(expectedGoddess),
+					"130e: PerformReborn granted goddess skill " + expectedGoddess + " for elem " + tp.Element);
+			}
+		}
+		finally
+		{
+			p1.Reborn = prevReborn;
+			p1.Job = prevJob;
+			p1.Element = prevElem;
+			p1.SkillPoints = prevSp;
+			p1.TotalExp = prevTotalExp;
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T131_Battle_C05_BossStatusImmunity(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 131] C-05 BOSS Hard-CC Status Immunity vs Normal Mob Susceptibility");
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+
+			Game.Battle.MobFighter bossByHp = new Game.Battle.MobFighter(17901, "HighHpGuardian", 80, 15000, 500, 100, 100, 100, 50, 50, 1);
+			Game.Battle.MobFighter bossByName = new Game.Battle.MobFighter(17902, "雅典娜神像", 60, 800, 300, 80, 80, 80, 50, 50, 2);
+			Game.Battle.MobFighter normalMob = new Game.Battle.MobFighter(17903, "ForestSlime", 20, 500, 100, 20, 20, 20, 10, 20, 1);
+
+			Assert(BattleManager.IsBossMob(bossByHp), "131a: MaxHP >= 10000 detected as BOSS");
+			Assert(BattleManager.IsBossMob(bossByName), "131a: Boss keyword name detected as BOSS");
+			Assert(!BattleManager.IsBossMob(normalMob), "131a: Normal mob is NOT BOSS");
+
+			BattleStatusType[] hardCc = new BattleStatusType[]
+			{
+				BattleStatusType.Freeze,
+				BattleStatusType.Stone,
+				BattleStatusType.Paralyze,
+				BattleStatusType.Sleep,
+				BattleStatusType.Confuse
+			};
+
+			for (int i = 0; i < hardCc.Length; i++)
+			{
+				SkillInfo ccSkill = new SkillInfo();
+				ccSkill.SkillID = (ushort)(64800 + i);
+				ccSkill.StatusType = hardCc[i];
+				ccSkill.StatusChance = 100;
+				ccSkill.StatusTurns = 2;
+				ccSkill.EffectType = 3;
+				ccSkill.TargetCount = 1;
+
+				int bossChanceHp = BattleManager.CalcStatusSuccessChance(ccSkill, 200, 10, RebornJob.Seer, bossByHp);
+				int bossChanceName = BattleManager.CalcStatusSuccessChance(ccSkill, 200, 10, RebornJob.Seer, bossByName);
+				int normalChance = BattleManager.CalcStatusSuccessChance(ccSkill, 200, 10, RebornJob.Seer, normalMob);
+
+				Assert(bossChanceHp == 0, "131b: BOSS (HP>=10000) immune to " + hardCc[i] + " (chance=" + bossChanceHp + ")");
+				Assert(bossChanceName == 0, "131b: BOSS (name) immune to " + hardCc[i] + " (chance=" + bossChanceName + ")");
+				Assert(normalChance > 0, "131c: Normal mob still susceptible to " + hardCc[i] + " (chance=" + normalChance + ")");
+			}
+
+			// Live battle status application path verification
+			FieldInfo sessField = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execPureStatusMi = typeof(BattleManager).GetMethod("ExecutePureStatusSkillOnMobs", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo getMobStatusMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(sessField != null && execPureStatusMi != null && getMobStatusMi != null, "131d: Resolved BattleManager reflection members");
+
+			NpcInfo bossNpc = new NpcInfo();
+			bossNpc.NpcID = 17901;
+			bossNpc.Name = "BOSS_Golem";
+			bossNpc.Level = 80;
+			bossNpc.HP = 15000;
+			bossNpc.SP = 500;
+			bossNpc.STR = 50; bossNpc.CON = 50; bossNpc.INT = 50; bossNpc.WIS = 10; bossNpc.AGI = 10;
+			List<NpcInfo> bossList = new List<NpcInfo>();
+			bossList.Add(bossNpc);
+			Assert(BattleManager.StartWildBattle(p1, bossList, 140), "131d: Started BOSS battle");
+
+			object sessDict = sessField.GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "131d: Retrieved BOSS session");
+			object bossSession = tArgs[1];
+			List<Game.Battle.MobFighter> bossMobs = (List<Game.Battle.MobFighter>)bossSession.GetType().GetField("Mobs").GetValue(bossSession);
+			Game.Battle.MobFighter liveBoss = bossMobs[0];
+
+			SkillInfo freezeSkill = new SkillInfo();
+			freezeSkill.SkillID = 64810;
+			freezeSkill.StatusType = BattleStatusType.Freeze;
+			freezeSkill.StatusChance = 100;
+			freezeSkill.StatusTurns = 2;
+			freezeSkill.EffectType = 3;
+			freezeSkill.TargetCount = 1;
+
+			execPureStatusMi.Invoke(null, new object[] { bossSession, (byte)4, (byte)2, liveBoss.GridX, liveBoss.GridY, freezeSkill.SkillID, freezeSkill, 200, "T131", RebornJob.Seer });
+			object bossSt = getMobStatusMi.Invoke(null, new object[] { bossSession, liveBoss });
+			bool bossFrozen = (bool)bossSt.GetType().GetMethod("Has").Invoke(bossSt, new object[] { BattleStatusType.Freeze });
+			Assert(!bossFrozen, "131e: Live BOSS was NOT frozen by 100% Freeze skill");
+			BattleManager.ForceClear(cid1);
+
+			NpcInfo normNpc = new NpcInfo();
+			normNpc.NpcID = 17903;
+			normNpc.Name = "NormalSlime";
+			normNpc.Level = 15;
+			normNpc.HP = 400;
+			normNpc.SP = 50;
+			normNpc.STR = 10; normNpc.CON = 10; normNpc.INT = 10; normNpc.WIS = 10; normNpc.AGI = 10;
+			List<NpcInfo> normList = new List<NpcInfo>();
+			normList.Add(normNpc);
+			Assert(BattleManager.StartWildBattle(p1, normList, 140), "131f: Started normal mob battle");
+
+			object[] tArgs2 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs2) && tArgs2[1] != null, "131f: Retrieved normal session");
+			object normSession = tArgs2[1];
+			List<Game.Battle.MobFighter> normMobs = (List<Game.Battle.MobFighter>)normSession.GetType().GetField("Mobs").GetValue(normSession);
+			Game.Battle.MobFighter liveNorm = normMobs[0];
+
+			execPureStatusMi.Invoke(null, new object[] { normSession, (byte)4, (byte)2, liveNorm.GridX, liveNorm.GridY, freezeSkill.SkillID, freezeSkill, 200, "T131", RebornJob.Seer });
+			object normSt = getMobStatusMi.Invoke(null, new object[] { normSession, liveNorm });
+			bool normFrozen = (bool)normSt.GetType().GetMethod("Has").Invoke(normSt, new object[] { BattleStatusType.Freeze });
+			Assert(normFrozen, "131f: Live normal mob WAS frozen by 100% Freeze skill");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T132_Battle_C05_MobAdvancedAiHealAndAoE(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 132] C-05 Mob Advanced AI: Heal Low-HP Ally (<40%) & Multi-Target AoE + Valid AC 50,1");
+
+		FieldInfo skillsField = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skillDict = (Dictionary<ushort, SkillInfo>)skillsField.GetValue(null);
+		const ushort healSkillId = 64901;
+		const ushort aoeSkillId = 64902;
+		bool hadHeal = skillDict.ContainsKey(healSkillId);
+		bool hadAoe = skillDict.ContainsKey(aoeSkillId);
+		SkillInfo origHeal = hadHeal ? skillDict[healSkillId] : null;
+		SkillInfo origAoe = hadAoe ? skillDict[aoeSkillId] : null;
+		byte prevActivePet = p1.ActivePetSlot;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+
+			SkillInfo healSk = new SkillInfo();
+			healSk.SkillID = healSkillId;
+			healSk.Name = "TestMobHeal";
+			healSk.EffectType = 7;
+			healSk.Power = 60.0;
+			healSk.TargetCount = 1;
+			skillDict[healSkillId] = healSk;
+
+			SkillInfo aoeSk = new SkillInfo();
+			aoeSk.SkillID = aoeSkillId;
+			aoeSk.Name = "TestMobAoE";
+			aoeSk.EffectType = 2;
+			aoeSk.Power = 40.0;
+			aoeSk.TargetCount = 4;
+			skillDict[aoeSkillId] = aoeSk;
+
+			FieldInfo sessField = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execMobMi = typeof(BattleManager).GetMethod("ExecuteMobTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(sessField != null && execMobMi != null, "132a: Resolved BattleManager reflection members");
+
+			// Part A: Mob heals wounded ally (< 40% HP)
+			NpcInfo healerNpc = new NpcInfo();
+			healerNpc.NpcID = 17911; healerNpc.Name = "HealerMob"; healerNpc.Level = 25;
+			healerNpc.HP = 500; healerNpc.SP = 200;
+			healerNpc.STR = 20; healerNpc.CON = 20; healerNpc.INT = 60; healerNpc.WIS = 40; healerNpc.AGI = 20;
+			healerNpc.SkillIDs = new ushort[] { healSkillId };
+
+			NpcInfo allyNpc = new NpcInfo();
+			allyNpc.NpcID = 17912; allyNpc.Name = "WoundedMob"; allyNpc.Level = 25;
+			allyNpc.HP = 500; allyNpc.SP = 100;
+			allyNpc.STR = 20; allyNpc.CON = 20; allyNpc.INT = 20; allyNpc.WIS = 20; allyNpc.AGI = 20;
+
+			List<NpcInfo> healParty = new List<NpcInfo>();
+			healParty.Add(healerNpc);
+			healParty.Add(allyNpc);
+			Assert(BattleManager.StartWildBattle(p1, healParty, 140), "132b: Started mob-heal battle");
+
+			object sessDict = sessField.GetValue(null);
+			object[] tArgs1 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs1) && tArgs1[1] != null, "132b: Retrieved heal session");
+			object healSession = tArgs1[1];
+			List<Game.Battle.MobFighter> healMobs = (List<Game.Battle.MobFighter>)healSession.GetType().GetField("Mobs").GetValue(healSession);
+			healMobs[0].SkillIDs = new ushort[] { healSkillId };
+			healMobs[1].CurHP = 100; // 20% < 40%
+
+			DrainOutgoingPackets(p1);
+			ushort usedHeal = (ushort)execMobMi.Invoke(null, new object[] { healSession, healMobs[0] });
+			List<byte[]> healPkts = DrainOutgoingPackets(p1);
+
+			Assert(usedHeal == healSkillId, "132c: Mob AI chose heal skill " + healSkillId + " (actual=" + usedHeal + ")");
+			Assert(healMobs[1].CurHP > 100, "132c: Wounded ally mob HP increased from 100 to " + healMobs[1].CurHP);
+			bool sawHealAc50 = healPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 50 && b[5] == 1; });
+			Assert(sawHealAc50, "132c: Mob AI heal emitted valid AC 50,1 packet");
+			BattleManager.ForceClear(cid1);
+
+			// Part B: Mob casts AoE skill hitting both player and active pet
+			PetData pet = p1.GetPet(1);
+			if (pet == null)
+			{
+				pet = new PetData();
+				pet.NpcID = 14162; pet.Name = "T132Pet"; pet.Level = 20;
+				pet.Str = 20; pet.Con = 40; pet.Int = 20; pet.Wis = 20; pet.Agi = 20;
+				pet.Amity = 80;
+				pet.EnsureArrays();
+				Assert(p1.AddPet(pet, false), "132d: Added test pet");
+			}
+			pet.FullRestore();
+			p1.SetActivePet(pet.Slot, false);
+			p1.FillHP();
+
+			NpcInfo aoeNpc = new NpcInfo();
+			aoeNpc.NpcID = 17913; aoeNpc.Name = "AoEMageMob"; aoeNpc.Level = 30;
+			aoeNpc.HP = 600; aoeNpc.SP = 200;
+			aoeNpc.STR = 30; aoeNpc.CON = 20; aoeNpc.INT = 80; aoeNpc.WIS = 30; aoeNpc.AGI = 20;
+			aoeNpc.SkillIDs = new ushort[] { aoeSkillId };
+			List<NpcInfo> aoeList = new List<NpcInfo>();
+			aoeList.Add(aoeNpc);
+			Assert(BattleManager.StartWildBattle(p1, aoeList, 140), "132d: Started mob-AoE battle");
+
+			object[] tArgs2 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs2) && tArgs2[1] != null, "132d: Retrieved AoE session");
+			object aoeSession = tArgs2[1];
+			List<Game.Battle.MobFighter> aoeMobs = (List<Game.Battle.MobFighter>)aoeSession.GetType().GetField("Mobs").GetValue(aoeSession);
+			aoeMobs[0].SkillIDs = new ushort[] { aoeSkillId };
+
+			int pHpBefore = p1.CurHP;
+			int petHpBefore = pet.CurHP;
+			DrainOutgoingPackets(p1);
+			ushort usedAoe = (ushort)execMobMi.Invoke(null, new object[] { aoeSession, aoeMobs[0] });
+			List<byte[]> aoePkts = DrainOutgoingPackets(p1);
+
+			Assert(usedAoe == aoeSkillId, "132e: Mob AI chose AoE skill " + aoeSkillId + " (actual=" + usedAoe + ")");
+			Assert(p1.CurHP < pHpBefore && pet.CurHP < petHpBefore,
+				"132e: Mob AoE damaged both player (" + pHpBefore + "->" + p1.CurHP + ") and pet (" + petHpBefore + "->" + pet.CurHP + ")");
+			bool sawAoeAc50 = aoePkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 50 && b[5] == 1; });
+			Assert(sawAoeAc50, "132e: Mob AI AoE emitted valid AC 50,1 packet");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (hadHeal) skillDict[healSkillId] = origHeal; else skillDict.Remove(healSkillId);
+			if (hadAoe) skillDict[aoeSkillId] = origAoe; else skillDict.Remove(aoeSkillId);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T133_Battle_C08_ToyPuppetEscapeLeggingsAndCaptureNet(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 133] C-08 Equip Passives: 115 Toy Puppet, 116 Escape Leggings & 140 Capture Net");
+
+		FieldInfo itemsField = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemsField.GetValue(null);
+		const ushort idPuppet = 64915;
+		const ushort idLeggings = 64916;
+		const ushort idNet = 64940;
+		bool hadPuppet = itemDict.ContainsKey(idPuppet);
+		bool hadLeggings = itemDict.ContainsKey(idLeggings);
+		bool hadNet = itemDict.ContainsKey(idNet);
+		ItemPriceInfo origPuppet = hadPuppet ? itemDict[idPuppet] : null;
+		ItemPriceInfo origLeggings = hadLeggings ? itemDict[idLeggings] : null;
+		ItemPriceInfo origNet = hadNet ? itemDict[idNet] : null;
+
+		ushort prevSlot5Id = p1[5].ItemID;
+		byte prevSlot5Dmg = p1[5].Damage;
+		ushort prevSlot6Id = p1[6].ItemID;
+		byte prevSlot6Dmg = p1[6].Damage;
+		byte prevActivePet = p1.ActivePetSlot;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+
+			ItemPriceInfo info115 = new ItemPriceInfo();
+			info115.ItemID = idPuppet; info115.Name = "TestToyPuppet"; info115.SpecialStatus = 115;
+			itemDict[idPuppet] = info115;
+
+			ItemPriceInfo info116 = new ItemPriceInfo();
+			info116.ItemID = idLeggings; info116.Name = "TestEscapeLeggings"; info116.SpecialStatus = 116;
+			itemDict[idLeggings] = info116;
+
+			ItemPriceInfo info140 = new ItemPriceInfo();
+			info140.ItemID = idNet; info140.Name = "TestCaptureNet"; info140.SpecialStatus = 140;
+			itemDict[idNet] = info140;
+			EquipmentPassiveHelper.ClearCache();
+
+			// 1. Test 116 Escape Leggings
+			SetTestEquipSlot(p1, 5, 0, 0);
+			Assert(EquipmentPassiveHelper.GetFleeChanceBonus(p1) == 0, "133a: No escape leggings -> bonus 0");
+			int baseFlee = BattleManager.CalcFleeChance(20, 50, 20, 50, 0);
+			SetTestEquipSlot(p1, 5, idLeggings, 0);
+			int fleeBonus = EquipmentPassiveHelper.GetFleeChanceBonus(p1);
+			int boostedFlee = BattleManager.CalcFleeChance(20, 50, 20, 50, fleeBonus);
+			Assert(fleeBonus == 50 && boostedFlee == 100 && boostedFlee > baseFlee,
+				"133a: 116 Escape Leggings boosted flee chance " + baseFlee + "% -> " + boostedFlee + "%");
+
+			// 2. Test 140 Capture Net
+			SetTestEquipSlot(p1, 6, 0, 0);
+			Assert(EquipmentPassiveHelper.GetCaptureChanceBonus(p1) == 0, "133b: No capture net -> bonus 0");
+			int baseCap = BattleManager.CalcCaptureChance(20, 20, 100, 100, false, 0);
+			SetTestEquipSlot(p1, 6, idNet, 0);
+			int capBonus = EquipmentPassiveHelper.GetCaptureChanceBonus(p1);
+			int boostedCap = BattleManager.CalcCaptureChance(20, 20, 100, 100, false, capBonus);
+			int cappedCap = BattleManager.CalcCaptureChance(30, 10, 1, 100, true, capBonus);
+			Assert(capBonus == 25 && boostedCap == baseCap + 25 && cappedCap == 95,
+				"133b: 140 Capture Net boosted capture chance " + baseCap + "% -> " + boostedCap + "% (cap=" + cappedCap + "%)");
+
+			// 3. Test 115 Toy Puppet exempts pet death amity penalty
+			PetData pet = p1.GetPet(1);
+			if (pet == null)
+			{
+				pet = new PetData();
+				pet.NpcID = 14162; pet.Name = "T133Pet"; pet.Level = 20;
+				pet.Str = 20; pet.Con = 20; pet.Int = 20; pet.Wis = 20; pet.Agi = 20;
+				pet.EnsureArrays();
+				Assert(p1.AddPet(pet, false), "133c: Added test pet");
+			}
+			pet.Amity = 70;
+			pet.FullRestore();
+			p1.SetActivePet(pet.Slot, false);
+			SetTestEquipSlot(p1, 6, idPuppet, 0);
+			Assert(EquipmentPassiveHelper.HasDeathProtection(p1), "133c: HasDeathProtection(p1) == true with 115 equipped");
+
+			NpcInfo mob = new NpcInfo();
+			mob.NpcID = 17920; mob.Name = "TestMob133"; mob.Level = 15;
+			mob.HP = 300; mob.SP = 50;
+			mob.STR = 10; mob.CON = 10; mob.INT = 10; mob.WIS = 10; mob.AGI = 10;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "133c: Started battle for 115 death protection test");
+
+			FieldInfo sessField = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo handleDeathMi = typeof(BattleManager).GetMethod("HandlePetDeathInBattle", BindingFlags.NonPublic | BindingFlags.Static);
+			object sessDict = sessField.GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "133c: Retrieved session");
+			object session = tArgs[1];
+			System.Collections.IList parts = (System.Collections.IList)session.GetType().GetField("Participants").GetValue(session);
+			object part0 = parts[0];
+
+			pet.CurHP = 0;
+			handleDeathMi.Invoke(null, new object[] { session, part0, true });
+			Assert(pet.Amity == 70, "133d: Pet amity preserved at 70 with 115 Toy Puppet (actual=" + pet.Amity + ")");
+
+			// Remove 115 and verify normal pet death DOES deduct amity
+			SetTestEquipSlot(p1, 6, 0, 0);
+			part0.GetType().GetField("PetDeathProcessed").SetValue(part0, false);
+			handleDeathMi.Invoke(null, new object[] { session, part0, true });
+			Assert(pet.Amity < 70, "133e: Without 115 Toy Puppet, pet amity decreased from 70 to " + pet.Amity);
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			SetTestEquipSlot(p1, 5, prevSlot5Id, prevSlot5Dmg);
+			SetTestEquipSlot(p1, 6, prevSlot6Id, prevSlot6Dmg);
+			if (hadPuppet) itemDict[idPuppet] = origPuppet; else itemDict.Remove(idPuppet);
+			if (hadLeggings) itemDict[idLeggings] = origLeggings; else itemDict.Remove(idLeggings);
+			if (hadNet) itemDict[idNet] = origNet; else itemDict.Remove(idNet);
+			EquipmentPassiveHelper.ClearCache();
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T134_Battle_C08_SmilingMudBodhisattvaExpAndDurability(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 134] C-08 Smiling Mud Bodhisattva (127/126): 1.5x EXP & 1 Durability Loss Until Damage==100");
+
+		FieldInfo itemsField = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemsField.GetValue(null);
+		const ushort idMud = 64927;
+		bool hadMud = itemDict.ContainsKey(idMud);
+		ItemPriceInfo origMud = hadMud ? itemDict[idMud] : null;
+
+		ushort prevSlot6Id = p1[6].ItemID;
+		byte prevSlot6Dmg = p1[6].Damage;
+		double prevBoostMult = p1.ExpBoostMultiplier;
+		DateTime prevBoostUntil = p1.ExpBoostUntil;
+		long prevTotalExp = p1.TotalExp;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.ExpBoostMultiplier = 1.0;
+			p1.ExpBoostUntil = DateTime.MinValue;
+
+			ItemPriceInfo info127 = new ItemPriceInfo();
+			info127.ItemID = idMud; info127.Name = "TestSmilingMudBodhisattva"; info127.SpecialStatus = 127;
+			itemDict[idMud] = info127;
+			EquipmentPassiveHelper.ClearCache();
+
+			FieldInfo sessField = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo finishMi = typeof(BattleManager).GetMethod("FinishBattle", BindingFlags.NonPublic | BindingFlags.Static);
+			object sessDict = sessField.GetValue(null);
+
+			// 1. Baseline win without 127
+			SetTestEquipSlot(p1, 6, 0, 0);
+			NpcInfo mob = new NpcInfo();
+			mob.NpcID = 17930; mob.Name = "ExpDummy"; mob.Level = 20;
+			mob.HP = 200; mob.SP = 50;
+			mob.STR = 10; mob.CON = 10; mob.INT = 10; mob.WIS = 10; mob.AGI = 10;
+			List<NpcInfo> mobs1 = new List<NpcInfo>(); mobs1.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs1, 140), "134a: Started baseline battle");
+			object[] a1 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, a1) && a1[1] != null, "134a: Retrieved baseline session");
+			long expBefore0 = p1.TotalExp;
+			finishMi.Invoke(null, new object[] { a1[1], true, false });
+			long baseGain = p1.TotalExp - expBefore0;
+			Assert(baseGain > 0, "134a: Baseline victory EXP > 0 (" + baseGain + ")");
+
+			// 2. Equip 127 at Damage=98 -> 1.5x EXP & Damage becomes 99
+			SetTestEquipSlot(p1, 6, idMud, 98);
+			byte wearSlot;
+			double mult98 = EquipmentPassiveHelper.GetEquipExpMultiplier(p1, out wearSlot);
+			Assert(Math.Abs(mult98 - 1.5) < 1e-6 && wearSlot == 6, "134b: GetEquipExpMultiplier == 1.5 at Damage=98");
+
+			List<NpcInfo> mobs2 = new List<NpcInfo>(); mobs2.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs2, 140), "134b: Started boosted battle 1");
+			object[] a2 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, a2) && a2[1] != null, "134b: Retrieved boosted session 1");
+			long expBefore1 = p1.TotalExp;
+			finishMi.Invoke(null, new object[] { a2[1], true, false });
+			long boostedGain1 = p1.TotalExp - expBefore1;
+			long expected15x = (long)Math.Round((double)baseGain * 1.5);
+			Assert(boostedGain1 == expected15x && p1[6].Damage == 99,
+				"134b: Win 1 gave 1.5x EXP (" + boostedGain1 + "==" + expected15x + ") and Damage 98->99 (actual=" + p1[6].Damage + ")");
+
+			// 3. Win 2 at Damage=99 -> 1.5x EXP & Damage becomes 100
+			List<NpcInfo> mobs3 = new List<NpcInfo>(); mobs3.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs3, 140), "134c: Started boosted battle 2");
+			object[] a3 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, a3) && a3[1] != null, "134c: Retrieved boosted session 2");
+			long expBefore2 = p1.TotalExp;
+			finishMi.Invoke(null, new object[] { a3[1], true, false });
+			long boostedGain2 = p1.TotalExp - expBefore2;
+			Assert(boostedGain2 == expected15x && p1[6].Damage == 100,
+				"134c: Win 2 gave 1.5x EXP (" + boostedGain2 + ") and Damage 99->100 (actual=" + p1[6].Damage + ")");
+
+			// 4. At Damage=100 -> broken, multiplier == 1.0, win 3 gives base EXP only
+			double mult100 = EquipmentPassiveHelper.GetEquipExpMultiplier(p1, out wearSlot);
+			Assert(Math.Abs(mult100 - 1.0) < 1e-6 && wearSlot == 0, "134d: Broken equip (Damage==100) returns 1.0x");
+
+			List<NpcInfo> mobs4 = new List<NpcInfo>(); mobs4.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs4, 140), "134d: Started post-break battle 3");
+			object[] a4 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, a4) && a4[1] != null, "134d: Retrieved session 3");
+			long expBefore3 = p1.TotalExp;
+			finishMi.Invoke(null, new object[] { a4[1], true, false });
+			long brokenGain = p1.TotalExp - expBefore3;
+			Assert(brokenGain == baseGain && p1[6].Damage == 100,
+				"134d: Broken equip gave 1.0x base EXP (" + brokenGain + "==" + baseGain + ") and Damage remained 100");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			SetTestEquipSlot(p1, 6, prevSlot6Id, prevSlot6Dmg);
+			p1.ExpBoostMultiplier = prevBoostMult;
+			p1.ExpBoostUntil = prevBoostUntil;
+			p1.TotalExp = prevTotalExp;
+			if (hadMud) itemDict[idMud] = origMud; else itemDict.Remove(idMud);
+			EquipmentPassiveHelper.ClearCache();
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	private static void SetTestEquipSlot(Player p, byte slot, ushort itemId, byte dmg)
+	{
+		if (p == null) return;
+		p[slot].Clear();
+		if (itemId != 0)
+		{
+			PhxItemInfo pi = new PhxItemInfo();
+			pi.ItemID = itemId;
+			p[slot].CopyFrom(pi);
+		}
+		p[slot].Damage = dmg;
+	}
+
 }

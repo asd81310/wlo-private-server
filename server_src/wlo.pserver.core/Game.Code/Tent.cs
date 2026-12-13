@@ -643,7 +643,8 @@ namespace Game.Code
 			{
 				return false;
 			}
-			if (p.Inv.AddItem(removed.ItemID, 1) <= 0)
+			InvItem backItem = BuildReturnedInvItem(removed);
+			if (p.Inv.AddItem(backItem, 0, true) <= 0)
 			{
 				lock (_tentLock)
 				{
@@ -719,7 +720,8 @@ namespace Game.Code
 			{
 				return false;
 			}
-			if (p.Inv.AddItem(removed.ItemID, 1) <= 0)
+			InvItem backItem = BuildReturnedInvItem(removed);
+			if (p.Inv.AddItem(backItem, 0, true) <= 0)
 			{
 				lock (_tentLock)
 				{
@@ -729,6 +731,20 @@ namespace Game.Code
 			}
 			MarkDirty();
 			return true;
+		}
+
+		private static InvItem BuildReturnedInvItem(TentItem removed)
+		{
+			InvItem item = new InvItem();
+			item.CopyFrom(removed);
+			item.Ammt = 1;
+			item.Parent = 0;
+			item.Damage = removed.Damage;
+			item.Forge = removed.Forge;
+			item.BombID = removed.BombID;
+			item.SocketID = removed.SocketID;
+			item.SewID = removed.SewID;
+			return item;
 		}
 
 		public bool RemoveFurniture(byte idx)

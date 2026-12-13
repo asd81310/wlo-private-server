@@ -13,7 +13,12 @@ namespace DataFiles
 	/// </summary>
 	public static class EquipmentPassiveHelper
 	{
+		public const byte SubDeathProtection = 115;
+		public const byte SubEscapeLeggings = 116;
+		public const byte SubMudBodhisattva = 126;
+		public const byte SubSmilingMudBodhisattva = 127;
 		public const byte SubFriendshipBrooch = 136;
+		public const byte SubCaptureNet = 140;
 		public const byte SubCritWeapon = 137;
 		public const byte SubAntiSealDefault = 145;
 		public const byte SubForgeCritHalf = 161;
@@ -32,6 +37,9 @@ namespace DataFiles
 		public const double MaxAntiSealChance = 0.80;
 		public const double MaxLowHpDamageBonus = 0.30;
 		public const double MaxDamageReduction = 0.40;
+		public const int EscapeLeggingsFleeBonus = 50;
+		public const int CaptureNetChanceBonus = 25;
+		public const double MudBodhisattvaExpMultiplier = 1.5;
 
 		private sealed class ParsedPassive
 		{
@@ -48,6 +56,10 @@ namespace DataFiles
 			public int UniversalDmgReducePct;
 			public int PhysicalDmgReducePct;
 			public bool IsFriendshipBrooch;
+			public bool HasDeathProtection;
+			public int FleeChanceBonus;
+			public int CaptureChanceBonus;
+			public double ExpMultiplier;
 		}
 
 		private static readonly object _cacheLock = new object();
@@ -330,6 +342,30 @@ namespace DataFiles
 				p.IsFriendshipBrooch = true;
 			}
 
+			// 9. Death protection (sub=115: 玩具木偶 / 玩具人偶)
+			if (info.SpecialStatus == SubDeathProtection)
+			{
+				p.HasDeathProtection = true;
+			}
+
+			// 10. Escape leggings (sub=116: 脫逃綁腿)
+			if (info.SpecialStatus == SubEscapeLeggings)
+			{
+				p.FleeChanceBonus = EscapeLeggingsFleeBonus;
+			}
+
+			// 11. Capture net (sub=140: 捕捉網 / 捕寵網)
+			if (info.SpecialStatus == SubCaptureNet)
+			{
+				p.CaptureChanceBonus = CaptureNetChanceBonus;
+			}
+
+			// 12. Smiling Mud Bodhisattva / Mud Bodhisattva (sub=127 / 126: 1.5x EXP, consumes 1 durability per win)
+			if (info.SpecialStatus == SubSmilingMudBodhisattva || info.SpecialStatus == SubMudBodhisattva)
+			{
+				p.ExpMultiplier = MudBodhisattvaExpMultiplier;
+			}
+
 			return p;
 		}
 
@@ -556,6 +592,110 @@ namespace DataFiles
 		{
 			if (pet == null || pet.Amity < 100) return false;
 			return HasFriendshipBrooch(CollectPetEquipIds(pet));
+		}
+
+		/// <summary>
+		/// Checks player equip slots 1..6 for SpecialStatus == 115 (玩具木偶 / 玩具人偶) with Damage &lt; 100.
+		/// </summary>
+		public static bool HasDeathProtection(Player p)
+		{
+			if (p == null) return false;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.HasDeathProtection)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/// <summary>
+		/// Checks pet equip slots 0..5 for SpecialStatus == 115 (玩具木偶 / 玩具人偶) with Damage &lt; 100.
+		/// </summary>
+		public static bool HasPetDeathProtection(PetData pet)
+		{
+			if (pet == null) return false;
+			for (int slot = 0; slot < 6; slot++)
+			{
+				ushort itemId = pet.GetEquipId(slot);
+				if (itemId == 0) continue;
+				if (pet.EquipDamages != null && slot < pet.EquipDamages.Length && pet.EquipDamages[slot] >= 100)
+				{
+					continue;
+				}
+				ParsedPassive pp = GetParsed(itemId);
+				if (pp != null && pp.HasDeathProtection)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/// <summary>
+		/// Returns flee chance bonus (%) from equipped SpecialStatus == 116 (脫逃綁腿) in slots 1..6.
+		/// </summary>
+		public static int GetFleeChanceBonus(Player p)
+		{
+			if (p == null) return 0;
+			int bonus = 0;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.FleeChanceBonus > 0)
+				{
+					bonus += pp.FleeChanceBonus;
+				}
+			}
+			return (bonus > EscapeLeggingsFleeBonus) ? EscapeLeggingsFleeBonus : bonus;
+		}
+
+		/// <summary>
+		/// Returns capture chance bonus (%) from equipped SpecialStatus == 140 (捕捉網 / 捕寵網) in slots 1..6.
+		/// </summary>
+		public static int GetCaptureChanceBonus(Player p)
+		{
+			if (p == null) return 0;
+			int bonus = 0;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.CaptureChanceBonus > 0)
+				{
+					bonus += pp.CaptureChanceBonus;
+				}
+			}
+			return (bonus > CaptureNetChanceBonus) ? CaptureNetChanceBonus : bonus;
+		}
+
+		/// <summary>
+		/// Returns EXP multiplier (1.5x) and equip slot (1..6) for SpecialStatus == 127/126 (笑臉泥菩薩 / 泥菩薩)
+		/// when Damage &lt; 100. Returns 1.0 and wearSlot = 0 if not equipped or broken (Damage &gt;= 100).
+		/// </summary>
+		public static double GetEquipExpMultiplier(Player p, out byte wearSlot)
+		{
+			wearSlot = 0;
+			if (p == null) return 1.0;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.ExpMultiplier > 1.0)
+				{
+					wearSlot = slot;
+					return pp.ExpMultiplier;
+				}
+			}
+			return 1.0;
 		}
 	}
 }
