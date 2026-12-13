@@ -68,6 +68,62 @@ namespace Server
 			return CreateFromNpc(info, overrideLevel);
 		}
 
+		private static readonly Dictionary<ushort, ushort> _classicRebornNpcMap = new Dictionary<ushort, ushort>
+		{
+			// Classic human companions
+			{ 14162, 31025 }, // 蘿卡
+			{ 14081, 31026 }, // 妮絲
+			{ 14156, 31027 }, // 小蘭
+			{ 14175, 31028 }, // 克里夫
+			{ 14230, 31029 }, // 艾琳
+			{ 14242, 31030 }, // 依娃
+			{ 14243, 31031 }, // 安琪拉
+			{ 14274, 31032 }, // 薩爾斯
+			{ 14548, 31033 }, // 加奈子
+			{ 14609, 31034 }, // 莎莎
+			{ 14615, 31035 }, // 娜琪拉
+			{ 17914, 31036 }, // 夏綠蒂
+			{ 12068, 31037 }, // 麥哲倫
+			{ 12095, 31038 }, // 弗雷德
+			{ 15657, 31039 }, // 燕玲
+			{ 15689, 31040 }, // 疾風
+			{ 12147, 31041 }, // 路易斯
+			{ 35253, 35834 }, // 貞德
+			{ 12148, 12320 }, // 雅典娜
+			{ 12149, 12321 }, // 維納斯
+			// Variant & special rebirth companions
+			{ 17999, 31082 }, // 帝國蘿卡
+			{ 12217, 12218 }, // 影弗雷德
+			{ 12219, 12220 }, // 聖安琪拉
+			{ 12222, 12223 }, // 闇夜依娃
+			{ 31148, 31153 }, // 雪女
+			{ 31185, 34007 }, // 冰霜龍
+			{ 31193, 34019 }, // 冰雪麋鹿
+			{ 31199, 34029 }, // 鎮星
+			{ 31202, 34030 }, // 海灘螃蟹
+			{ 31211, 34031 }, // 河谷小蘭
+			{ 31213, 34032 }, // 絡新婦
+			{ 31219, 34033 }, // 玫瑰舞者
+			{ 31222, 34036 }, // 討鬼團
+			{ 31224, 34049 }, // 戰甲白熊
+			{ 31229, 34051 }, // 兔女郎
+			{ 31237, 34055 }, // 新月巫女
+			{ 31241, 34057 }, // 埃及豔后
+			{ 31246, 34062 }, // 艾維蘿亞
+			{ 31251, 34065 }, // 幻羽哈比
+			{ 31264, 34073 }  // 虎獸戰士
+		};
+
+		public static bool TryGetClassicRebornNpcId(ushort baseNpcId, out ushort rebornNpcId)
+		{
+			if (baseNpcId == 0)
+			{
+				rebornNpcId = 0;
+				return false;
+			}
+			return _classicRebornNpcMap.TryGetValue(baseNpcId, out rebornNpcId);
+		}
+
 		public static bool RebornPetInPlace(PetData pet, ushort rebornNpcId)
 		{
 			if (pet == null || rebornNpcId == 0 || !NpcDatLoader.Loaded || NpcDatLoader.Count <= 0)

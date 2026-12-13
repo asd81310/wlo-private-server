@@ -59,7 +59,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			sp.Pack8(91);
 			sp.Pack8(2);
 			sp.Pack16(bagItemId);
-			sp.Pack8(1); // version = 1
+			sp.Pack8(MallBoxHelper.CustomBoxesVersion);
 			for (int i = 0; i < valid.Count; i++)
 			{
 				sp.Pack16(valid[i].Key);

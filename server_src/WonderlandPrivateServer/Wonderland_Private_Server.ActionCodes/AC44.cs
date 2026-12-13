@@ -58,27 +58,35 @@ namespace Wonderland_Private_Server.ActionCodes
 		private static bool HasAnyEquip(PetData pet)
 		{
 			if (pet == null || pet.EquipIds == null) return false;
+			byte defSlot;
+			ushort defItemId;
+			bool hasDef = PetHelper.TryGetDefaultEquip(pet.NpcID, out defSlot, out defItemId);
 			int len = Math.Min(PetData.EquipSlotCount, pet.EquipIds.Length);
 			for (int i = 0; i < len; i++)
 			{
 				if (pet.EquipIds[i] != 0)
 				{
+					// Allow the pet's own base exclusive weapon/accessory to remain equipped so RebornPetInPlace upgrades it in-place
+					if (hasDef && defSlot >= 1 && (i + 1) == defSlot && pet.EquipIds[i] == defItemId)
+					{
+						continue;
+					}
 					return true;
 				}
 			}
 			return false;
 		}
 
-		private static bool HasDuplicateRebornPetInParty(Player p, byte targetSlot, ushort npcId)
+		private static bool HasDuplicateRebornPetInParty(Player p, byte targetSlot, ushort baseNpcId, ushort rebornNpcId)
 		{
-			if (p == null || npcId == 0) return false;
+			if (p == null || (baseNpcId == 0 && rebornNpcId == 0)) return false;
 			List<PetData> party = p.GetPetsSnapshot();
 			if (party == null) return false;
 			for (int i = 0; i < party.Count; i++)
 			{
 				PetData other = party[i];
 				if (other == null || other.Slot == targetSlot) continue;
-				if (other.NpcID == npcId && other.Reborn)
+				if (other.Reborn && (other.NpcID == baseNpcId || (rebornNpcId > 0 && other.NpcID == rebornNpcId)))
 				{
 					return true;
 				}
@@ -220,10 +228,20 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 
-			// 2. Equipment slots must be empty
+			// 1b. Must be an eligible human/variant companion in the reborn mapping table (blocks wild monsters)
+			ushort origNpcId = pet.NpcID;
+			ushort rebornNpcId;
+			if (!PetHelper.TryGetClassicRebornNpcId(origNpcId, out rebornNpcId) || rebornNpcId == 0)
+			{
+				LogDebug(string.Format("PetReborn REJECTED (not in rebornable companion table) CharID={0} slot={1} npcId={2}", p.CharID, petSlot, origNpcId));
+				SendFailAndUnlock(p, ResultNotGrowable);
+				return;
+			}
+
+			// 2. Equipment slots must be empty (except the companion's own base exclusive default equip)
 			if (HasAnyEquip(pet))
 			{
-				LogDebug(string.Format("PetReborn REJECTED (equips not empty) CharID={0} slot={1} npcId={2}", p.CharID, petSlot, pet.NpcID));
+				LogDebug(string.Format("PetReborn REJECTED (equips not empty) CharID={0} slot={1} npcId={2}", p.CharID, petSlot, origNpcId));
 				SendFailAndUnlock(p, ResultEquipsNotEmpty);
 				return;
 			}
@@ -231,7 +249,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			// 3. Level must be >= 30
 			if (pet.Level < MinRebornLevel)
 			{
-				LogDebug(string.Format("PetReborn REJECTED (level too low) CharID={0} slot={1} npcId={2} lv={3}", p.CharID, petSlot, pet.NpcID, pet.Level));
+				LogDebug(string.Format("PetReborn REJECTED (level too low) CharID={0} slot={1} npcId={2} lv={3}", p.CharID, petSlot, origNpcId, pet.Level));
 				SendFailAndUnlock(p, ResultLevelTooLow);
 				return;
 			}
@@ -239,21 +257,30 @@ namespace Wonderland_Private_Server.ActionCodes
 			// 4. Amity must be >= 60
 			if (pet.Amity < MinRebornAmity)
 			{
-				LogDebug(string.Format("PetReborn REJECTED (amity too low) CharID={0} slot={1} npcId={2} amity={3}", p.CharID, petSlot, pet.NpcID, pet.Amity));
+				LogDebug(string.Format("PetReborn REJECTED (amity too low) CharID={0} slot={1} npcId={2} amity={3}", p.CharID, petSlot, origNpcId, pet.Amity));
 				SendFailAndUnlock(p, ResultAmityTooLow);
 				return;
 			}
 
-			// 5. No duplicate reborn pet with same NpcID in party
-			if (HasDuplicateRebornPetInParty(p, petSlot, pet.NpcID))
+			// 5. No duplicate reborn pet with same base or reborn NpcID in party
+			if (HasDuplicateRebornPetInParty(p, petSlot, origNpcId, rebornNpcId))
 			{
-				LogDebug(string.Format("PetReborn REJECTED (dup in party) CharID={0} slot={1} npcId={2}", p.CharID, petSlot, pet.NpcID));
+				LogDebug(string.Format("PetReborn REJECTED (dup in party) CharID={0} slot={1} npcId={2} rebornNpcId={3}", p.CharID, petSlot, origNpcId, rebornNpcId));
 				SendFailAndUnlock(p, ResultDupInParty);
 				return;
 			}
 
+			// Verify target reborn NpcInfo exists before mutating pet state
+			if (!DataFiles.NpcDatLoader.Loaded || DataFiles.NpcDatLoader.Get(rebornNpcId) == null)
+			{
+				LogDebug(string.Format("PetReborn FAILED (missing reborn NpcInfo) CharID={0} slot={1} npcId={2} rebornNpcId={3}", p.CharID, petSlot, origNpcId, rebornNpcId));
+				SendFailAndUnlock(p, ResultError);
+				return;
+			}
+
 			// Solo/private-server friendly mode: skip unverified external reborn-token table (ResultNoToken reserved).
-			// Bridge AC 44 client threshold (Lv.30) to PetData.PerformReborn(0) (whose RebornMinLevel is 100).
+			// Bridge AC 44 client threshold (Lv.30) to PetData.PerformReborn(0) (whose RebornMinLevel is 100),
+			// then apply PetHelper.RebornPetInPlace to switch NpcID, appearance, reborn skills, and upgrade exclusive gear.
 			byte origLevel = pet.Level;
 			if (pet.Level < PetData.RebornMinLevel)
 			{
@@ -263,10 +290,12 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (!ok)
 			{
 				pet.Level = origLevel;
-				LogDebug(string.Format("PetReborn FAILED (PerformReborn returned false) CharID={0} slot={1} npcId={2}", p.CharID, petSlot, pet.NpcID));
+				LogDebug(string.Format("PetReborn FAILED (PerformReborn returned false) CharID={0} slot={1} npcId={2}", p.CharID, petSlot, origNpcId));
 				SendFailAndUnlock(p, ResultError);
 				return;
 			}
+
+			PetHelper.RebornPetInPlace(pet, rebornNpcId);
 
 			p.SendPetAdd(pet);
 			p.SendPetAllStats(pet);
@@ -274,8 +303,8 @@ namespace Wonderland_Private_Server.ActionCodes
 
 			SendPetRebornResult(p, ResultSuccess);
 			p.Send(Tools.FromFormat("bb", 20, 8));
-			LogDebug(string.Format("PetReborn OK CharID={0} slot={1} npcId={2} origLv={3} -> Lv=1 Reborn=true",
-				p.CharID, petSlot, pet.NpcID, origLevel));
+			LogDebug(string.Format("PetReborn OK CharID={0} slot={1} npcId={2}->{3} origLv={4} -> Lv=1 Reborn=true",
+				p.CharID, petSlot, origNpcId, pet.NpcID, origLevel));
 		}
 	}
 }

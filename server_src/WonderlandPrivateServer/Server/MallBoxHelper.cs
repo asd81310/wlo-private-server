@@ -56,10 +56,31 @@ namespace Server
 		private static Dictionary<ushort, WeightedReward[]> _customRandomBags = new Dictionary<ushort, WeightedReward[]>();
 		private static List<CustomBoxEntry> _customBoxEntries = new List<CustomBoxEntry>();
 		private static string _customBoxesCsvPath;
+		private static int _customBoxesVersion = 1;
 
 		public static string CustomBoxesCsvPath
 		{
 			get { return _customBoxesCsvPath; }
+		}
+
+		public static byte CustomBoxesVersion
+		{
+			get
+			{
+				lock (_customBoxLock)
+				{
+					return (byte)_customBoxesVersion;
+				}
+			}
+		}
+
+		private static void BumpCustomBoxesVersionLocked()
+		{
+			_customBoxesVersion++;
+			if (_customBoxesVersion > 255)
+			{
+				_customBoxesVersion = 1;
+			}
 		}
 
 		public static int LoadCustomBoxes(string csvPath)
@@ -75,6 +96,7 @@ namespace Server
 					_customFixedBoxes = new Dictionary<ushort, BoxReward[]>();
 					_customRandomBags = new Dictionary<ushort, WeightedReward[]>();
 					_customBoxEntries = new List<CustomBoxEntry>();
+					BumpCustomBoxesVersionLocked();
 				}
 				return 0;
 			}
@@ -178,6 +200,7 @@ namespace Server
 				_customFixedBoxes = nextFixed;
 				_customRandomBags = nextRandom;
 				_customBoxEntries = clean;
+				BumpCustomBoxesVersionLocked();
 			}
 		}
 
@@ -776,7 +799,7 @@ namespace Server
 		};
 
 		private static readonly object _descCacheLock = new object();
-		private static readonly Dictionary<ushort, ushort> _descJackpotCache = new Dictionary<ushort, ushort>();
+		private static readonly Dictionary<ushort, ushort[]> _descJackpotCache = new Dictionary<ushort, ushort[]>();
 		private static int _descCacheItemCount = -1;
 
 		public static bool IsDynamicBoxItem(ItemPriceInfo info)
@@ -1192,15 +1215,39 @@ namespace Server
 
 		private static WeightedReward[] BuildJackpotWeightedPool(ushort jackpotId)
 		{
-			List<WeightedReward> list = new List<WeightedReward>(_dynUtilityPool.Length + 1);
-			if (jackpotId > 0 && ItemDatLoader.Get(jackpotId) != null)
+			return BuildJackpotsWeightedPool(new ushort[] { jackpotId });
+		}
+
+		private static WeightedReward[] BuildJackpotsWeightedPool(ushort[] jackpotIds)
+		{
+			List<ushort> validJackpots = new List<ushort>();
+			if (jackpotIds != null)
 			{
-				list.Add(new WeightedReward(jackpotId, 1, 2500));
+				for (int i = 0; i < jackpotIds.Length; i++)
+				{
+					ushort jid = jackpotIds[i];
+					if (jid > 0 && !validJackpots.Contains(jid) && ItemDatLoader.Get(jid) != null)
+					{
+						validJackpots.Add(jid);
+					}
+				}
+			}
+			List<WeightedReward> list = new List<WeightedReward>(_dynUtilityPool.Length + validJackpots.Count);
+			if (validJackpots.Count > 0)
+			{
+				int totalJackpotWeight = 2500;
+				int baseWeight = Math.Max(1, totalJackpotWeight / validJackpots.Count);
+				int remainder = totalJackpotWeight % validJackpots.Count;
+				for (int i = 0; i < validJackpots.Count; i++)
+				{
+					int w = baseWeight + ((i < remainder) ? 1 : 0);
+					list.Add(new WeightedReward(validJackpots[i], 1, w));
+				}
 			}
 			for (int i = 0; i < _dynUtilityPool.Length; i++)
 			{
 				WeightedReward wr = _dynUtilityPool[i];
-				if (wr.ItemID > 0 && wr.ItemID != jackpotId && ItemDatLoader.Get(wr.ItemID) != null)
+				if (wr.ItemID > 0 && !validJackpots.Contains(wr.ItemID) && ItemDatLoader.Get(wr.ItemID) != null)
 				{
 					list.Add(wr);
 				}
@@ -1227,6 +1274,24 @@ namespace Server
 			return name;
 		}
 
+		private static bool IsGenericDescriptionWord(string word)
+		{
+			if (string.IsNullOrEmpty(word)) return true;
+			string[] generics = new string[]
+			{
+				"道具", "實用道具", "各種道具", "神秘道具", "精美好禮",
+				"超優質道具", "優質道具", "隨機道具", "好禮", "物品", "消耗品"
+			};
+			for (int i = 0; i < generics.Length; i++)
+			{
+				if (string.Equals(word, generics[i], StringComparison.Ordinal))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
 		private static ushort TryMatchCandidateName(string rawSegment, ushort selfId)
 		{
 			if (string.IsNullOrEmpty(rawSegment))
@@ -1234,19 +1299,38 @@ namespace Server
 				return 0;
 			}
 			string s = rawSegment.Trim();
-			string[] leadNoise = new string[] { "「", "『", "[", "【", "一個", "一張", "一顆", "一件", "一把", "一隻" };
-			for (int i = 0; i < leadNoise.Length; i++)
+			string[] leadNoise = new string[]
 			{
-				if (s.StartsWith(leadNoise[i], StringComparison.Ordinal))
+				"超可愛的", "可愛的", "超稀有的", "稀有的", "限量的", "帥氣的", "華麗的",
+				"「", "『", "[", "【", "一個", "一張", "一顆", "一件", "一把", "一隻"
+			};
+			bool stripped = true;
+			while (stripped && s.Length > 0)
+			{
+				stripped = false;
+				for (int i = 0; i < leadNoise.Length; i++)
 				{
-					s = s.Substring(leadNoise[i].Length).Trim();
+					if (s.StartsWith(leadNoise[i], StringComparison.Ordinal))
+					{
+						s = s.Substring(leadNoise[i].Length).Trim();
+						stripped = true;
+						break;
+					}
 				}
 			}
-			char[] stopChars = new char[] { '。', '，', ',', '.', '！', '!', '、', '」', '』', ']', '】', '（', '(', ' ', '\r', '\n', '等', '或', '與', '及', 'x', 'X', '*' };
+			char[] stopChars = new char[] { '。', '，', ',', '.', '！', '!', '、', '」', '』', ']', '】', '（', '(', ' ', '\r', '\n', '等', '或', '與', '及', '和', 'x', 'X', '*' };
 			int stopIdx = s.IndexOfAny(stopChars);
 			if (stopIdx > 0)
 			{
 				s = s.Substring(0, stopIdx).Trim();
+			}
+			else if (stopIdx == 0)
+			{
+				return 0;
+			}
+			if (s.Length < 2 || IsGenericDescriptionWord(s))
+			{
+				return 0;
 			}
 			if (s.Length > 14)
 			{
@@ -1255,6 +1339,10 @@ namespace Server
 			for (int len = s.Length; len >= 2; len--)
 			{
 				string sub = s.Substring(0, len);
+				if (IsGenericDescriptionWord(sub))
+				{
+					continue;
+				}
 				ushort id = ItemDatLoader.FindByName(sub);
 				if (id > 0 && id != selfId && ItemDatLoader.Get(id) != null)
 				{
@@ -1264,11 +1352,11 @@ namespace Server
 			return 0;
 		}
 
-		private static ushort FindJackpotFromDescription(ItemPriceInfo info, string baseName)
+		private static ushort[] FindAllJackpotsFromDescription(ItemPriceInfo info, string baseName)
 		{
 			if (info == null || info.ItemID == 0)
 			{
-				return 0;
+				return new ushort[0];
 			}
 			int curCount = ItemDatLoader.Count;
 			lock (_descCacheLock)
@@ -1278,34 +1366,50 @@ namespace Server
 					_descJackpotCache.Clear();
 					_descCacheItemCount = curCount;
 				}
-				ushort cached;
+				ushort[] cached;
 				if (_descJackpotCache.TryGetValue(info.ItemID, out cached))
 				{
 					return cached;
 				}
 			}
 
-			ushort found = 0;
+			List<ushort> found = new List<ushort>();
 			string desc = !string.IsNullOrEmpty(info.Description) ? info.Description.Trim() : "";
 			if (desc.Length > 0)
 			{
 				string[] triggers = new string[] { "獲得", "內含", "開出", "抽中", "得到" };
-				for (int i = 0; i < triggers.Length && found == 0; i++)
+				char[] sentenceEnds = new char[] { '。', '！', '!', '（', '(', '\r', '\n' };
+				string[] candidateSeps = new string[] { "或者", "、", "，", ",", "與", "及", "和", "或" };
+				for (int i = 0; i < triggers.Length; i++)
 				{
 					int pos = desc.IndexOf(triggers[i], StringComparison.Ordinal);
-					while (pos >= 0 && found == 0)
+					while (pos >= 0)
 					{
 						int after = pos + triggers[i].Length;
 						if (after < desc.Length)
 						{
-							found = TryMatchCandidateName(desc.Substring(after), info.ItemID);
+							string clause = desc.Substring(after);
+							int endIdx = clause.IndexOfAny(sentenceEnds);
+							if (endIdx >= 0)
+							{
+								clause = clause.Substring(0, endIdx);
+							}
+							string[] parts = clause.Split(candidateSeps, StringSplitOptions.RemoveEmptyEntries);
+							for (int k = 0; k < parts.Length; k++)
+							{
+								ushort matched = TryMatchCandidateName(parts[k], info.ItemID);
+								if (matched > 0 && !found.Contains(matched))
+								{
+									found.Add(matched);
+								}
+							}
 						}
 						pos = desc.IndexOf(triggers[i], after, StringComparison.Ordinal);
 					}
 				}
 			}
 
-			if (found == 0 && !string.IsNullOrEmpty(baseName))
+			if (found.Count == 0 && !string.IsNullOrEmpty(baseName))
 			{
 				string[] relatedSuffixes;
 				if (desc.IndexOf("轉生丹", StringComparison.Ordinal) >= 0)
@@ -1316,24 +1420,31 @@ namespace Server
 				{
 					relatedSuffixes = new string[] { "兌換卷", "兌換券", "轉生丹" };
 				}
-				for (int i = 0; i < relatedSuffixes.Length && found == 0; i++)
+				for (int i = 0; i < relatedSuffixes.Length && found.Count == 0; i++)
 				{
 					ushort relId = ItemDatLoader.FindByName(baseName + relatedSuffixes[i]);
 					if (relId > 0 && relId != info.ItemID && ItemDatLoader.Get(relId) != null)
 					{
-						found = relId;
+						found.Add(relId);
 					}
 				}
 			}
 
+			ushort[] result = found.ToArray();
 			lock (_descCacheLock)
 			{
 				if (_descCacheItemCount == curCount)
 				{
-					_descJackpotCache[info.ItemID] = found;
+					_descJackpotCache[info.ItemID] = result;
 				}
 			}
-			return found;
+			return result;
+		}
+
+		private static ushort FindJackpotFromDescription(ItemPriceInfo info, string baseName)
+		{
+			ushort[] all = FindAllJackpotsFromDescription(info, baseName);
+			return (all != null && all.Length > 0) ? all[0] : (ushort)0;
 		}
 
 		private static bool TryResolveDynamicBoxPool(ItemPriceInfo info, out bool isFixed, out WeightedReward[] pool)
@@ -1349,33 +1460,41 @@ namespace Server
 			string suffix;
 			string baseName = StripBoxSuffix(name, out suffix);
 
-			// Priority 1: Exact item name match after stripping box/bag suffix
-			if (!string.IsNullOrEmpty(suffix) && !string.IsNullOrEmpty(baseName))
+			bool isFixedStyle = (suffix == "禮盒" || suffix == "寶盒" || suffix == "組合包" ||
+				(suffix == "包" && (info.Type == 17 || info.Type == 26)));
+
+			// Priority 1a: Fixed-style box exact item name match after stripping suffix
+			if (isFixedStyle && !string.IsNullOrEmpty(suffix) && !string.IsNullOrEmpty(baseName))
 			{
 				ushort matchedId = ItemDatLoader.FindByName(baseName);
 				if (matchedId > 0 && matchedId != info.ItemID && ItemDatLoader.Get(matchedId) != null)
 				{
-					bool isFixedStyle = (suffix == "禮盒" || suffix == "寶盒" || suffix == "組合包" ||
-						(suffix == "包" && (info.Type == 17 || info.Type == 26)));
-					if (isFixedStyle)
-					{
-						isFixed = true;
-						pool = new WeightedReward[] { new WeightedReward(matchedId, 1, 10000) };
-						return true;
-					}
+					isFixed = true;
+					pool = new WeightedReward[] { new WeightedReward(matchedId, 1, 10000) };
+					return true;
+				}
+			}
+
+			// Priority 1b: Description jackpot match (single or multiple jackpots, e.g. 56607 -> 12175 & 12176)
+			// Checked before random-bag baseName fallback so generic baseNames (e.g. "長槍" -> 20042) cannot shadow explicit description jackpots.
+			ushort[] descJackpots = FindAllJackpotsFromDescription(info, baseName);
+			if (descJackpots != null && descJackpots.Length > 0)
+			{
+				isFixed = false;
+				pool = BuildJackpotsWeightedPool(descJackpots);
+				return pool != null && pool.Length > 0;
+			}
+
+			// Priority 2: Random-bag exact item name fallback when description yields no explicit jackpot
+			if (!isFixedStyle && !string.IsNullOrEmpty(suffix) && !string.IsNullOrEmpty(baseName))
+			{
+				ushort matchedId = ItemDatLoader.FindByName(baseName);
+				if (matchedId > 0 && matchedId != info.ItemID && ItemDatLoader.Get(matchedId) != null)
+				{
 					isFixed = false;
 					pool = BuildJackpotWeightedPool(matchedId);
 					return pool != null && pool.Length > 0;
 				}
-			}
-
-			// Priority 2: Description jackpot match (e.g. 55618 帝國蘿卡福袋 -> 34421 帝國蘿卡轉生丹)
-			ushort descJackpot = FindJackpotFromDescription(info, baseName);
-			if (descJackpot > 0 && descJackpot != info.ItemID)
-			{
-				isFixed = false;
-				pool = BuildJackpotWeightedPool(descJackpot);
-				return pool != null && pool.Length > 0;
 			}
 
 			// Priority 3: Category keyword dynamic fallback pool
@@ -2378,29 +2497,72 @@ namespace Server
 				return true;
 			}
 
-			// 4. Equipment Repair (34105 萬用接著劑, 34104 修復扳手)
+			// 4. Equipment & Vehicle Repair (34105 萬用接著劑, 34104 修復扳手)
 			if (iid == 34105 || iid == 34104)
 			{
-				int repaired = 0;
+				int repairedEquip = 0;
+				int repairedVehicle = 0;
+				bool repairedActiveFuel = false;
 				for (byte e = 1; e <= 6; e++)
 				{
 					Equip eq = r[e];
 					if (eq != null && eq.ItemID > 0 && eq.Damage > 0)
 					{
 						eq.Damage = 0;
-						repaired++;
+						repairedEquip++;
 					}
 				}
-				if (repaired == 0)
+				for (byte s = 1; s <= 50; s++)
+				{
+					InvItem it = r.Inv[s];
+					if (it == null || it.ItemID == 0) continue;
+					bool isVehicle = (it.Type == eItemType.Vehicle ||
+						(it.ItemID >= 48000 && it.ItemID <= 48999) ||
+						VehicleHelper.ResolveVehicleId(it.ItemID) != 0);
+					if (!isVehicle) continue;
+					bool isActiveSlot = (r.ActiveVehicleId != 0 && r.ActiveVehicleSlot == s);
+					if (it.Damage > 0 || (isActiveSlot && r.VehicleFuelTicks > 0))
+					{
+						it.Damage = 0;
+						if (isActiveSlot)
+						{
+							r.ResetVehicleFuel();
+							repairedActiveFuel = true;
+						}
+						r.SendVehicleDurabilityUpdate(s, 0u, 0);
+						repairedVehicle++;
+					}
+				}
+				if (!repairedActiveFuel && r.ActiveVehicleId != 0 && r.VehicleFuelTicks > 0)
+				{
+					r.ResetVehicleFuel();
+					if (r.ActiveVehicleSlot >= 1 && r.ActiveVehicleSlot <= 50)
+					{
+						r.SendVehicleDurabilityUpdate(r.ActiveVehicleSlot, 0u, 0);
+					}
+					repairedVehicle++;
+				}
+				if (repairedEquip == 0 && repairedVehicle == 0)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, "[道具] 目前身上沒有損壞的裝備需要修復！");
+					SendChatNotice(r, "[道具] 目前身上沒有損壞的裝備或載具需要修復！");
 					return true;
 				}
 				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				r.Send8_1(false);
 				r.Send(Tools.FromFormat("bb", 23, 15));
-				SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復 {1} 件裝備！", ResolveItemName(iid), repaired));
+				if (repairedEquip > 0 && repairedVehicle > 0)
+				{
+					SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復 {1} 件裝備與 {2} 台載具（耐久與燃料已重置）！", ResolveItemName(iid), repairedEquip, repairedVehicle));
+				}
+				else if (repairedVehicle > 0)
+				{
+					SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復 {1} 台載具（耐久與燃料已重置）！", ResolveItemName(iid), repairedVehicle));
+				}
+				else
+				{
+					SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復 {1} 件裝備！", ResolveItemName(iid), repairedEquip));
+				}
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}

@@ -91,7 +91,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				if (name.IndexOf("床", StringComparison.Ordinal) >= 0
 					|| name.IndexOf("浴", StringComparison.Ordinal) >= 0
+					|| name.IndexOf("淋浴", StringComparison.Ordinal) >= 0
 					|| name.IndexOf("沙發", StringComparison.Ordinal) >= 0
+					|| name.IndexOf("躺椅", StringComparison.Ordinal) >= 0
+					|| name.IndexOf("坐墊", StringComparison.Ordinal) >= 0
 					|| name.IndexOf("溫泉", StringComparison.Ordinal) >= 0
 					|| name.IndexOf("睡袋", StringComparison.Ordinal) >= 0)
 				{
@@ -471,12 +474,25 @@ namespace Wonderland_Private_Server.ActionCodes
 						if (furnSlot > 0 && furnSlot <= 130)
 						{
 							TentItem furn = tent.GetFurnitureByIndex((byte)furnSlot);
-							if (furn != null && (furn.floor == 0 || tent.Enlarged) && IsRestFurniture(furn.ItemID) && (r.CurHP < r.FullHP || r.CurSP < r.FullSP))
+							if (furn != null && (furn.floor == 0 || tent.Enlarged) && IsRestFurniture(furn.ItemID))
 							{
-								r.FillHP();
-								r.FillSP();
-								r.Send8_1(false);
-								MarkPlayerDirty(r);
+								PetData act = r.GetActivePet();
+								bool playerNeedsHeal = (r.CurHP < r.FullHP || r.CurSP < r.FullSP);
+								bool petNeedsHeal = (act != null && (act.CurHP < act.FullHP || act.CurSP < act.FullSP));
+								if (playerNeedsHeal || petNeedsHeal)
+								{
+									r.FillHP();
+									r.FillSP();
+									r.Send8_1(false);
+									if (act != null)
+									{
+										act.CurHP = act.FullHP;
+										act.CurSP = act.FullSP;
+										r.SendPetAllStats(act);
+									}
+									SendNotice(r, "[小屋] 休息完畢，體力與魔力已完全恢復");
+									MarkPlayerDirty(r);
+								}
 							}
 						}
 					}

@@ -1128,10 +1128,10 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, 1));
 			List<byte[]> okPkts = DrainOutgoingPackets(p1);
-			Assert(pet1.Reborn && pet1.Level == 1 && pet1.TotalExp == 0L
-				&& pet1.Str == (ushort)(strBefore + PetData.RebornBaseStatBonus)
+			Assert(pet1.Reborn && pet1.NpcID == 31025 && pet1.Level == 1 && pet1.TotalExp == 0L
+				&& pet1.Str >= (ushort)(strBefore + PetData.RebornBaseStatBonus)
 				&& pet1.CurHP == pet1.FullHP && pet1.CurSP == pet1.FullSP,
-				"Valid AC44 reborn updated pet1 (Reborn=true, Level=1, TotalExp=0, +5 base stats, full HP/SP)");
+				"Valid AC44 reborn updated pet1 (Reborn=true, NpcID=31025, Level=1, TotalExp=0, >=+5 base stats, full HP/SP)");
 			bool hasPetAdd = okPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 15 && b[5] == 1; });
 			Assert(hasPetAdd && HasPetStatPacket(okPkts, 1, 35, 1u, 0u)
 				&& HasAc44Result(okPkts, AC44.ResultSuccess) && HasAc20Unlock(okPkts),

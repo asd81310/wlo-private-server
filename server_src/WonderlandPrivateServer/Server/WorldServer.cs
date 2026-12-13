@@ -26,6 +26,10 @@ namespace Server
 
 		private new ConcurrentDictionary<ushort, GameMap> MapList;
 
+		private static int _autoSaveRunning = 0;
+
+		private static readonly TimeSpan AutoSaveInterval = TimeSpan.FromMinutes(5);
+
 		public WorldServer(PluginManager src)
 			: base(src)
 		{
@@ -96,9 +100,98 @@ namespace Server
 			}
 		}
 
+		public static int SaveAllOnlinePlayersNow()
+		{
+			if (Interlocked.CompareExchange(ref _autoSaveRunning, 1, 0) != 0)
+			{
+				return 0;
+			}
+			int savedCount = 0;
+			try
+			{
+				if (cGlobal.gCharacterDataBase == null)
+				{
+					return 0;
+				}
+				List<Player> players = null;
+				try
+				{
+					players = cGlobal.gCharacterDataBase.GetAllOnlinePlayers();
+				}
+				catch (Exception ex)
+				{
+					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "SaveAllOnlinePlayersNow.GetAllOnlinePlayers", "WorldServer.cs", 110));
+					return 0;
+				}
+				if (players == null || players.Count == 0)
+				{
+					return 0;
+				}
+				for (int i = 0; i < players.Count; i++)
+				{
+					Player p = players[i];
+					if (p == null || p.CharID == 0 || IsPlayerDisconnectedSafe(p))
+					{
+						continue;
+					}
+					try
+					{
+						cGlobal.gCharacterDataBase.WritePlayer(p.CharID, p);
+						savedCount++;
+					}
+					catch (Exception ex)
+					{
+						DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "SaveAllOnlinePlayersNow.WritePlayer", "WorldServer.cs", 125));
+					}
+				}
+			}
+			finally
+			{
+				Interlocked.Exchange(ref _autoSaveRunning, 0);
+			}
+			return savedCount;
+		}
+
+		private static void TickOnlinePlayersSittingRegen(DateTime utcNow)
+		{
+			if (cGlobal.gCharacterDataBase == null)
+			{
+				return;
+			}
+			List<Player> players = null;
+			try
+			{
+				players = cGlobal.gCharacterDataBase.GetAllOnlinePlayers();
+			}
+			catch
+			{
+				return;
+			}
+			if (players == null || players.Count == 0)
+			{
+				return;
+			}
+			for (int i = 0; i < players.Count; i++)
+			{
+				Player p = players[i];
+				if (p == null || p.CharID == 0 || IsPlayerDisconnectedSafe(p))
+				{
+					continue;
+				}
+				try
+				{
+					p.TickSittingRegen(utcNow);
+				}
+				catch
+				{
+				}
+			}
+		}
+
 		public void Kill()
 		{
 			killFlag = true;
+			SaveAllOnlinePlayersNow();
 			StopMapThread();
 			if (mylock != null)
 			{
@@ -179,8 +272,21 @@ namespace Server
 
 		private void Eventwrk()
 		{
+			DateTime nextAutoSaveUtc = DateTime.UtcNow.Add(AutoSaveInterval);
+			DateTime nextSitTickUtc = DateTime.UtcNow.AddSeconds(1);
 			do
 			{
+				DateTime nowUtc = DateTime.UtcNow;
+				if (nowUtc >= nextSitTickUtc)
+				{
+					nextSitTickUtc = nowUtc.AddSeconds(1);
+					TickOnlinePlayersSittingRegen(nowUtc);
+				}
+				if (nowUtc >= nextAutoSaveUtc)
+				{
+					nextAutoSaveUtc = nowUtc.Add(AutoSaveInterval);
+					SaveAllOnlinePlayersNow();
+				}
 				Thread.Sleep(120);
 			}
 			while (!killFlag);

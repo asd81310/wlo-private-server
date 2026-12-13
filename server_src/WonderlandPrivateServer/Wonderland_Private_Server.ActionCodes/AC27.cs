@@ -230,7 +230,18 @@ namespace Wonderland_Private_Server.ActionCodes
 				item.itemID = value;
 				item.unitPrice = itemPriceInfo.BuyPrice;
 			}
-			if (totalCost <= 0L || totalCost > MaxPocketGold)
+			if (totalCost <= 0L)
+			{
+				LogBuy(p2, list, totalCost, 2);
+				ReplyBuy(p, 2);
+				return;
+			}
+			bool hasVipDiscount = HasVipDiscountCard(p);
+			if (hasVipDiscount)
+			{
+				totalCost = Math.Max(1L, totalCost / 2L);
+			}
+			if (totalCost > MaxPocketGold)
 			{
 				LogBuy(p2, list, totalCost, 2);
 				ReplyBuy(p, 2);
@@ -276,17 +287,18 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (anyFailed)
 			{
-				long refund = totalCost - actualCost;
+				long effectiveActual = (hasVipDiscount && actualCost > 0L) ? Math.Max(1L, actualCost / 2L) : actualCost;
+				long refund = totalCost - effectiveActual;
 				if (refund > 0L && refund <= MaxPocketGold)
 				{
 					p.AddGold((int)refund);
 				}
 				p.SendGold();
-				if (actualCost > 0L && Game.Player.OnPlayerDirty != null && p.CharID > 0)
+				if (effectiveActual > 0L && Game.Player.OnPlayerDirty != null && p.CharID > 0)
 				{
 					Game.Player.OnPlayerDirty(p.CharID, p);
 				}
-				LogBuy(p2, list, actualCost, 3);
+				LogBuy(p2, list, effectiveActual, 3);
 				ReplyBuy(p, 3);
 				return;
 			}
@@ -297,6 +309,53 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			LogBuy(p2, list, totalCost, 0);
 			ReplyBuy(p, 0);
+			if (hasVipDiscount)
+			{
+				SendChatNotice(p, "VIP 折扣卡生效，享半價優惠！");
+			}
+		}
+
+		private static bool HasVipDiscountCard(Player p)
+		{
+			if (p == null) return false;
+			for (byte e = 1; e <= 6; e++)
+			{
+				Equip eq = p[e];
+				if (eq != null && (eq.ItemID == 25196 || eq.ItemID == 25202))
+				{
+					return true;
+				}
+			}
+			if (p.Inv != null)
+			{
+				for (byte s = 1; s <= 50; s++)
+				{
+					InvItem it = p.Inv[s];
+					if (it != null && it.Ammt > 0 && (it.ItemID == 25196 || it.ItemID == 25202))
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		private static void SendChatNotice(Player p, string msg)
+		{
+			if (p == null || string.IsNullOrEmpty(msg)) return;
+			try
+			{
+				SendPacket sp = new SendPacket(17652);
+				sp.Pack8(2);
+				sp.Pack8(2);
+				sp.Pack32(0);
+				byte[] bytes = global::System.Text.Encoding.GetEncoding(950).GetBytes(msg);
+				if (bytes.Length > 0) sp.PackArray(bytes);
+				p.Send(sp);
+			}
+			catch
+			{
+			}
 		}
 
 		private static void LogBuy(byte[] raw, List<CartEntry> list, long totalGold, byte res)

@@ -42,7 +42,8 @@ namespace DataFiles
 
 		public bool IsReviveSkill()
 		{
-			if (EffectType == 8 || SkillID == 11051)
+			// 11051 is Ice Freeze (EffectType=3), NOT a revive skill; revive skills are EffectType=8 (11053, 15138)
+			if (EffectType == 8 || SkillID == 11053 || SkillID == 15138)
 			{
 				return true;
 			}
@@ -55,14 +56,21 @@ namespace DataFiles
 
 		public bool IsCureSkill()
 		{
-			if (SkillID == 11080)
+			// Shield (4), SP restore (6), HP heal (7), and revive (8) skills are never status-cleanse skills
+			if (EffectType == 4 || EffectType == 6 || EffectType == 7 || EffectType == 8 || SkillID == 11080)
+			{
+				return false;
+			}
+			// EffectType == 5: cleanse/assist skills (12043 Awaken, 12048 Thaw, 15100 Antidote, 12042 Cure Confuse)
+			if (EffectType == 5 || SkillID == 12043 || SkillID == 12048 || SkillID == 15100 || SkillID == 12042)
 			{
 				return true;
 			}
 			if (Name != null && (Name.IndexOf("\u89e3\u6bd2", StringComparison.Ordinal) >= 0 ||
 				Name.IndexOf("\u6de8\u5316", StringComparison.Ordinal) >= 0 ||
 				Name.IndexOf("\u89e3\u9664", StringComparison.Ordinal) >= 0 ||
-				Name.IndexOf("\u56de\u5fa9\u8853", StringComparison.Ordinal) >= 0))
+				Name.IndexOf("\u559a\u9192", StringComparison.Ordinal) >= 0 ||
+				Name.IndexOf("\u89e3\u51cd", StringComparison.Ordinal) >= 0))
 			{
 				return true;
 			}
@@ -79,7 +87,7 @@ namespace DataFiles
 			{
 				return true;
 			}
-			return EffectType == 2 || EffectType == 3 || EffectType == 5 || EffectType == 6 ||
+			return EffectType == 2 || EffectType == 3 || EffectType == 4 || EffectType == 5 || EffectType == 6 ||
 				EffectType == 7 || EffectType == 8 || EffectType == 12 || EffectType == 13 ||
 				EffectType == 19 || EffectType == 23;
 		}
@@ -251,29 +259,35 @@ namespace DataFiles
 			{
 				return;
 			}
-			if (info.IsAllyTarget || info.EffectType == 6 || info.EffectType == 7 || info.EffectType == 8 || info.IsCureSkill())
+			if (info.IsAllyTarget || info.EffectType == 4 || info.EffectType == 5 || info.EffectType == 6 ||
+				info.EffectType == 7 || info.EffectType == 8 || info.EffectType == 19 || info.IsCureSkill())
 			{
 				return;
 			}
 			string name = info.Name ?? string.Empty;
 			BattleStatusType st = BattleStatusType.None;
-			if (info.SkillID == 15100 || name.IndexOf("\u51b0\u51cd", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51cd\u7d50", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51b0\u5c01", StringComparison.Ordinal) >= 0)
+			// 11051 = Ice Freeze (Water control); 15100 is Antidote (EffectType=5), excluded above
+			if (info.SkillID == 11051 || name.IndexOf("\u51b0\u51cd", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51cd\u7d50", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51b0\u5c01", StringComparison.Ordinal) >= 0)
 			{
 				st = BattleStatusType.Freeze;
 			}
-			else if (info.SkillID == 12043 || info.SkillID == 15035 || name.IndexOf("\u77f3\u5316", StringComparison.Ordinal) >= 0)
+			// 15035 = Petrify; 12043 is Awaken (EffectType=5), excluded above
+			else if (info.SkillID == 15035 || name.IndexOf("\u77f3\u5316", StringComparison.Ordinal) >= 0)
 			{
 				st = BattleStatusType.Stone;
 			}
-			else if (info.SkillID == 11056 || info.SkillID == 15036 || name.IndexOf("\u6df7\u4e82", StringComparison.Ordinal) >= 0)
+			// 15036 = Confuse; 11056 is Slow/AGI debuff (EffectType=15), NOT Confuse
+			else if (info.SkillID == 15036 || (name.IndexOf("\u6df7\u4e82", StringComparison.Ordinal) >= 0 && name.IndexOf("\u89e3\u9664", StringComparison.Ordinal) < 0))
 			{
 				st = BattleStatusType.Confuse;
 			}
-			else if (info.SkillID == 11002 || info.SkillID == 15032 || name.IndexOf("\u50ac\u7720", StringComparison.Ordinal) >= 0 || name.IndexOf("\u660f\u7761", StringComparison.Ordinal) >= 0)
+			// 12041 = Dream/Sleep, 15032 = Hypnosis; 11002 is Poison, NOT Sleep
+			else if (info.SkillID == 12041 || info.SkillID == 15032 || name.IndexOf("\u50ac\u7720", StringComparison.Ordinal) >= 0 || name.IndexOf("\u660f\u7761", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5165\u5922", StringComparison.Ordinal) >= 0)
 			{
 				st = BattleStatusType.Sleep;
 			}
-			else if (name.IndexOf("\u6bd2", StringComparison.Ordinal) >= 0 && name.IndexOf("\u89e3\u6bd2", StringComparison.Ordinal) < 0)
+			// 11002 = Poison
+			else if (info.SkillID == 11002 || (name.IndexOf("\u6bd2", StringComparison.Ordinal) >= 0 && name.IndexOf("\u89e3\u6bd2", StringComparison.Ordinal) < 0))
 			{
 				st = BattleStatusType.Poison;
 			}
@@ -281,7 +295,8 @@ namespace DataFiles
 			{
 				st = BattleStatusType.Paralyze;
 			}
-			else if (info.SkillID == 12046 || info.SkillID == 12048 || info.SkillID == 11003 || name.IndexOf("\u5c01\u9b54", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5492\u7e1b", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5875\u5c01", StringComparison.Ordinal) >= 0)
+			// 12048 is Thaw (EffectType=5) and 12046 is Dispel Wall (EffectType=16), NOT Seal
+			else if (info.SkillID == 11003 || info.SkillID == 15187 || name.IndexOf("\u5c01\u9b54", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5492\u7e1b", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5875\u5c01", StringComparison.Ordinal) >= 0)
 			{
 				st = BattleStatusType.Seal;
 			}

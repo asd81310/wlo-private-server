@@ -72,6 +72,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				byte emote = r.Unpack8();
 				p.Emote = emote;
+				if (emote == 0)
+				{
+					p.SetSitting(false);
+				}
 				if (p.CurMap != null)
 				{
 					p.CurMap.Broadcast(Tools.FromFormat("bbdb", 32, 2, p.CharID, emote), "Ex", p.CharID);
@@ -94,6 +98,15 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (p == null) return;
 			try
 			{
+				if (HasRemaining(r, 1))
+				{
+					byte posture = r.Unpack8();
+					p.SetSitting(posture != 0);
+				}
+				else
+				{
+					p.SetSitting(!p.IsSitting);
+				}
 				p.Send(Tools.FromFormat("bb", 32, 3));
 			}
 			catch (Exception ex)

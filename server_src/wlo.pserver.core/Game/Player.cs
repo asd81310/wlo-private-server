@@ -369,6 +369,68 @@ namespace Game
 			}
 		}
 
+		private bool _isSitting;
+		private ushort _sitX;
+		private ushort _sitY;
+		private DateTime _lastSitRegenUtc;
+
+		public bool IsSitting
+		{
+			get { return _isSitting; }
+			set { SetSitting(value); }
+		}
+
+		public void SetSitting(bool sitting)
+		{
+			if (sitting && MyBattle == null && ActiveVehicleId == 0)
+			{
+				_isSitting = true;
+				_sitX = CurX;
+				_sitY = CurY;
+				_lastSitRegenUtc = DateTime.UtcNow;
+			}
+			else
+			{
+				_isSitting = false;
+			}
+		}
+
+		public bool TickSittingRegen(DateTime utcNow)
+		{
+			if (!_isSitting)
+			{
+				return false;
+			}
+			if (CurX != _sitX || CurY != _sitY || MyBattle != null || ActiveVehicleId != 0)
+			{
+				_isSitting = false;
+				return false;
+			}
+			if ((utcNow - _lastSitRegenUtc).TotalSeconds < 5.0)
+			{
+				return false;
+			}
+			_lastSitRegenUtc = utcNow;
+			if (CurHP < FullHP || CurSP < FullSP)
+			{
+				int addHp = Math.Max(1, (int)((long)FullHP * 5L / 100L));
+				int addSp = Math.Max(1, (int)((long)FullSP * 5L / 100L));
+				if (CurHP < FullHP)
+				{
+					long nextHp = (long)CurHP + (long)addHp;
+					CurHP = (nextHp > (long)FullHP) ? FullHP : (int)nextHp;
+				}
+				if (CurSP < FullSP)
+				{
+					long nextSp = (long)CurSP + (long)addSp;
+					CurSP = (nextSp > (long)FullSP) ? FullSP : (int)nextSp;
+				}
+				Send8_1(false);
+				return true;
+			}
+			return false;
+		}
+
 		public BattleScene MyBattle
 		{
 			get
@@ -378,6 +440,10 @@ namespace Game
 			set
 			{
 				m_battle = value;
+				if (value != null)
+				{
+					SetSitting(false);
+				}
 			}
 		}
 
@@ -400,6 +466,7 @@ namespace Game
 						prevMap.DstY_Axis = base.CurY;
 					}
 				}
+				SetSitting(false);
 				base.CurMap = value;
 			}
 		}
@@ -1866,6 +1933,7 @@ namespace Game
 
 		public void onTick_Tick()
 		{
+			TickSittingRegen(DateTime.UtcNow);
 			OnPropertyChanged("DisplayName");
 		}
 
@@ -1958,6 +2026,7 @@ namespace Game
 			ActiveVehicleId = itemId;
 			ActiveVehicleItemId = mountedItem.ItemID;
 			ActiveVehicleSlot = slotToSend;
+			SetSitting(false);
 			_vehicleMoveAccum = 0;
 			uint maxFuel = GetVehicleMaxFuelTicks(itemId);
 			VehicleFuelTicks = (uint)((ulong)curDamage * (ulong)maxFuel / 100UL);
@@ -1991,6 +2060,12 @@ namespace Game
 				if (v > 0) return v;
 			}
 			return 10800u;
+		}
+
+		public void ResetVehicleFuel()
+		{
+			VehicleFuelTicks = 0u;
+			_vehicleMoveAccum = 0;
 		}
 
 		public void SendVehicleDurabilityUpdate(byte invSlot, uint fuelTicks, ushort damage)
@@ -2047,7 +2122,7 @@ namespace Game
 					warn.Pack8(2);
 					warn.Pack8(2);
 					warn.Pack32(0);
-					warn.PackString("[載具] 載具耐久度或燃料已耗盡，已自動下船！");
+					warn.PackString("[載具] 載具耐久度或燃料已耗盡，已自動下船並保留於背包中，請使用修復扳手維修！");
 					Send(warn);
 				}
 			}

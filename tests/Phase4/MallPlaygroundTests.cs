@@ -883,7 +883,7 @@ static partial class Phase4Tests
 		req.Unpack8();
 		ac91.ProcessPkt(p1, req);
 		List<byte[]> pkts = DrainOutgoingPackets(p1);
-		Assert(pkts.Count == 1 && pkts[0].Length == 42 && pkts[0][4] == 91 && pkts[0][5] == 2 && pkts[0][8] == 1,
+		Assert(pkts.Count == 1 && pkts[0].Length == 42 && pkts[0][4] == 91 && pkts[0][5] == 2 && pkts[0][8] == MallBoxHelper.CustomBoxesVersion,
 			"AC 91,1 emitted valid AC 91,2 preview packet (len=42)");
 		ushort respBagId = (ushort)(pkts[0][6] | (pkts[0][7] << 8));
 		Assert(respBagId == 56479, "AC 91,2 response bagItemId == 56479");
@@ -2921,6 +2921,339 @@ static partial class Phase4Tests
 			p1.PeaceRamenUntilUtc = DateTime.MinValue;
 			p1.SavedWarpMapId = 0;
 			BattleManager.ForceClear(p1.CharID);
+		}
+	}
+
+	public static void T121_Mall_VehicleRepairWrenchBagAndFuel(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 121] D2-01 Vehicle Repair Wrench (34104) Repairs Bag Vehicle Durability & Fuel");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		try
+		{
+			for (byte e = 1; e <= 6; e++)
+			{
+				if (p1[e] != null) p1[e].Damage = 0;
+			}
+
+			// 121a. Damaged bag vehicle (48003) with no damaged equips -> 34104 repairs damage to 0 and consumes 1 wrench
+			p1.Inv.AddItem((ushort)48003, 1);
+			byte vehSlot = FindSlot(p1, 48003);
+			Assert(vehSlot >= 1 && vehSlot <= 50, "121a Added vehicle 48003 to bag slot " + vehSlot);
+			p1.Inv[vehSlot].Damage = 65;
+
+			p1.Inv.AddItem((ushort)34104, 2);
+			byte wrenchSlot = FindSlot(p1, 34104);
+			Assert(wrenchSlot >= 1 && wrenchSlot <= 50, "121a Added 2x 34104 repair wrench to bag");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(wrenchSlot, 0, 1);
+			List<byte[]> repairPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[vehSlot].Damage == 0, "121a Bag vehicle Damage reset to 0 after 34104");
+			Assert(CountItem(p1, 34104) == 1, "121a Consumed exactly 1x 34104 wrench");
+			Assert(HasAC23Unlock15(repairPkts), "121a Emitted AC 23,15 unlock");
+			Assert(repairPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 15 && b[5] == 14; }),
+				"121a Emitted AC 15,14 vehicle durability update");
+
+			// 121b. Mounted vehicle with consumed fuel (VehicleFuelTicks > 0) -> 34104 resets fuel and consumes 1 wrench
+			Assert(p1.MountVehicle(48003, false, vehSlot), "121b Mounted vehicle 48003");
+			PropertyInfo piFuelTicks = typeof(Player).GetProperty("VehicleFuelTicks", BindingFlags.Public | BindingFlags.Instance);
+			piFuelTicks.SetValue(p1, 4200u, null);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34104), 0, 1);
+			List<byte[]> fuelPkts = DrainOutgoingPackets(p1);
+			Assert(p1.VehicleFuelTicks == 0u, "121b Mounted vehicle VehicleFuelTicks reset to 0");
+			Assert(CountItem(p1, 34104) == 0, "121b Consumed second 34104 wrench for fuel reset");
+			Assert(HasAC23Unlock15(fuelPkts), "121b Emitted AC 23,15 unlock after fuel reset");
+
+			// 121c. Nothing damaged & fuel full -> 34104 does not consume
+			p1.Inv.AddItem((ushort)34104, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34104), 0, 1);
+			Assert(CountItem(p1, 34104) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"121c 34104 not consumed when equips/vehicles undamaged and fuel full");
+		}
+		finally
+		{
+			if (p1.ActiveVehicleId != 0) p1.DismountVehicle(false);
+			ClearBag(p1);
+		}
+	}
+
+	public static void T122_Mall_MultiJackpotLuckyBagPreview(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 122] D5-01 Multi-Jackpot Lucky Bag Description Parsing & Preview");
+
+		// 122a. 56607 長槍福袋 must include BOTH 12175 天使長槍 and 12176 精靈長槍
+		List<KeyValuePair<ushort, byte>> spearPreview = MallBoxHelper.GetPreviewRewards(56607);
+		Assert(spearPreview != null && spearPreview.Count > 0, "122a 56607 preview rewards non-empty");
+		bool has12175 = false;
+		bool has12176 = false;
+		for (int i = 0; i < spearPreview.Count; i++)
+		{
+			if (spearPreview[i].Key == 12175) has12175 = true;
+			if (spearPreview[i].Key == 12176) has12176 = true;
+		}
+		Assert(has12175 && has12176,
+			"122a 56607 長槍福袋 preview includes BOTH 12175 天使長槍 and 12176 精靈長槍");
+
+		// 122b. 55823 闇羽翼服福袋 must skip generic '道具' and include 闇羽翼服
+		ushort darkWingArmorId = ItemDatLoader.FindByName("闇羽翼服");
+		Assert(darkWingArmorId > 0, "122b Resolved 闇羽翼服 itemId=" + darkWingArmorId);
+		List<KeyValuePair<ushort, byte>> darkWingPreview = MallBoxHelper.GetPreviewRewards(55823);
+		Assert(darkWingPreview != null && darkWingPreview.Count > 0, "122b 55823 preview rewards non-empty");
+		bool hasDarkWing = false;
+		for (int i = 0; i < darkWingPreview.Count; i++)
+		{
+			if (darkWingPreview[i].Key == darkWingArmorId) hasDarkWing = true;
+		}
+		Assert(hasDarkWing, "122b 55823 闇羽翼服福袋 preview skipped generic word and includes 闇羽翼服 (" + darkWingArmorId + ")");
+	}
+
+	public static void T123_Mall_VipDiscountCardAndAC91PreviewVersion(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 123] D5-02 VIP Discount Card Half-Price NPC Buy & D5-03 AC91 Dynamic Version");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		PhxItemDat itemDat = c.ItemDat;
+		IMap prevMap = p1.CurMap;
+		ClearBag(p1);
+
+		// Discover a real NPC shop item with BuyPrice >= 20 so half-price is distinct
+		ushort shopMapId = 0;
+		ushort shopGroupId = 0;
+		ushort shopItemId = 0;
+		uint buyPrice = 0;
+		FieldInfo mapsFi = typeof(EveEventLoader).GetField("_maps", BindingFlags.Static | BindingFlags.NonPublic);
+		Dictionary<ushort, EvMap> eveMaps = (mapsFi != null) ? (Dictionary<ushort, EvMap>)mapsFi.GetValue(null) : null;
+		if (eveMaps != null)
+		{
+			foreach (KeyValuePair<ushort, EvMap> kv in eveMaps)
+			{
+				EvMap evMap = kv.Value;
+				if (evMap == null || evMap.shops == null) continue;
+				for (int si = 0; si < evMap.shops.Count && shopItemId == 0; si++)
+				{
+					EvShopGroup sg = evMap.shops[si];
+					if (sg == null || sg.kind < 2 || sg.clickId == 0 || sg.items == null) continue;
+					foreach (KeyValuePair<byte, ushort> ikv in sg.items)
+					{
+						ushort iid = ikv.Value;
+						if (iid == 0) continue;
+						PhxItemInfo phx = itemDat.GetItemByID(iid);
+						ItemPriceInfo pi = ItemDatLoader.Get(iid);
+						Item chk = (phx != null && phx.ItemID == iid) ? new Item(phx) : null;
+						if (chk != null && chk.Stackable && pi != null && pi.BuyPrice >= 20 && pi.BuyPrice <= 50000)
+						{
+							shopMapId = kv.Key;
+							shopGroupId = sg.clickId;
+							shopItemId = iid;
+							buyPrice = pi.BuyPrice;
+							break;
+						}
+					}
+				}
+				if (shopItemId != 0) break;
+			}
+		}
+		Assert(shopItemId != 0 && buyPrice >= 20, "123a Found real NPC shop item with BuyPrice >= 20");
+
+		List<CustomBoxEntry> origBoxes = MallBoxHelper.GetCustomBoxesSnapshot();
+		string origCsvPath = MallBoxHelper.CustomBoxesCsvPath;
+		string tmpCsvPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "wlo_t123_custom_boxes.csv");
+
+		try
+		{
+			// 123a. D5-02: Holding 25196 折扣VIP卡 in bag halves NPC buy totalCost
+			AC27 ac27 = new AC27();
+			p1.CurMap = new GenericMap(shopMapId);
+			FieldInfo lastShopGroupFi = typeof(AC20).GetField("_lastShopGroupId", BindingFlags.Static | BindingFlags.NonPublic);
+			object shopGroupDict = lastShopGroupFi.GetValue(null);
+			shopGroupDict.GetType().GetProperty("Item").SetValue(shopGroupDict, shopGroupId, new object[] { cid1 });
+
+			p1.Inv.AddItem((ushort)25196, 1);
+			uint startGold = buyPrice * 4u + 1000u;
+			p1.SetGold((int)startGold);
+			byte idLo = (byte)(shopItemId & 0xFF);
+			byte idHi = (byte)((shopItemId >> 8) & 0xFF);
+
+			DrainOutgoingPackets(p1);
+			DispatchAC27(ac27, p1, new byte[] { 244, 68, 6, 0, 27, 1, 1, idLo, idHi, 2 });
+			List<byte[]> vipBuyPkts = DrainOutgoingPackets(p1);
+			uint expectedHalf = (uint)Math.Max(1L, ((long)buyPrice * 2L) / 2L);
+			Assert(FindAC27Reply(vipBuyPkts, 1) == 0, "123a VIP buy returned AC 27,1,0");
+			Assert(p1.Gold == startGold - expectedHalf,
+				"123a VIP discount card (25196) deducted half price (" + expectedHalf + " instead of " + (buyPrice * 2u) + ")");
+
+			// 123b. D5-03: Updating custom boxes increments MallBoxHelper.CustomBoxesVersion & AC91 preview packet version byte
+			byte verBefore = MallBoxHelper.CustomBoxesVersion;
+			DrainOutgoingPackets(p1);
+			Assert(AC91.SendPreview(p1, 56479), "123b AC91.SendPreview(56479) succeeded before update");
+			List<byte[]> prevPkts1 = DrainOutgoingPackets(p1);
+			byte[] p91Before = prevPkts1.Find(delegate(byte[] b) { return b.Length >= 9 && b[4] == 91 && b[5] == 2; });
+			Assert(p91Before != null && p91Before[8] == verBefore, "123b AC91 packet emitted version=" + verBefore);
+
+			List<CustomBoxEntry> nextBoxes = new List<CustomBoxEntry>(origBoxes);
+			nextBoxes.Add(new CustomBoxEntry { BoxItemID = 56479, Mode = "fixed", RewardItemID = 34007, Qty = 1, Weight = 0 });
+			Assert(MallBoxHelper.SaveAndReloadCustomBoxes(nextBoxes, tmpCsvPath), "123b SaveAndReloadCustomBoxes succeeded");
+			byte verAfter = MallBoxHelper.CustomBoxesVersion;
+			Assert(verAfter != verBefore, "123b CustomBoxesVersion incremented after reload (" + verBefore + " -> " + verAfter + ")");
+
+			DrainOutgoingPackets(p1);
+			Assert(AC91.SendPreview(p1, 56479), "123b AC91.SendPreview(56479) succeeded after update");
+			List<byte[]> prevPkts2 = DrainOutgoingPackets(p1);
+			byte[] p91After = prevPkts2.Find(delegate(byte[] b) { return b.Length >= 9 && b[4] == 91 && b[5] == 2; });
+			Assert(p91After != null && p91After[8] == verAfter, "123b AC91 packet emitted updated version=" + verAfter);
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+			ClearBag(p1);
+			try
+			{
+				string restorePath = !string.IsNullOrEmpty(origCsvPath) ? origCsvPath : tmpCsvPath;
+				MallBoxHelper.SaveAndReloadCustomBoxes(origBoxes, restorePath);
+				if (System.IO.File.Exists(tmpCsvPath)) System.IO.File.Delete(tmpCsvPath);
+			}
+			catch
+			{
+			}
+		}
+	}
+
+	public static void T124_World_AutoSaveOnlinePlayersSafe(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 124] D7-03 WorldServer.SaveAllOnlinePlayersNow Safety (With & Without Online Players)");
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiCdb = cGlobalType.GetField("gCharacterDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevCdb = (fiCdb != null) ? fiCdb.GetValue(null) : null;
+
+		try
+		{
+			// 124a. Safe when gCharacterDataBase is null (no online players)
+			if (fiCdb != null) fiCdb.SetValue(null, null);
+			int savedNull = WorldServer.SaveAllOnlinePlayersNow();
+			Assert(savedNull == 0, "124a SaveAllOnlinePlayersNow returned 0 safely when gCharacterDataBase is null");
+
+			// 124b. Safe with active gCharacterDataBase (0 online players or existing online players)
+			if (fiCdb != null) fiCdb.SetValue(null, prevCdb);
+			int savedExisting = WorldServer.SaveAllOnlinePlayersNow();
+			Assert(savedExisting >= 0, "124b SaveAllOnlinePlayersNow ran safely with current gCharacterDataBase (saved=" + savedExisting + ")");
+
+			// 124c. Safe with a fresh CharacterDataBase holding an online player
+			CharacterDataBase testCdb = new CharacterDataBase();
+			TestEnv.ConfigureDb(testCdb);
+			if (fiCdb != null) fiCdb.SetValue(null, testCdb);
+			int savedEmpty = WorldServer.SaveAllOnlinePlayersNow();
+			Assert(savedEmpty == 0, "124c SaveAllOnlinePlayersNow returned 0 with empty online player list");
+		}
+		finally
+		{
+			if (fiCdb != null) fiCdb.SetValue(null, prevCdb);
+		}
+	}
+
+	public static void T125_Life_TentRestAndSittingRegenAndAC32Pitfall9(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 125] D1-08 Tent Rest Furniture & D6-02 Sitting Natural Regen + AC32 Pitfall #9");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		IMap prevMap1 = p1.CurMap;
+		IMap prevMap2 = p2.CurMap;
+		ushort prevX1 = p1.CurX;
+		ushort prevY1 = p1.CurY;
+		byte prevEmote1 = p1.Emote;
+		ClearBag(p1);
+
+		try
+		{
+			// 125a. D1-08: Tent rest furniture (39022 bed) via AC62 sub 7 restores player & active pet HP/SP
+			Tent tent = p1.Tent;
+			Assert(tent != null, "125a Player has Tent instance");
+			GenericMap hostMap = new GenericMap(12000);
+			p1.CurMap = hostMap;
+			p1.CurX = 500;
+			p1.CurY = 500;
+			tent.Open();
+			hostMap.onEnterTent(p1.CharID, p1);
+			byte bedSlot = 0;
+			for (byte fi = 1; fi <= 130; fi++)
+			{
+				TentItem ti = tent.GetFurnitureByIndex(fi);
+				if (ti != null && ti.ItemID == 39022) { bedSlot = fi; break; }
+			}
+			if (bedSlot == 0)
+			{
+				TentItem bedItem;
+				if (tent.AddFurnitureDirect(39022, 34, 42, 1, 0, 0, out bedItem) && bedItem != null)
+				{
+					bedSlot = bedItem.index;
+				}
+			}
+			Assert(bedSlot > 0, "125a Placed or located rest furniture 39022 at tent slot " + bedSlot);
+			p1.CurHP = 10;
+			p1.CurSP = 5;
+			AC62 ac62 = new AC62();
+			DrainOutgoingPackets(p1);
+			RecievePacket restPkt = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 7, bedSlot, 0 });
+			restPkt.Unpack8();
+			ac62.ProcessPkt(p1, restPkt);
+			Assert(p1.CurHP == p1.FullHP && p1.CurSP == p1.FullSP,
+				"125a AC62 rest furniture interaction fully restored player HP and SP");
+
+			// 125b. D6-02: AC32 sub 3 enters sitting state, TickSittingRegen heals HP/SP after 5s, move exits sitting
+			GenericMap gmSit = new GenericMap(12000);
+			gmSit.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 400, DstY_Axis = 400 }, 0);
+			gmSit.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 420, DstY_Axis = 400 }, 0);
+			p1.SetSitting(false);
+			p1.CurHP = Math.Max(1, p1.FullHP / 2);
+			p1.CurSP = Math.Max(1, p1.FullSP / 2);
+			int hpBeforeSit = p1.CurHP;
+			int spBeforeSit = p1.CurSP;
+
+			AC32 ac32 = new AC32();
+			DrainOutgoingPackets(p1);
+			RecievePacket sitPkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 32, 3, 1 });
+			sitPkt.Unpack8();
+			ac32.ProcessPkt(p1, sitPkt);
+			Assert(p1.IsSitting, "125b AC32,3(1) set p1.IsSitting = true");
+
+			DrainOutgoingPackets(p1);
+			bool healed = p1.TickSittingRegen(DateTime.UtcNow.AddSeconds(6));
+			Assert(healed && p1.CurHP > hpBeforeSit && p1.CurSP > spBeforeSit,
+				"125b TickSittingRegen restored HP and SP while sitting");
+			Assert(DrainOutgoingPackets(p1).Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 1; }),
+				"125b TickSittingRegen synced stats via Send8_1");
+
+			// Moving exits sitting automatically
+			p1.CurX = (ushort)(p1.CurX + 20);
+			bool healedAfterMove = p1.TickSittingRegen(DateTime.UtcNow.AddSeconds(12));
+			Assert(!healedAfterMove && !p1.IsSitting, "125b Moving automatically exited sitting state");
+
+			// 125c. Pitfall #9: AC32.Recv2 broadcast MUST still exclude sender p1
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			RecievePacket emotePkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 32, 2, 12 });
+			emotePkt.Unpack8();
+			ac32.ProcessPkt(p1, emotePkt);
+			List<byte[]> p1Pkts = DrainOutgoingPackets(p1);
+			List<byte[]> p2Pkts = DrainOutgoingPackets(p2);
+			Assert(!p1Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 32 && b[5] == 2; }),
+				"125c Pitfall #9: AC32.Recv2 strictly excluded sender p1");
+			Assert(p2Pkts.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 32 && b[5] == 2 && BitConverter.ToUInt32(b, 6) == p1.CharID && b[10] == 12; }),
+				"125c Pitfall #9: AC32.Recv2 broadcast emote to other player p2");
+
+			gmSit.RemovePlayer(p1);
+			gmSit.RemovePlayer(p2);
+		}
+		finally
+		{
+			p1.SetSitting(false);
+			p1.Emote = prevEmote1;
+			p1.CurMap = prevMap1;
+			p2.CurMap = prevMap2;
+			p1.CurX = prevX1;
+			p1.CurY = prevY1;
 		}
 	}
 

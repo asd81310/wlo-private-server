@@ -3020,4 +3020,391 @@ static partial class Phase4Tests
 		}
 	}
 
+
+	public static void T116_Battle_C01SkillClassificationAndWisStatusFormula(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 116] C-01 Skill Classification (11051/11080/12043/12048/15100) & C-06 WIS Status Formula");
+
+		SkillInfo sk11051 = SkillDatLoader.Get(11051);
+		Assert(sk11051 != null, "116a: Skill 11051 (Ice Freeze) loaded from Skill.dat");
+		Assert(!sk11051.IsReviveSkill(), "116a: 11051 must NOT be classified as a revive skill");
+		Assert(!sk11051.IsCureSkill(), "116a: 11051 must NOT be classified as a cure skill");
+		Assert(sk11051.StatusType == BattleStatusType.Freeze, "116a: 11051 StatusType is Freeze (actual=" + sk11051.StatusType + ")");
+
+		SkillInfo sk11080 = SkillDatLoader.Get(11080);
+		Assert(sk11080 != null, "116b: Skill 11080 (Water Mirror Shield) loaded from Skill.dat");
+		Assert(!sk11080.IsCureSkill(), "116b: 11080 must NOT be classified as a cure/cleanse skill");
+		Assert(!sk11080.IsReviveSkill(), "116b: 11080 must NOT be classified as a revive skill");
+		Assert(sk11080.EffectType == 4, "116b: 11080 EffectType == 4 (actual=" + sk11080.EffectType + ")");
+		Assert(sk11080.StatusType == BattleStatusType.None, "116b: 11080 StatusType == None");
+
+		SkillInfo sk12043 = SkillDatLoader.Get(12043);
+		Assert(sk12043 != null, "116c: Skill 12043 (Awaken) loaded from Skill.dat");
+		Assert(sk12043.IsCureSkill(), "116c: 12043 is classified as a cure/cleanse skill");
+		Assert(sk12043.StatusType == BattleStatusType.None, "116c: 12043 must NOT be classified as Stone/Seal (actual=" + sk12043.StatusType + ")");
+
+		SkillInfo sk12048 = SkillDatLoader.Get(12048);
+		Assert(sk12048 != null, "116d: Skill 12048 (Thaw) loaded from Skill.dat");
+		Assert(sk12048.IsCureSkill(), "116d: 12048 is classified as a cure/cleanse skill");
+		Assert(sk12048.StatusType == BattleStatusType.None, "116d: 12048 must NOT be classified as Seal/Stone (actual=" + sk12048.StatusType + ")");
+
+		SkillInfo sk15100 = SkillDatLoader.Get(15100);
+		Assert(sk15100 != null && sk15100.IsCureSkill() && sk15100.StatusType == BattleStatusType.None,
+			"116e: 15100 (Antidote) is cure skill with StatusType == None");
+
+		SkillInfo sk11053 = SkillDatLoader.Get(11053);
+		Assert(sk11053 != null && sk11053.IsReviveSkill(), "116f: 11053 (Revive) is recognized by IsReviveSkill()");
+
+		// C-06: WIS differential affects status hit chance
+		int lowWisChance = BattleManager.CalcStatusSuccessChance(sk11051, 10, 80, RebornJob.none, RebornJob.none);
+		int highWisChance = BattleManager.CalcStatusSuccessChance(sk11051, 120, 20, RebornJob.none, RebornJob.none);
+		Assert(highWisChance > lowWisChance,
+			"116g: Higher caster WIS yields higher status hit chance (high=" + highWisChance + ", low=" + lowWisChance + ")");
+	}
+
+	public static void T117_Battle_C02EffectType4ShieldProtectsAllyWithoutDamagingMob(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1; GameMap sharedMap = c.Map;
+		Console.WriteLine("[Test 117] C-02 EffectType==4 Shield Protects Ally & Does Not Damage Enemy");
+
+		byte prevActivePet = p1.ActivePetSlot;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.FillHP();
+			p1.FillSP();
+			p1.SetBaseStat((byte)30, (ushort)20);
+
+			PetData pet = PetHelper.CreateByNpcId(14162);
+			Assert(pet != null && p1.AddPet(pet, false), "117a: Added companion pet");
+			pet.FullRestore();
+			p1.SetActivePet(pet.Slot, false);
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17001; mobInfo.Name = "ShieldDummy"; mobInfo.Level = 5;
+			mobInfo.HP = 5000; mobInfo.SP = 10; mobInfo.STR = 1; mobInfo.CON = 1; mobInfo.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "117a: Started wild battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "117b: Retrieved BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList sessParts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			System.Collections.IList sessMobs = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess);
+			object part0 = sessParts[0];
+			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
+
+			MethodInfo execPlayerMi = typeof(BattleManager).GetMethod("ExecuteParticipantSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(execPlayerMi != null, "117b: Found ExecuteParticipantSkillTurn");
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+
+			// Cast 11080 (Water Mirror Shield, EffectType=4) on self (4,2)
+			object shieldTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(shieldTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(shieldTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(shieldTurn, (byte)4);
+			pendingTurnType.GetField("DstY").SetValue(shieldTurn, (byte)2);
+			pendingTurnType.GetField("SkillId").SetValue(shieldTurn, (ushort)11080);
+
+			p1.CurSP = Math.Max(p1.FullSP, 200);
+			DrainOutgoingPackets(p1);
+			execPlayerMi.Invoke(null, new object[] { sess, part0, shieldTurn });
+			List<byte[]> pkts = DrainOutgoingPackets(p1);
+
+			int shieldTurns = (int)part0.GetType().GetField("ShieldTurns").GetValue(part0);
+			Assert(mob0.CurHP == 5000, "117c: EffectType=4 shield did NOT damage mob (mobHP=" + mob0.CurHP + ")");
+			Assert(shieldTurns == 3, "117c: Player ShieldTurns set to 3 (actual=" + shieldTurns + ")");
+
+			bool foundShieldPkt = false;
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				// Header(4) + AC(50,1) + bodyLen(2) + srcX(1) + srcY(1) + skill(2) + pad(1) + tCnt(1) + dstX(1) + dstY(1) + hit(1) + atkType(1) + eCnt(1) + dmgType(1) + amount(4) + sign(1) = 25 bytes
+				if (b != null && b.Length >= 25 && b[4] == 50 && b[5] == 1 &&
+					b[14] == 4 && b[15] == 2 && b[16] == 1 && b[17] == 4 && b[19] == 25 &&
+					BitConverter.ToUInt32(b, 20) == 0u && b[24] == 0)
+				{
+					foundShieldPkt = true;
+					break;
+				}
+			}
+			Assert(foundShieldPkt, "117d: Emitted AC 50,1 shield packet (dst=(4,2), hit=1, atkType=4, DmgType=25, Amount=0, Sign=0)");
+
+			// Cast 11080 targeting pet tile (3,2)
+			pendingTurnType.GetField("DstX").SetValue(shieldTurn, (byte)3);
+			pendingTurnType.GetField("DstY").SetValue(shieldTurn, (byte)2);
+			p1.CurSP = Math.Max(p1.FullSP, 200);
+			execPlayerMi.Invoke(null, new object[] { sess, part0, shieldTurn });
+			int petShieldTurns = (int)part0.GetType().GetField("PetShieldTurns").GetValue(part0);
+			Assert(petShieldTurns == 3 && mob0.CurHP == 5000, "117e: Casting EffectType=4 on pet (3,2) sets PetShieldTurns=3 without damaging mob");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T118_Battle_C03PlayerHealsPetAndPetHealsPlayer(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1; GameMap sharedMap = c.Map;
+		Console.WriteLine("[Test 118] C-03 Player Heals Injured Pet at (3,2) & Pet Heals Injured Player at (4,2)");
+
+		byte prevActivePet = p1.ActivePetSlot;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.FillHP();
+			p1.FillSP();
+			p1.SetBaseStat((byte)29, (ushort)40);
+
+			PetData pet = PetHelper.CreateByNpcId(14162);
+			Assert(pet != null && p1.AddPet(pet, false), "118a: Added companion pet");
+			pet.FullRestore();
+			p1.SetActivePet(pet.Slot, false);
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17001; mobInfo.Name = "HealDummy"; mobInfo.Level = 5;
+			mobInfo.HP = 5000; mobInfo.SP = 10; mobInfo.STR = 1; mobInfo.CON = 1; mobInfo.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "118a: Started wild battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "118b: Retrieved BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList sessParts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = sessParts[0];
+
+			MethodInfo execPlayerMi = typeof(BattleManager).GetMethod("ExecuteParticipantSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execPetMi = typeof(BattleManager).GetMethod("ExecuteParticipantPetTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(execPlayerMi != null && execPetMi != null, "118b: Found player/pet skill turn methods");
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+
+			// 1. Injure pet and have player cast 11042 (Heal, EffectType=7) targeting pet tile (3,2)
+			pet.CurHP = 10;
+			int petHpBefore = pet.CurHP;
+			object healPetTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(healPetTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(healPetTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(healPetTurn, (byte)3);
+			pendingTurnType.GetField("DstY").SetValue(healPetTurn, (byte)2);
+			pendingTurnType.GetField("SkillId").SetValue(healPetTurn, (ushort)11042);
+
+			p1.CurSP = Math.Max(p1.FullSP, 200);
+			DrainOutgoingPackets(p1);
+			execPlayerMi.Invoke(null, new object[] { sess, part0, healPetTurn });
+			List<byte[]> healPetPkts = DrainOutgoingPackets(p1);
+
+			Assert(pet.CurHP > petHpBefore, "118c: Player heal on (3,2) restored pet HP (" + petHpBefore + " -> " + pet.CurHP + ")");
+			bool foundPetHealPkt = false;
+			for (int i = 0; i < healPetPkts.Count; i++)
+			{
+				byte[] b = healPetPkts[i];
+				if (b != null && b.Length >= 25 && b[4] == 50 && b[5] == 1 &&
+					b[14] == 3 && b[15] == 2 && b[16] == 1 && b[17] == 4 && b[19] == 25 &&
+					BitConverter.ToUInt32(b, 20) > 0u && b[24] == 0)
+				{
+					foundPetHealPkt = true;
+					break;
+				}
+			}
+			Assert(foundPetHealPkt, "118d: Emitted AC 50,1 heal packet targeting pet tile (3,2)");
+
+			// 2. Injure player and have pet cast 11042 targeting player tile (4,2)
+			p1.CurHP = 10;
+			int playerHpBefore = p1.CurHP;
+			pet.CurSP = Math.Max(pet.FullSP, 200);
+			object petHealPlayerTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(petHealPlayerTurn, -1);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(petHealPlayerTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(petHealPlayerTurn, (byte)4);
+			pendingTurnType.GetField("DstY").SetValue(petHealPlayerTurn, (byte)2);
+			pendingTurnType.GetField("SkillId").SetValue(petHealPlayerTurn, (ushort)11042);
+
+			DrainOutgoingPackets(p1);
+			execPetMi.Invoke(null, new object[] { sess, part0, pet, petHealPlayerTurn });
+			List<byte[]> petHealPkts = DrainOutgoingPackets(p1);
+
+			Assert(p1.CurHP > playerHpBefore, "118e: Pet heal on (4,2) restored player HP (" + playerHpBefore + " -> " + p1.CurHP + ")");
+			bool foundPlayerHealPkt = false;
+			for (int i = 0; i < petHealPkts.Count; i++)
+			{
+				byte[] b = petHealPkts[i];
+				if (b != null && b.Length >= 25 && b[4] == 50 && b[5] == 1 &&
+					b[14] == 4 && b[15] == 2 && b[16] == 1 && b[17] == 4 && b[19] == 25 &&
+					BitConverter.ToUInt32(b, 20) > 0u && b[24] == 0)
+				{
+					foundPlayerHealPkt = true;
+					break;
+				}
+			}
+			Assert(foundPlayerHealPkt, "118f: Emitted AC 50,1 heal packet from pet targeting player tile (4,2)");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T119_Battle_P01PetVictoryExpAppliesPlayerMultiplier(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1; GameMap sharedMap = c.Map;
+		Console.WriteLine("[Test 119] P-01 Active Surviving Pet Applies Player 2x EXP Multiplier & High-Level Curve");
+
+		byte prevActivePet = p1.ActivePetSlot;
+		double prevMult = p1.ExpBoostMultiplier;
+		DateTime prevUntil = p1.ExpBoostUntil;
+		try
+		{
+			Assert(BattleManager.CalcPetMobBaseExp(1) == 40L, "119a: Lv.1 pet base EXP keeps legacy floor (40)");
+			Assert(BattleManager.CalcPetMobBaseExp(50) > (50L * 25L + 15L),
+				"119a: High-level mob pet base EXP scales above linear 25*Lv+15");
+
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.FillHP();
+			p1.FillSP();
+
+			PetData pet = PetHelper.CreateByNpcId(14162);
+			Assert(pet != null && p1.AddPet(pet, false), "119b: Added companion pet");
+			pet.Level = 30;
+			pet.TotalExp = PetData.ExpForLevel(30, false);
+			pet.FullRestore();
+			p1.SetActivePet(pet.Slot, false);
+
+			MethodInfo finishMi = typeof(BattleManager).GetMethod("FinishBattle", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(finishMi != null, "119b: Found FinishBattle");
+
+			// Battle 1: 1x EXP multiplier
+			p1.ExpBoostMultiplier = 1.0;
+			p1.ExpBoostUntil = DateTime.MinValue;
+			NpcInfo mob1 = new NpcInfo();
+			mob1.NpcID = 17001; mob1.Name = "ExpMob1x"; mob1.Level = 20;
+			mob1.HP = 100; mob1.SP = 10; mob1.STR = 1; mob1.CON = 1; mob1.AGI = 1;
+			List<NpcInfo> mobs1 = new List<NpcInfo>();
+			mobs1.Add(mob1);
+			Assert(BattleManager.StartWildBattle(p1, mobs1, 140), "119c: Started 1x EXP battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs1 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs1) && tArgs1[1] != null, "119c: Retrieved 1x BattleSession");
+			long expBefore1x = pet.TotalExp;
+			finishMi.Invoke(null, new object[] { tArgs1[1], true, false });
+			long petGain1x = pet.TotalExp - expBefore1x;
+			Assert(petGain1x > 0L, "119c: Pet gained EXP at 1x (gain=" + petGain1x + ")");
+
+			// Battle 2: 2x EXP multiplier
+			p1.ExpBoostMultiplier = 2.0;
+			p1.ExpBoostUntil = DateTime.Now.AddMinutes(30);
+			Assert(Math.Abs(p1.GetActiveExpMultiplier() - 2.0) < 0.001, "119d: Player 2x EXP multiplier active");
+			NpcInfo mob2 = new NpcInfo();
+			mob2.NpcID = 17001; mob2.Name = "ExpMob2x"; mob2.Level = 20;
+			mob2.HP = 100; mob2.SP = 10; mob2.STR = 1; mob2.CON = 1; mob2.AGI = 1;
+			List<NpcInfo> mobs2 = new List<NpcInfo>();
+			mobs2.Add(mob2);
+			Assert(BattleManager.StartWildBattle(p1, mobs2, 140), "119d: Started 2x EXP battle");
+
+			object[] tArgs2 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs2) && tArgs2[1] != null, "119d: Retrieved 2x BattleSession");
+			long expBefore2x = pet.TotalExp;
+			finishMi.Invoke(null, new object[] { tArgs2[1], true, false });
+			long petGain2x = pet.TotalExp - expBefore2x;
+			Assert(petGain2x == petGain1x * 2L,
+				"119e: Pet gained exact 2x EXP with 2x EXP potion (1x=" + petGain1x + ", 2x=" + petGain2x + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.ExpBoostMultiplier = prevMult;
+			p1.ExpBoostUntil = prevUntil;
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T120_Battle_R01AC44PartnerRebornLokaSwitchesNpcIdAndUpgradesEquip(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 120] R-01 AC44 Partner Reborn Switches Loka 14162->31025, Upgrades 10063->10077 & Blocks Wild Mobs");
+
+		Wonderland_Private_Server.ActionCodes.AC44 ac44 = new Wonderland_Private_Server.ActionCodes.AC44();
+		try
+		{
+			BattleManager.ForceClear(cid1);
+
+			ushort mappedLoka;
+			Assert(PetHelper.TryGetClassicRebornNpcId(14162, out mappedLoka) && mappedLoka == 31025,
+				"120a: TryGetClassicRebornNpcId(14162) == 31025");
+			ushort mappedWild;
+			Assert(!PetHelper.TryGetClassicRebornNpcId(17001, out mappedWild),
+				"120a: Wild monster 17001 is NOT in rebornable companion table");
+
+			// 1. Add Loka (14162) with her default weapon 10063 in slot 3 (EquipIds[2])
+			PetData loka = PetHelper.CreateByNpcId(14162);
+			Assert(loka != null, "120b: Created Loka (14162)");
+			loka.EnsureArrays();
+			Assert(loka.EquipIds[2] == 10063, "120b: Base Loka starts with exclusive weapon 10063");
+			loka.Level = 30;
+			loka.TotalExp = PetData.ExpForLevel(30, false);
+			loka.Amity = 60;
+			loka.Reborn = false;
+			loka.FullRestore();
+			Assert(p1.AddPet(loka, false), "120b: Added Loka to slot 1");
+
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, loka.Slot));
+			List<byte[]> lokaPkts = DrainOutgoingPackets(p1);
+
+			Assert(HasAc44Result(lokaPkts, Wonderland_Private_Server.ActionCodes.AC44.ResultSuccess) && HasAc20Unlock(lokaPkts),
+				"120c: AC44 reborn succeeded for Loka with ResultSuccess + 20,8");
+			Assert(loka.Reborn && loka.NpcID == 31025 && loka.Level == 1,
+				"120c: Loka switched to reborn NpcID=31025, Reborn=true, Level=1 (actual NpcID=" + loka.NpcID + ")");
+			Assert(loka.EquipIds[2] == 10077,
+				"120d: Loka exclusive weapon upgraded 10063 -> 10077 (actual=" + loka.EquipIds[2] + ")");
+
+			// 2. Wild monster (17001) must be rejected by AC44
+			PetData wildMob = new PetData();
+			wildMob.NpcID = 17001;
+			wildMob.Name = "WildMob";
+			wildMob.Level = 50;
+			wildMob.Amity = 100;
+			wildMob.Reborn = false;
+			wildMob.EnsureArrays();
+			Assert(p1.AddPet(wildMob, false), "120e: Added wild monster 17001 to slot 2");
+
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, wildMob.Slot));
+			List<byte[]> wildPkts = DrainOutgoingPackets(p1);
+
+			Assert(HasAc44Result(wildPkts, Wonderland_Private_Server.ActionCodes.AC44.ResultNotGrowable) && HasAc20Unlock(wildPkts),
+				"120f: AC44 rejected wild monster 17001 with ResultNotGrowable (6) + 20,8");
+			Assert(!wildMob.Reborn && wildMob.NpcID == 17001,
+				"120f: Wild monster remained unchanged (Reborn=false, NpcID=17001)");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }
