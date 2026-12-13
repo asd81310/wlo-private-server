@@ -1,0 +1,344 @@
+﻿[docs/02] AC 29 is not documented yet - add it after verifying (see docs/05 Protocol-First SOP).
+
+################################################################
+## ac 29 0
+################################################################
+AC 29 (0x1d): RECV(S->C)=0x006dd99b  SEND(C->S)=0x006c45e6
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC29 @ 0x006dd99b (ceiling 0x006ddb93, inside (no function)) -> PseudoDisassembler ===== */
+  006dd99b: MOV EAX,dword ptr [EBP + -0x8]
+  006dd99e: XOR EBX,EBX
+  006dd9a0: MOV BL,byte ptr [EAX]
+  006dd9a2: CMP EBX,0x8
+  006dd9a5: JA 0x006e3362
+  006dd9ab: JMP dword ptr [EBX*0x4 + 0x6dd9b2]
+  006dd9b2: BOUND ESI,dword ptr [EBX]
+  006dd9b4: OUTSB DX,ESI
+  006dd9b5: ADD DH,DL
+  006dd9b7: FLDCW word ptr [EBP]
+  006dd9ba: OUTSD DX,ESI
+  006dd9bb: FISUBR dword ptr [EBP]
+  006dd9be: OR BL,BL
+  006dd9c0: INSD ES:EDI,DX
+  006dd9c1: ADD byte ptr [EDI],DH
+  006dd9c3: FLD extended double ptr [EBP]
+  006dd9c6: DEC EBX
+  006dd9c7: FLD extended double ptr [EBP]
+  006dd9ca: POP ESP
+  006dd9cb: FLD extended double ptr [EBP]
+  006dd9ce: INSD ES:EDI,DX
+  006dd9cf: FLD extended double ptr [EBP]
+  006dd9d2: SBB BL,0x6d
+  006dd9d5: ADD byte ptr [EBP + 0xfff52c85],CL
+  006dd9db: CALL dword ptr [EAX + -0x47]
+  006dd9de: ADD AL,0x0
+  006dd9e0: ADD byte ptr [EAX],AL
+  006dd9e2: MOV EDX,0x2
+  006dd9e7: MOV EAX,dword ptr [EBP + -0x8]
+  006dd9ea: CALL 0x0040432c
+  006dd9ef: MOV EDX,dword ptr [EBP + 0xfffff52c]
+  006dd9f5: MOV EAX,dword ptr [EBP + -0x4]
+  006dd9f8: CALL 0x00504b78
+  006dd9fd: MOV ESI,EAX
+  006dd9ff: MOV EAX,[0x008b56a0]
+  006dda04: MOV EAX,dword ptr [EAX]
+  006dda06: MOV EDX,ESI
+  006dda08: CALL 0x00822e9c
+  006dda0d: TEST AL,AL
+  006dda0f: JZ 0x006dda40
+  006dda11: PUSH 0x6e5a80
+  006dda16: LEA EDX,[EBP + 0xfffff528]
+  006dda1c: MOV EAX,ESI
+  006dda1e: CALL 0x00409534
+  006dda23: PUSH dword ptr [EBP + 0xfffff528]
+  006dda29: PUSH 0x6e5840
+  006dda2e: LEA EAX,[EBP + -0x24]
+  006dda31: MOV EDX,0x3
+  006dda36: CALL 0x004041e4
+  006dda3b: JMP 0x006e3362
+
+/* --- Local jump table @ 0x006dd9b2 --- */
+  [0] -> 0x006e3362
+      006e3362: XOR EAX,EAX
+      006e3364: POP EDX
+      006e3365: POP ECX
+      006e3366: POP ECX
+      006e3367: MOV dword ptr FS:[EAX],EDX
+      006e336a: PUSH 0x6e34ed
+      006e336f: LEA EAX,[EBP + 0xfffff3c8]
+      006e3375: MOV EDX,0x5a
+      006e337a: CALL 0x00403ec8
+      006e337f: LEA EAX,[EBP + 0xfffff538]
+      006e3385: MOV EDX,0x8
+      006e338a: CALL 0x00403ec8
+      006e338f: LEA EAX,[EBP + 0xfffff578]
+      006e3395: MOV EDX,0x2
+      006e339a: CALL 0x00403ec8
+      006e339f: LEA EAX,[EBP + 0xfffff580]
+  [1] -> 0x006dd9d6
+      006dd9d6: LEA EAX,[EBP + 0xfffff52c]
+      006dd9dc: PUSH EAX
+      006dd9dd: MOV ECX,0x4
+      006dd9e2: MOV EDX,0x2
+      006dd9e7: MOV EAX,dword ptr [EBP + -0x8]
+      006dd9ea: CALL 0x0040432c
+      006dd9ef: MOV EDX,dword ptr [EBP + 0xfffff52c]
+      006dd9f5: MOV EAX,dword ptr [EBP + -0x4]
+      006dd9f8: CALL 0x00504b78
+      006dd9fd: MOV ESI,EAX
+      006dd9ff: MOV EAX,[0x008b56a0]
+      006dda04: MOV EAX,dword ptr [EAX]
+      006dda06: MOV EDX,ESI
+      006dda08: CALL 0x00822e9c
+      006dda0d: TEST AL,AL
+      006dda0f: JZ 0x006dda40
+  [2] -> 0x006dda6f
+      006dda6f: LEA EAX,[EBP + 0xfffff520]
+      006dda75: PUSH EAX
+      006dda76: MOV ECX,0x4
+      006dda7b: MOV EDX,0x2
+      006dda80: MOV EAX,dword ptr [EBP + -0x8]
+      006dda83: CALL 0x0040432c
+      006dda88: MOV EDX,dword ptr [EBP + 0xfffff520]
+      006dda8e: MOV EAX,dword ptr [EBP + -0x4]
+      006dda91: CALL 0x00504b78
+      006dda96: MOV ESI,EAX
+      006dda98: MOV EAX,[0x008b56a0]
+      006dda9d: MOV EAX,dword ptr [EAX]
+      006dda9f: MOV EDX,ESI
+      006ddaa1: CALL 0x00822ec8
+      006ddaa6: TEST AL,AL
+      006ddaa8: JZ 0x006ddad9
+  [3] -> 0x006ddb08
+      006ddb08: PUSH 0x0
+      006ddb0a: PUSH 0x0
+      006ddb0c: MOV EAX,[0x008b4afc]
+      006ddb11: MOV EAX,dword ptr [EAX]
+      006ddb13: MOV ECX,0x7d0
+      006ddb18: MOV EDX,0x6e5ad0
+      006ddb1d: MOV EBX,dword ptr [EAX]
+      006ddb1f: CALL dword ptr [EBX + 0x9c]
+      006ddb25: MOV EDX,0x6e5ad0
+      006ddb2a: LEA EAX,[EBP + -0x24]
+      006ddb2d: CALL 0x00403f3c
+      006ddb32: JMP 0x006e3362
+  [4] -> 0x006ddb37
+      006ddb37: MOV EAX,[0x008b56a0]
+      006ddb3c: MOV EAX,dword ptr [EAX]
+      006ddb3e: MOV EDX,dword ptr [EBP + -0x8]
+      006ddb41: CALL 0x00823100
+      006ddb46: JMP 0x006e3362
+  [5] -> 0x006ddb4b
+      006ddb4b: MOV EAX,[0x008b5104]
+      006ddb50: MOV EAX,dword ptr [EAX]
+      006ddb52: MOV EDX,dword ptr [EAX]
+      006ddb54: CALL dword ptr [EDX + 0x20]
+      006ddb57: JMP 0x006e3362
+  [6] -> 0x006ddb5c
+      006ddb5c: MOV EAX,[0x008b4e98]
+      006ddb61: MOV EAX,dword ptr [EAX]
+      006ddb63: MOV EDX,dword ptr [EAX]
+      006ddb65: CALL dword ptr [EDX + 0x20]
+      006ddb68: JMP 0x006e3362
+  [7] -> 0x006ddb6d
+      006ddb6d: MOV EAX,[0x008b5104]
+      006ddb72: MOV EAX,dword ptr [EAX]
+      006ddb74: MOV byte ptr [EAX + 0x11c],0x0
+      006ddb7b: JMP 0x006e3362
+  [8] -> 0x006ddb80
+      006ddb80: MOV EAX,[0x008b5104]
+      006ddb85: MOV EAX,dword ptr [EAX]
+      006ddb87: MOV byte ptr [EAX + 0x11d],0x0
+      006ddb8e: JMP 0x006e3362
+
+/* --- Standalone callees from RECV AC29 --- */
+/* ===== RECV AC29 callee FUN_0040432c @ 0040432c ===== */
+
+void FUN_0040432c(int param_1,int param_2,int param_3,undefined4 param_4)
+
+{
+  int iVar1;
+  int iVar2;
+  
+  if ((param_1 != 0) && (iVar1 = *(int *)(param_1 + -4), iVar1 != 0)) {
+    iVar2 = param_2 + -1;
+    if (param_2 < 1) {
+      iVar2 = 0;
+    }
+    else if (iVar1 <= iVar2) goto LAB_0040435e;
+    if (-1 < param_3) {
+      if (iVar1 - iVar2 < param_3) {
+        param_3 = iVar1 - iVar2;
+      }
+      FUN_00403f8c(param_4,iVar2 + param_1,param_3);
+      return;
+    }
+  }
+LAB_0040435e:
+  FUN_00403ea4(param_4);
+  return;
+}
+
+
+/* ===== RECV AC29 callee FUN_00504b78 @ 00504b78 ===== */
+
+void FUN_00504b78(undefined4 param_1,undefined4 param_2)
+
+{
+  undefined4 *in_FS_OFFSET;
+  undefined4 uStack_2c;
+  undefined1 *puStack_28;
+  undefined1 *puStack_24;
+  undefined4 local_20;
+  undefined4 uStack_1c;
+  undefined1 *puStack_18;
+  undefined4 local_8;
+  
+  puStack_18 = (undefined1 *)0x504b8a;
+  local_8 = param_2;
+  FUN_004042d8(param_2);
+  local_20 = *in_FS_OFFSET;
+  *in_FS_OFFSET = &local_20;
+  puStack_28 = &LAB_00504beb;
+  uStack_2c = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_2c;
+  *in_FS_OFFSET = uStack_2c;
+  *in_FS_OFFSET = local_20;
+  puStack_18 = &LAB_00504c14;
+  uStack_1c = 0x504c0c;
+  puStack_24 = (undefined1 *)((int)register0x00000010 + -4);
+  FUN_00403ea4(&local_8,local_20,(int)register0x00000010 + -4);
+  return;
+}
+
+
+/* ===== RECV AC29 callee FUN_00409534 @ 00409534 ===== */
+
+void FUN_00409534(undefined4 param_1,undefined4 param_2)
+
+{
+  undefined4 local_8;
+  undefined1 local_4;
+  
+  local_4 = 0;
+  local_8 = param_1;
+  FUN_0040a288(param_2,&DAT_00409560,&local_8,0);
+  return;
+}
+
+
+/* ===== RECV AC29 callee FUN_004041e4 @ 004041e4 ===== */
+
+void FUN_004041e4(undefined4 param_1,int param_2)
+
+{
+  int iVar1;
+  int iVar2;
+  int iVar3;
+  int iVar4;
+  code *UNRECOVERED_JUMPTABLE;
+  
+  iVar2 = 0;
+  iVar3 = param_2;
+  do {
+    if (*(int *)((int)register0x00000010 + iVar3 * 4) != 0) {
+      iVar2 = iVar2 + *(int *)(*(int *)((int)register0x00000010 + iVar3 * 4) + -4);
+    }
+    iVar3 = iVar3 + -1;
+  } while (iVar3 != 0);
+  iVar2 = FUN_00403f68(iVar2);
+  iVar3 = iVar2;
+  do {
+    iVar1 = *(int *)((int)register0x00000010 + param_2 * 4);
+    iVar4 = iVar3;
+    if (iVar1 != 0) {
+      iVar4 = iVar3 + *(int *)(iVar1 + -4);
+      FUN_004028fc(iVar1,iVar3);
+    }
+    param_2 = param_2 + -1;
+    iVar3 = iVar4;
+  } while (param_2 != 0);
+  if (iVar2 != 0) {
+    *(int *)(iVar2 + -8) = *(int *)(iVar2 + -8) + -1;
+  }
+  FUN_00403ef8(param_1);
+                    /* WARNING: Could not recover jumptable at 0x0040422e. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*UNRECOVERED_JUMPTABLE)(UNRECOVERED_JUMPTABLE);
+  return;
+}
+
+
+/* ===== RECV AC29 callee FUN_00403ec8 @ 00403ec8 ===== */
+
+void FUN_00403ec8(int *param_1,int param_2)
+
+{
+  int *piVar1;
+  int iVar2;
+  
+  do {
+    iVar2 = *param_1;
+    if (iVar2 != 0) {
+      *param_1 = 0;
+      if (0 < *(int *)(iVar2 + -8)) {
+        LOCK();
+        piVar1 = (int *)(iVar2 + -8);
+        *piVar1 = *piVar1 + -1;
+        UNLOCK();
+        if (*piVar1 == 0) {
+          FUN_004027ac(iVar2 + -8);
+        }
+      }
+    }
+    param_1 = param_1 + 1;
+    param_2 = param_2 + -1;
+  } while (param_2 != 0);
+  return;
+}
+
+
+/* ===== RECV AC29 callee FUN_00403f3c @ 00403f3c ===== */
+
+void FUN_00403f3c(int *param_1,int param_2)
+
+{
+  int *piVar1;
+  int iVar2;
+  
+  if ((param_2 != 0) && (-1 < *(int *)(param_2 + -8))) {
+    LOCK();
+    *(int *)(param_2 + -8) = *(int *)(param_2 + -8) + 1;
+    UNLOCK();
+  }
+  LOCK();
+  iVar2 = *param_1;
+  *param_1 = param_2;
+  UNLOCK();
+  if ((iVar2 != 0) && (0 < *(int *)(iVar2 + -8))) {
+    LOCK();
+    piVar1 = (int *)(iVar2 + -8);
+    *piVar1 = *piVar1 + -1;
+    UNLOCK();
+    if (*piVar1 == 0) {
+      FUN_004027ac(iVar2 + -8);
+    }
+  }
+  return;
+}
+
+
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC29 @ 0x006c45e6 (ceiling 0x006c47bc, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006c45e6: MOV AL,byte ptr [EBP + -0x6]
+  006c45e9: DEC EAX
+  006c45ea: SUB AL,0x2
+  006c45ec: JC 0x006c4601
+  006c45ee: SUB AL,0x2
+  006c45f0: JC 0x006c469d
+  006c45f6: JZ 0x006c4739
+  006c45fc: JMP 0x006d15cd
+
+[re] saved: D:\Game\WLO\ghidra_out\re\last.txt

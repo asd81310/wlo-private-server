@@ -1,0 +1,102 @@
+﻿################################################################
+## decompile 0x00705e38
+################################################################
+/* ===== decompile FUN_00705e38 @ 00705e38 ===== */
+
+void FUN_00705e38(int param_1,int param_2)
+
+{
+  byte bVar1;
+  undefined1 *puVar2;
+  int iVar3;
+  undefined4 uVar4;
+  uint uVar5;
+  undefined4 *in_FS_OFFSET;
+  undefined4 uStack_30;
+  undefined *puStack_2c;
+  undefined1 *puStack_28;
+  undefined4 uStack_18;
+  undefined4 uStack_14;
+  uint uStack_10;
+  int iStack_c;
+  undefined4 uStack_8;
+  
+  uStack_18 = 0;
+  uStack_14 = 0;
+  puStack_28 = (undefined1 *)0x705e56;
+  uStack_8 = param_2;
+  FUN_004042d8(param_2);
+  puStack_2c = &UNK_0070605e;
+  uStack_30 = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_30;
+  puStack_28 = (undefined1 *)((int)register0x00000010 + -4);
+  if (*(byte *)(uStack_8 + 1) != 0) {
+    iStack_c = 1;
+    puStack_28 = (undefined1 *)((int)register0x00000010 + -4);
+    uStack_10 = (uint)*(byte *)(uStack_8 + 1);
+    do {
+      bVar1 = *(byte *)(uStack_8 + iStack_c + 1);
+      if (bVar1 < 0x59) {
+        uVar5 = (uint)bVar1;
+        *(undefined1 *)(param_1 + 6 + uVar5) = 1;
+        if (bVar1 < 0x1e) {
+          uVar4 = FUN_00865418(*(undefined4 *)PTR_DAT_008b4850,
+                               *(undefined4 *)(&DAT_008a8c6c + uVar5 * 4));
+          *(undefined4 *)(param_1 + 0x60 + uVar5 * 4) = uVar4;
+          if (*(int *)(param_1 + 0x60 + (uint)bVar1 * 4) == -1) {
+            FUN_00868c0c(*(undefined4 *)PTR_DAT_008b4850,*(undefined4 *)(&DAT_008a8c6c + uVar5 * 4),
+                         0,1,0);
+            uVar4 = FUN_00865418(*(undefined4 *)PTR_DAT_008b4850,
+                                 *(undefined4 *)(&DAT_008a8c6c + uVar5 * 4));
+            *(undefined4 *)(param_1 + 0x60 + uVar5 * 4) = uVar4;
+            if (*(int *)(param_1 + 0x60 + (uint)bVar1 * 4) == -1) {
+              FUN_00404170(&uStack_18,*(undefined4 *)PTR_DAT_008b4a38,&UNK_00706074,1,0);
+              FUN_00869a20(*(undefined4 *)PTR_DAT_008b4850,uStack_18,
+                           *(undefined4 *)(&DAT_008a8c6c + uVar5 * 4));
+              uVar4 = FUN_00865418(*(undefined4 *)PTR_DAT_008b4850,
+                                   *(undefined4 *)(&DAT_008a8c6c + uVar5 * 4));
+              *(undefined4 *)(param_1 + 0x60 + uVar5 * 4) = uVar4;
+            }
+          }
+        }
+      }
+      else {
+        *(byte *)(param_1 + 0x50c) = bVar1 + 0xa8;
+        iVar3 = FUN_00865418(*(undefined4 *)PTR_DAT_008b4850,
+                             *(undefined4 *)(&DAT_008a8c6c + (uint)*(byte *)(param_1 + 0x50c) * 4));
+        *(int *)(param_1 + 0x510) = iVar3;
+        if (iVar3 == -1) {
+          FUN_00868c0c(*(undefined4 *)PTR_DAT_008b4850,
+                       *(undefined4 *)(&DAT_008a8c6c + (uint)*(byte *)(param_1 + 0x50c) * 4),0,1,0);
+          iVar3 = FUN_00865418(*(undefined4 *)PTR_DAT_008b4850,
+                               *(undefined4 *)(&DAT_008a8c6c + (uint)*(byte *)(param_1 + 0x50c) * 4)
+                              );
+          *(int *)(param_1 + 0x510) = iVar3;
+          if (iVar3 == -1) {
+            FUN_00404170(&uStack_14,*(undefined4 *)PTR_DAT_008b4a38,&UNK_00706074,1,0);
+            FUN_00869a20(*(undefined4 *)PTR_DAT_008b4850,uStack_14,
+                         *(undefined4 *)(&DAT_008a8c6c + (uint)*(byte *)(param_1 + 0x50c) * 4));
+            uVar4 = FUN_00865418(*(undefined4 *)PTR_DAT_008b4850,
+                                 *(undefined4 *)
+                                  (&DAT_008a8c6c + (uint)*(byte *)(param_1 + 0x50c) * 4));
+            *(undefined4 *)(param_1 + 0x510) = uVar4;
+          }
+        }
+      }
+      iStack_c = iStack_c + 1;
+      uStack_10 = uStack_10 - 1;
+    } while (uStack_10 != 0);
+  }
+  puVar2 = puStack_28;
+  *in_FS_OFFSET = uStack_30;
+  puStack_28 = &UNK_00706065;
+  puStack_2c = (undefined *)0x706055;
+  FUN_00403ec8(&uStack_18,2,puVar2);
+  puStack_2c = (undefined *)0x70605d;
+  FUN_00403ea4(&uStack_8);
+  return;
+}
+
+
+
+[re] saved: D:\Game\WLO\ghidra_out\re\last.txt

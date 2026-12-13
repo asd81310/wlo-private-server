@@ -1,0 +1,46 @@
+﻿################################################################
+## decompile 0x007fdcd0
+################################################################
+/* ===== decompile FUN_007fdcd0 @ 007fdcd0 ===== */
+
+void FUN_007fdcd0(undefined4 param_1,undefined4 param_2)
+
+{
+  undefined1 *puVar1;
+  undefined4 uVar2;
+  int iVar3;
+  undefined4 *in_FS_OFFSET;
+  undefined4 uStack_1c;
+  undefined1 *puStack_18;
+  undefined1 *puStack_14;
+  undefined4 local_c;
+  undefined4 local_8;
+  
+  local_c = 0;
+  puStack_14 = (undefined1 *)0x7fdce7;
+  local_8 = param_2;
+  FUN_004042d8(param_2);
+  puStack_18 = &LAB_007fdd80;
+  uStack_1c = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_1c;
+  puStack_14 = (undefined1 *)((int)register0x00000010 + -4);
+  FUN_0040432c(local_8,2,4,&local_c);
+  uVar2 = FUN_00504b78(*(undefined4 *)PTR_DAT_008b45c0,local_c);
+  iVar3 = FUN_00802038(*(undefined4 *)PTR_DAT_008b45bc,uVar2);
+  if (iVar3 != 0) {
+    FUN_00818b30(*(undefined4 *)(PTR_DAT_008b4ed4 + iVar3 * 4),0);
+    if (*(int *)(*(int *)(*(int *)(PTR_DAT_008b4ed4 + iVar3 * 4) + 0x21ec) + 4) != 0) {
+      FUN_008158f4(*(int *)(PTR_DAT_008b4ed4 + iVar3 * 4),1,PTR_DAT_008b4ed4);
+    }
+  }
+  puVar1 = puStack_14;
+  *in_FS_OFFSET = uStack_1c;
+  puStack_14 = &LAB_007fdd87;
+  puStack_18 = (undefined1 *)0x7fdd7f;
+  FUN_00403ec8(&local_c,2,puVar1);
+  return;
+}
+
+
+
+[re] saved: D:\Game\WLO\ghidra_out\re\last.txt

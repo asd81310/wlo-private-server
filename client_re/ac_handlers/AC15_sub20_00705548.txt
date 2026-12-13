@@ -1,0 +1,40 @@
+﻿################################################################
+## decompile 0x00705548
+################################################################
+/* ===== decompile FUN_00705548 @ 00705548 ===== */
+
+void FUN_00705548(int param_1,int param_2)
+
+{
+  undefined1 uVar1;
+  undefined1 *puVar2;
+  undefined4 *in_FS_OFFSET;
+  undefined4 uStack_18;
+  undefined1 *puStack_14;
+  undefined1 *puStack_10;
+  undefined4 local_8;
+  
+  puStack_10 = (undefined1 *)0x70555a;
+  local_8 = param_2;
+  FUN_004042d8(param_2);
+  puStack_14 = &LAB_007055a8;
+  uStack_18 = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_18;
+  uVar1 = *(undefined1 *)(local_8 + 1);
+  *(undefined1 *)(param_1 + 4) = uVar1;
+  puStack_10 = (undefined1 *)((int)register0x00000010 + -4);
+  if (*(char *)(*(int *)PTR_DAT_008b56a0 + 0x1f16) == '\0') {
+    puStack_10 = (undefined1 *)((int)register0x00000010 + -4);
+    FUN_0070595c(param_1,uVar1,*(undefined1 *)(local_8 + 2));
+  }
+  puVar2 = puStack_10;
+  *in_FS_OFFSET = uStack_18;
+  puStack_10 = &LAB_007055af;
+  puStack_14 = (undefined1 *)0x7055a7;
+  FUN_00403ea4(&local_8,uStack_18,puVar2);
+  return;
+}
+
+
+
+[re] saved: D:\Game\WLO\ghidra_out\re\last.txt
