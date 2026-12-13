@@ -95,6 +95,7 @@ namespace DataFiles
 						itemPriceInfo.SellPrice = U32(array2, 118);
 						itemPriceInfo.Rank = array2[45];
 						itemPriceInfo.WearAt = array2[46];
+						itemPriceInfo.SpecialStatus = array2[47];
 						itemPriceInfo.Level = itemFlags;
 						itemPriceInfo.ItemFlags = itemFlags;
 						itemPriceInfo.IsUnreleased = (array2[112] != 0);
@@ -136,6 +137,7 @@ namespace DataFiles
 			}
 			_items = dictionary;
 			_byName = byName;
+			EquipmentPassiveHelper.ClearCache();
 			Loaded = true;
 			return true;
 		}

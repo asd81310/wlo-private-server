@@ -1,0 +1,561 @@
+using System;
+using System.Collections.Generic;
+using Game;
+using Game.Code;
+
+namespace DataFiles
+{
+	/// <summary>
+	/// Pure helper &amp; cache for Item.dat byte[47] (SpecialStatus) and description-based
+	/// combat equipment passives (crit, crit-damage armor, crit diamonds, anti-seal,
+	/// low-HP damage boost, damage reduction, and friendship brooch).
+	/// Strictly C# 5 compatible.
+	/// </summary>
+	public static class EquipmentPassiveHelper
+	{
+		public const byte SubFriendshipBrooch = 136;
+		public const byte SubCritWeapon = 137;
+		public const byte SubAntiSealDefault = 145;
+		public const byte SubForgeCritHalf = 161;
+		public const byte SubAntiSeal162 = 162;
+		public const byte SubCritDamageArmor = 165;
+		public const byte SubForgeCrit30To40A = 177;
+		public const byte SubForgeMaxHpArmor = 182;
+		public const byte SubHighCritWeapon = 185;
+		public const byte SubAntiSeal186 = 186;
+		public const byte SubDamageReduce = 190;
+		public const byte SubLowHpDamageBoost = 191;
+		public const byte SubForgeCrit30To40B = 203;
+
+		public const double MaxWeaponCritChance = 0.90;
+		public const double CritDamageArmorStep = 0.15;
+		public const double MaxAntiSealChance = 0.80;
+		public const double MaxLowHpDamageBonus = 0.30;
+		public const double MaxDamageReduction = 0.40;
+
+		private sealed class ParsedPassive
+		{
+			public ItemPriceInfo SourceInfo;
+			public byte SpecialStatus;
+			public byte Type;
+			public bool HasHighCritMult;
+			public int InnateCritPct;
+			public bool IsCritDmgArmor;
+			public int CritDiamondPct;
+			public int AntiSealPct;
+			public bool HasLowHpBoost;
+			public int LowHpBoostPct;
+			public int UniversalDmgReducePct;
+			public int PhysicalDmgReducePct;
+			public bool IsFriendshipBrooch;
+		}
+
+		private static readonly object _cacheLock = new object();
+		private static Dictionary<ushort, ParsedPassive> _cache = new Dictionary<ushort, ParsedPassive>();
+
+		public static void ClearCache()
+		{
+			lock (_cacheLock)
+			{
+				_cache.Clear();
+			}
+		}
+
+		private static string NormalizeText(string input)
+		{
+			if (string.IsNullOrEmpty(input)) return "";
+			char[] buf = new char[input.Length];
+			for (int i = 0; i < input.Length; i++)
+			{
+				char ch = input[i];
+				if (ch >= '\uFF10' && ch <= '\uFF19')
+				{
+					buf[i] = (char)('0' + (ch - '\uFF10'));
+				}
+				else if (ch >= '\uFF21' && ch <= '\uFF3A')
+				{
+					buf[i] = (char)('A' + (ch - '\uFF21'));
+				}
+				else if (ch >= '\uFF41' && ch <= '\uFF5A')
+				{
+					buf[i] = (char)('a' + (ch - '\uFF41'));
+				}
+				else if (ch == '\uFF05')
+				{
+					buf[i] = '%';
+				}
+				else if (ch == '\uFF0B')
+				{
+					buf[i] = '+';
+				}
+				else if (ch == '\u3000')
+				{
+					buf[i] = ' ';
+				}
+				else
+				{
+					buf[i] = ch;
+				}
+			}
+			return new string(buf);
+		}
+
+		private static bool IsAsciiDigit(char ch)
+		{
+			return ch >= '0' && ch <= '9';
+		}
+
+		private static bool TryExtractPercentBefore(string text, int keywordIdx, out int pct)
+		{
+			pct = 0;
+			if (string.IsNullOrEmpty(text) || keywordIdx <= 0 || keywordIdx > text.Length) return false;
+			int p = keywordIdx - 1;
+			while (p >= 0 && text[p] == ' ') p--;
+			if (p < 0 || text[p] != '%') return false;
+			int endDigits = p - 1;
+			int startDigits = endDigits;
+			while (startDigits >= 0 && IsAsciiDigit(text[startDigits]))
+			{
+				startDigits--;
+			}
+			startDigits++;
+			if (startDigits > endDigits) return false;
+			int val;
+			if (int.TryParse(text.Substring(startDigits, endDigits - startDigits + 1), out val) && val > 0)
+			{
+				pct = val;
+				return true;
+			}
+			return false;
+		}
+
+		private static bool TryExtractPercentAfter(string text, int startIdx, int maxWindow, out int pct)
+		{
+			pct = 0;
+			if (string.IsNullOrEmpty(text) || startIdx < 0 || startIdx >= text.Length) return false;
+			int limit = Math.Min(text.Length, startIdx + maxWindow);
+			for (int i = startIdx; i < limit; i++)
+			{
+				if (!IsAsciiDigit(text[i])) continue;
+				int j = i;
+				while (j < limit && IsAsciiDigit(text[j])) j++;
+				if (j < text.Length && text[j] == '%')
+				{
+					int val;
+					if (int.TryParse(text.Substring(i, j - i), out val) && val > 0)
+					{
+						pct = val;
+						return true;
+					}
+				}
+				i = j;
+			}
+			return false;
+		}
+
+		private static int ExtractFirstPercent(string text)
+		{
+			if (string.IsNullOrEmpty(text)) return 0;
+			int pct;
+			return TryExtractPercentAfter(text, 0, text.Length, out pct) ? pct : 0;
+		}
+
+		private static int ParseInnateCritPct(string desc, byte specialStatus)
+		{
+			if (!string.IsNullOrEmpty(desc))
+			{
+				int pos = 0;
+				while (pos < desc.Length)
+				{
+					int idx1 = desc.IndexOf("爆擊", pos, StringComparison.Ordinal);
+					int idx2 = desc.IndexOf("暴擊", pos, StringComparison.Ordinal);
+					int idx;
+					if (idx1 >= 0 && idx2 >= 0) idx = Math.Min(idx1, idx2);
+					else if (idx1 >= 0) idx = idx1;
+					else idx = idx2;
+					if (idx < 0) break;
+
+					// Skip references to crit diamonds (e.g. "可鑲嵌爆擊鑽" / "不可鑲嵌爆擊鑽")
+					if (idx + 2 < desc.Length && desc[idx + 2] == '鑽')
+					{
+						pos = idx + 3;
+						continue;
+					}
+
+					int pct;
+					if (TryExtractPercentBefore(desc, idx, out pct))
+					{
+						return pct;
+					}
+					if (idx + 2 < desc.Length && desc[idx + 2] == '率')
+					{
+						if (TryExtractPercentAfter(desc, idx + 3, 10, out pct))
+						{
+							return pct;
+						}
+					}
+					pos = idx + 2;
+				}
+			}
+			if (specialStatus == SubCritWeapon)
+			{
+				return 20;
+			}
+			return 0;
+		}
+
+		private static ParsedPassive Parse(ItemPriceInfo info)
+		{
+			ParsedPassive p = new ParsedPassive();
+			p.SourceInfo = info;
+			p.SpecialStatus = info.SpecialStatus;
+			p.Type = info.Type;
+
+			string name = NormalizeText(info.Name);
+			string desc = NormalizeText(info.Description);
+
+			// 1. High crit multiplier (3.0x)
+			if (info.SpecialStatus == SubHighCritWeapon ||
+				desc.IndexOf("爆擊時造成的傷害大幅增加", StringComparison.Ordinal) >= 0 ||
+				desc.IndexOf("暴擊時造成的傷害大幅增加", StringComparison.Ordinal) >= 0)
+			{
+				p.HasHighCritMult = true;
+			}
+
+			// 2. Innate crit percentage (for non-forge-scaling weapons)
+			if (info.SpecialStatus != SubForgeCritHalf &&
+				info.SpecialStatus != SubForgeCrit30To40A &&
+				info.SpecialStatus != SubForgeCrit30To40B &&
+				info.Type != 54)
+			{
+				p.InnateCritPct = ParseInnateCritPct(desc, info.SpecialStatus);
+			}
+
+			// 3. Crit diamond (Type == 54)
+			if (info.Type == 54)
+			{
+				int diamondPct = ExtractFirstPercent(name);
+				if (diamondPct <= 0) diamondPct = ExtractFirstPercent(desc);
+				p.CritDiamondPct = diamondPct;
+			}
+
+			// 4. Crit damage armor (+0.15 per piece)
+			if (info.SpecialStatus == SubCritDamageArmor ||
+				desc.IndexOf("爆擊時造成的傷害微幅增加", StringComparison.Ordinal) >= 0 ||
+				desc.IndexOf("爆擊時造成的傷害略微增加", StringComparison.Ordinal) >= 0 ||
+				desc.IndexOf("暴擊時造成的傷害微幅增加", StringComparison.Ordinal) >= 0 ||
+				desc.IndexOf("暴擊時造成的傷害略微增加", StringComparison.Ordinal) >= 0)
+			{
+				p.IsCritDmgArmor = true;
+			}
+
+			// 5. Anti-seal (sub=145/162/186 or desc contains "抗封印")
+			int sealIdx = desc.IndexOf("抗封印", StringComparison.Ordinal);
+			if (info.SpecialStatus == SubAntiSealDefault ||
+				info.SpecialStatus == SubAntiSeal162 ||
+				info.SpecialStatus == SubAntiSeal186 ||
+				sealIdx >= 0)
+			{
+				int sealPct = 0;
+				if (sealIdx >= 0)
+				{
+					if (!TryExtractPercentBefore(desc, sealIdx, out sealPct))
+					{
+						TryExtractPercentAfter(desc, sealIdx + 3, 10, out sealPct);
+					}
+				}
+				if (sealPct <= 0 && info.SpecialStatus == SubAntiSealDefault)
+				{
+					sealPct = 15;
+				}
+				p.AntiSealPct = sealPct;
+			}
+
+			// 6. Low-HP damage boost (sub=191 or desc contains "HP低於50%")
+			int lowHpIdx = desc.IndexOf("HP低於50%", StringComparison.Ordinal);
+			if (info.SpecialStatus == SubLowHpDamageBoost || lowHpIdx >= 0)
+			{
+				p.HasLowHpBoost = true;
+				int boostPct = 0;
+				if (lowHpIdx >= 0)
+				{
+					TryExtractPercentAfter(desc, lowHpIdx + 7, 24, out boostPct);
+				}
+				if (boostPct <= 0)
+				{
+					boostPct = 3;
+				}
+				p.LowHpBoostPct = boostPct;
+			}
+
+			// 7. Damage reduction (sub=190 or desc contains "降低所受傷害" / "受到的物理傷害減少" / "傷害減少")
+			int physRedIdx = desc.IndexOf("物理傷害減少", StringComparison.Ordinal);
+			if (physRedIdx >= 0)
+			{
+				int physPct = 0;
+				if (!TryExtractPercentAfter(desc, physRedIdx + 6, 10, out physPct))
+				{
+					TryExtractPercentBefore(desc, physRedIdx, out physPct);
+				}
+				if (physPct <= 0) physPct = 5;
+				p.PhysicalDmgReducePct = physPct;
+			}
+			else
+			{
+				int redIdx1 = desc.IndexOf("降低所受傷害", StringComparison.Ordinal);
+				int redIdx2 = desc.IndexOf("傷害減少", StringComparison.Ordinal);
+				if (info.SpecialStatus == SubDamageReduce || redIdx1 >= 0 || redIdx2 >= 0)
+				{
+					int redPct = 0;
+					if (redIdx1 >= 0)
+					{
+						TryExtractPercentAfter(desc, redIdx1 + 6, 10, out redPct);
+					}
+					else if (redIdx2 >= 0)
+					{
+						TryExtractPercentAfter(desc, redIdx2 + 4, 10, out redPct);
+					}
+					if (redPct <= 0 && info.SpecialStatus == SubDamageReduce)
+					{
+						redPct = 1;
+					}
+					p.UniversalDmgReducePct = redPct;
+				}
+			}
+
+			// 8. Friendship brooch (sub=136 or name contains "友達胸針")
+			if (info.SpecialStatus == SubFriendshipBrooch ||
+				name.IndexOf("友達胸針", StringComparison.Ordinal) >= 0)
+			{
+				p.IsFriendshipBrooch = true;
+			}
+
+			return p;
+		}
+
+		private static ParsedPassive GetParsed(ushort itemId)
+		{
+			if (itemId == 0) return null;
+			ItemPriceInfo info = ItemDatLoader.Get(itemId);
+			if (info == null) return null;
+			lock (_cacheLock)
+			{
+				ParsedPassive cached;
+				if (_cache.TryGetValue(itemId, out cached) && cached != null && object.ReferenceEquals(cached.SourceInfo, info))
+				{
+					return cached;
+				}
+				ParsedPassive parsed = Parse(info);
+				_cache[itemId] = parsed;
+				return parsed;
+			}
+		}
+
+		public static void ResolveWeaponCrit(ushort weaponId, byte forge, ushort socketId, out double critChance, out double critMult)
+		{
+			critChance = 0.0;
+			critMult = 1.0;
+
+			int basePct = 0;
+			bool hasHighCritMult = false;
+
+			if (weaponId != 0)
+			{
+				ParsedPassive wp = GetParsed(weaponId);
+				if (wp != null)
+				{
+					hasHighCritMult = wp.HasHighCritMult;
+					if (wp.SpecialStatus == SubForgeCritHalf)
+					{
+						basePct = Math.Min(50, (int)forge / 2);
+					}
+					else if (wp.SpecialStatus == SubForgeCrit30To40A || wp.SpecialStatus == SubForgeCrit30To40B)
+					{
+						basePct = Math.Min(40, 30 + (int)forge / 10);
+					}
+					else
+					{
+						basePct = wp.InnateCritPct;
+					}
+				}
+			}
+
+			if (socketId != 0)
+			{
+				ParsedPassive jewel = GetParsed(socketId);
+				if (jewel != null && jewel.Type == 54 && jewel.CritDiamondPct > 0)
+				{
+					basePct += jewel.CritDiamondPct;
+				}
+			}
+
+			if (basePct > 90) basePct = 90;
+			if (basePct > 0)
+			{
+				critChance = (double)basePct / 100.0;
+				if (critChance > MaxWeaponCritChance) critChance = MaxWeaponCritChance;
+				critMult = hasHighCritMult ? 3.0 : 2.0;
+			}
+		}
+
+		private static ushort[] CollectPlayerEquipIds(Player p)
+		{
+			ushort[] ids = new ushort[6];
+			if (p == null) return ids;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq != null && eq.ItemID != 0)
+				{
+					ids[slot - 1] = eq.ItemID;
+				}
+			}
+			return ids;
+		}
+
+		private static ushort[] CollectPetEquipIds(PetData pet)
+		{
+			ushort[] ids = new ushort[6];
+			if (pet == null) return ids;
+			for (int i = 0; i < 6; i++)
+			{
+				ids[i] = pet.GetEquipId(i);
+			}
+			return ids;
+		}
+
+		public static double GetCritDamageBonus(ushort[] equipIds)
+		{
+			if (equipIds == null) return 0.0;
+			double bonus = 0.0;
+			for (int i = 0; i < equipIds.Length; i++)
+			{
+				ParsedPassive p = GetParsed(equipIds[i]);
+				if (p != null && p.IsCritDmgArmor)
+				{
+					bonus += CritDamageArmorStep;
+				}
+			}
+			return bonus;
+		}
+
+		public static double GetPlayerCritDamageBonus(Player p)
+		{
+			return GetCritDamageBonus(CollectPlayerEquipIds(p));
+		}
+
+		public static double GetPetCritDamageBonus(PetData pet)
+		{
+			return GetCritDamageBonus(CollectPetEquipIds(pet));
+		}
+
+		public static double GetAntiSealChance(ushort[] equipIds)
+		{
+			if (equipIds == null) return 0.0;
+			int totalPct = 0;
+			for (int i = 0; i < equipIds.Length; i++)
+			{
+				ParsedPassive p = GetParsed(equipIds[i]);
+				if (p != null && p.AntiSealPct > 0)
+				{
+					totalPct += p.AntiSealPct;
+				}
+			}
+			if (totalPct <= 0) return 0.0;
+			double chance = (double)totalPct / 100.0;
+			return (chance > MaxAntiSealChance) ? MaxAntiSealChance : chance;
+		}
+
+		public static double GetPlayerAntiSealChance(Player p)
+		{
+			return GetAntiSealChance(CollectPlayerEquipIds(p));
+		}
+
+		public static double GetPetAntiSealChance(PetData pet)
+		{
+			return GetAntiSealChance(CollectPetEquipIds(pet));
+		}
+
+		public static double GetLowHpDamageBonus(ushort[] equipIds, int curHp, int fullHp)
+		{
+			if (equipIds == null || curHp <= 0 || fullHp <= 0) return 0.0;
+			if ((long)curHp * 2L >= (long)fullHp) return 0.0;
+			int totalPct = 0;
+			for (int i = 0; i < equipIds.Length; i++)
+			{
+				ParsedPassive p = GetParsed(equipIds[i]);
+				if (p != null && p.HasLowHpBoost && p.LowHpBoostPct > 0)
+				{
+					totalPct += p.LowHpBoostPct;
+				}
+			}
+			if (totalPct <= 0) return 0.0;
+			double bonus = (double)totalPct / 100.0;
+			return (bonus > MaxLowHpDamageBonus) ? MaxLowHpDamageBonus : bonus;
+		}
+
+		public static double GetPlayerLowHpDamageBonus(Player p)
+		{
+			if (p == null) return 0.0;
+			return GetLowHpDamageBonus(CollectPlayerEquipIds(p), p.CurHP, p.FullHP);
+		}
+
+		public static double GetPetLowHpDamageBonus(PetData pet)
+		{
+			if (pet == null) return 0.0;
+			return GetLowHpDamageBonus(CollectPetEquipIds(pet), pet.CurHP, pet.FullHP);
+		}
+
+		public static double GetDamageReduction(ushort[] equipIds, bool isMagic)
+		{
+			if (equipIds == null) return 0.0;
+			int totalPct = 0;
+			for (int i = 0; i < equipIds.Length; i++)
+			{
+				ParsedPassive p = GetParsed(equipIds[i]);
+				if (p == null) continue;
+				if (p.UniversalDmgReducePct > 0)
+				{
+					totalPct += p.UniversalDmgReducePct;
+				}
+				if (!isMagic && p.PhysicalDmgReducePct > 0)
+				{
+					totalPct += p.PhysicalDmgReducePct;
+				}
+			}
+			if (totalPct <= 0) return 0.0;
+			double reduce = (double)totalPct / 100.0;
+			return (reduce > MaxDamageReduction) ? MaxDamageReduction : reduce;
+		}
+
+		public static double GetPlayerDamageReduction(Player p, bool isMagic)
+		{
+			return GetDamageReduction(CollectPlayerEquipIds(p), isMagic);
+		}
+
+		public static double GetPetDamageReduction(PetData pet, bool isMagic)
+		{
+			return GetDamageReduction(CollectPetEquipIds(pet), isMagic);
+		}
+
+		public static bool HasFriendshipBrooch(ushort[] equipIds)
+		{
+			if (equipIds == null) return false;
+			for (int i = 0; i < equipIds.Length; i++)
+			{
+				ParsedPassive p = GetParsed(equipIds[i]);
+				if (p != null && p.IsFriendshipBrooch)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public static bool IsFriendshipBroochActive(PetData pet)
+		{
+			if (pet == null || pet.Amity < 100) return false;
+			return HasFriendshipBrooch(CollectPetEquipIds(pet));
+		}
+	}
+}

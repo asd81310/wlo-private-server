@@ -14,6 +14,8 @@ namespace DataFiles
 
 		public byte WearAt;
 
+		public byte SpecialStatus;
+
 		public ushort Level;
 
 		public ushort ItemFlags;

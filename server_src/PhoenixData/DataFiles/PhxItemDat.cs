@@ -17,6 +17,8 @@ namespace DataFiles
 
 		private Dictionary<ushort, bool> m_Stackable = new Dictionary<ushort, bool>();
 
+		private Dictionary<ushort, byte> m_SpecialStatus = new Dictionary<ushort, byte>();
+
 		private readonly object m_Lock = new object();
 
 		private long m_nSize;
@@ -254,6 +256,7 @@ namespace DataFiles
 				List<PhxItemInfo> list = new List<PhxItemInfo>(raw.Length / ItemDatRecordBytes);
 				Dictionary<ushort, PhxItemInfo> byId = new Dictionary<ushort, PhxItemInfo>(raw.Length / ItemDatRecordBytes);
 				Dictionary<ushort, bool> stackable = new Dictionary<ushort, bool>(raw.Length / ItemDatRecordBytes);
+				Dictionary<ushort, byte> specialStatus = new Dictionary<ushort, byte>(raw.Length / ItemDatRecordBytes);
 				byte[] rec = new byte[ItemDatRecordBytes];
 				for (int off = ItemDatRecordBytes; off < raw.Length; off += ItemDatRecordBytes)
 				{
@@ -308,6 +311,7 @@ namespace DataFiles
 
 					list.Add(info);
 					byId[itemId] = info;
+					specialStatus[itemId] = rec[47];
 					stackable[itemId] = ComputeClientStackable(
 						itemId,
 						rec[15],
@@ -325,6 +329,7 @@ namespace DataFiles
 					m_List = list;
 					m_ById = byId;
 					m_Stackable = stackable;
+					m_SpecialStatus = specialStatus;
 				}
 				if (onDebug != null)
 				{
@@ -412,6 +417,16 @@ namespace DataFiles
 			}
 		}
 
+		public byte GetSpecialStatus(ushort itemId)
+		{
+			if (itemId == 0) return 0;
+			lock (m_Lock)
+			{
+				byte val;
+				return m_SpecialStatus.TryGetValue(itemId, out val) ? val : (byte)0;
+			}
+		}
+
 		public void UnloadItems()
 		{
 			lock (m_Lock)
@@ -419,6 +434,7 @@ namespace DataFiles
 				m_List.Clear();
 				m_ById.Clear();
 				m_Stackable.Clear();
+				m_SpecialStatus.Clear();
 			}
 		}
 	}

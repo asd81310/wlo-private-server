@@ -59,6 +59,12 @@ namespace Server
 				bool val;
 				return itemDat.TryGetStackable(id, out val) ? (bool?)val : null;
 			};
+			Game.Code.Item.SpecialStatusResolver = delegate(ushort id)
+			{
+				ItemPriceInfo info = ItemDatLoader.Get(id);
+				if (info != null) return info.SpecialStatus;
+				return itemDat.GetSpecialStatus(id);
+			};
 
 			string evePath = ResolveDataFile(dataDir, "eve.Emg");
 			EveWarpLoader.Load(evePath);

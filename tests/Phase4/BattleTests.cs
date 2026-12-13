@@ -2603,4 +2603,421 @@ static partial class Phase4Tests
 		}
 	}
 
+
+	public static void T111_Battle_StandardWeaponCritMagicAndPhysical(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 111] Standard Weapon Crit (12175 Magic 46% 2.0x / 12176 Physical 46% 2.0x / 11101 24%)");
+		double chance, mult;
+
+		EquipmentPassiveHelper.ResolveWeaponCrit(12175, 0, 0, out chance, out mult);
+		Assert(Math.Abs(chance - 0.46) < 1e-6 && Math.Abs(mult - 2.0) < 1e-6,
+			"111a: 12175 Angel Spear resolves to 46% / 2.0x (got " + chance + " / " + mult + ")");
+
+		EquipmentPassiveHelper.ResolveWeaponCrit(12176, 0, 0, out chance, out mult);
+		Assert(Math.Abs(chance - 0.46) < 1e-6 && Math.Abs(mult - 2.0) < 1e-6,
+			"111b: 12176 Elf Spear resolves to 46% / 2.0x (got " + chance + " / " + mult + ")");
+
+		EquipmentPassiveHelper.ResolveWeaponCrit(11101, 0, 0, out chance, out mult);
+		Assert(Math.Abs(chance - 0.24) < 1e-6 && Math.Abs(mult - 2.0) < 1e-6,
+			"111c: 11101 Sky Blade resolves to 24% / 2.0x (got " + chance + " / " + mult + ")");
+
+		// 111d: Magic attack with 12175 (46% / 2.0x) triggers magic crit and doubles damage
+		int magicCritCount = 0;
+		long magicCritSum = 0;
+		int magicNormalCount = 0;
+		long magicNormalSum = 0;
+		for (int i = 0; i < 120; i++)
+		{
+			bool isCrit;
+			int dmg = BattleManager.CalcSkillDamage(
+				200, 10, Affinity.Normal, Affinity.Normal, false, 1.0, false,
+				RebornJob.none, RebornJob.none, true, 0.46, 2.0, 0.0, 0.0, out isCrit);
+			if (isCrit) { magicCritCount++; magicCritSum += dmg; }
+			else { magicNormalCount++; magicNormalSum += dmg; }
+		}
+		Assert(magicCritCount > 0 && magicNormalCount > 0,
+			"111d: Magic 46% crit produced both crits and non-crits (crit=" + magicCritCount + ", norm=" + magicNormalCount + ")");
+		double magicCritAvg = (double)magicCritSum / (double)magicCritCount;
+		double magicNormAvg = (double)magicNormalSum / (double)magicNormalCount;
+		Assert(magicCritAvg > magicNormAvg * 1.5,
+			"111d: Magic 2.0x crit avg significantly exceeds non-crit (critAvg=" + magicCritAvg + ", normAvg=" + magicNormAvg + ")");
+
+		// 111e: Physical attack with 12176 (46% / 2.0x) triggers physical crit even for RebornJob.none
+		int physCritCount = 0;
+		long physCritSum = 0;
+		int physNormalCount = 0;
+		long physNormalSum = 0;
+		for (int i = 0; i < 120; i++)
+		{
+			bool isCrit;
+			int dmg = BattleManager.CalcSkillDamage(
+				200, 10, Affinity.Normal, Affinity.Normal, false, 1.0, false,
+				RebornJob.none, RebornJob.none, false, 0.46, 2.0, 0.0, 0.0, out isCrit);
+			if (isCrit) { physCritCount++; physCritSum += dmg; }
+			else { physNormalCount++; physNormalSum += dmg; }
+		}
+		Assert(physCritCount > 0 && physNormalCount > 0,
+			"111e: Physical 46% crit produced both crits and non-crits (crit=" + physCritCount + ", norm=" + physNormalCount + ")");
+		double physCritAvg = (double)physCritSum / (double)physCritCount;
+		double physNormAvg = (double)physNormalSum / (double)physNormalCount;
+		Assert(physCritAvg > physNormAvg * 1.5,
+			"111e: Physical 2.0x crit avg significantly exceeds non-crit (critAvg=" + physCritAvg + ", normAvg=" + physNormAvg + ")");
+
+		// 111f: Legacy 11-param CalcSkillDamage with RebornJob.none still never crits
+		for (int i = 0; i < 30; i++)
+		{
+			bool legacyCrit;
+			BattleManager.CalcSkillDamage(200, 10, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.none, false, out legacyCrit);
+			Assert(!legacyCrit, "111f: Legacy 11-param RebornJob.none never crits");
+		}
+	}
+
+	public static void T112_Battle_HighCritWeaponArmorBonusAndCritDiamond(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 112] High Crit 3.0x Weapon (10104) + Crit Armor (21410 +0.15) + Crit Diamond (62005 18%)");
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+
+		try
+		{
+			double chance, mult;
+			EquipmentPassiveHelper.ResolveWeaponCrit(10104, 0, 0, out chance, out mult);
+			Assert(Math.Abs(chance - 0.24) < 1e-6 && Math.Abs(mult - 3.0) < 1e-6,
+				"112a: 10104 Soul Scythe resolves to 24% / 3.0x (got " + chance + " / " + mult + ")");
+
+			// 10104 + 62005 (18% crit diamond) -> 42% / 3.0x
+			EquipmentPassiveHelper.ResolveWeaponCrit(10104, 0, 62005, out chance, out mult);
+			Assert(Math.Abs(chance - 0.42) < 1e-6 && Math.Abs(mult - 3.0) < 1e-6,
+				"112b: 10104 + 62005 (18% crit diamond) resolves to 42% / 3.0x (got " + chance + " / " + mult + ")");
+
+			// Non-crit weapon + 62005 (18% crit diamond) -> 18% / 2.0x
+			EquipmentPassiveHelper.ResolveWeaponCrit(10002, 0, 62005, out chance, out mult);
+			Assert(Math.Abs(chance - 0.18) < 1e-6 && Math.Abs(mult - 2.0) < 1e-6,
+				"112c: Non-crit weapon + 62005 resolves to 18% / 2.0x (got " + chance + " / " + mult + ")");
+
+			// 21410 Bluebird Outfit (+0.15 crit damage) stacked with 10104 -> 3.15x
+			PhxItemInfo info21410 = itemDat.GetItemByID(21410);
+			Assert(info21410 != null && info21410.ItemID == 21410, "112d: 21410 exists in Item.dat");
+			p1.Wear(2, new Item(info21410));
+			double armorBonus = EquipmentPassiveHelper.GetPlayerCritDamageBonus(p1);
+			Assert(Math.Abs(armorBonus - 0.15) < 1e-6,
+				"112d: 21410 grants +0.15 crit damage bonus (got " + armorBonus + ")");
+
+			double combinedMult = mult; // verify 3.0 + 0.15 = 3.15
+			EquipmentPassiveHelper.ResolveWeaponCrit(10104, 0, 62005, out chance, out combinedMult);
+			combinedMult += armorBonus;
+			Assert(Math.Abs(combinedMult - 3.15) < 1e-6,
+				"112e: Combined 10104 + 21410 crit multiplier is 3.15x (got " + combinedMult + ")");
+
+			// Verify 3.15x crit deals ~3x damage compared to non-crit
+			long critSum = 0;
+			int critCnt = 0;
+			long normSum = 0;
+			int normCnt = 0;
+			for (int i = 0; i < 120; i++)
+			{
+				bool isCrit;
+				int dmg = BattleManager.CalcSkillDamage(
+					200, 10, Affinity.Normal, Affinity.Normal, false, 1.0, false,
+					RebornJob.none, RebornJob.none, false, chance, combinedMult, 0.0, 0.0, out isCrit);
+				if (isCrit) { critCnt++; critSum += dmg; }
+				else { normCnt++; normSum += dmg; }
+			}
+			Assert(critCnt > 0 && normCnt > 0, "112f: 42% crit produced both crits and non-crits");
+			double critAvg = (double)critSum / (double)critCnt;
+			double normAvg = (double)normSum / (double)normCnt;
+			Assert(critAvg > normAvg * 2.4,
+				"112f: 3.15x crit avg >> non-crit avg (critAvg=" + critAvg + ", normAvg=" + normAvg + ")");
+		}
+		finally
+		{
+			p1.unWear(2);
+		}
+	}
+
+	public static void T113_Battle_ForgeScalingCritAndForgeMaxHpArmor(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 113] Forge-Scaling Crit (11166 / 10112) & Forge Extra MaxHP Armor (21439 sub=182)");
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+		double chance, mult;
+
+		// 113a: 11166 Demon Sword (sub=161: forge/2 %, cap 50%)
+		EquipmentPassiveHelper.ResolveWeaponCrit(11166, 0, 0, out chance, out mult);
+		Assert(Math.Abs(chance - 0.0) < 1e-6 && Math.Abs(mult - 1.0) < 1e-6,
+			"113a: 11166 Forge+0 -> 0% (got " + chance + ")");
+		EquipmentPassiveHelper.ResolveWeaponCrit(11166, 20, 0, out chance, out mult);
+		Assert(Math.Abs(chance - 0.10) < 1e-6 && Math.Abs(mult - 2.0) < 1e-6,
+			"113a: 11166 Forge+20 -> 10% / 2.0x (got " + chance + " / " + mult + ")");
+		EquipmentPassiveHelper.ResolveWeaponCrit(11166, 120, 0, out chance, out mult);
+		Assert(Math.Abs(chance - 0.50) < 1e-6 && Math.Abs(mult - 2.0) < 1e-6,
+			"113a: 11166 Forge+120 -> 50% cap / 2.0x (got " + chance + " / " + mult + ")");
+
+		// 113b: 10112 Azure Dragon Roar (sub=203/177: 30% + forge/10 %, cap 40%)
+		EquipmentPassiveHelper.ResolveWeaponCrit(10112, 0, 0, out chance, out mult);
+		Assert(Math.Abs(chance - 0.30) < 1e-6 && Math.Abs(mult - 2.0) < 1e-6,
+			"113b: 10112 Forge+0 -> 30% / 2.0x (got " + chance + " / " + mult + ")");
+		EquipmentPassiveHelper.ResolveWeaponCrit(10112, 50, 0, out chance, out mult);
+		Assert(Math.Abs(chance - 0.35) < 1e-6 && Math.Abs(mult - 2.0) < 1e-6,
+			"113b: 10112 Forge+50 -> 35% / 2.0x (got " + chance + " / " + mult + ")");
+		EquipmentPassiveHelper.ResolveWeaponCrit(10112, 120, 0, out chance, out mult);
+		Assert(Math.Abs(chance - 0.40) < 1e-6 && Math.Abs(mult - 2.0) < 1e-6,
+			"113b: 10112 Forge+120 -> 40% cap / 2.0x (got " + chance + " / " + mult + ")");
+
+		// 113c: 21439 Chinese Outfit (sub=182: extra MaxHP +2 per forge, cap +200) on Player & Pet
+		PetData pet = PetHelper.CreateByNpcId(14162);
+		try
+		{
+			PhxItemInfo info21439 = itemDat.GetItemByID(21439);
+			Assert(info21439 != null && info21439.ItemID == 21439, "113c: 21439 exists in Item.dat");
+			ItemPriceInfo pInfo21439 = ItemDatLoader.Get(21439);
+			Assert(pInfo21439 != null && pInfo21439.SpecialStatus == 182,
+				"113c: 21439 SpecialStatus == 182 (got " + (pInfo21439 != null ? pInfo21439.SpecialStatus.ToString() : "null") + ")");
+
+			int posSlots21439 = 0;
+			bool hasBaseHp21439 = false;
+			if (info21439.StatusType != null && info21439.StatusUp != null)
+			{
+				int stLen = Math.Min(info21439.StatusType.Length, info21439.StatusUp.Length);
+				for (int j = 0; j < stLen; j++)
+				{
+					ushort st = info21439.StatusType[j];
+					if ((st == 207 || st == 208 || st == 210 || st == 211 || st == 214 || st == 215 || st == 216) && info21439.StatusUp[j] > 100)
+					{
+						posSlots21439++;
+						if (st == 207) hasBaseHp21439 = true;
+					}
+				}
+			}
+			int stdForge10 = hasBaseHp21439 ? ((posSlots21439 <= 1) ? 20 : 10) : 0;
+			int stdForge120 = hasBaseHp21439 ? ((posSlots21439 <= 1) ? 240 : 120) : 0;
+
+			Item eq0 = new Item(info21439);
+			eq0.Forge = 0;
+			p1.Wear(2, eq0);
+			int hpForge0 = p1[(byte)2].HP;
+
+			p1[(byte)2].Forge = 10;
+			int hpForge10 = p1[(byte)2].HP;
+			Assert(hpForge10 - hpForge0 == stdForge10 + 20,
+				"113c: Player 21439 Forge+10 adds +20 sub=182 extra MaxHP (delta=" + (hpForge10 - hpForge0) + ", expected=" + (stdForge10 + 20) + ")");
+
+			p1[(byte)2].Forge = 120;
+			int hpForge120 = p1[(byte)2].HP;
+			Assert(hpForge120 - hpForge0 == stdForge120 + 200,
+				"113c: Player 21439 Forge+120 sub=182 extra MaxHP capped at +200 (delta=" + (hpForge120 - hpForge0) + ", expected=" + (stdForge120 + 200) + ")");
+
+			// Verify same rule on PetData.RecalcEquipBonuses
+			pet.SetEquip(2, 21439, 0, 0, 0, 0, 0);
+			pet.RecalcEquipBonuses(itemDat);
+			int petHp0 = pet.EquipMaxHP;
+
+			pet.SetEquip(2, 21439, 0, 10, 0, 0, 0);
+			pet.RecalcEquipBonuses(itemDat);
+			int petHp10 = pet.EquipMaxHP;
+			Assert(petHp10 - petHp0 == stdForge10 + 20,
+				"113d: Pet 21439 Forge+10 adds +20 sub=182 extra MaxHP (delta=" + (petHp10 - petHp0) + ", expected=" + (stdForge10 + 20) + ")");
+
+			pet.SetEquip(2, 21439, 0, 120, 0, 0, 0);
+			pet.RecalcEquipBonuses(itemDat);
+			int petHp120 = pet.EquipMaxHP;
+			Assert(petHp120 - petHp0 == stdForge120 + 200,
+				"113d: Pet 21439 Forge+120 sub=182 extra MaxHP capped at +200 (delta=" + (petHp120 - petHp0) + ", expected=" + (stdForge120 + 200) + ")");
+		}
+		finally
+		{
+			p1.unWear(2);
+		}
+	}
+
+	public static void T114_Battle_AntiSealLowHpBoostAndDamageReduction(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 114] Anti-Seal (25769/22616 + 80% cap), Low-HP Boost (10133), & Damage Reduction (21500)");
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+
+		try
+		{
+			// 114a: Anti-seal stacking (25769 = 15%, 22616 = 5% -> 20%; 6x 15% = 90% -> 80% cap)
+			double seal1 = EquipmentPassiveHelper.GetAntiSealChance(new ushort[] { 25769, 0, 0, 0, 0, 0 });
+			Assert(Math.Abs(seal1 - 0.15) < 1e-6, "114a: 25769 Flying Ribbon grants 15% anti-seal (got " + seal1 + ")");
+
+			double seal2 = EquipmentPassiveHelper.GetAntiSealChance(new ushort[] { 22616, 0, 0, 0, 0, 0 });
+			Assert(Math.Abs(seal2 - 0.05) < 1e-6, "114a: 22616 Angel Blessing grants 5% anti-seal (got " + seal2 + ")");
+
+			double sealBoth = EquipmentPassiveHelper.GetAntiSealChance(new ushort[] { 22616, 0, 0, 0, 0, 25769 });
+			Assert(Math.Abs(sealBoth - 0.20) < 1e-6, "114a: 25769 + 22616 stack to 20% anti-seal (got " + sealBoth + ")");
+
+			double sealCap = EquipmentPassiveHelper.GetAntiSealChance(new ushort[] { 25769, 25769, 25769, 25769, 25769, 25769 });
+			Assert(Math.Abs(sealCap - 0.80) < 1e-6, "114a: Anti-seal clamps at 80% cap (got " + sealCap + ")");
+
+			Assert(BattleManager.IsControlStatus(BattleStatusType.Freeze) &&
+				BattleManager.IsControlStatus(BattleStatusType.Stone) &&
+				BattleManager.IsControlStatus(BattleStatusType.Confuse) &&
+				BattleManager.IsControlStatus(BattleStatusType.Sleep) &&
+				BattleManager.IsControlStatus(BattleStatusType.Paralyze) &&
+				BattleManager.IsControlStatus(BattleStatusType.Seal) &&
+				!BattleManager.IsControlStatus(BattleStatusType.Poison),
+				"114b: IsControlStatus covers all 6 control/seal statuses and excludes Poison");
+
+			// 114c: Low-HP damage boost (10133 Immortal Flame, HP < 50% -> +3%)
+			PhxItemInfo info10133 = itemDat.GetItemByID(10133);
+			Assert(info10133 != null && info10133.ItemID == 10133, "114c: 10133 exists in Item.dat");
+			p1.Wear(3, new Item(info10133));
+			p1.FillHP();
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerLowHpDamageBonus(p1) - 0.0) < 1e-6,
+				"114c: 10133 gives 0% bonus when HP >= 50%");
+
+			p1.CurHP = Math.Max(1, (p1.FullHP / 2) - 1);
+			double lowBonus = EquipmentPassiveHelper.GetPlayerLowHpDamageBonus(p1);
+			Assert(Math.Abs(lowBonus - 0.03) < 1e-6,
+				"114c: 10133 gives 3% bonus when HP < 50% (got " + lowBonus + ")");
+
+			// Verify lowHpBonus increases CalcSkillDamage output
+			long baseDmgSum = 0;
+			long boostDmgSum = 0;
+			for (int i = 0; i < 60; i++)
+			{
+				bool c1, c2;
+				baseDmgSum += BattleManager.CalcSkillDamage(300, 10, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.none, false, 0.0, 1.0, 0.0, 0.0, out c1);
+				boostDmgSum += BattleManager.CalcSkillDamage(300, 10, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.none, false, 0.0, 1.0, 0.25, 0.0, out c2);
+			}
+			Assert(boostDmgSum > baseDmgSum * 1.15,
+				"114d: Low-HP boost increases CalcSkillDamage (base=" + baseDmgSum + ", boost=" + boostDmgSum + ")");
+
+			// 114e: Physical-only damage reduction (21500 Crimson Gown: 5% physical only, 0% magic)
+			PhxItemInfo info21500 = itemDat.GetItemByID(21500);
+			Assert(info21500 != null && info21500.ItemID == 21500, "114e: 21500 exists in Item.dat");
+			p1.Wear(2, new Item(info21500));
+			double physRed = EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false);
+			double magRed = EquipmentPassiveHelper.GetPlayerDamageReduction(p1, true);
+			Assert(Math.Abs(physRed - 0.05) < 1e-6 && Math.Abs(magRed - 0.0) < 1e-6,
+				"114e: 21500 grants 5% physical reduction and 0% magic reduction (phys=" + physRed + ", mag=" + magRed + ")");
+
+			// Verify targetDmgReduce decreases CalcSkillDamage output
+			long redDmgSum = 0;
+			for (int i = 0; i < 60; i++)
+			{
+				bool c3;
+				redDmgSum += BattleManager.CalcSkillDamage(300, 10, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.none, false, 0.0, 1.0, 0.0, 0.30, out c3);
+			}
+			Assert(redDmgSum < baseDmgSum * 0.80,
+				"114f: Damage reduction decreases CalcSkillDamage (base=" + baseDmgSum + ", reduced=" + redDmgSum + ")");
+		}
+		finally
+		{
+			p1.unWear(2);
+			p1.unWear(3);
+			p1.FillHP();
+		}
+	}
+
+	public static void T115_Battle_FriendshipBroochPetDoubleAttack(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 115] Friendship Brooch (25207 sub=136): Amity 99 normal vs Amity 100 2x ATK/MATK");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		PhxItemDat itemDat = c.ItemDat;
+		GameMap sharedMap = c.Map;
+		byte prevActivePet = p1.ActivePetSlot;
+
+		PetData pet = PetHelper.CreateByNpcId(14162);
+		pet.Str = 80;
+		pet.Int = 80;
+		pet.Con = 40;
+		pet.Agi = 40;
+		pet.Level = 30;
+		p1.AddPet(pet, false);
+		p1.SetActivePet(pet.Slot, false);
+
+		try
+		{
+			ItemPriceInfo broochInfo = ItemDatLoader.Get(25207);
+			Assert(broochInfo != null && broochInfo.SpecialStatus == 136,
+				"115a: 25207 Friendship Brooch loaded with SpecialStatus=136");
+
+			pet.SetEquip(6, 25207, 0);
+			pet.RecalcEquipBonuses(itemDat);
+			pet.FullRestore();
+
+			// Amity 99: NOT active
+			pet.Amity = 99;
+			Assert(!EquipmentPassiveHelper.IsFriendshipBroochActive(pet),
+				"115b: Amity 99 does not activate Friendship Brooch");
+			Assert(BattleManager.GetEffectivePetAttackStat(pet, false) == pet.FullAtk &&
+				BattleManager.GetEffectivePetAttackStat(pet, true) == pet.FullMatk,
+				"115b: Amity 99 keeps base FullAtk/FullMatk");
+
+			// Amity 100: active -> 2x ATK and 2x MATK
+			pet.Amity = 100;
+			Assert(EquipmentPassiveHelper.IsFriendshipBroochActive(pet),
+				"115c: Amity 100 activates Friendship Brooch");
+			Assert(BattleManager.GetEffectivePetAttackStat(pet, false) == pet.FullAtk * 2 &&
+				BattleManager.GetEffectivePetAttackStat(pet, true) == pet.FullMatk * 2,
+				"115c: Amity 100 doubles both FullAtk and FullMatk");
+
+			// End-to-end battle verification: measure pet damage at Amity 99 vs Amity 100
+			p1.CurMap = sharedMap;
+			p1.FillHP();
+			p1.FillSP();
+			p1.SetBaseStat((byte)30, (ushort)20);
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17001; mobInfo.Name = "BroochDummy"; mobInfo.Level = 5;
+			mobInfo.HP = 50000; mobInfo.SP = 10; mobInfo.STR = 1; mobInfo.CON = 1; mobInfo.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "115d: Started Friendship Brooch battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "115d: Retrieved BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList sessMobs = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
+
+			// Sample 10 pet hits at Amity 99 and 10 pet hits at Amity 100 via BuildOffensiveAttackBlock
+			MethodInfo buildBlockMi = typeof(BattleManager).GetMethod("PrepareSingleAttackBlock", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(buildBlockMi != null, "115d: Found PrepareSingleAttackBlock");
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			object petTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(petTurn, -1);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(petTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(petTurn, mob0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(petTurn, mob0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(petTurn, (ushort)10001);
+
+			long sumAmity99 = 0;
+			pet.Amity = 99;
+			for (int i = 0; i < 10; i++)
+			{
+				mob0.CurHP = 50000;
+				buildBlockMi.Invoke(null, new object[] { sess, petTurn, 1.0, mob0 });
+				sumAmity99 += (50000 - mob0.CurHP);
+			}
+
+			long sumAmity100 = 0;
+			pet.Amity = 100;
+			for (int i = 0; i < 10; i++)
+			{
+				mob0.CurHP = 50000;
+				buildBlockMi.Invoke(null, new object[] { sess, petTurn, 1.0, mob0 });
+				sumAmity100 += (50000 - mob0.CurHP);
+			}
+
+			Assert(sumAmity99 > 0 && sumAmity100 > (long)(sumAmity99 * 1.6),
+				"115e: Amity 100 pet battle damage ~2x Amity 99 (sum99=" + sumAmity99 + ", sum100=" + sumAmity100 + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

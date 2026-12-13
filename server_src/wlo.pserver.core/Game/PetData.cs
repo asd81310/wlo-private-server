@@ -305,6 +305,20 @@ namespace Game
 						}
 					}
 
+					// SpecialStatus == 182: extra MaxHP +2 per forge level (cap +200)
+					if (forge > 0)
+					{
+						byte spStatus = itemDat.GetSpecialStatus(iid);
+						if (spStatus == 0 && Game.Code.Item.SpecialStatusResolver != null)
+						{
+							spStatus = Game.Code.Item.SpecialStatusResolver(iid);
+						}
+						if (spStatus == 182)
+						{
+							hp += Math.Min(200, (int)forge * 2);
+						}
+					}
+
 					if (socketId != 0)
 					{
 						PhxItemInfo jewel = itemDat.GetItemByID(socketId);

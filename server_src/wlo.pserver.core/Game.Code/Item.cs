@@ -31,6 +31,8 @@ namespace Game.Code
 
 		public static Func<ushort, bool?> StackableResolver;
 
+		public static Func<ushort, byte> SpecialStatusResolver;
+
 		public byte Ammt
 		{
 			get

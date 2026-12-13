@@ -48,6 +48,12 @@ namespace Game.Code
 				num += (posStatSlots <= 1) ? ((int)base.Forge * 2) : (int)base.Forge;
 			}
 
+			// SpecialStatus == 182: extra MaxHP +2 per forge level (cap +200)
+			if (statType == 207 && base.Forge > 0 && base.ItemID != 0 && Item.SpecialStatusResolver != null && Item.SpecialStatusResolver(base.ItemID) == 182)
+			{
+				num += Math.Min(200, (int)base.Forge * 2);
+			}
+
 			// Socketed gem / diamond bonus
 			if (base.SocketID != 0 && Item.ItemResolver != null)
 			{
