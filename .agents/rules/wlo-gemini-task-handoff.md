@@ -7,7 +7,8 @@ description: Gemini Task (cloud agent) vs Antigravity (local agent) division of 
 
 ## 1. Gemini-Task-First 原則（優先輸出 Prompt）
 - 當使用者的需求適合交給 Gemini Task（非本地端、直接讀取 GitHub `asd81310/wlo-private-server` 的雲端 agent）實作或分析時，**優先輸出可直接複製貼上給 Gemini Task 的完整 Prompt**，不要直接在本機代做，除非使用者明確指定由 Antigravity 本機執行，或該任務依賴本機限定資源。
-- 若一次有多個任務（或單一大任務可拆成數個獨立模組／PR），**在同一次回覆中一次輸出多個獨立、可複製的 Prompt**：
+- **避免過度拆分（減少手動複製貼上負擔）**：若是相對容易、中小規模或同性質的任務（例如文件批次整理、小型功能補齊、單純測試擴充），**優先合併為 1～2 份 Prompt**，不要平行切太多份增加使用者手動 copy-paste 與下載 ZIP 的負擔；僅在單一任務上下文過大、改動範圍龐大或有明顯輸出長度／複雜度瓶頸時，才適度拆成多份並行。
+- 若確實需要拆成多份獨立模組／PR，**在同一次回覆中一次輸出多個獨立、可複製的 Prompt**：
   - 為每個 Prompt 加上清楚的編號與標題。
   - 明確標註各任務可否**並行執行（Parallel）**，或需依序執行的**合併／執行順序**。
 - 輸出 Prompt 前，先確認是否需要本機前置準備（例如：是否有尚未推上 `origin/main` 的本機修改、或需要先透過 `tools/re.ps1` 匯出缺少的 `client_re/ac_handlers/AC##.txt`）。若有，先處理或明確提醒使用者。
