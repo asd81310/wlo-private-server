@@ -7,6 +7,8 @@ namespace DataFiles
 {
 	public static class ItemDatLoader
 	{
+		public const ushort FlagNonCompoundable = 0x0008;
+
 		private const int RecordBytes = 451;
 
 		private const int HeaderRecords = 1;
@@ -85,6 +87,7 @@ namespace DataFiles
 					ushort num2 = U16(array2, 16);
 					if (num2 != 0)
 					{
+						ushort itemFlags = U16(array2, 123);
 						ItemPriceInfo itemPriceInfo = new ItemPriceInfo();
 						itemPriceInfo.ItemID = num2;
 						itemPriceInfo.Type = array2[15];
@@ -92,7 +95,10 @@ namespace DataFiles
 						itemPriceInfo.SellPrice = U32(array2, 118);
 						itemPriceInfo.Rank = array2[45];
 						itemPriceInfo.WearAt = array2[46];
-						itemPriceInfo.Level = U16(array2, 123);
+						itemPriceInfo.Level = itemFlags;
+						itemPriceInfo.ItemFlags = itemFlags;
+						itemPriceInfo.IsUnreleased = (array2[112] != 0);
+						itemPriceInfo.IsNonCompoundable = ((itemFlags & FlagNonCompoundable) != 0);
 						itemPriceInfo.ExclusiveNpcID = U16(array2, 413);
 						itemPriceInfo.CellWidth = (array2[406] > 0) ? array2[406] : (byte)1;
 						itemPriceInfo.CellHeight = (array2[407] > 0) ? array2[407] : (byte)1;
@@ -223,6 +229,58 @@ namespace DataFiles
 			Dictionary<ushort, ItemPriceInfo> items = _items;
 			if (items == null) return new List<ItemPriceInfo>();
 			return items.Values;
+		}
+
+		public static bool IsCompoundableOutput(ItemPriceInfo info)
+		{
+			if (info == null || info.ItemID == 0 || info.Rank == 0 || string.IsNullOrEmpty(info.Name))
+			{
+				return false;
+			}
+			if (info.IsUnreleased || info.IsNonCompoundable || ((info.ItemFlags & FlagNonCompoundable) != 0))
+			{
+				return false;
+			}
+			if (info.ExclusiveNpcID != 0)
+			{
+				return false;
+			}
+			if (info.Name.IndexOf("未開", StringComparison.Ordinal) >= 0 ||
+				info.Name.IndexOf("預備", StringComparison.Ordinal) >= 0)
+			{
+				return false;
+			}
+			return true;
+		}
+
+		public static List<ItemPriceInfo> GetCompoundableByTypeAndRankRange(byte itemType, int minRank, int maxRank)
+		{
+			List<ItemPriceInfo> result = new List<ItemPriceInfo>();
+			if (minRank > maxRank || maxRank < 1)
+			{
+				return result;
+			}
+			Dictionary<ushort, ItemPriceInfo> items = _items;
+			if (items == null || items.Count == 0)
+			{
+				return result;
+			}
+			foreach (ItemPriceInfo info in items.Values)
+			{
+				if (info == null || info.Type != itemType)
+				{
+					continue;
+				}
+				if (!IsCompoundableOutput(info))
+				{
+					continue;
+				}
+				if (info.Rank >= minRank && info.Rank <= maxRank)
+				{
+					result.Add(info);
+				}
+			}
+			return result;
 		}
 
 		public static List<ItemPriceInfo> GetByTypeAndRankRange(byte itemType, int minRank, int maxRank)

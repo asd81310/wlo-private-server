@@ -16,6 +16,12 @@ namespace DataFiles
 
 		public ushort Level;
 
+		public ushort ItemFlags;
+
+		public bool IsUnreleased;
+
+		public bool IsNonCompoundable;
+
 		public ushort ExclusiveNpcID;
 
 		public byte CellWidth;

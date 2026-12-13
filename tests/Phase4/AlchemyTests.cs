@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using DataFiles;
 using Game;
 using Game.Code;
@@ -450,5 +451,359 @@ static partial class Phase4Tests
 			BattleManager.ForceClear(c.Cid1);
 			TradeManager.CancelTrade(p1);
 		}
+	}
+
+	public static void T91_Alchemy_CompoundablePoolFilter(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 91] ItemDatLoader Compoundable Pool Filtering (Unreleased / NonCompoundable / Exclusive / Rank0)");
+
+		// 1. Real Item.dat compoundable pool verification
+		List<ItemPriceInfo> realPool = ItemDatLoader.GetCompoundableByTypeAndRankRange(1, 1, 50);
+		Assert(realPool != null && realPool.Count > 0, "Real Item.dat Type=1 compoundable pool non-empty (" + (realPool != null ? realPool.Count : 0) + ")");
+		for (int i = 0; i < realPool.Count; i++)
+		{
+			ItemPriceInfo it = realPool[i];
+			Assert(it != null && !it.IsUnreleased && !it.IsNonCompoundable && (it.ItemFlags & ItemDatLoader.FlagNonCompoundable) == 0 && it.ExclusiveNpcID == 0 && it.Rank >= 1 && it.Rank <= 50,
+				"Real pool item " + (it != null ? it.ItemID : 0) + " satisfies all compoundable constraints");
+		}
+		Assert(ItemDatLoader.GetCompoundableByTypeAndRankRange(1, 0, 0).Count == 0 && ItemDatLoader.GetCompoundableByTypeAndRankRange(1, 10, 5).Count == 0,
+			"GetCompoundableByTypeAndRankRange rejects rank 0 and invalid ranges");
+
+		// 2. Synthetic filter verification (IsUnreleased, IsNonCompoundable, ItemFlags bit3, ExclusiveNpcID, Rank=0, 未開 name, valid default mock)
+		FieldInfo itemsField = typeof(ItemDatLoader).GetField("_items", BindingFlags.Static | BindingFlags.NonPublic);
+		Assert(itemsField != null, "Reflected ItemDatLoader._items");
+		Dictionary<ushort, ItemPriceInfo> dict = itemsField.GetValue(null) as Dictionary<ushort, ItemPriceInfo>;
+		Assert(dict != null, "ItemDatLoader._items dictionary is non-null");
+
+		ushort[] tempIds = new ushort[] { 65401, 65402, 65403, 65404, 65405, 65406, 65407 };
+		try
+		{
+			ItemPriceInfo pUnreleased = new ItemPriceInfo();
+			pUnreleased.ItemID = 65401; pUnreleased.Type = 240; pUnreleased.Rank = 5; pUnreleased.Name = "UnreleasedItem"; pUnreleased.IsUnreleased = true;
+
+			ItemPriceInfo pNonComp = new ItemPriceInfo();
+			pNonComp.ItemID = 65402; pNonComp.Type = 240; pNonComp.Rank = 5; pNonComp.Name = "NonCompItem"; pNonComp.IsNonCompoundable = true;
+
+			ItemPriceInfo pFlagBit3 = new ItemPriceInfo();
+			pFlagBit3.ItemID = 65403; pFlagBit3.Type = 240; pFlagBit3.Rank = 5; pFlagBit3.Name = "FlagBit3Item"; pFlagBit3.ItemFlags = ItemDatLoader.FlagNonCompoundable;
+
+			ItemPriceInfo pExclusive = new ItemPriceInfo();
+			pExclusive.ItemID = 65404; pExclusive.Type = 240; pExclusive.Rank = 5; pExclusive.Name = "ExclusiveItem"; pExclusive.ExclusiveNpcID = 14162;
+
+			ItemPriceInfo pRank0 = new ItemPriceInfo();
+			pRank0.ItemID = 65405; pRank0.Type = 240; pRank0.Rank = 0; pRank0.Name = "RankZeroItem";
+
+			ItemPriceInfo pUnopenedName = new ItemPriceInfo();
+			pUnopenedName.ItemID = 65406; pUnopenedName.Type = 240; pUnopenedName.Rank = 5; pUnopenedName.Name = "測試道具(未開)";
+
+			ItemPriceInfo pValidMock = new ItemPriceInfo();
+			pValidMock.ItemID = 65407; pValidMock.Type = 240; pValidMock.Rank = 5; pValidMock.Name = "合法模擬合成物";
+
+			dict[65401] = pUnreleased;
+			dict[65402] = pNonComp;
+			dict[65403] = pFlagBit3;
+			dict[65404] = pExclusive;
+			dict[65405] = pRank0;
+			dict[65406] = pUnopenedName;
+			dict[65407] = pValidMock;
+
+			List<ItemPriceInfo> filtered = ItemDatLoader.GetCompoundableByTypeAndRankRange(240, 1, 10);
+			Assert(filtered.Count == 1 && filtered[0].ItemID == 65407,
+				"GetCompoundableByTypeAndRankRange(240, 1, 10) kept only valid mock 65407 (got count=" + filtered.Count + ")");
+
+			// 3. Repeated TryCompound outputs must always pass IsCompoundableOutput
+			ItemPriceInfo mat10002 = ItemDatLoader.Get(10002);
+			Assert(mat10002 != null, "Item 10002 loaded");
+			List<ItemPriceInfo> pair = new List<ItemPriceInfo>();
+			pair.Add(mat10002);
+			pair.Add(mat10002);
+			for (int seed = 1; seed <= 30; seed++)
+			{
+				CompoundResult res;
+				Assert(CompoundDatLoader.TryCompound(pair, null, new Random(seed), out res) && res.ResultItemId > 0,
+					"TryCompound seed=" + seed + " succeeded -> " + (res != null ? res.ResultItemId : 0));
+				ItemPriceInfo outInfo = ItemDatLoader.Get(res.ResultItemId);
+				Assert(ItemDatLoader.IsCompoundableOutput(outInfo),
+					"TryCompound output " + res.ResultItemId + " passes IsCompoundableOutput");
+			}
+		}
+		finally
+		{
+			for (int i = 0; i < tempIds.Length; i++) dict.Remove(tempIds[i]);
+		}
+	}
+
+	public static void T92_Alchemy_CatalystBookValidationAndBonus(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 92] Alchemy Catalyst Books (34009~34012): Bonus, Consumption & Anti-Abuse Rejects");
+		Player p1 = c.P1;
+		p1.Inv.RemoveAll(true);
+
+		// 1. Book tier & formula checks
+		Assert(CompoundDatLoader.GetAlchemyBookTier(34009) == 1 && CompoundDatLoader.GetAlchemyBookTier(34010) == 2 &&
+			CompoundDatLoader.GetAlchemyBookTier(34011) == 3 && CompoundDatLoader.GetAlchemyBookTier(34012) == 4 &&
+			CompoundDatLoader.GetAlchemyBookTier(10002) == 0,
+			"GetAlchemyBookTier maps 34009..34012 to 1..4");
+		Assert(CompoundDatLoader.ComputeMaxAllowedRank(1, 9, 4) - CompoundDatLoader.ComputeMaxAllowedRank(1, 9, 0) == 16,
+			"Book 4 raises MaxAllowedRank by +16 (+bookTier * 4)");
+		Assert(CompoundDatLoader.ComputeDowngradeFailPct(0, 0, 3, 2) == 0 && CompoundDatLoader.ComputeDowngradeFailPct(0, 0, 4, 2) == 0,
+			"Book 3 and Book 4 eliminate downgrade failure rate (0%)");
+
+		Func<List<byte[]>, bool> hasCompound13 = delegate(List<byte[]> pkts)
+		{
+			return pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 23 && b[5] == 13; });
+		};
+		Func<List<byte[]>, bool> hasUnlock15 = delegate(List<byte[]> pkts)
+		{
+			return pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 23 && b[5] == 15; });
+		};
+
+		// 2. Reject 2 books + 2 materials without consuming anything
+		p1.Inv.AddItem((ushort)34009, 1); // slot 1
+		p1.Inv.AddItem((ushort)34010, 1); // slot 2
+		p1.Inv.AddItem((ushort)10002, 1); // slot 3
+		p1.Inv.AddItem((ushort)10002, 1); // slot 4
+		DrainOutgoingPackets(p1);
+		List<byte> twoBooks = new List<byte>();
+		twoBooks.Add(1); twoBooks.Add(2); twoBooks.Add(3); twoBooks.Add(4);
+		Assert(!AC23.ProcessCompound(p1, twoBooks, new Random(11)), "2 books rejected by ProcessCompound");
+		List<byte[]> twoBookPkts = DrainOutgoingPackets(p1);
+		Assert(hasCompound13(twoBookPkts) && hasUnlock15(twoBookPkts), "2 books emitted AC 23,13 + AC 23,15");
+		Assert(p1.Inv[1].ItemID == 34009 && p1.Inv[2].ItemID == 34010 && p1.Inv[3].ItemID == 10002 && p1.Inv[4].ItemID == 10002,
+			"2 books rejection preserved all 4 slots");
+
+		// 3. Reject 1 book + 1 normal material (insufficient materials) without consuming anything
+		p1.Inv.RemoveAll(true);
+		p1.Inv.AddItem((ushort)34009, 1); // slot 1
+		p1.Inv.AddItem((ushort)10002, 1); // slot 2
+		DrainOutgoingPackets(p1);
+		List<byte> oneBookOneMat = new List<byte>();
+		oneBookOneMat.Add(1); oneBookOneMat.Add(2);
+		Assert(!AC23.ProcessCompound(p1, oneBookOneMat, new Random(11)), "1 book + 1 material rejected");
+		List<byte[]> insuffPkts = DrainOutgoingPackets(p1);
+		Assert(hasCompound13(insuffPkts) && hasUnlock15(insuffPkts), "1 book + 1 material emitted AC 23,13 + AC 23,15");
+		Assert(p1.Inv[1].ItemID == 34009 && p1.Inv[2].ItemID == 10002, "1 book + 1 material rejection preserved both slots");
+
+		// 4. Valid 1 book + 2 normal materials consumes book & materials and produces output
+		p1.Inv.AddItem((ushort)10002, 1); // slot 3
+		DrainOutgoingPackets(p1);
+		List<byte> validWithBook = new List<byte>();
+		validWithBook.Add(1); validWithBook.Add(2); validWithBook.Add(3);
+		Assert(AC23.ProcessCompound(p1, validWithBook, new Random(42)), "1 book + 2 materials compounded successfully");
+		List<byte[]> okPkts = DrainOutgoingPackets(p1);
+		bool sawFull23_13 = okPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 10 && b[4] == 23 && b[5] == 13; });
+		Assert(sawFull23_13, "Valid book compound emitted full S->C AC 23,13");
+		Assert(p1.Inv[1].ItemID != 34009 && p1.Inv[2].ItemID == 0 && p1.Inv[3].ItemID == 0,
+			"Catalyst book 34009 and both materials consumed (slot1=" + p1.Inv[1].ItemID + ")");
+	}
+
+	public static void T93_Alchemy_MultiMaterialCombinationMatching(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 93] 4~5 Material Combination Matching When Leading Slots Have No Rule");
+		Player p1 = c.P1;
+		p1.Inv.RemoveAll(true);
+
+		FieldInfo itemsField = typeof(ItemDatLoader).GetField("_items", BindingFlags.Static | BindingFlags.NonPublic);
+		Assert(itemsField != null, "Reflected ItemDatLoader._items");
+		Dictionary<ushort, ItemPriceInfo> dict = itemsField.GetValue(null) as Dictionary<ushort, ItemPriceInfo>;
+		Assert(dict != null, "ItemDatLoader._items dictionary is non-null");
+
+		ushort[] tempIds = new ushort[] { 65411, 65412, 65413 };
+		try
+		{
+			ItemPriceInfo u1 = new ItemPriceInfo();
+			u1.ItemID = 65411; u1.Type = 248; u1.Rank = 2; u1.Name = "UnmatchedMatA";
+			ItemPriceInfo u2 = new ItemPriceInfo();
+			u2.ItemID = 65412; u2.Type = 249; u2.Rank = 2; u2.Name = "UnmatchedMatB";
+			ItemPriceInfo u3 = new ItemPriceInfo();
+			u3.ItemID = 65413; u3.Type = 247; u3.Rank = 2; u3.Name = "UnmatchedMatC";
+			dict[65411] = u1;
+			dict[65412] = u2;
+			dict[65413] = u3;
+
+			ItemPriceInfo mat10002 = ItemDatLoader.Get(10002);
+			Assert(mat10002 != null, "Item 10002 loaded");
+
+			// Unmatched pair alone must fail
+			List<ItemPriceInfo> badPair = new List<ItemPriceInfo>();
+			badPair.Add(u1); badPair.Add(u2);
+			CompoundResult badRes;
+			Assert(!CompoundDatLoader.TryCompound(badPair, null, new Random(1), out badRes) && badRes.FailureReason == "NO_RULE_MATCH",
+				"Unmatched pair (Type 248 + 249) returns NO_RULE_MATCH");
+
+			// 5-item input: first 3 unmatched (248, 249, 247), last 2 valid (10002 + 10002) -> must match!
+			List<ItemPriceInfo> fiveInputs = new List<ItemPriceInfo>();
+			fiveInputs.Add(u1);
+			fiveInputs.Add(u2);
+			fiveInputs.Add(u3);
+			fiveInputs.Add(mat10002);
+			fiveInputs.Add(mat10002);
+			CompoundResult fiveRes;
+			Assert(CompoundDatLoader.TryCompound(fiveInputs, null, new Random(99), out fiveRes) && fiveRes.ResultItemId > 0 && fiveRes.MaterialCount == 5,
+				"5-material TryCompound matched trailing pair (result=" + (fiveRes != null ? fiveRes.ResultItemId : 0) + ")");
+
+			// Verify multi-material bonus reduces downgrade failure rate
+			int fail3 = CompoundDatLoader.ComputeDowngradeFailPct(0, 0, 0, 3);
+			int fail4 = CompoundDatLoader.ComputeDowngradeFailPct(0, 0, 0, 4);
+			int fail5 = CompoundDatLoader.ComputeDowngradeFailPct(0, 0, 0, 5);
+			Assert(fail5 < fail4 && fail4 < fail3,
+				"Multi-material bonus lowers downgrade fail% (3m=" + fail3 + "%, 4m=" + fail4 + "%, 5m=" + fail5 + "%)");
+
+			// End-to-end AC23.ProcessCompound with 4 slots where slots 1..2 are unmatched and 3..4 match
+			PhxItemInfo fakePhx1 = new PhxItemInfo(); fakePhx1.ItemID = 65411;
+			PhxItemInfo fakePhx2 = new PhxItemInfo(); fakePhx2.ItemID = 65412;
+			InvItem inv1 = new InvItem(); inv1.CopyFrom(fakePhx1); inv1.Ammt = 1;
+			InvItem inv2 = new InvItem(); inv2.CopyFrom(fakePhx2); inv2.Ammt = 1;
+			p1.Inv[1].CopyFrom(inv1);
+			p1.Inv[2].CopyFrom(inv2);
+			p1.Inv.AddItem((ushort)10002, 1); // slot 3
+			p1.Inv.AddItem((ushort)10002, 1); // slot 4
+
+			List<byte> fourSlots = new List<byte>();
+			fourSlots.Add(1); fourSlots.Add(2); fourSlots.Add(3); fourSlots.Add(4);
+			Assert(AC23.ProcessCompound(p1, fourSlots, new Random(101)), "ProcessCompound matched 4-slot bag input with trailing valid pair");
+			Assert(p1.Inv[1].ItemID != 65411 && p1.Inv[2].ItemID == 0 && p1.Inv[3].ItemID == 0 && p1.Inv[4].ItemID == 0,
+				"All 4 slots consumed and output placed in bag (slot1=" + p1.Inv[1].ItemID + ")");
+		}
+		finally
+		{
+			for (int i = 0; i < tempIds.Length; i++) dict.Remove(tempIds[i]);
+		}
+	}
+
+	public static void T94_Alchemy_SkillTierMaxRankDowngradeAndExp(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 94] Alchemy Skills (15997/15998/15999): Rank Cap, Anti-Downgrade & Skill EXP");
+		Player p1 = c.P1;
+		p1.Inv.RemoveAll(true);
+
+		// 1. Verify rank cap formula across all tiers
+		Assert(CompoundDatLoader.ComputeMaxAllowedRank(0, 0, 0) == 10, "Unlearned maxRank == 10");
+		Assert(CompoundDatLoader.ComputeMaxAllowedRank(1, 1, 0) == 14 && CompoundDatLoader.ComputeMaxAllowedRank(1, 30, 0) == 24,
+			"Basic 15997 maxRank Lv1=14, Lv30=24");
+		Assert(CompoundDatLoader.ComputeMaxAllowedRank(2, 1, 0) == 22 && CompoundDatLoader.ComputeMaxAllowedRank(2, 30, 0) == 32,
+			"Mid 15998 maxRank Lv1=22, Lv30=32");
+		Assert(CompoundDatLoader.ComputeMaxAllowedRank(3, 1, 0) == 30 && CompoundDatLoader.ComputeMaxAllowedRank(3, 30, 0) == 45,
+			"High 15999 maxRank Lv1=30, Lv30=45");
+
+		// 2. Verify high-rank inputs never breach MaxAllowedRank for unlearned player (no widen-to-255 bug)
+		ItemPriceInfo hiMat = new ItemPriceInfo();
+		hiMat.ItemID = 65419; hiMat.Type = 1; hiMat.Rank = 35; hiMat.Name = "HighRankInput";
+		List<ItemPriceInfo> hiPair = new List<ItemPriceInfo>();
+		hiPair.Add(hiMat); hiPair.Add(hiMat);
+		CompoundContext unlearnedCtx = new CompoundContext();
+		unlearnedCtx.AlchemyTier = 0;
+		unlearnedCtx.AlchemySkillLevel = 0;
+		int downgradeHits = 0;
+		for (int seed = 1; seed <= 40; seed++)
+		{
+			CompoundResult res;
+			Assert(CompoundDatLoader.TryCompound(hiPair, unlearnedCtx, new Random(seed), out res) && res.ResultItemId > 0,
+				"Unlearned high-rank input seed=" + seed + " returned valid capped item");
+			Assert(res.ResultRank <= 10 && res.MaxAllowedRank == 10,
+				"Unlearned output rank " + res.ResultRank + " strictly <= MaxAllowedRank 10");
+			if (res.Outcome == CompoundOutcome.Downgrade) downgradeHits++;
+		}
+		Assert(downgradeHits > 0, "Unlearned player experienced deterministic downgrade outcomes (" + downgradeHits + "/40)");
+
+		// 3. Verify Book 3 prevents all downgrades across 40 deterministic seeds
+		CompoundContext book3Ctx = new CompoundContext();
+		book3Ctx.AlchemyTier = 0;
+		book3Ctx.BookTier = 3;
+		for (int seed = 1; seed <= 40; seed++)
+		{
+			CompoundResult res;
+			Assert(CompoundDatLoader.TryCompound(hiPair, book3Ctx, new Random(seed), out res) && res.Outcome != CompoundOutcome.Downgrade,
+				"Book 3 prevented downgrade on seed=" + seed);
+			Assert(res.ResultRank <= 22 && res.MaxAllowedRank == 22,
+				"Unlearned + Book 3 output rank " + res.ResultRank + " <= 22");
+		}
+
+		// 4. Verify AC23.ProcessCompound awards skill EXP to 15997 and prefers higher learned tier 15998
+		Assert(p1.LearnSkill(CompoundDatLoader.SkillIdBasicAlchemy, 1, false), "Learned Basic Alchemy 15997 Lv1");
+		Assert(p1.GetSkillExp(CompoundDatLoader.SkillIdBasicAlchemy) == 0u, "Initial 15997 EXP == 0");
+
+		p1.Inv.AddItem((ushort)34011, 1); // slot 1: Book 3 (0% downgrade -> guaranteed EXP gain)
+		p1.Inv.AddItem((ushort)10002, 1); // slot 2
+		p1.Inv.AddItem((ushort)10002, 1); // slot 3
+		DrainOutgoingPackets(p1);
+		List<byte> slots1 = new List<byte>();
+		slots1.Add(1); slots1.Add(2); slots1.Add(3);
+		Assert(AC23.ProcessCompound(p1, slots1, new Random(77)), "ProcessCompound with 15997 + Book 3 succeeded");
+		uint exp15997 = p1.GetSkillExp(CompoundDatLoader.SkillIdBasicAlchemy);
+		Assert(exp15997 >= 5u, "Basic Alchemy 15997 gained skill EXP (got " + exp15997 + ")");
+		List<byte[]> expPkts = DrainOutgoingPackets(p1);
+		bool saw8_1_111 = expPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 8 && b[4] == 8 && b[5] == 1 && b[6] == 111; });
+		Assert(saw8_1_111, "ProcessCompound emitted AC 8,1 statId=111 skill EXP sync packet");
+
+		// Learn Mid Alchemy 15998 -> next compound should award EXP to 15998 (highest learned tier)
+		Assert(p1.LearnSkill(CompoundDatLoader.SkillIdMidAlchemy, 1, false), "Learned Mid Alchemy 15998 Lv1");
+		p1.Inv.RemoveAll(true);
+		p1.Inv.AddItem((ushort)34011, 1); // slot 1
+		p1.Inv.AddItem((ushort)10002, 1); // slot 2
+		p1.Inv.AddItem((ushort)10002, 1); // slot 3
+		Assert(AC23.ProcessCompound(p1, slots1, new Random(88)), "ProcessCompound with 15998 + Book 3 succeeded");
+		Assert(p1.GetSkillExp(CompoundDatLoader.SkillIdMidAlchemy) >= 5u && p1.GetSkillExp(CompoundDatLoader.SkillIdBasicAlchemy) == exp15997,
+			"Higher tier Mid Alchemy 15998 received EXP (" + p1.GetSkillExp(CompoundDatLoader.SkillIdMidAlchemy) + ") while 15997 stayed " + exp15997);
+	}
+
+	public static void T95_Alchemy_SpecialPairsUnbrokenAndFullBagRollbackWithBook(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 95] Special Pairs (Socket/Unsocket/Forge) Unbroken & Full-Bag Rollback Preserves Book + Materials");
+		Player p1 = c.P1;
+		p1.Inv.RemoveAll(true);
+
+		// 1. Special pairs remain prioritized and functional
+		p1.Inv.AddItem((ushort)10002, 1); // slot 1
+		p1.Inv.AddItem((ushort)61044, 1); // slot 2
+		List<byte> pair12 = new List<byte>();
+		pair12.Add(1); pair12.Add(2);
+		Assert(AC23.ProcessCompound(p1, pair12), "Gem socketing 10002 + 61044 succeeded");
+		Assert(p1.Inv[1].ItemID == 10002 && p1.Inv[1].SocketID == 61044 && p1.Inv[2].ItemID == 0,
+			"Socketed 61044 onto 10002");
+
+		p1.Inv.AddItem((ushort)34155, 1); // slot 2
+		Assert(AC23.ProcessCompound(p1, pair12), "Gem unsocketing 10002 + 34155 succeeded");
+		Assert(p1.Inv[1].ItemID == 10002 && p1.Inv[1].SocketID == 0 && p1.Inv[2].ItemID == 61044,
+			"Unsocketed 61044 back to bag");
+
+		p1.Inv[2].Clear();
+		p1.Inv.AddItem((ushort)34238, 1); // slot 2 (100% forge scroll)
+		Assert(AC23.ProcessCompound(p1, pair12), "Forging 10002 + 34238 succeeded");
+		Assert(p1.Inv[1].ItemID == 10002 && p1.Inv[1].Forge == 1 && p1.Inv[2].ItemID == 0,
+			"Forged 10002 to +1");
+
+		// 2. Full-bag alchemy with catalyst book (no slot freed -> rejected without losing book or materials)
+		p1.Inv.RemoveAll(true);
+		PhxItemInfo bookInfo = c.ItemDat.GetItemByID(34009);
+		PhxItemInfo matInfo = c.ItemDat.GetItemByID(10002);
+		PhxItemInfo fillInfo = c.ItemDat.GetItemByID(41001);
+		Assert(bookInfo != null && matInfo != null && fillInfo != null, "Item.dat has 34009, 10002, 41001");
+
+		InvItem bSlot = new InvItem(); bSlot.CopyFrom(bookInfo); bSlot.Ammt = 2;
+		InvItem mSlot1 = new InvItem(); mSlot1.CopyFrom(matInfo); mSlot1.Ammt = 2;
+		InvItem mSlot2 = new InvItem(); mSlot2.CopyFrom(matInfo); mSlot2.Ammt = 2;
+		p1.Inv[1].CopyFrom(bSlot);
+		p1.Inv[2].CopyFrom(mSlot1);
+		p1.Inv[3].CopyFrom(mSlot2);
+		for (byte s = 4; s <= 50; s++)
+		{
+			InvItem f = new InvItem();
+			f.CopyFrom(fillInfo);
+			f.Ammt = 50;
+			p1.Inv[s].CopyFrom(f);
+		}
+
+		DrainOutgoingPackets(p1);
+		List<byte> fullSlots = new List<byte>();
+		fullSlots.Add(1); fullSlots.Add(2); fullSlots.Add(3);
+		Assert(!AC23.ProcessCompound(p1, fullSlots, new Random(42)), "Full-bag compound with book safely rejected");
+		List<byte[]> fullPkts = DrainOutgoingPackets(p1);
+		bool sawReject13 = fullPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 23 && b[5] == 13; });
+		Assert(sawReject13, "Full-bag compound emitted AC 23,13 reject");
+		Assert(p1.Inv[1].ItemID == 34009 && p1.Inv[1].Ammt == 2 &&
+			p1.Inv[2].ItemID == 10002 && p1.Inv[2].Ammt == 2 &&
+			p1.Inv[3].ItemID == 10002 && p1.Inv[3].Ammt == 2,
+			"Full-bag rejection preserved catalyst book 34009 and all materials intact");
 	}
 }

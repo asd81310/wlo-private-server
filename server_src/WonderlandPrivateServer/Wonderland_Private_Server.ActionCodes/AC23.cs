@@ -605,7 +605,59 @@ namespace Wonderland_Private_Server.ActionCodes
 			return false;
 		}
 
+		private const uint AlchemyExpGainSuccess = 5u;
+		private const uint AlchemyExpGainGreatSuccess = 8u;
+
+		private static void ResolvePlayerAlchemySkill(Player p, out ushort activeSkillId, out int alchemyTier, out int alchemyLevel)
+		{
+			activeSkillId = 0;
+			alchemyTier = 0;
+			alchemyLevel = 0;
+			if (p == null) return;
+
+			byte lvHigh = p.GetSkillLevel(CompoundDatLoader.SkillIdHighAlchemy);
+			if (lvHigh > 0)
+			{
+				activeSkillId = CompoundDatLoader.SkillIdHighAlchemy;
+				alchemyTier = 3;
+				alchemyLevel = lvHigh;
+				return;
+			}
+			byte lvMid = p.GetSkillLevel(CompoundDatLoader.SkillIdMidAlchemy);
+			if (lvMid > 0)
+			{
+				activeSkillId = CompoundDatLoader.SkillIdMidAlchemy;
+				alchemyTier = 2;
+				alchemyLevel = lvMid;
+				return;
+			}
+			byte lvBasic = p.GetSkillLevel(CompoundDatLoader.SkillIdBasicAlchemy);
+			if (lvBasic > 0)
+			{
+				activeSkillId = CompoundDatLoader.SkillIdBasicAlchemy;
+				alchemyTier = 1;
+				alchemyLevel = lvBasic;
+			}
+		}
+
+		private static byte ResolveAlchemySkillMaxLevel(ushort skillId)
+		{
+			byte maxLv = SkillDatLoader.GetMaxLevel(skillId);
+			if (maxLv == 0 && (skillId == CompoundDatLoader.SkillIdBasicAlchemy ||
+				skillId == CompoundDatLoader.SkillIdMidAlchemy ||
+				skillId == CompoundDatLoader.SkillIdHighAlchemy))
+			{
+				return 30;
+			}
+			return maxLv;
+		}
+
 		public static bool ProcessCompound(Player p, List<byte> slots)
+		{
+			return ProcessCompound(p, slots, null);
+		}
+
+		public static bool ProcessCompound(Player p, List<byte> slots, Random rngOverride)
 		{
 			if (p == null || p.Inv == null) return false;
 			if (IsPlayerBusy(p))
@@ -657,17 +709,68 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendCompoundReject(p, true);
 				return false;
 			}
-			ushort resultId;
-			bool compounded;
-			lock (_rngLock)
+
+			int bookCount = 0;
+			int bookTier = 0;
+			int normalMaterialCount = 0;
+			for (int i = 0; i < inputs.Count; i++)
 			{
-				compounded = CompoundDatLoader.TryCompound(inputs, _rng, out resultId);
+				int bt = CompoundDatLoader.GetAlchemyBookTier(inputs[i].ItemID);
+				if (bt > 0)
+				{
+					bookCount++;
+					if (bt > bookTier) bookTier = bt;
+				}
+				else
+				{
+					normalMaterialCount++;
+				}
 			}
+			if (bookCount >= 2)
+			{
+				SendCompoundReject(p, true);
+				SendChatNotice(p, "[煉金] 每次鍊金最多只能放入 1 本鍊金百科");
+				return false;
+			}
+			if (normalMaterialCount < 2)
+			{
+				SendCompoundReject(p, true);
+				SendChatNotice(p, "[煉金] 鍊金至少需要放入 2 件一般材料（鍊金百科不計入材料件數）");
+				return false;
+			}
+
+			ushort activeSkillId;
+			int alchemyTier;
+			int alchemyLevel;
+			ResolvePlayerAlchemySkill(p, out activeSkillId, out alchemyTier, out alchemyLevel);
+
+			CompoundContext ctx = new CompoundContext();
+			ctx.AlchemyTier = alchemyTier;
+			ctx.AlchemySkillLevel = alchemyLevel;
+			ctx.BookTier = bookTier;
+			ctx.RejectMultipleBooks = true;
+
+			CompoundResult compResult;
+			bool compounded;
+			if (rngOverride != null)
+			{
+				compounded = CompoundDatLoader.TryCompound(inputs, ctx, rngOverride, out compResult);
+			}
+			else
+			{
+				lock (_rngLock)
+				{
+					compounded = CompoundDatLoader.TryCompound(inputs, ctx, _rng, out compResult);
+				}
+			}
+			ushort resultId = (compounded && compResult != null) ? compResult.ResultItemId : (ushort)0;
 			if (!compounded || resultId == 0)
 			{
 				p.Send(Tools.FromFormat("bb", 23, 13));
 				SendChatNotice(p, "[煉金] 這組材料無法合成");
-				Log(string.Format("[{0}] Compound no-match char={1} inputs={2}", DateTime.Now.ToString("HH:mm:ss"), p.CharID, inputs.Count));
+				Log(string.Format("[{0}] Compound no-match char={1} inputs={2} reason={3}",
+					DateTime.Now.ToString("HH:mm:ss"), p.CharID, inputs.Count,
+					(compResult != null && !string.IsNullOrEmpty(compResult.FailureReason)) ? compResult.FailureReason : "NONE"));
 				return false;
 			}
 
@@ -736,11 +839,33 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (outSlot == 0) outSlot = 1;
 			p.Send(Tools.FromFormat("bbWbb", 23, 13, resultId, (byte)1, outSlot));
+
+			if (activeSkillId != 0 && compResult.Outcome != CompoundOutcome.Downgrade)
+			{
+				uint expGain = (compResult.Outcome == CompoundOutcome.GreatSuccess) ? AlchemyExpGainGreatSuccess : AlchemyExpGainSuccess;
+				ushort unlockedSkillId;
+				p.AddSkillExp(activeSkillId, expGain, SkillDatLoader.CumulativeExpForLevel, ResolveAlchemySkillMaxLevel, SkillDatLoader.GetUpgradeSkill, out unlockedSkillId);
+			}
+
 			PersistPlayer(p);
 			ItemPriceInfo resInfo = ItemDatLoader.Get(resultId);
 			string resName = (resInfo != null && !string.IsNullOrEmpty(resInfo.Name)) ? resInfo.Name : resultId.ToString();
-			SendChatNotice(p, string.Format("[煉金] 成功合成 {0}({1})！", resName, resultId));
-			Log(string.Format("[{0}] Compound OK char={1} -> item={2} slot={3}", DateTime.Now.ToString("HH:mm:ss"), p.CharID, resultId, outSlot));
+			string noSkillHint = (alchemyTier == 0) ? "（尚未學習鍊金術，物等上限受限，建議學習初階鍊金術）" : "";
+			if (compResult.Outcome == CompoundOutcome.GreatSuccess)
+			{
+				SendChatNotice(p, string.Format("[煉金] 大成功（跳階）！合成獲得 {0}({1})（物等 {2}）！{3}", resName, resultId, compResult.ResultRank, noSkillHint));
+			}
+			else if (compResult.Outcome == CompoundOutcome.Downgrade)
+			{
+				SendChatNotice(p, string.Format("[煉金] 煉金失敗（降階），獲得 {0}({1})（物等 {2}）{3}", resName, resultId, compResult.ResultRank, noSkillHint));
+			}
+			else
+			{
+				SendChatNotice(p, string.Format("[煉金] 成功合成 {0}({1})（物等 {2}）！{3}", resName, resultId, compResult.ResultRank, noSkillHint));
+			}
+			Log(string.Format("[{0}] Compound {1} char={2} -> item={3}(rank={4},max={5}) slot={6} tier={7} lv={8} book={9}",
+				DateTime.Now.ToString("HH:mm:ss"), compResult.Outcome, p.CharID, resultId, compResult.ResultRank,
+				compResult.MaxAllowedRank, outSlot, alchemyTier, alchemyLevel, bookTier));
 			return true;
 		}
 
