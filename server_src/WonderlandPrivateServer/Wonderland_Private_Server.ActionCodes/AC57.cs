@@ -39,6 +39,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			byte removed;
 			_activeMiniGames.TryRemove(charId, out removed);
+			AC71.ClearFlipCardSession(charId);
 		}
 
 		internal static void LogPlayground(string line)
@@ -123,6 +124,27 @@ namespace Wonderland_Private_Server.ActionCodes
 					ClearActiveMiniGame(r.CharID);
 					r.Send(Tools.FromFormat("bb", 57, 2));
 					r.Send(Tools.FromFormat("bb", 20, 8));
+					return;
+				}
+
+				if (sub == 9)
+				{
+					LogPlayground(string.Format("AC57 flipcard char={0} active={1} hex={2}",
+						r.CharID, activeType, hex));
+					if (!HasRemaining(p, 1))
+					{
+						r.Send(Tools.FromFormat("bb", 20, 8));
+						return;
+					}
+					byte action = p.Unpack8();
+					byte cardIdx = 0;
+					bool hasCardIdx = false;
+					if (HasRemaining(p, 1))
+					{
+						cardIdx = p.Unpack8();
+						hasCardIdx = true;
+					}
+					AC71.HandleFlipCardAction(r, action, cardIdx, hasCardIdx);
 					return;
 				}
 

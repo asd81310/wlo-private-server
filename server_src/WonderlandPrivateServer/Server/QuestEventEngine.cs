@@ -531,6 +531,7 @@ namespace Server
 				DateTime dDt;
 				AC32._lastDialog.TryRemove(charId, out dDt);
 				AC57.ClearActiveMiniGame(charId);
+				AC71.ClearFlipCardSession(charId);
 			}
 			catch
 			{
@@ -1304,6 +1305,12 @@ namespace Server
 					if (ss.d1 >= 6 && ss.d1 <= 22)
 					{
 						byte machineType = (byte)ss.d1;
+						if (session.MapId == 11094 && session.ClickId == 9 && ss.d1 == 12)
+						{
+							// Old eve.Emg on Map 11094 click=9 (ev=30) encodes d1=12 (slot machine)
+							// instead of 16 (Flip-Card [0x008b4f9c]); redirect only this machine.
+							machineType = 16;
+						}
 						byte prevMachine = 0;
 						bool closedPrev = false;
 						if (p.CharID > 0 && AC57.HasActiveMiniGame(p.CharID, out prevMachine))
@@ -1311,6 +1318,7 @@ namespace Server
 							// FUN_007b07b0 checks singleton PTR_DAT_008bXXXX == 0 (e.g. case 6/22 share 0x008b4be0,
 							// and switching machines without prior close leaves stale UI alive). Emit S->C 57,2
 							// (FUN_007af538) first so the client releases the active mini-game singleton cleanly.
+							AC71.ClearFlipCardSession(p.CharID);
 							p.Send(Tools.FromFormat("bb", 57, 2));
 							closedPrev = true;
 						}
@@ -1323,7 +1331,7 @@ namespace Server
 						ushort evId = (session.Event != null) ? session.Event.clickID : (ushort)0;
 						string openMsg = string.Format(
 							"OpenMiniGame char={0} map={1} click={2} ev={3} type={4} param={5} flag={6} d4={7} closedPrev={8}",
-							p.CharID, session.MapId, session.ClickId, evId, ss.d1, ss.d2, ss.d3, ss.d4,
+							p.CharID, session.MapId, session.ClickId, evId, machineType, ss.d2, ss.d3, ss.d4,
 							closedPrev ? prevMachine.ToString() : "0");
 						Log(openMsg);
 						AC57.LogPlayground(openMsg);

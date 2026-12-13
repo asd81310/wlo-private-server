@@ -1595,6 +1595,8 @@ static partial class Phase4Tests
 			"88a Gacha2Prizes matches aLogin.exe 0x8a0c80");
 		Assert(AC71.Slot1Prizes.Length == 11 && AC71.Slot1Prizes[0] == 30063 && AC71.Slot1Prizes[1] == 61044 && AC71.Slot1Prizes[10] == 61026,
 			"88a Slot1Prizes matches aLogin.exe 0x8a0cac");
+		Assert(AC71.FlipCardPrizes.Length > 0 && AC71.PokePrizes.Length > 0,
+			"88a FlipCardPrizes and PokePrizes populated and validated in GetAllConfiguredPrizeItemIds");
 		Assert(!AC71.IsValidDatItem(0) && !AC71.IsValidDatItem(65534), "88a Invalid ItemIDs (0, 65534) rejected by IsValidDatItem");
 		Assert(AC71.ResolveSafePrizeItemId(65534) == AC71.FallbackPrizeItemId && AC71.FallbackPrizeItemId == 32162,
 			"88a Invalid ItemID falls back to 32162 (披薩)");
@@ -1775,9 +1777,10 @@ static partial class Phase4Tests
 			Assert(boxTokItem > 0u && HasAC23Remove(boxTokOut, 1) && CountItem(p1, AC71.PlaygroundTokenItemId) == expectedTokensAfterBox,
 				"88d2 Boxing payMode=2 emitted AC 23,9 and updated tokens cleanly (prize=" + boxTokItem + ")");
 
-			// 88e. Remaining jump-table stub machines (sub=10,11,12,14,16,19,20,21) -> safe 71,sub,2 unlock without deducting
+			// 88e. Remaining jump-table stub machines (sub=10,11,12,14,19,21) -> safe 71,sub,2 unlock without deducting
+			//      (sub=16 Flip-Card and sub=20 Poke are now fully implemented and covered in T90)
 			//      and client default-ignored slots (sub=13,15,17,18) -> 20,8 unlock without deducting
-			byte[] stubSubs = new byte[] { 10, 11, 12, 14, 16, 19, 20, 21 };
+			byte[] stubSubs = new byte[] { 10, 11, 12, 14, 19, 21 };
 			for (int i = 0; i < stubSubs.Length; i++)
 			{
 				byte ssub = stubSubs[i];
@@ -1802,7 +1805,7 @@ static partial class Phase4Tests
 					"88e AC71 non-AC71/ignored sub=" + isub + " safely unlocked with 20,8 without deducting IM");
 			}
 
-			// 88f. RefundPayment (IM & Token), Full-bag IM guard, Battle & Trade guards across all 5 implemented machines
+			// 88f. RefundPayment (IM & Token), Full-bag IM guard, Battle & Trade guards across all 7 implemented machines
 			ClearBag(p1);
 			DrainOutgoingPackets(p1);
 			AC71.RefundPayment(p1, 1, 15, 0);
@@ -1816,11 +1819,11 @@ static partial class Phase4Tests
 			Assert(CountItem(p1, AC71.PlaygroundTokenItemId) == 1 && HasAC23AddItem(refundTokOut, AC71.PlaygroundTokenItemId, 1),
 				"88f RefundPayment(Token=1) restored 1x 34007 and emitted AC 23,6");
 
-			// Full bag (50/50 non-stackable 34163) blocks all 5 machines on payMode=1 without deducting IM
+			// Full bag (50/50 non-stackable 34163) blocks all 7 machines on payMode=1 without deducting IM
 			ClearBag(p1);
 			for (byte s = 1; s <= 50; s++) p1.Inv.AddItem((ushort)34163, 1);
 			Assert(p1.Inv.unFilledCount == 0, "88f Bag 50/50 full");
-			byte[] implSubs = new byte[] { 6, 7, 8, 9, 22 };
+			byte[] implSubs = new byte[] { 6, 7, 8, 9, 16, 20, 22 };
 			for (int i = 0; i < implSubs.Length; i++)
 			{
 				byte msub = implSubs[i];
@@ -1881,6 +1884,315 @@ static partial class Phase4Tests
 			BattleManager.ForceClear(cid1);
 			TradeManager.OnPlayerDisconnect(cid1);
 			TradeManager.OnPlayerDisconnect(cid2);
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
+		}
+	}
+
+	private static void DispatchRawAC57(AC57 ac57, Player p, byte[] raw)
+	{
+		RecievePacket pkt = new RecievePacket(raw);
+		if (raw != null && raw.Length > 4) pkt.Unpack8();
+		ac57.ProcessPkt(p, pkt);
+	}
+
+	public static void T90_Mall_FlipCardAndPokeFullFlow(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 90] Playground Flip-Card (Map 11094 click=9 -> 57,1,16 + AC71/16 + AC57/9) & Poke (AC71/20) Full Flow");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		ClearBag(p1);
+		ClearBag(p2);
+
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		fiUdb.SetValue(null, udb);
+
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+		IMap prevMap = p1.CurMap;
+
+		User testUsr = new User();
+		testUsr.DataBaseID = cid1 - 10000u;
+		testUsr.UserName = "phase4_t90_playground";
+		testUsr.IM = 500;
+		fiUa.SetValue(p1, testUsr);
+		p1.Slot = 1;
+		Assert(p1.CharID == cid1, "90.0 Injected UserAcc preserves p1.CharID == cid1");
+
+		AC71 ac71 = new AC71();
+		AC57 ac57 = new AC57();
+
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+
+			// 90a. Map 11094 click=9 (ev=30) redirects d1=12 -> machineType=16 (Flip-Card) instead of 12 (Slot)
+			GenericMap gm11094 = new GenericMap(11094);
+			p1.CurMap = gm11094;
+			EvNpc npc11094_9 = EveEventLoader.GetNpc(11094, 9);
+			Assert(npc11094_9 != null, "90a EveEventLoader.GetNpc(11094, 9) loaded 翻翻樂");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 11094, 9, npc11094_9),
+				"90a StartNpcInteraction(11094, 9) succeeded");
+			List<byte[]> openOut = DrainOutgoingPackets(p1);
+			bool saw57_1_16 = false;
+			bool saw57_1_12 = false;
+			for (int i = 0; i < openOut.Count; i++)
+			{
+				byte[] b = openOut[i];
+				if (b != null && b.Length >= 10 && b[4] == 57 && b[5] == 1)
+				{
+					if (b[6] == 16) saw57_1_16 = true;
+					if (b[6] == 12) saw57_1_12 = true;
+				}
+			}
+			Assert(saw57_1_16 && !saw57_1_12,
+				"90a Map 11094 click=9 emitted S->C 57,1,16 (Flip-Card) and NOT 57,1,12 (Slot)");
+
+			// 90b. Flip-Card full 4-flip round (payMode=1 IM -> -10, 57,9,6 -> 4x 57,9,3 + duplicate/OOB guards -> 57,9,4 + 71,16,4)
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 16, 1 });
+			Assert(p1.UserAcc.IM == 490, "90b FlipCard payMode=1 deducted 10 IM (500 -> 490, got " + p1.UserAcc.IM + ")");
+			List<byte[]> flipStartOut = DrainOutgoingPackets(p1);
+			bool saw57_9_6 = false;
+			for (int i = 0; i < flipStartOut.Count; i++)
+			{
+				byte[] b = flipStartOut[i];
+				if (b != null && b.Length == 7 && b[4] == 57 && b[5] == 9 && b[6] == 6) saw57_9_6 = true;
+			}
+			Assert(saw57_9_6, "90b AC 71,16,1 emitted S->C 57,9,6 (board start/reset)");
+			Assert(HasAC75Balance(flipStartOut, 3, 490u) && HasAC75Balance(flipStartOut, 9, 490u),
+				"90b AC 71,16,1 emitted AC 75,3 and 75,9 balance sync (IM=490)");
+
+			// action=1 while session active safely re-emits 57,9,6
+			DrainOutgoingPackets(p1);
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 3, 0, 57, 9, 1 });
+			List<byte[]> resetActOut = DrainOutgoingPackets(p1);
+			Assert(resetActOut.Exists(delegate(byte[] b) { return b != null && b.Length == 7 && b[4] == 57 && b[5] == 9 && b[6] == 6; }),
+				"90b AC 57,9,1 with active session emitted S->C 57,9,6");
+
+			// Out-of-bounds cardIdx=0 and cardIdx=9 safely ignored (no packets emitted)
+			DrainOutgoingPackets(p1);
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 0 });
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 9 });
+			Assert(DrainOutgoingPackets(p1).Count == 0, "90b OOB cardIdx=0 and cardIdx=9 safely ignored");
+
+			// Flip cards 1, 2, 3, 4 (with duplicate flip on card 1 after flip #1)
+			byte[] flippedIcons = new byte[5];
+			byte[] revealedBoard = null;
+			uint flipPrizeId = 0u;
+			byte flipPrizeQty = 0;
+
+			for (byte step = 1; step <= 4; step++)
+			{
+				DrainOutgoingPackets(p1);
+				DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, step });
+				List<byte[]> stepOut = DrainOutgoingPackets(p1);
+
+				bool sawFlipReply = false;
+				for (int i = 0; i < stepOut.Count; i++)
+				{
+					byte[] b = stepOut[i];
+					if (b != null && b.Length == 10 && b[4] == 57 && b[5] == 9 && b[6] == 3)
+					{
+						Assert(b[7] == step && b[8] >= 1 && b[8] <= 4 && b[9] == step,
+							"90b Flip #" + step + " payload valid: idx=" + b[7] + " icon=" + b[8] + " count=" + b[9]);
+						flippedIcons[step] = b[8];
+						sawFlipReply = true;
+					}
+					else if (b != null && b.Length == 15 && b[4] == 57 && b[5] == 9 && b[6] == 4)
+					{
+						revealedBoard = new byte[8];
+						Buffer.BlockCopy(b, 7, revealedBoard, 0, 8);
+					}
+					else if (b != null && b.Length == 12 && b[4] == 71 && b[5] == 16 && b[6] == 4)
+					{
+						flipPrizeId = BitConverter.ToUInt32(b, 7);
+						flipPrizeQty = b[11];
+					}
+				}
+				Assert(sawFlipReply, "90b Flip #" + step + " emitted S->C 57,9,3,cardIdx,iconId,flipCount");
+
+				if (step == 1)
+				{
+					// Duplicate flip on cardIdx=1 must be safely ignored
+					DrainOutgoingPackets(p1);
+					DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 1 });
+					Assert(DrainOutgoingPackets(p1).Count == 0, "90b Duplicate flip on cardIdx=1 safely ignored");
+				}
+
+				if (step < 4)
+				{
+					Assert(revealedBoard == null && flipPrizeId == 0u,
+						"90b Flip #" + step + " did not prematurely end round");
+				}
+				else
+				{
+					Assert(revealedBoard != null, "90b Flip #4 emitted S->C 57,9,4 full 8-card board");
+					int[] iconCounts = new int[5];
+					for (int k = 0; k < 8; k++)
+					{
+						Assert(revealedBoard[k] >= 1 && revealedBoard[k] <= 4,
+							"90b Revealed board[" + k + "] in 1..4");
+						iconCounts[revealedBoard[k]]++;
+					}
+					for (int ic = 1; ic <= 4; ic++)
+					{
+						Assert(iconCounts[ic] == 2, "90b Revealed board has exact pair count=2 for icon " + ic);
+					}
+					for (int k = 1; k <= 4; k++)
+					{
+						Assert(revealedBoard[k - 1] == flippedIcons[k],
+							"90b Revealed board[" + (k - 1) + "] matches flipped icon #" + k);
+					}
+					Assert(flipPrizeId > 0u && flipPrizeId <= 65535u && flipPrizeQty == 1,
+						"90b Flip #4 emitted S->C 71,16,4,itemId(4),qty(1) (itemId=" + flipPrizeId + ")");
+					Assert(AC71.IsValidDatItem((ushort)flipPrizeId)
+						&& CountItem(p1, (ushort)flipPrizeId) == 1
+						&& HasAC23AddItem(stepOut, (ushort)flipPrizeId, 1),
+						"90b FlipCard prize exists in Item.dat and matches inventory & AC 23,6");
+				}
+			}
+
+			// Session cleared after flip #4 -> subsequent 57,9,3,5 safely emits 20,8
+			DrainOutgoingPackets(p1);
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 5 });
+			Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8),
+				"90b Post-round AC 57,9,3 safely emitted 20,8 after session cleanup");
+
+			// 90b2. FlipCard payMode=2 (Token 34007) + AC 57 close clears session
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 3);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 16, 2 });
+			List<byte[]> flipTokOut = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, AC71.PlaygroundTokenItemId) == 2 && HasAC23Remove(flipTokOut, 1)
+				&& flipTokOut.Exists(delegate(byte[] b) { return b != null && b.Length == 7 && b[4] == 57 && b[5] == 9 && b[6] == 6; }),
+				"90b2 FlipCard payMode=2 deducted 1x 34007 and emitted S->C 57,9,6");
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 2, 0, 57, 2 });
+			DrainOutgoingPackets(p1);
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 1 });
+			Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8),
+				"90b2 AC 57 close cleared active FlipCardSession");
+
+			// 90c. Poke (AC 71, 20): payMode=1 (IM), payMode=2 (Token), full-bag, battle & trade guards
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 20, 1 });
+			Assert(p1.UserAcc.IM == 480, "90c Poke payMode=1 deducted 10 IM (490 -> 480, got " + p1.UserAcc.IM + ")");
+			List<byte[]> pokeImOut = DrainOutgoingPackets(p1);
+			uint pokeImItem = 0u;
+			byte pokeImQty = 0;
+			for (int i = 0; i < pokeImOut.Count; i++)
+			{
+				byte[] b = pokeImOut[i];
+				if (b != null && b.Length == 12 && b[4] == 71 && b[5] == 20 && b[6] == 3)
+				{
+					pokeImItem = BitConverter.ToUInt32(b, 7);
+					pokeImQty = b[11];
+				}
+			}
+			Assert(pokeImItem > 0u && pokeImItem <= 65535u && pokeImQty == 1,
+				"90c Poke payMode=1 emitted S->C 71,20,3,itemId(4),qty(1) (itemId=" + pokeImItem + ")");
+			Assert(AC71.IsValidDatItem((ushort)pokeImItem)
+				&& CountItem(p1, (ushort)pokeImItem) == 1
+				&& HasAC23AddItem(pokeImOut, (ushort)pokeImItem, 1),
+				"90c Poke payMode=1 prize exists in Item.dat and matches inventory & AC 23,6");
+			Assert(HasAC75Balance(pokeImOut, 3, 480u) && HasAC75Balance(pokeImOut, 9, 480u),
+				"90c Poke payMode=1 emitted AC 75,3 and 75,9 balance sync (IM=480)");
+
+			// Poke payMode=2 (Token 34007)
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 5);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 20, 2 });
+			List<byte[]> pokeTokOut = DrainOutgoingPackets(p1);
+			uint pokeTokItem = 0u;
+			byte pokeTokQty = 0;
+			for (int i = 0; i < pokeTokOut.Count; i++)
+			{
+				byte[] b = pokeTokOut[i];
+				if (b != null && b.Length == 12 && b[4] == 71 && b[5] == 20 && b[6] == 3)
+				{
+					pokeTokItem = BitConverter.ToUInt32(b, 7);
+					pokeTokQty = b[11];
+				}
+			}
+			int expectedTokensAfterPoke = (pokeTokItem == AC71.PlaygroundTokenItemId) ? 5 : 4;
+			Assert(pokeTokItem > 0u && pokeTokItem <= 65535u && pokeTokQty == 1 && p1.UserAcc.IM == 480,
+				"90c Poke payMode=2 emitted S->C 71,20,3,itemId(4),qty(1) without touching IM (itemId=" + pokeTokItem + ")");
+			Assert(HasAC23Remove(pokeTokOut, 1)
+				&& CountItem(p1, AC71.PlaygroundTokenItemId) == expectedTokensAfterPoke
+				&& CountItem(p1, (ushort)pokeTokItem) >= 1
+				&& HasAC23AddItem(pokeTokOut, (ushort)pokeTokItem, 1),
+				"90c Poke payMode=2 deducted 1x 34007 and granted matching prize item");
+
+			// Poke full-bag guard -> 71,20,2 without deducting IM
+			ClearBag(p1);
+			for (byte s = 1; s <= 50; s++) p1.Inv.AddItem((ushort)34163, 1);
+			Assert(p1.Inv.unFilledCount == 0, "90c Bag 50/50 full for Poke guard");
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 20, 1 });
+			List<byte[]> pokeFullOut = DrainOutgoingPackets(p1);
+			Assert(HasAC71Reply(pokeFullOut, 20, 2) && HasAC75Balance(pokeFullOut, 3, 480u) && p1.UserAcc.IM == 480,
+				"90c Full bag blocked Poke with 71,20,2 + balance sync without deducting IM");
+
+			// Poke in-battle guard -> 71,20,2 without deducting IM
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 5);
+			List<NpcInfo> mobs90 = new List<NpcInfo>();
+			NpcInfo m90 = NpcDatLoader.Get(17003);
+			if (m90 == null) { m90 = new NpcInfo { NpcID = 17003, Name = "Slime", Level = 1, HP = 40, SP = 10 }; }
+			mobs90.Add(m90);
+			Assert(BattleManager.StartWildBattle(p1, mobs90, 140), "90c Started battle for Poke in-battle guard");
+			try
+			{
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 20, 1 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), 20, 2) && p1.UserAcc.IM == 480,
+					"90c Battle blocked Poke with 71,20,2 without deducting IM");
+			}
+			finally
+			{
+				BattleManager.ForceClear(cid1);
+			}
+
+			// Poke in-trade guard -> 71,20,2 without deducting tokens
+			p1.CurMap = c.Map;
+			p2.CurMap = c.Map;
+			string tradeMsg90;
+			Assert(TradeManager.RequestTrade(p1, p2, out tradeMsg90) && TradeManager.IsInTrade(p1.CharID),
+				"90c Opened trade for Poke in-trade guard");
+			try
+			{
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 20, 2 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), 20, 2) && CountItem(p1, AC71.PlaygroundTokenItemId) == 5,
+					"90c Trade blocked Poke with 71,20,2 without deducting tokens");
+			}
+			finally
+			{
+				TradeManager.CancelTrade(p1);
+				TradeManager.OnPlayerDisconnect(cid1);
+				TradeManager.OnPlayerDisconnect(cid2);
+			}
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			TradeManager.OnPlayerDisconnect(cid1);
+			TradeManager.OnPlayerDisconnect(cid2);
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.CurMap = prevMap;
 			fiUa.SetValue(p1, prevUa);
 			p1.Slot = prevSlot;
 			fiUdb.SetValue(null, prevUdb);

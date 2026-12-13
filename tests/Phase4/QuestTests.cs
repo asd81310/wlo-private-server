@@ -1729,6 +1729,16 @@ static partial class Phase4Tests
 			}
 			long pgLenAfter = File.Exists(playgroundLogPath) ? new FileInfo(playgroundLogPath).Length : 0L;
 			Assert(pgLenAfter > pgLenBefore, "T89 AC57 sub=3..12 wrote hex payload entries to _playground_debug.log");
+			// Verify AC57 sub=9 (Flip-Card) with no active session safely emits 20,8 across actions 1..4
+			for (byte act = 1; act <= 4; act++)
+			{
+				DrainOutgoingPackets(p1);
+				ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 9, act, 1 }, true));
+				List<byte[]> sub9Out = DrainOutgoingPackets(p1);
+				bool saw20_8 = sub9Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+				bool saw57_2 = sub9Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 57 && b[5] == 2; });
+				Assert(saw20_8 && !saw57_2, "T89 AC57 sub=9 (no session) action=" + act + " safely emitted AC 20,8 without AC 57,2");
+			}
 			string pgTail = File.ReadAllText(playgroundLogPath);
 			Assert(pgTail.IndexOf("39 03 01 AB", StringComparison.OrdinalIgnoreCase) >= 0
 				&& pgTail.IndexOf("39 0C 01 AB", StringComparison.OrdinalIgnoreCase) >= 0,

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using DataFiles;
@@ -87,6 +88,84 @@ namespace Wonderland_Private_Server.ActionCodes
 			25604  // 快遞噴射器
 		};
 
+		// 翻翻樂 (AC 71 sub=16 + AC 57 sub=9) 依配對數 (0/1/2) 分層獎池，皆為 Item.dat 已驗證道具
+		public static readonly ushort[] FlipCardTier0Prizes = new ushort[3]
+		{
+			32162, // 披薩
+			34138, // 1%經驗藥丸
+			33044  // 燙手蕃薯
+		};
+
+		public static readonly ushort[] FlipCardTier1Prizes = new ushort[4]
+		{
+			34169, // 竹蜻蜓
+			32173, // 豚骨拉麵
+			34029, // 夢守丸
+			34107  // 1.5倍經驗藥水
+		};
+
+		public static readonly ushort[] FlipCardTier2Prizes = new ushort[4]
+		{
+			46004, // 鳳凰羽毛
+			34089, // 遺忘捲軸
+			51142, // 琉璃石兌換卡
+			34155  // 拆卸小鉗子
+		};
+
+		public static readonly ushort[] FlipCardPrizes = new ushort[11]
+		{
+			32162, 34138, 33044,
+			34169, 32173, 34029, 34107,
+			46004, 34089, 51142, 34155
+		};
+
+		// 戳戳樂 (AC 71 sub=20) 獎池，皆為 Item.dat 已驗證道具
+		public static readonly ushort[] PokePrizes = new ushort[10]
+		{
+			34138, // 1%經驗藥丸
+			32162, // 披薩
+			34169, // 竹蜻蜓
+			46004, // 鳳凰羽毛
+			33040, // 紅琉璃
+			33041, // 藍琉璃
+			33042, // 黃琉璃
+			33043, // 綠琉璃
+			34029, // 夢守丸
+			34107  // 1.5倍經驗藥水
+		};
+
+		internal sealed class FlipCardSession
+		{
+			public readonly object SyncRoot = new object();
+			public readonly byte[] Cards = new byte[9];   // 1..8 used (4 pairs of icons 1..4)
+			public readonly bool[] Flipped = new bool[9]; // 1..8 used
+			public byte FlipCount;
+			public byte PairMatches;
+			public byte FirstOfPairIcon;
+			public byte PayMode;
+		}
+
+		private static readonly ConcurrentDictionary<uint, FlipCardSession> _flipSessions = new ConcurrentDictionary<uint, FlipCardSession>();
+
+		internal static void ClearFlipCardSession(uint charId)
+		{
+			if (charId == 0)
+			{
+				return;
+			}
+			FlipCardSession removed;
+			_flipSessions.TryRemove(charId, out removed);
+		}
+
+		internal static bool HasActiveFlipCardSession(uint charId)
+		{
+			if (charId == 0)
+			{
+				return false;
+			}
+			return _flipSessions.ContainsKey(charId);
+		}
+
 		private static readonly object _rngLock = new object();
 		private static readonly Random _rng = new Random();
 
@@ -155,17 +234,18 @@ namespace Wonderland_Private_Server.ActionCodes
 		// Verified active machines with full RECV/SEND protocol & prize tables
 		private static bool IsImplementedMachineSub(byte sub)
 		{
-			return sub == 6 || sub == 7 || sub == 8 || sub == 9 || sub == 22;
+			return sub == 6 || sub == 7 || sub == 8 || sub == 9
+				|| sub == 16 || sub == 20 || sub == 22;
 		}
 
 		// Verified active entries in aLogin.exe AC71 RECV jump table (0x006e1af2, [0]..[16] -> sub=6..22)
 		// whose deeper sub-handlers/prize tables are not yet decompiled in AC71.txt;
-		// all 8 branches accept S->C 71, sub, 2 as a legal unlock/fail packet.
+		// all 6 branches accept S->C 71, sub, 2 as a legal unlock/fail packet.
 		// Note: sub=13 ([7]), 15 ([9], Map 11094 d1=15), 17 ([11]), 18 ([12]) jump to default ignore (0x006e3362 / 0x006d15cd).
 		private static bool IsStubJumpTableSub(byte sub)
 		{
 			return sub == 10 || sub == 11 || sub == 12 || sub == 14
-				|| sub == 16 || sub == 19 || sub == 20 || sub == 21;
+				|| sub == 19 || sub == 21;
 		}
 
 		public static bool IsValidDatItem(ushort itemId)
@@ -205,6 +285,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			AddUniqueNonZero(ids, seen, ClawTier3);
 			AddUniqueNonZero(ids, seen, ClawTier1);
 			AddUniqueNonZero(ids, seen, BoxingPrizes);
+			AddUniqueNonZero(ids, seen, FlipCardPrizes);
+			AddUniqueNonZero(ids, seen, PokePrizes);
 			return ids.ToArray();
 		}
 
@@ -283,6 +365,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 			if (r.Inv == null || IsPlayerBusy(r) || (payMode != 1 && payMode != 2))
 			{
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
@@ -301,6 +384,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			case 9:
 				HandleBoxing(r, payMode);
+				return;
+			case 16:
+				HandleFlipCardStart(r, payMode);
+				return;
+			case 20:
+				HandlePoke(r, payMode);
 				return;
 			}
 		}
@@ -619,6 +708,245 @@ namespace Wonderland_Private_Server.ActionCodes
 			// RECV [3] (0x006e1def): sub2=1 start/accept, sub2=2 fail/unlock, sub2=3 state, sub2=4 (0x006e1e54 -> 0x005349f0) itemId(uint32 LE) + qty(byte)
 			r.Send(Tools.FromFormat("bbb", 71, 9, 1));
 			r.Send(Tools.FromFormat("bbbDb", 71, 9, 4, (uint)itemId, (byte)1));
+		}
+
+		private static void HandleFlipCardStart(Player r, byte payMode)
+		{
+			ushort spaceCheckItem = ResolveSafePrizeItemId(FallbackPrizeItemId);
+			if (r.CharID == 0 || !HasSpaceForOne(r, spaceCheckItem))
+			{
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, 16, 2));
+				return;
+			}
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			{
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, 16, 2));
+				return;
+			}
+
+			byte[] deck = new byte[8] { 1, 1, 2, 2, 3, 3, 4, 4 };
+			for (int i = deck.Length - 1; i > 0; i--)
+			{
+				int j = NextInt(0, i + 1);
+				byte tmp = deck[i];
+				deck[i] = deck[j];
+				deck[j] = tmp;
+			}
+
+			FlipCardSession session = new FlipCardSession();
+			for (int i = 0; i < 8; i++)
+			{
+				session.Cards[i + 1] = deck[i];
+			}
+			session.FlipCount = 0;
+			session.PairMatches = 0;
+			session.FirstOfPairIcon = 0;
+			session.PayMode = payMode;
+			_flipSessions[r.CharID] = session;
+
+			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(r.CharID, r);
+			}
+			LogDebug(string.Format("AC71 [FLIP-START] char={0} payMode={1} board={2},{3},{4},{5},{6},{7},{8},{9}",
+				r.CharID, payMode, deck[0], deck[1], deck[2], deck[3], deck[4], deck[5], deck[6], deck[7]));
+			// FUN_00559f6c: S->C 57, 9, 6 resets and starts Flip-Card board
+			r.Send(Tools.FromFormat("bbb", 57, 9, 6));
+		}
+
+		private static ushort PickFlipCardPrize(byte pairMatches)
+		{
+			ushort[] pool;
+			if (pairMatches >= 2)
+			{
+				pool = FlipCardTier2Prizes;
+			}
+			else if (pairMatches == 1)
+			{
+				pool = FlipCardTier1Prizes;
+			}
+			else
+			{
+				pool = FlipCardTier0Prizes;
+			}
+			return ResolveSafePrizeItemId(pool[NextInt(0, pool.Length)]);
+		}
+
+		internal static void HandleFlipCardAction(Player r, byte action, byte cardIdx, bool hasCardIdx)
+		{
+			if (r == null)
+			{
+				return;
+			}
+			FlipCardSession session = null;
+			bool hasSession = (r.CharID > 0) && _flipSessions.TryGetValue(r.CharID, out session) && session != null;
+
+			if (action == 1 || action == 2)
+			{
+				if (hasSession)
+				{
+					r.Send(Tools.FromFormat("bbb", 57, 9, 6));
+				}
+				else
+				{
+					r.Send(Tools.FromFormat("bb", 20, 8));
+				}
+				return;
+			}
+
+			if (action == 4)
+			{
+				if (!hasSession)
+				{
+					r.Send(Tools.FromFormat("bb", 20, 8));
+					return;
+				}
+				byte[] revealBoard = new byte[8];
+				lock (session.SyncRoot)
+				{
+					for (int i = 0; i < 8; i++)
+					{
+						revealBoard[i] = session.Cards[i + 1];
+					}
+				}
+				ClearFlipCardSession(r.CharID);
+				r.Send(Tools.FromFormat("bbbbbbbbbbb", 57, 9, 4,
+					revealBoard[0], revealBoard[1], revealBoard[2], revealBoard[3],
+					revealBoard[4], revealBoard[5], revealBoard[6], revealBoard[7]));
+				return;
+			}
+
+			if (action == 3)
+			{
+				if (!hasSession)
+				{
+					r.Send(Tools.FromFormat("bb", 20, 8));
+					return;
+				}
+				if (!hasCardIdx || cardIdx < 1 || cardIdx > 8)
+				{
+					return;
+				}
+
+				byte iconId = 0;
+				byte flipCount = 0;
+				byte finalPairs = 0;
+				byte payMode = 0;
+				bool finished = false;
+				byte[] boardSnapshot = null;
+
+				lock (session.SyncRoot)
+				{
+					if (session.FlipCount >= 4 || session.Flipped[cardIdx])
+					{
+						return;
+					}
+					session.Flipped[cardIdx] = true;
+					session.FlipCount++;
+					iconId = session.Cards[cardIdx];
+					flipCount = session.FlipCount;
+
+					if (flipCount == 1 || flipCount == 3)
+					{
+						session.FirstOfPairIcon = iconId;
+					}
+					else if (flipCount == 2 || flipCount == 4)
+					{
+						if (iconId == session.FirstOfPairIcon)
+						{
+							session.PairMatches++;
+						}
+						session.FirstOfPairIcon = 0;
+					}
+
+					if (flipCount == 4)
+					{
+						finished = true;
+						finalPairs = session.PairMatches;
+						payMode = session.PayMode;
+						boardSnapshot = new byte[8];
+						for (int i = 0; i < 8; i++)
+						{
+							boardSnapshot[i] = session.Cards[i + 1];
+						}
+					}
+				}
+
+				// S->C 57, 9, 3, cardIdx, iconId, flipCount (6 bytes payload)
+				r.Send(Tools.FromFormat("bbbbbb", 57, 9, 3, cardIdx, iconId, flipCount));
+
+				if (finished)
+				{
+					ClearFlipCardSession(r.CharID);
+					// 1. Reveal full 8-card board: S->C 57, 9, 4, cards[1..8] (11 bytes payload)
+					r.Send(Tools.FromFormat("bbbbbbbbbbb", 57, 9, 4,
+						boardSnapshot[0], boardSnapshot[1], boardSnapshot[2], boardSnapshot[3],
+						boardSnapshot[4], boardSnapshot[5], boardSnapshot[6], boardSnapshot[7]));
+
+					// 2. Grant pair-tier prize & emit RE_00559de4: S->C 71, 16, 4, itemId(uint32 LE), qty(1)
+					ushort itemId = PickFlipCardPrize(finalPairs);
+					int added = TryAddPrizeItem(r, itemId);
+					if (added <= 0)
+					{
+						RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+						r.Send(Tools.FromFormat("bbb", 71, 16, 2));
+						return;
+					}
+					if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+					{
+						Game.Player.OnPlayerDirty(r.CharID, r);
+					}
+					LogDebug(string.Format("AC71 [AWARD] char={0} sub=16 pairs={1} itemId={2} qty=1",
+						r.CharID, finalPairs, itemId));
+					r.Send(Tools.FromFormat("bbbDb", 71, 16, 4, (uint)itemId, (byte)1));
+				}
+				return;
+			}
+
+			if (!hasSession)
+			{
+				r.Send(Tools.FromFormat("bb", 20, 8));
+			}
+		}
+
+		private static void HandlePoke(Player r, byte payMode)
+		{
+			int idx = NextInt(0, PokePrizes.Length);
+			ushort itemId = PokePrizes[idx];
+			ushort safeItemId = ResolveSafePrizeItemId(itemId);
+			if (safeItemId != itemId)
+			{
+				LogDebug(string.Format("AC71 [FALLBACK] char={0} sub=20 invalidItem={1} -> item={2}", r.CharID, itemId, safeItemId));
+				itemId = safeItemId;
+			}
+			if (!HasSpaceForOne(r, itemId))
+			{
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, 20, 2));
+				return;
+			}
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			{
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, 20, 2));
+				return;
+			}
+			int added = TryAddPrizeItem(r, itemId);
+			if (added <= 0)
+			{
+				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+				r.Send(Tools.FromFormat("bbb", 71, 20, 2));
+				return;
+			}
+			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(r.CharID, r);
+			}
+			LogDebug(string.Format("AC71 [AWARD] char={0} sub=20 payMode={1} itemId={2} qty=1", r.CharID, payMode, itemId));
+			// RE_00557840: S->C 71, 20, 3, itemId(uint32 LE), qty(1)
+			r.Send(Tools.FromFormat("bbbDb", 71, 20, 3, (uint)itemId, (byte)1));
 		}
 	}
 }
