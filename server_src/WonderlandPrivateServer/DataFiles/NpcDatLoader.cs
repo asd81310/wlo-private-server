@@ -21,6 +21,9 @@ namespace DataFiles
 		public byte Element;
 		public ushort[] SkillIDs = new ushort[0];
 		public ushort[] DropItems = new ushort[0];
+		public byte CatchableRaw;
+		public bool Catchable = true;
+		public bool IsBoss;
 	}
 
 	public static class NpcDatLoader
@@ -74,6 +77,7 @@ namespace DataFiles
 					info.NpcID = id;
 					info.Name = name;
 					info.Type = DecodeByte(data[off + 11]);
+					info.CatchableRaw = DecodeByte(data[off + 34]);
 					info.Level = DecodeByte(data[off + 37]);
 					info.HP = DecodeDword(U32(data, off + 38));
 					info.SP = DecodeDword(U32(data, off + 42));
@@ -100,9 +104,12 @@ namespace DataFiles
 					}
 					info.DropItems = dropList.ToArray();
 
+					byte hpTimes2 = DecodeByte(data[off + 107]);
 					if (info.Level == 0) info.Level = 1;
 					if (info.HP == 0 || info.HP > 500000) info.HP = (uint)(info.Level * 20 + 25);
 					if (info.SP > 50000) info.SP = 50;
+					info.IsBoss = (hpTimes2 > 0) || (info.HP >= 10000u) ||
+						(info.Name != null && (info.Name.IndexOf("BOSS", StringComparison.OrdinalIgnoreCase) >= 0 || info.Name.IndexOf("\u9996\u9818", StringComparison.Ordinal) >= 0));
 
 					if (!dict.ContainsKey(id))
 					{
@@ -119,6 +126,31 @@ namespace DataFiles
 			{
 				return false;
 			}
+			// Calibrate Npc.dat Catchable flag polarity using known catchable mob (17001) vs prop chest (16000)
+			bool hasCalibratedFlag = false;
+			byte catchableFlagVal = 1;
+			NpcInfo refMob;
+			NpcInfo refProp;
+			if (dict.TryGetValue(17001, out refMob) && dict.TryGetValue(16000, out refProp) && refMob.CatchableRaw != refProp.CatchableRaw)
+			{
+				hasCalibratedFlag = true;
+				catchableFlagVal = refMob.CatchableRaw;
+			}
+			foreach (NpcInfo entry in dict.Values)
+			{
+				if (entry.Type == 6 || entry.Type == 8 || entry.Type == 9 || entry.Type == 10 || entry.IsBoss)
+				{
+					entry.Catchable = false;
+				}
+				else if (hasCalibratedFlag)
+				{
+					entry.Catchable = (entry.CatchableRaw == catchableFlagVal);
+				}
+				else
+				{
+					entry.Catchable = (entry.CatchableRaw != 0);
+				}
+			}
 			_npcs = dict;
 			_mobs = mobs;
 			Loaded = true;
@@ -129,6 +161,19 @@ namespace DataFiles
 		{
 			NpcInfo val;
 			return _npcs.TryGetValue(id, out val) ? val : null;
+		}
+
+		public static bool IsCapturable(NpcInfo info)
+		{
+			if (info == null) return false;
+			if (!info.Catchable || info.IsBoss) return false;
+			if (info.Type == 6 || info.Type == 8 || info.Type == 9 || info.Type == 10) return false;
+			if (info.HP >= 10000u) return false;
+			if (info.Name != null && (info.Name.IndexOf("BOSS", StringComparison.OrdinalIgnoreCase) >= 0 || info.Name.IndexOf("\u9996\u9818", StringComparison.Ordinal) >= 0))
+			{
+				return false;
+			}
+			return true;
 		}
 
 		public static List<NpcInfo> PickWildMobs(ushort mapId, byte playerLevel, Random rng)

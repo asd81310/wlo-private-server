@@ -281,25 +281,48 @@ namespace Server
 					int freeTeamSlots = p.FreePetSlots;
 					return CompareOp(freeTeamSlots, op, target);
 				}
-				if (w1 == 1 && w2 >= 10000)
+				if (w1 == 1)
 				{
-					return p.HasPet(w2);
+					if (w2 >= 10000)
+					{
+						bool hasPet = p.HasPet(w2);
+						if (op == 0) return hasPet;
+						return CompareOp(hasPet ? 1 : 0, op, target);
+					}
+					if (op == 0) return true;
+					return CompareOp(p.PetCount, op, target);
 				}
-				if (w1 == 2 && w2 >= 10000)
+				if (w1 == 2)
 				{
-					return !p.HasPet(w2);
+					if (w2 >= 10000)
+					{
+						bool notHasPet = !p.HasPet(w2);
+						if (op == 0) return notHasPet;
+						return CompareOp(notHasPet ? 1 : 0, op, target);
+					}
+					if (op == 0) return true;
+					int hasActive = (p.GetActivePet() != null) ? 1 : 0;
+					return CompareOp(hasActive, op, target);
 				}
 				if (w1 == 6)
 				{
-					PetData act = p.GetActivePet();
-					int amity = (act != null) ? (int)act.Amity : 0;
 					if (op == 0) return true;
+					PetData targetPet = (w2 >= 10000) ? p.GetPetByNpcId(w2) : p.GetActivePet();
+					int amity = (targetPet != null) ? (int)targetPet.Amity : 0;
 					return CompareOp(amity, op, target);
 				}
-				if (w1 == 9 && w2 >= 10000)
+				if (w1 == 9)
 				{
-					PetData act = p.GetActivePet();
-					return (act != null && act.NpcID == w2) || p.HasPet(w2);
+					if (w2 >= 10000)
+					{
+						PetData act = p.GetActivePet();
+						bool hasComp = (act != null && act.NpcID == w2) || p.HasPet(w2);
+						if (op == 0) return hasComp;
+						return CompareOp(hasComp ? 1 : 0, op, target);
+					}
+					if (op == 0) return true;
+					int hasActive = (p.GetActivePet() != null) ? 1 : 0;
+					return CompareOp(hasActive, op, target);
 				}
 				return true;
 			}
@@ -1124,6 +1147,20 @@ namespace Server
 						Log(string.Format("StoryCutscene map={0} click={1} mode={2} sty={3}", session.MapId, session.ClickId, ss.d1, styId));
 						return;
 					}
+					continue;
+				}
+
+				if (ss.dialogPtr == 1 && ss.d1 == 7)
+				{
+					Log(string.Format("SkipAction dp=1 d1=7 map={0} click={1} d2={2} d3={3} d4={4}",
+						session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4));
+					continue;
+				}
+
+				if (ss.dialogPtr == 13 || ss.dialogPtr == 17)
+				{
+					Log(string.Format("SkipAction dp={0} d1={1} map={2} click={3} d2={4} d3={5} d4={6} dw1={7}",
+						ss.dialogPtr, ss.d1, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4, ss.dw1));
 					continue;
 				}
 

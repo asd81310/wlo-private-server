@@ -246,7 +246,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				mobs = DataFiles.NpcDatLoader.PickWildMobs(mapId, p.Level, new Random());
 			}
 			Server.BattleManager.ForceClear(p.CharID);
-			Server.BattleManager.StartWildBattle(p, mobs, 140, onFinished);
+			Server.BattleManager.StartWildBattle(p, mobs, 140, onFinished, eBattleType.quest);
 		}
 
 		internal static SendPacket BuildDialog(EvEvent ev, EvSubSub ss)
@@ -332,6 +332,10 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		internal static void OpenShop(Player p, EvSubSub ss)
 		{
+			if (p == null || ss == null)
+			{
+				return;
+			}
 			switch (ss.d1)
 			{
 			case 1:
@@ -350,6 +354,61 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				AC30.SendStorageOpen(p);
 				return;
+			case 7:
+			{
+				// Inn rest / full HP & SP recovery using verified packets (AC 8,1 + AC 8,2 + AC 20,8)
+				p.FillHP();
+				p.FillSP();
+				p.Send8_1(false);
+				List<PetData> pets = p.GetPetsSnapshot();
+				for (int i = 0; i < pets.Count; i++)
+				{
+					PetData pet = pets[i];
+					if (pet != null)
+					{
+						pet.CurHP = pet.FullHP;
+						pet.CurSP = pet.FullSP;
+						p.SendPetAllStats(pet);
+					}
+				}
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=7 inn rest -> full HP/SP restore (pets={1}) + 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), pets.Count));
+				}
+				catch
+				{
+				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			case 5:
+			case 6:
+			case 9:
+			case 10:
+			case 27:
+			{
+				// Exact S->C UI-open packets are not yet verified in client_re/ac_handlers/;
+				// safely unlock with AC 20,8 instead of guessing packets.
+				string pendingDesc;
+				switch (ss.d1)
+				{
+				case 5: pendingDesc = "inn/utility paired window"; break;
+				case 6: pendingDesc = "pet/gold storage window"; break;
+				case 9: pendingDesc = "town utility window"; break;
+				case 10: pendingDesc = "job rebirth window"; break;
+				case 27: pendingDesc = "pet rebirth window"; break;
+				default: pendingDesc = "unknown"; break;
+				}
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1={1} ({2}, pending local RE) -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), ss.d1, pendingDesc));
+				}
+				catch
+				{
+				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
 			}
 			try
 			{

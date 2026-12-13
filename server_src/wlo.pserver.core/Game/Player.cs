@@ -267,6 +267,38 @@ namespace Game
 			}
 		}
 
+		public WarpData RecordMap
+		{
+			get
+			{
+				lock (mlock)
+				{
+					return recordMap;
+				}
+			}
+			set
+			{
+				lock (mlock)
+				{
+					recordMap = value;
+				}
+			}
+		}
+
+		public void SetRecordPoint(ushort mapId, ushort x, ushort y)
+		{
+			if (mapId == 0)
+			{
+				RecordMap = null;
+				return;
+			}
+			WarpData wd = new WarpData();
+			wd.DstMap = mapId;
+			wd.DstX_Axis = x;
+			wd.DstY_Axis = y;
+			RecordMap = wd;
+		}
+
 		public string DisplayName
 		{
 			get
@@ -344,6 +376,8 @@ namespace Game
 			{
 				_friends.Clear();
 			}
+			PrevMap = null;
+			RecordMap = null;
 			ActiveVehicleId = 0;
 			ActiveVehicleItemId = 0;
 			ActiveVehicleSlot = 0;
@@ -1471,7 +1505,7 @@ namespace Game
 			return MountVehicle(itemId, broadcast, 0);
 		}
 
-		private bool MatchesVehicleItem(byte slot, ushort vehicleOrItemId)
+		public bool MatchesVehicleItem(byte slot, ushort vehicleOrItemId)
 		{
 			if (Inv == null || slot < 1 || slot > 50) return false;
 			InvItem ii = Inv[slot];
@@ -1524,6 +1558,10 @@ namespace Game
 				}
 				curDamage = Inv[slotToSend].Damage;
 			}
+			if (ActiveVehicleId != 0 && (ActiveVehicleId != itemId || ActiveVehicleSlot != slotToSend))
+			{
+				DismountVehicle(broadcast, ActiveVehicleSlot);
+			}
 			ActiveVehicleId = itemId;
 			ActiveVehicleItemId = Inv[slotToSend].ItemID;
 			ActiveVehicleSlot = slotToSend;
@@ -1544,10 +1582,7 @@ namespace Game
 				{
 					CurMap.Broadcast(pkt, "Ex", CharID);
 				}
-				if (curDamage > 0)
-				{
-					SendVehicleDurabilityUpdate(slotToSend, VehicleFuelTicks, curDamage);
-				}
+				SendVehicleDurabilityUpdate(slotToSend, VehicleFuelTicks, curDamage);
 			}
 			return true;
 		}
@@ -1566,14 +1601,8 @@ namespace Game
 
 		public void SendVehicleDurabilityUpdate(byte invSlot, uint fuelTicks, ushort damage)
 		{
-			// Client RECV AC=15 sub=14 (FUN_0083eb54): invSlot(1), charId(4), fuelTicks(4), damage(2)
-			SendPacket upd = new SendPacket(17652);
-			upd.Pack8(15);
-			upd.Pack8(14);
-			upd.Pack8(invSlot);
-			upd.Pack32(CharID);
-			upd.Pack32(fuelTicks);
-			upd.Pack16(damage);
+			// Client RECV AC=15 sub=14 (FUN_0083eb54): "bbbDDW", 15, 14, invSlot, charId, fuelTicks, damage
+			SendPacket upd = Tools.FromFormat("bbbDDW", 15, 14, invSlot, CharID, fuelTicks, damage);
 			Send(upd);
 		}
 
@@ -1584,8 +1613,8 @@ namespace Game
 				return;
 			}
 			InvItem vehItem = Inv[ActiveVehicleSlot];
-			ushort expectedBagItemId = (ActiveVehicleItemId != 0) ? ActiveVehicleItemId : ActiveVehicleId;
-			if (vehItem == null || vehItem.ItemID == 0 || vehItem.ItemID != expectedBagItemId)
+			bool matchesBag = (vehItem != null && vehItem.ItemID != 0) && (MatchesVehicleItem(ActiveVehicleSlot, ActiveVehicleId) || (ActiveVehicleItemId != 0 && vehItem.ItemID == ActiveVehicleItemId));
+			if (!matchesBag)
 			{
 				DismountVehicle(true, ActiveVehicleSlot);
 				return;

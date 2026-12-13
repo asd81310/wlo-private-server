@@ -43,7 +43,9 @@
 | **65** | `0x41` | C↔S | 帳篷/小屋進出與收起（C→S：`1`進入、`2`收起 `65,2,invSlot`、`3`開啟、`4`關閉、`5`離開、`14`上鎖；S→C：`4`通知收起並清除客戶端狀態 `0x005a75d4`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
 | **71** | `0x47` | C↔S | **遊樂場機台抽獎**（`6`轉蛋1代、`7`夾娃娃機、`8`彩鑽拉霸、`9`拳擊機、`22`轉蛋2代；支援 `payMode=1`點數 / `2`遊樂代幣 `34007`） | `0x006e1ad8` | `0x006cdc35` | `ActionCodes/AC71.cs` |
 | **75** | `0x4b` | C↔S | **點數商城**（C→S：`1/5`購買、`2/4`目錄與餘額、`3`餘額；S→C：`1`目錄 10B/筆、`3/9`餘額、`4`購買回執、`7`開放狀態） | `0x006e2215` | `0x006ce8e2` | `ActionCodes/AC75.cs` |
+| **89** | `0x59` | C↔S | **登入/活動通知封包**（C→S `0, param(4)` 登入固定送 `59 00 5f 00 00 00`、另有 `sub 1`；S→C 僅處理 `1, 1, val(4)` 聊天訊息+頭頂氣泡，無輸入鎖，單機靜默消費） | `0x006e305b` | `0x006d069c` | `ActionCodes/AC89.cs` |
 | **91** | `0x5b` | C↔S | **福袋內容右鍵預覽**（C→S `1, bagItemId(2), cachedVer(1)`；S→C `2, bagItemId(2), version(1), [itemId(2), qty(1)]*N` → `RE_0058474c`） | `0x006e3153` | `0x006d088e` | `ActionCodes/AC91.cs`、`MallBoxHelper.cs` |
+| **92** | `0x5c` | C↔S | **客戶端布林旗標同步**（C→S 固定 2B `[92, flag(0\|1)]` 對應 `Player+0x2164`，登入送 `5c 01` 無等待鎖；S→C 轉交 `[0x008b45bc]->0x008406e4` 未反編譯，單機靜默消費） | `0x006e3167` | `0x006d095e` | `ActionCodes/AC92.cs` |
 | **195** | `0xc3` | S→C | 登入驗證初始封包 | - | - | `Network.ActionCodes/AC195.cs` |
 
 ---
@@ -101,7 +103,17 @@
 
 ### `RECV AC = 50, sub = 1`（戰鬥行動 / 合擊，Client `0x00786572..0x00786758`）
 - 外層：`[50, 1]` 後接 **1 至多個** `ComboActionBlock`（每個區塊開頭帶 `ushort blockLen`，支援同一回合多人／人寵合擊）。
-- 每個區塊：`ushort blockLen`, `byte srcX`, `byte srcY`, `ushort skillId`, `byte unknown`, `byte targetCount`, 接 `targetCount` 筆目標結果（每筆含 `dstX, dstY, hit, atkType, effectCount` 與 `(effectType, value, unknown)`）。
+- 每個區塊：`ushort blockLen`, `byte srcX`, `byte srcY`, `ushort skillId`, `byte unknown`, `byte targetCount`, 接 `targetCount` 筆目標結果（每筆含 `dstX, dstY, hit, atkType, effectCount` 與 `(effectType, value, sign/flag)`）。
+- 常用 `effectType` 效果碼（對應 `BattleManager.EffectCode*`）：
+  - `25`：HP 變化（`sign=1` 扣血、`sign=0` 治療／復活回血，已逆向驗證）
+  - `26`：SP 變化（`sign=1` 消耗、`sign=0` 回復，已逆向驗證）
+  - `201`：冰凍（Freeze，`value` 為剩餘回合數；跳過回合，Server 約定碼）
+  - `202`：石化（Stone，`value` 為剩餘回合數；跳過回合，Server 約定碼）
+  - `203`：混亂（Confuse，`value` 為剩餘回合數；隨機目標普攻 `10001`，Server 約定碼）
+  - `204`：催眠（Sleep，`value` 為剩餘回合數；跳過回合，受 HP 傷害驚醒，Server 約定碼）
+  - `205`：毒（Poison，`value` 為剩餘回合數；每回合開始扣血並搭配 `effectType=25` 下發，Server 約定碼）
+  - `206`：麻痺（Paralyze，`value` 為剩餘回合數；跳過回合，Server 約定碼）
+  - `207`：封魔（Seal，`value` 為剩餘回合數；禁止法術／耗魔技能並回退普攻 `10001`，Server 約定碼）
 
 ### `AC = 62` 帳篷家具系統（Client SEND `0x006c982b` / RECV `0x006e1323` → `0x007d1a50`）
 - **C→S `62, 1`**：擺放地上家具 `invSlot(1), X(4), Y(4), Z(4), rot(1)`。
@@ -143,6 +155,14 @@
 - **轉蛋機 (`71, 6` / `71, 22`)**：C→S `71, sub, payMode(1)`（`1`=點數、`2`=遊樂代幣 `34007`）；S→C `71, sub, 1, prizeIdx(1), 0`（失敗回 `71, sub, 2`）。
 - **彩鑽拉霸機 (`71, 8`)**：C→S `71, 8, payMode(1)`；S→C `71, 8, 1, prizeIdx(1), reel1(1), reel2(1), reel3(1), 0`。
 - **夾娃娃機 (`71, 7`) / 拳擊機 (`71, 9`)**：C→S `71, sub, payMode(1)`；S→C 成功回 `71, sub, 1` 及得獎道具 `71, 7, 3, itemId(4), qty(1)` / `71, 9, 4, itemId(4), qty(1)`。
+
+### `AC = 89` & `AC = 92` 登入固定封包（`client_re/ac_handlers/AC89.txt` / `AC92.txt`）
+- **`AC = 89`（`0x59`，SEND `0x006d069c` / RECV `0x006e305b`）**：
+  - **C→S**：分派 `sub = 0`（`0x006d06ae`，登入固定送 `59 00 5f 00 00 00`，即 `89, 0, uint32(95)`）與 `sub = 1`（`0x006d074a`）。
+  - **S→C**：僅處理 `89, 1, 1, value(4)`（`byte[0]==1 && byte[1]==1` 接 4B `FUN_00504b78`），將 `Player.Name + const(0x6e6adc) + IntToStr(value)` 寫入聊天視窗（`FUN_00876fc0`）並顯示頭頂氣泡（`FUN_00816364`，`0x6e6af4`），無任何解鎖旗標；單機伺服端安全消費不回送，避免登入誤彈訊息。
+- **`AC = 92`（`0x5c`，SEND `0x006d095e` / RECV `0x006e3167`）**：
+  - **C→S**：不判 `sub`，直接將 `Player+0x2164 != 0` 透過 `FUN_00504934` 編成 1B 布林值，固定送出 2B `[92, flag(0|1)]`（登入為 `5c 01`），未設定等待鎖。
+  - **S→C**：直接呼叫 `[0x008b45bc]->FUN_008406e4(payload)`（尚未反編譯匯出），單機伺服端安全消費 `flag ∈ {0, 1}` 且不回送未驗證封包。
 
 ---
 

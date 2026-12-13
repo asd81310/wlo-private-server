@@ -86,6 +86,24 @@ namespace DataBase
 				"Ensure charpets.skills column exists",
 				"ALTER TABLE charpets ADD COLUMN skills VARCHAR(128) NOT NULL DEFAULT '';",
 				"ALTER TABLE charpets ADD COLUMN skills TEXT NOT NULL DEFAULT '';",
+				true),
+			new MigrationStep(
+				"011_characters_record_map",
+				"Ensure characters.record_map column exists",
+				"ALTER TABLE characters ADD COLUMN record_map INT NOT NULL DEFAULT 0;",
+				"ALTER TABLE characters ADD COLUMN record_map INTEGER NOT NULL DEFAULT 0;",
+				true),
+			new MigrationStep(
+				"012_characters_record_x",
+				"Ensure characters.record_x column exists",
+				"ALTER TABLE characters ADD COLUMN record_x INT NOT NULL DEFAULT 0;",
+				"ALTER TABLE characters ADD COLUMN record_x INTEGER NOT NULL DEFAULT 0;",
+				true),
+			new MigrationStep(
+				"013_characters_record_y",
+				"Ensure characters.record_y column exists",
+				"ALTER TABLE characters ADD COLUMN record_y INT NOT NULL DEFAULT 0;",
+				"ALTER TABLE characters ADD COLUMN record_y INTEGER NOT NULL DEFAULT 0;",
 				true)
 		};
 

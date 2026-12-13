@@ -412,4 +412,271 @@ static partial class Phase4Tests
 		Assert(t.MoveFurniture(placed.index, 430, 430, 0, 0, 1), "Moved parent to floor 1");
 		Assert(child.floor == 1, "Child floor synced to parent floor 1");
 		Assert(!t.PickupFurniture(p1, placed.index), "Parent with child cannot be picked up");
-	}}
+	}
+
+	public static void T49_Tent_EnlargedAndFloor2ColorsPersistence(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 49] Tent 2F Enlargement, Floor2/Wall2 Independent Switching & Persistence");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		cdb.EnsureTentItemsTable();
+
+		GenericMap gm12000 = new GenericMap(12000);
+		gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+		p1.Tent.Open();
+		gm12000.onEnterTent(cid1, p1);
+		Assert(p1.CurMap == p1.Tent, "49a Entered Tent");
+
+		Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+		Wonderland_Private_Server.ActionCodes.AC65 ac65 = new Wonderland_Private_Server.ActionCodes.AC65();
+
+		// 49a. Before enlargement, 2F floor/wall changes & 2F placement are blocked and emit unlock AC 20,8
+		ushort origF2 = p1.Tent.Floor2Color;
+		ushort origW2 = p1.Tent.Wall2Color;
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 19, 0x10, 0x99 });
+			rp.Unpack8();
+			ac62.ProcessPkt(p1, rp);
+		}
+		List<byte[]> blockedF2 = DrainOutgoingPackets(p1);
+		Assert(p1.Tent.Floor2Color == origF2, "49a AC 62,19 rejected while !Enlarged");
+		Assert(blockedF2.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "49a Rejected AC 62,19 emitted unlock AC 20,8");
+
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 20, 0x15, 0x99 });
+			rp.Unpack8();
+			ac62.ProcessPkt(p1, rp);
+		}
+		List<byte[]> blockedW2 = DrainOutgoingPackets(p1);
+		Assert(p1.Tent.Wall2Color == origW2, "49a AC 62,20 rejected while !Enlarged");
+		Assert(blockedW2.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "49a Rejected AC 62,20 emitted unlock AC 20,8");
+
+		p1.Inv.AddItem(38007, 1);
+		byte sawSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38007) { sawSlot = s; break; } }
+		Assert(sawSlot > 0, "49a Added 38007 to bag slot " + sawSlot);
+		DrainOutgoingPackets(p1);
+		byte[] pl2fRaw = new byte[4 + 17];
+		pl2fRaw[0] = 244; pl2fRaw[1] = 68; pl2fRaw[2] = 17; pl2fRaw[3] = 0;
+		pl2fRaw[4] = 62; pl2fRaw[5] = 1; pl2fRaw[6] = sawSlot;
+		BitConverter.GetBytes(35u).CopyTo(pl2fRaw, 7);
+		BitConverter.GetBytes(44u).CopyTo(pl2fRaw, 11);
+		BitConverter.GetBytes(1u).CopyTo(pl2fRaw, 15);
+		pl2fRaw[19] = 0; pl2fRaw[20] = 1; // floor=1
+		{
+			RecievePacket rp = new RecievePacket(pl2fRaw);
+			rp.Unpack8();
+			ac62.ProcessPkt(p1, rp);
+		}
+		List<byte[]> blockedPl2f = DrainOutgoingPackets(p1);
+		Assert(!p1.Tent.HasItem(38007) && p1.Inv[sawSlot].ItemID == 38007, "49a 2F placement blocked before enlargement");
+		Assert(blockedPl2f.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "49a Blocked 2F placement emitted AC 20,8");
+
+		// 49b. Enlarge via AC 65,12 (1) -> broadcasts 65,12 + 62,19 + 62,20
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 12, 1 });
+			rp.Unpack8();
+			ac65.ProcessPkt(p1, rp);
+		}
+		List<byte[]> enPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Tent.Enlarged, "49b AC 65,12 enabled Enlarged");
+		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 12 && b[6] == 1; }), "49b Emitted S->C AC 65,12 (1)");
+		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 19; }), "49b Emitted S->C AC 62,19 on enlarge");
+		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 20; }), "49b Emitted S->C AC 62,20 on enlarge");
+
+		// 49c. Independently switch 1F & 2F floor/wall colors
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rp14 = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 14, (byte)(39101 & 0xFF), (byte)(39101 >> 8) }); rp14.Unpack8(); ac62.ProcessPkt(p1, rp14);
+			RecievePacket rp15 = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 15, (byte)(39102 & 0xFF), (byte)(39102 >> 8) }); rp15.Unpack8(); ac62.ProcessPkt(p1, rp15);
+			RecievePacket rp19 = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 19, (byte)(39120 & 0xFF), (byte)(39120 >> 8) }); rp19.Unpack8(); ac62.ProcessPkt(p1, rp19);
+			RecievePacket rp20 = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 20, (byte)(39125 & 0xFF), (byte)(39125 >> 8) }); rp20.Unpack8(); ac62.ProcessPkt(p1, rp20);
+		}
+		List<byte[]> colPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Tent.FloorColor == 39101 && p1.Tent.WallColor == 39102 && p1.Tent.Floor2Color == 39120 && p1.Tent.Wall2Color == 39125,
+			"49c 1F and 2F floor/wall colors updated independently");
+		Assert(colPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 19 && BitConverter.ToUInt16(b, 6) == 39120; }),
+			"49c Broadcasted S->C 62,19 (39120)");
+		Assert(colPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 20 && BitConverter.ToUInt16(b, 6) == 39125; }),
+			"49c Broadcasted S->C 62,20 (39125)");
+
+		// Zero color rejected
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rp0 = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 19, 0, 0 }); rp0.Unpack8(); ac62.ProcessPkt(p1, rp0);
+		}
+		Assert(p1.Tent.Floor2Color == 39120, "49c Zero 2F floor color rejected");
+
+		// 49d. Place furniture on 2F now succeeds; shrinking while 2F occupied is blocked
+		{
+			RecievePacket rp = new RecievePacket(pl2fRaw);
+			rp.Unpack8();
+			ac62.ProcessPkt(p1, rp);
+		}
+		Assert(p1.Tent.HasItem(38007) && p1.Tent.HasFloorItems(1), "49d 2F placement succeeded after enlargement");
+
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpShrink = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 12, 0 }); rpShrink.Unpack8(); ac65.ProcessPkt(p1, rpShrink);
+		}
+		List<byte[]> shrinkPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Tent.Enlarged, "49d Cannot disable Enlarged while 2F has furniture");
+		Assert(shrinkPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "49d Blocked shrink emitted AC 20,8");
+
+		// 49e. DB persistence + SendMapInfo sync
+		Assert(cdb.SaveTent(cid1, p1.Tent), "49e SaveTent succeeded");
+		Player pReload = CreateTestPlayer(cid1, "P1Rel49", itemDat);
+		gdb.LoadFinalData(pReload);
+		Assert(pReload.Tent.Enlarged && pReload.Tent.FloorColor == 39101 && pReload.Tent.WallColor == 39102
+			&& pReload.Tent.Floor2Color == 39120 && pReload.Tent.Wall2Color == 39125,
+			"49e LoadFinalData restored Enlarged and 1F/2F colors");
+
+		DrainOutgoingPackets(p1);
+		MethodInfo smi = typeof(Tent).GetMethod("SendMapInfo", BindingFlags.Instance | BindingFlags.NonPublic);
+		smi.Invoke(p1.Tent, new object[] { p1, false });
+		List<byte[]> smiPkts = DrainOutgoingPackets(p1);
+		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 12 && b[6] == 1; }), "49e SendMapInfo emitted AC 65,12 (1)");
+		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 19 && BitConverter.ToUInt16(b, 6) == 39120; }), "49e SendMapInfo emitted AC 62,19");
+		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 20 && BitConverter.ToUInt16(b, 6) == 39125; }), "49e SendMapInfo emitted AC 62,20");
+
+		p1.Tent.Close();
+		gm12000.RemovePlayer(p1);
+	}
+
+	public static void T50_Tent_FunctionalFurnitureAndInvalidSubcodeUnlock(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 50] Tent Functional Furniture (Rest/Storage/Recycle), Multi-Slot Parent & Invalid Subcode Unlock");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+
+		GenericMap gm12000 = new GenericMap(12000);
+		gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+		p1.Tent.Open();
+		gm12000.onEnterTent(cid1, p1);
+		Assert(p1.CurMap == p1.Tent, "50a Entered Tent");
+
+		Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+		Wonderland_Private_Server.ActionCodes.AC65 ac65 = new Wonderland_Private_Server.ActionCodes.AC65();
+
+		// 50a. Rest furniture (39022 香精檜木浴桶) restores HP/SP to full + emits AC 8,1 & AC 20,8
+		TentItem bed;
+		Assert(p1.Tent.AddFurnitureDirect(39022, 34, 42, 1, 0, 0, out bed) && bed != null, "50a Added rest furniture 39022");
+		p1.CurHP = 1;
+		p1.CurSP = 1;
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpRest = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 7, bed.index, 0 });
+			rpRest.Unpack8();
+			ac62.ProcessPkt(p1, rpRest);
+		}
+		List<byte[]> restPkts = DrainOutgoingPackets(p1);
+		Assert(p1.CurHP == p1.FullHP && p1.CurSP == p1.FullSP, "50a Rest furniture restored full HP/SP");
+		Assert(restPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 1; }), "50a Emitted AC 8,1 stat sync");
+		Assert(restPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "50a Emitted AC 20,8 unlock");
+
+		// 50b. Storage furniture (39019 大櫥櫃) opens storage via AC30.SendStorageOpen
+		TentItem cabinet;
+		Assert(p1.Tent.AddFurnitureDirect(39019, 36, 42, 1, 0, 0, out cabinet) && cabinet != null, "50b Added storage furniture 39019");
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpStor = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 7, cabinet.index, 0 });
+			rpStor.Unpack8();
+			ac62.ProcessPkt(p1, rpStor);
+		}
+		List<byte[]> storPkts = DrainOutgoingPackets(p1);
+		Assert(storPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 30 && b[5] == 8; }), "50b Emitted AC 30,8 storage open");
+		Assert(storPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 30 && b[5] == 1; }), "50b Emitted AC 30,1 storage items");
+		Assert(storPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "50b Emitted AC 20,8 unlock");
+
+		// 50c. Recycle bin (38055 at starter slot 2): qty clamping, locked item guard & multi-slot Parent resolution
+		p1.Inv.AddItem(41001, 2);
+		byte trashSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 41001) { trashSlot = s; break; } }
+		Assert(trashSlot > 0, "50c Added 41001 x2 at slot " + trashSlot);
+		// Lock test: locked item cannot be recycled
+		p1.Inv[trashSlot].isLocked = true;
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpLock = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 5, trashSlot, 1, 2, 0 });
+			rpLock.Unpack8();
+			ac62.ProcessPkt(p1, rpLock);
+		}
+		List<byte[]> lockPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv[trashSlot].ItemID == 41001 && p1.Inv[trashSlot].Ammt == 2, "50c Locked item protected from recycle bin");
+		Assert(lockPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "50c Locked recycle emitted AC 20,8");
+		p1.Inv[trashSlot].isLocked = false;
+
+		// Multi-slot child cell -> Parent resolution on recycle bin
+		byte childCell = 0;
+		for (byte s = 1; s <= 50; s++) { if (s != trashSlot && p1.Inv[s].ItemID == 0) { childCell = s; break; } }
+		Assert(childCell > 0, "50c Found empty secondary cell " + childCell);
+		p1.Inv[childCell].Parent = trashSlot;
+		{
+			RecievePacket rpRec = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 5, childCell, 99, 2, 0 });
+			rpRec.Unpack8();
+			ac62.ProcessPkt(p1, rpRec);
+		}
+		Assert(p1.Inv[trashSlot].ItemID == 0, "50c Secondary cell resolved to Parent & clamped qty safely recycled 41001");
+		p1.Inv[childCell].Parent = 0;
+
+		// Multi-slot child cell -> Parent resolution on PlaceFurniture (AC 62,1)
+		p1.Inv.AddItem(38007, 1);
+		byte furnMain = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38007) { furnMain = s; break; } }
+		byte furnSub = 0;
+		for (byte s = 1; s <= 50; s++) { if (s != furnMain && p1.Inv[s].ItemID == 0) { furnSub = s; break; } }
+		Assert(furnMain > 0 && furnSub > 0, "50c Prepared 38007 main=" + furnMain + " sub=" + furnSub);
+		p1.Inv[furnSub].Parent = furnMain;
+		byte[] plSubRaw = new byte[4 + 16];
+		plSubRaw[0] = 244; plSubRaw[1] = 68; plSubRaw[2] = 16; plSubRaw[3] = 0;
+		plSubRaw[4] = 62; plSubRaw[5] = 1; plSubRaw[6] = furnSub;
+		BitConverter.GetBytes(35u).CopyTo(plSubRaw, 7);
+		BitConverter.GetBytes(44u).CopyTo(plSubRaw, 11);
+		BitConverter.GetBytes(1u).CopyTo(plSubRaw, 15);
+		plSubRaw[19] = 0;
+		{
+			RecievePacket rp = new RecievePacket(plSubRaw);
+			rp.Unpack8();
+			ac62.ProcessPkt(p1, rp);
+		}
+		Assert(p1.Tent.HasItem(38007) && p1.Inv[furnMain].ItemID == 0, "50c AC 62,1 resolved multi-slot Parent and placed 38007");
+		p1.Inv[furnSub].Parent = 0;
+
+		// 50d. Invalid subcodes in AC62 & AC65 and truncated AC65,1 always emit unlock AC 20,8
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpBad62 = new RecievePacket(new byte[] { 244, 68, 2, 0, 62, 99 });
+			rpBad62.Unpack8();
+			ac62.ProcessPkt(p1, rpBad62);
+		}
+		List<byte[]> bad62Pkts = DrainOutgoingPackets(p1);
+		Assert(bad62Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "50d Invalid AC 62,99 emitted AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpBad65 = new RecievePacket(new byte[] { 244, 68, 2, 0, 65, 99 });
+			rpBad65.Unpack8();
+			ac65.ProcessPkt(p1, rpBad65);
+		}
+		List<byte[]> bad65Pkts = DrainOutgoingPackets(p1);
+		Assert(bad65Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "50d Invalid AC 65,99 emitted AC 20,8 unlock");
+
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpTrunc65 = new RecievePacket(new byte[] { 244, 68, 2, 0, 65, 1 });
+			rpTrunc65.Unpack8();
+			ac65.ProcessPkt(p1, rpTrunc65);
+		}
+		List<byte[]> trunc65Pkts = DrainOutgoingPackets(p1);
+		Assert(trunc65Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "50d Truncated AC 65,1 emitted AC 20,8 unlock");
+
+		p1.Tent.Close();
+		gm12000.RemovePlayer(p1);
+	}
+}

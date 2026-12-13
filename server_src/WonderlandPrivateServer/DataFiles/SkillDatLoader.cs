@@ -6,6 +6,18 @@ using Game;
 
 namespace DataFiles
 {
+	public enum BattleStatusType : byte
+	{
+		None = 0,
+		Freeze = 1,
+		Stone = 2,
+		Confuse = 3,
+		Sleep = 4,
+		Poison = 5,
+		Paralyze = 6,
+		Seal = 7
+	}
+
 	public sealed class SkillInfo
 	{
 		public ushort SkillID;
@@ -24,6 +36,53 @@ namespace DataFiles
 		public bool IsAllyTarget;
 		public byte MaxLevel;
 		public byte TargetCount;
+		public BattleStatusType StatusType;
+		public byte StatusTurns;
+		public byte StatusChance;
+
+		public bool IsReviveSkill()
+		{
+			if (EffectType == 8 || SkillID == 11051)
+			{
+				return true;
+			}
+			if (Name != null && (Name.IndexOf("\u5fa9\u6d3b", StringComparison.Ordinal) >= 0 || Name.IndexOf("\u5fa9\u751f", StringComparison.Ordinal) >= 0))
+			{
+				return true;
+			}
+			return false;
+		}
+
+		public bool IsCureSkill()
+		{
+			if (SkillID == 11080)
+			{
+				return true;
+			}
+			if (Name != null && (Name.IndexOf("\u89e3\u6bd2", StringComparison.Ordinal) >= 0 ||
+				Name.IndexOf("\u6de8\u5316", StringComparison.Ordinal) >= 0 ||
+				Name.IndexOf("\u89e3\u9664", StringComparison.Ordinal) >= 0 ||
+				Name.IndexOf("\u56de\u5fa9\u8853", StringComparison.Ordinal) >= 0))
+			{
+				return true;
+			}
+			return false;
+		}
+
+		public bool IsMagicOrSpellSkill()
+		{
+			if (SkillID == 0 || SkillID == 10001 || SkillID == 10002)
+			{
+				return false;
+			}
+			if (SpCost > 0)
+			{
+				return true;
+			}
+			return EffectType == 2 || EffectType == 3 || EffectType == 5 || EffectType == 6 ||
+				EffectType == 7 || EffectType == 8 || EffectType == 12 || EffectType == 13 ||
+				EffectType == 19 || EffectType == 23;
+		}
 
 		public Affinity GetAffinity()
 		{
@@ -130,6 +189,7 @@ namespace DataFiles
 					info.MaxLevel = DecodeByte(data[off + 105]);
 					byte tc = DecodeByte(data[off + 109]);
 					info.TargetCount = (tc == 0) ? (byte)1 : tc;
+					PopulateStatusMetadata(info);
 
 					if (!dict.ContainsKey(skillId))
 					{
@@ -161,6 +221,72 @@ namespace DataFiles
 		{
 			SkillInfo info;
 			return _skills.TryGetValue(skillId, out info) ? info : null;
+		}
+
+		public static void PopulateStatusMetadata(SkillInfo info)
+		{
+			if (info == null || info.StatusType != BattleStatusType.None)
+			{
+				return;
+			}
+			if (info.IsAllyTarget || info.EffectType == 6 || info.EffectType == 7 || info.EffectType == 8 || info.IsCureSkill())
+			{
+				return;
+			}
+			string name = info.Name ?? string.Empty;
+			BattleStatusType st = BattleStatusType.None;
+			if (info.SkillID == 15100 || name.IndexOf("\u51b0\u51cd", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51cd\u7d50", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51b0\u5c01", StringComparison.Ordinal) >= 0)
+			{
+				st = BattleStatusType.Freeze;
+			}
+			else if (info.SkillID == 12043 || info.SkillID == 15035 || name.IndexOf("\u77f3\u5316", StringComparison.Ordinal) >= 0)
+			{
+				st = BattleStatusType.Stone;
+			}
+			else if (info.SkillID == 11056 || info.SkillID == 15036 || name.IndexOf("\u6df7\u4e82", StringComparison.Ordinal) >= 0)
+			{
+				st = BattleStatusType.Confuse;
+			}
+			else if (info.SkillID == 11002 || info.SkillID == 15032 || name.IndexOf("\u50ac\u7720", StringComparison.Ordinal) >= 0 || name.IndexOf("\u660f\u7761", StringComparison.Ordinal) >= 0)
+			{
+				st = BattleStatusType.Sleep;
+			}
+			else if (name.IndexOf("\u6bd2", StringComparison.Ordinal) >= 0 && name.IndexOf("\u89e3\u6bd2", StringComparison.Ordinal) < 0)
+			{
+				st = BattleStatusType.Poison;
+			}
+			else if (info.SkillID == 11073 || name.IndexOf("\u9ebb\u75fa", StringComparison.Ordinal) >= 0 || name.IndexOf("\u9ebb\u75f9", StringComparison.Ordinal) >= 0 || name.IndexOf("\u9ebb\u9189", StringComparison.Ordinal) >= 0)
+			{
+				st = BattleStatusType.Paralyze;
+			}
+			else if (info.SkillID == 12046 || info.SkillID == 12048 || info.SkillID == 11003 || name.IndexOf("\u5c01\u9b54", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5492\u7e1b", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5875\u5c01", StringComparison.Ordinal) >= 0)
+			{
+				st = BattleStatusType.Seal;
+			}
+			else if (info.EffectType == 3 || info.EffectType == 13)
+			{
+				switch (info.ElementRaw)
+				{
+					case 1: st = BattleStatusType.Stone; break;
+					case 2: st = BattleStatusType.Freeze; break;
+					case 3: st = BattleStatusType.Confuse; break;
+					case 4: st = BattleStatusType.Paralyze; break;
+					default: st = BattleStatusType.Seal; break;
+				}
+			}
+			if (st != BattleStatusType.None)
+			{
+				info.StatusType = st;
+				if (info.StatusTurns == 0)
+				{
+					info.StatusTurns = (st == BattleStatusType.Poison) ? (byte)3 : (info.TierSlot >= 2 ? (byte)3 : (byte)2);
+				}
+				if (info.StatusChance == 0)
+				{
+					bool isPureStatus = (info.EffectType == 3 || info.EffectType == 5 || info.EffectType == 13 || info.Power <= 1.0);
+					info.StatusChance = isPureStatus ? (byte)75 : (byte)35;
+				}
+			}
 		}
 
 		public static ICollection<SkillInfo> GetAll()

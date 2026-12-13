@@ -728,6 +728,7 @@ namespace DataBase
 						DebugSystem.Write("WARNING: missing column '" + key7 + "' in stats table");
 					}
 				}
+				EnsureRecordPointColumns();
 				EnsureSkillsTable();
 				EnsurePetsTable();
 				EnsureTentItemsTable();
@@ -803,6 +804,28 @@ namespace DataBase
 			}
 			DebugSystem.Write("Setuping up charskills table");
 			SchemaMigrator.RunStep(this, ServType == DataBaseTypes.MySQl, "005_charskills_table");
+		}
+
+		public void EnsureRecordPointColumns()
+		{
+			bool isMy = (ServType == DataBaseTypes.MySQl);
+			DataTable existing = GetDataTable("SELECT * FROM characters LIMIT 1");
+			if (existing == null)
+			{
+				return;
+			}
+			if (!existing.Columns.Contains("record_map"))
+			{
+				SchemaMigrator.RunStep(this, isMy, "011_characters_record_map");
+			}
+			if (!existing.Columns.Contains("record_x"))
+			{
+				SchemaMigrator.RunStep(this, isMy, "012_characters_record_x");
+			}
+			if (!existing.Columns.Contains("record_y"))
+			{
+				SchemaMigrator.RunStep(this, isMy, "013_characters_record_y");
+			}
 		}
 	}
 }

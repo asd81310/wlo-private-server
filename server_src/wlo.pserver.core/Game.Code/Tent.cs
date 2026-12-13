@@ -263,10 +263,26 @@ namespace Game.Code
 			return 0;
 		}
 
+		private static byte ResolveBagSlot(Player p, byte invSlot)
+		{
+			if (p == null || p.Inv == null || invSlot < 1 || invSlot > 50) return 0;
+			InvItem rawSlot = p.Inv[invSlot];
+			if (rawSlot != null && rawSlot.ItemID == 0 && rawSlot.Parent >= 1 && rawSlot.Parent <= 50)
+			{
+				return rawSlot.Parent;
+			}
+			return invSlot;
+		}
+
 		public bool PlaceFurniture(Player p, byte invSlot, ushort x, ushort y, ushort z, byte rotate, byte floor, out TentItem placed)
 		{
 			placed = null;
-			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID || invSlot < 1 || invSlot > 50)
+			if (p == null || p.Inv == null || _owner == null || p.CharID != _owner.CharID || invSlot < 1 || invSlot > 50 || floor > 1)
+			{
+				return false;
+			}
+			invSlot = ResolveBagSlot(p, invSlot);
+			if (invSlot < 1 || invSlot > 50)
 			{
 				return false;
 			}
@@ -404,6 +420,11 @@ namespace Game.Code
 			{
 				return false;
 			}
+			invSlot = ResolveBagSlot(p, invSlot);
+			if (invSlot < 1 || invSlot > 50)
+			{
+				return false;
+			}
 			InvItem inv = p.Inv[invSlot];
 			if (inv == null || inv.ItemID == 0 || inv.Ammt == 0)
 			{
@@ -513,6 +534,8 @@ namespace Game.Code
 
 		public bool MoveFurniture(byte idx, ushort x, ushort y, ushort z, byte rotate, byte floor)
 		{
+			if (idx == 0 || idx > 130) return false;
+			if (floor > 1 && floor != 255) return false;
 			bool found = false;
 			lock (_tentLock)
 			{
@@ -611,31 +634,141 @@ namespace Game.Code
 			return false;
 		}
 
-		public void SetFloorColor(ushort color)
+		public SendPacket BuildFloor2ColorPacket(ushort color)
 		{
-			_floorcolor = color;
 			SendPacket pkt = new SendPacket(17652);
 			pkt.Pack8(62);
-			pkt.Pack8(14);
+			pkt.Pack8(19);
 			pkt.Pack16(color);
-			Broadcast(pkt);
+			return pkt;
+		}
+
+		public SendPacket BuildWall2ColorPacket(ushort color)
+		{
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(62);
+			pkt.Pack8(20);
+			pkt.Pack16(color);
+			return pkt;
+		}
+
+		public SendPacket BuildEnlargedPacket(bool enlarged)
+		{
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(65);
+			pkt.Pack8(12);
+			pkt.Pack8((byte)(enlarged ? 1 : 0));
+			return pkt;
+		}
+
+		public bool HasFloorItems(byte floor)
+		{
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].ItemID > 0 && _items[i].floor == floor)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		public void SetFloorColor(ushort color)
+		{
+			if (color == 0) return;
+			lock (_tentLock)
+			{
+				_floorcolor = color;
+			}
+			Broadcast(TentPackets.FloorColor(color));
 			MarkDirty();
 		}
 
 		public void SetWallColor(ushort color)
 		{
-			_wallcolor = color;
-			SendPacket pkt = new SendPacket(17652);
-			pkt.Pack8(62);
-			pkt.Pack8(15);
-			pkt.Pack16(color);
-			Broadcast(pkt);
+			if (color == 0) return;
+			lock (_tentLock)
+			{
+				_wallcolor = color;
+			}
+			Broadcast(TentPackets.WallColor(color));
 			MarkDirty();
+		}
+
+		public bool SetFloor2Color(ushort color)
+		{
+			if (color == 0) return false;
+			lock (_tentLock)
+			{
+				if (!_enlarged) return false;
+				_floor2color = color;
+			}
+			Broadcast(BuildFloor2ColorPacket(color));
+			MarkDirty();
+			return true;
+		}
+
+		public bool SetWall2Color(ushort color)
+		{
+			if (color == 0) return false;
+			lock (_tentLock)
+			{
+				if (!_enlarged) return false;
+				_wall2color = color;
+			}
+			Broadcast(BuildWall2ColorPacket(color));
+			MarkDirty();
+			return true;
+		}
+
+		public bool SetEnlarged(bool enlarged)
+		{
+			ushort fc2;
+			ushort wc2;
+			lock (_tentLock)
+			{
+				if (!enlarged)
+				{
+					for (int i = 0; i < _items.Count; i++)
+					{
+						if (_items[i] != null && _items[i].ItemID > 0 && _items[i].floor == 1)
+						{
+							return false;
+						}
+					}
+				}
+				_enlarged = enlarged;
+				fc2 = _floor2color;
+				wc2 = _wall2color;
+			}
+			Broadcast(BuildEnlargedPacket(enlarged));
+			if (_owner != null && _owner.CurMap != this)
+			{
+				_owner.Send(BuildEnlargedPacket(enlarged));
+			}
+			if (enlarged)
+			{
+				Broadcast(BuildFloor2ColorPacket(fc2));
+				Broadcast(BuildWall2ColorPacket(wc2));
+				if (_owner != null && _owner.CurMap != this)
+				{
+					_owner.Send(BuildFloor2ColorPacket(fc2));
+					_owner.Send(BuildWall2ColorPacket(wc2));
+				}
+			}
+			MarkDirty();
+			return true;
 		}
 
 		public void SetLocked(bool locked)
 		{
-			_locked = locked;
+			lock (_tentLock)
+			{
+				_locked = locked;
+			}
 			if (_owner != null)
 			{
 				SendPacket pkt = new SendPacket(17652);
@@ -812,8 +945,27 @@ namespace Game.Code
 			{
 				EnsureStarterFacilities();
 			}
-			t.Send(TentPackets.FloorColor(_floorcolor));
-			t.Send(TentPackets.WallColor(_wallcolor));
+			ushort fc1;
+			ushort wc1;
+			ushort fc2;
+			ushort wc2;
+			bool enlarged;
+			lock (_tentLock)
+			{
+				fc1 = _floorcolor;
+				wc1 = _wallcolor;
+				fc2 = _floor2color;
+				wc2 = _wall2color;
+				enlarged = _enlarged;
+			}
+			t.Send(TentPackets.FloorColor(fc1));
+			t.Send(TentPackets.WallColor(wc1));
+			if (enlarged)
+			{
+				t.Send(BuildEnlargedPacket(true));
+				t.Send(BuildFloor2ColorPacket(fc2));
+				t.Send(BuildWall2ColorPacket(wc2));
+			}
 
 			t.Send(BuildFurnitureListPacket());
 			SendAttachedTools(t);

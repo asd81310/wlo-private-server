@@ -329,4 +329,573 @@ static partial class Phase4Tests
 		Dictionary<ushort, uint> dbExps = c.Cdb.LoadSkillExps(p1.CharID);
 		Assert(dbExps.ContainsKey(11025) && dbExps[11025] == 25u, "MariaDB charskills.exp persisted 25 for 11025");
 	}
+
+	private static bool HasAC50EffectCode(List<byte[]> pkts, byte effectCode)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b == null || b.Length < 16 || b[4] != 50 || b[5] != 1) continue;
+			int off = 6;
+			while (off + 2 <= b.Length)
+			{
+				int blockLen = b[off] | (b[off + 1] << 8);
+				off += 2;
+				if (blockLen <= 0 || off + blockLen > b.Length) break;
+				int blockEnd = off + blockLen;
+				if (off + 6 <= blockEnd)
+				{
+					byte targetCount = b[off + 5];
+					int cur = off + 6;
+					for (int t = 0; t < targetCount && cur + 5 <= blockEnd; t++)
+					{
+						byte effCount = b[cur + 4];
+						cur += 5;
+						for (int e = 0; e < effCount && cur + 6 <= blockEnd; e++)
+						{
+							if (b[cur] == effectCode) return true;
+							cur += 6;
+						}
+					}
+				}
+				off = blockEnd;
+			}
+		}
+		return false;
+	}
+
+	private static bool HasAC50HealEffect(List<byte[]> pkts)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b == null || b.Length < 16 || b[4] != 50 || b[5] != 1) continue;
+			int off = 6;
+			while (off + 2 <= b.Length)
+			{
+				int blockLen = b[off] | (b[off + 1] << 8);
+				off += 2;
+				if (blockLen <= 0 || off + blockLen > b.Length) break;
+				int blockEnd = off + blockLen;
+				if (off + 6 <= blockEnd)
+				{
+					byte targetCount = b[off + 5];
+					int cur = off + 6;
+					for (int t = 0; t < targetCount && cur + 5 <= blockEnd; t++)
+					{
+						byte effCount = b[cur + 4];
+						cur += 5;
+						for (int e = 0; e < effCount && cur + 6 <= blockEnd; e++)
+						{
+							if (b[cur] == BattleManager.EffectCodeHp && b[cur + 5] == 0) return true;
+							cur += 6;
+						}
+					}
+				}
+				off = blockEnd;
+			}
+		}
+		return false;
+	}
+
+	private static bool HasAC50SkillId(List<byte[]> pkts, ushort skillId)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b == null || b.Length < 12 || b[4] != 50 || b[5] != 1) continue;
+			int off = 6;
+			while (off + 2 <= b.Length)
+			{
+				int blockLen = b[off] | (b[off + 1] << 8);
+				off += 2;
+				if (blockLen <= 0 || off + blockLen > b.Length) break;
+				if (off + 4 <= off + blockLen)
+				{
+					ushort sk = (ushort)(b[off + 2] | (b[off + 3] << 8));
+					if (sk == skillId) return true;
+				}
+				off += blockLen;
+			}
+		}
+		return false;
+	}
+
+	public static void T49_Battle_StatusEffectsAndRoundTick(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 49] Battle Status Effects (Freeze/Stone/Confuse/Sleep/Poison/Paralyze/Seal), Round Tick & Cleanup");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		GameMap sharedMap = c.Map;
+
+		Assert(BattleManager.GetStatusEffectCode(BattleStatusType.Freeze) == BattleManager.EffectCodeFreeze &&
+			BattleManager.GetStatusEffectCode(BattleStatusType.Stone) == BattleManager.EffectCodeStone &&
+			BattleManager.GetStatusEffectCode(BattleStatusType.Confuse) == BattleManager.EffectCodeConfuse &&
+			BattleManager.GetStatusEffectCode(BattleStatusType.Sleep) == BattleManager.EffectCodeSleep &&
+			BattleManager.GetStatusEffectCode(BattleStatusType.Poison) == BattleManager.EffectCodePoison &&
+			BattleManager.GetStatusEffectCode(BattleStatusType.Paralyze) == BattleManager.EffectCodeParalyze &&
+			BattleManager.GetStatusEffectCode(BattleStatusType.Seal) == BattleManager.EffectCodeSeal,
+			"All 7 BattleStatusType values map to AC 50,1 effect codes 201..207");
+
+		FieldInfo skillsField = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skillDict = (Dictionary<ushort, SkillInfo>)skillsField.GetValue(null);
+		ushort[] synIds = new ushort[] { 65001, 65002, 65003, 65004 };
+		byte prevActivePet = p1.ActivePetSlot;
+
+		try
+		{
+			// Register isolated synthetic test skills (removed in finally)
+			SkillInfo skFreeze = new SkillInfo();
+			skFreeze.SkillID = 65001; skFreeze.Name = "TestFreeze"; skFreeze.EffectType = 3; skFreeze.Power = 0; skFreeze.SpCost = 5;
+			skFreeze.StatusType = BattleStatusType.Freeze; skFreeze.StatusTurns = 2; skFreeze.StatusChance = 100; skFreeze.TargetCount = 1;
+			skillDict[65001] = skFreeze;
+
+			SkillInfo skMagic = new SkillInfo();
+			skMagic.SkillID = 65002; skMagic.Name = "TestMagic"; skMagic.EffectType = 2; skMagic.Power = 2.0; skMagic.SpCost = 20;
+			skMagic.TargetCount = 1;
+			skillDict[65002] = skMagic;
+
+			SkillInfo skPoison = new SkillInfo();
+			skPoison.SkillID = 65003; skPoison.Name = "TestPoison"; skPoison.EffectType = 3; skPoison.Power = 0; skPoison.SpCost = 5;
+			skPoison.StatusType = BattleStatusType.Poison; skPoison.StatusTurns = 2; skPoison.StatusChance = 100; skPoison.TargetCount = 1;
+			skillDict[65003] = skPoison;
+
+			SkillInfo skCure = new SkillInfo();
+			skCure.SkillID = 65004; skCure.Name = "\u89e3\u6bd2Test"; skCure.EffectType = 12; skCure.IsAllyTarget = true; skCure.SpCost = 5;
+			skCure.TargetCount = 1;
+			skillDict[65004] = skCure;
+
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.SetActivePet(0, false);
+			p1.FillHP();
+			p1.FillSP();
+			p1.SetBaseStat((byte)28, (ushort)20);
+			p1.SetBaseStat((byte)30, (ushort)30);
+
+			NpcInfo dummy = new NpcInfo();
+			dummy.NpcID = 17001; dummy.Name = "StatusDummy"; dummy.Level = 5;
+			dummy.HP = 5000; dummy.SP = 50; dummy.STR = 10; dummy.CON = 1; dummy.AGI = 5;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(dummy);
+
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "Started isolated status-effect battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "Retrieved active BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList partsList = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = partsList[0];
+			object playerStatus = part0.GetType().GetField("PlayerStatus").GetValue(part0);
+			List<Game.Battle.MobFighter> mobList = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = mobList[0];
+
+			MethodInfo getMobStatusMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execSkillMi = typeof(BattleManager).GetMethod("ExecutePlayerSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo procRoundMi = typeof(BattleManager).GetMethod("ProcessRoundStartStatuses", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo dispatchNextMi = typeof(BattleManager).GetMethod("DispatchNextTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Type turnGroupType = typeof(BattleManager).GetNestedType("TurnGroup", BindingFlags.NonPublic);
+			object turnQueueObj = sessType.GetField("TurnQueue").GetValue(sess);
+			MethodInfo tqClearMi = turnQueueObj.GetType().GetMethod("Clear");
+			MethodInfo tqEnqueueMi = turnQueueObj.GetType().GetMethod("Enqueue");
+			Action<object> dispatchSingle = delegate(object pt)
+			{
+				tqClearMi.Invoke(turnQueueObj, null);
+				object tg = Activator.CreateInstance(turnGroupType);
+				System.Collections.IList tgTurns = (System.Collections.IList)turnGroupType.GetField("Turns").GetValue(tg);
+				tgTurns.Add(pt);
+				tqEnqueueMi.Invoke(turnQueueObj, new object[] { tg });
+				dispatchNextMi.Invoke(null, new object[] { sess });
+			};
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			Type statusType = playerStatus.GetType();
+
+			MethodInfo stApply = statusType.GetMethod("Apply");
+			MethodInfo stHas = statusType.GetMethod("Has");
+			MethodInfo stGetTurns = statusType.GetMethod("GetTurns");
+			MethodInfo stHasAny = statusType.GetMethod("HasAny");
+			MethodInfo stClear = statusType.GetMethod("Clear");
+			MethodInfo stBlocking = statusType.GetMethod("GetBlockingStatus");
+
+			// 49a. Apply Freeze via pure status skill -> AC 50,1 emits EffectCodeFreeze (201) and mob status is recorded
+			object freezeTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(freezeTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(freezeTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(freezeTurn, mob0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(freezeTurn, mob0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(freezeTurn, (ushort)65001);
+			execSkillMi.Invoke(null, new object[] { sess, p1, freezeTurn });
+			List<byte[]> freezePkts = DrainOutgoingPackets(p1);
+			object mobStatus = getMobStatusMi.Invoke(null, new object[] { sess, mob0 });
+			Assert((bool)stHas.Invoke(mobStatus, new object[] { BattleStatusType.Freeze }), "Mob received Freeze status from skill 65001");
+			Assert(HasAC50EffectCode(freezePkts, BattleManager.EffectCodeFreeze), "AC 50,1 emitted EffectCodeFreeze (201) on application");
+
+			// 49b. Frozen mob skips turn (no HP damage to player, AC 50,1 emits 201)
+			int p1HpBeforeMob = p1.CurHP;
+			object mobTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(mobTurn, 1);
+			pendingTurnType.GetField("DstX").SetValue(mobTurn, (byte)4);
+			pendingTurnType.GetField("DstY").SetValue(mobTurn, (byte)2);
+			pendingTurnType.GetField("SkillId").SetValue(mobTurn, (ushort)10001);
+			dispatchSingle(mobTurn);
+			List<byte[]> skipPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurHP == p1HpBeforeMob, "Frozen mob skipped attack (player HP unchanged)");
+			Assert(HasAC50EffectCode(skipPkts, BattleManager.EffectCodeFreeze), "Frozen mob skip emitted AC 50,1 EffectCodeFreeze (201)");
+
+			// 49c. Sleep wakes up upon taking HP damage
+			stClear.Invoke(mobStatus, null);
+			stApply.Invoke(mobStatus, new object[] { BattleStatusType.Sleep, 2 });
+			Assert((BattleStatusType)stBlocking.Invoke(mobStatus, null) == BattleStatusType.Sleep, "Sleep acts as turn-blocking status");
+			object atkTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(atkTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(atkTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(atkTurn, mob0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(atkTurn, mob0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(atkTurn, (ushort)10001);
+			dispatchSingle(atkTurn);
+			DrainOutgoingPackets(p1);
+			Assert(!(bool)stHas.Invoke(mobStatus, new object[] { BattleStatusType.Sleep }), "Sleeping mob woke up after taking HP damage");
+
+			// 49d. Stone and Paralyze skip player turn and emit EffectCodeStone (202) / EffectCodeParalyze (206)
+			int mobHpBeforeStone = mob0.CurHP;
+			stApply.Invoke(playerStatus, new object[] { BattleStatusType.Stone, 2 });
+			dispatchSingle(atkTurn);
+			List<byte[]> stonePkts = DrainOutgoingPackets(p1);
+			Assert(mob0.CurHP == mobHpBeforeStone && HasAC50EffectCode(stonePkts, BattleManager.EffectCodeStone),
+				"Stone blocked player turn and emitted EffectCodeStone (202)");
+			stClear.Invoke(playerStatus, null);
+
+			stApply.Invoke(playerStatus, new object[] { BattleStatusType.Paralyze, 2 });
+			dispatchSingle(atkTurn);
+			List<byte[]> paraPkts = DrainOutgoingPackets(p1);
+			Assert(mob0.CurHP == mobHpBeforeStone && HasAC50EffectCode(paraPkts, BattleManager.EffectCodeParalyze),
+				"Paralyze blocked player turn and emitted EffectCodeParalyze (206)");
+			stClear.Invoke(playerStatus, null);
+
+			// 49e. Seal blocks magic skill (SP not consumed, falls back to 10001)
+			stApply.Invoke(playerStatus, new object[] { BattleStatusType.Seal, 2 });
+			int spBeforeSeal = p1.CurSP;
+			object magicTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(magicTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(magicTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(magicTurn, mob0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(magicTurn, mob0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(magicTurn, (ushort)65002);
+			execSkillMi.Invoke(null, new object[] { sess, p1, magicTurn });
+			List<byte[]> sealPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurSP == spBeforeSeal, "Seal prevented magic skill SP consumption (sp=" + p1.CurSP + ")");
+			Assert(HasAC50SkillId(sealPkts, 10001), "Sealed player fell back to basic attack 10001");
+			stClear.Invoke(playerStatus, null);
+
+			// 49f. Confuse forces random basic attack 10001 with EffectCodeConfuse (203)
+			stApply.Invoke(playerStatus, new object[] { BattleStatusType.Confuse, 2 });
+			dispatchSingle(atkTurn);
+			List<byte[]> confPkts = DrainOutgoingPackets(p1);
+			Assert(HasAC50EffectCode(confPkts, BattleManager.EffectCodeConfuse) && HasAC50SkillId(confPkts, 10001),
+				"Confused player executed basic attack with EffectCodeConfuse (203)");
+			stClear.Invoke(playerStatus, null);
+
+			// 49g. Poison per-round HP damage & turn decrement (2 -> 1 -> 0) via ProcessRoundStartStatuses
+			stApply.Invoke(mobStatus, new object[] { BattleStatusType.Poison, 2 });
+			int mobHpBeforePoison = mob0.CurHP;
+			procRoundMi.Invoke(null, new object[] { sess });
+			List<byte[]> poisonPkts = DrainOutgoingPackets(p1);
+			int poisonRem1 = (int)stGetTurns.Invoke(mobStatus, new object[] { BattleStatusType.Poison });
+			Assert(mob0.CurHP < mobHpBeforePoison, "Poison dealt per-round HP damage to mob (" + mobHpBeforePoison + " -> " + mob0.CurHP + ")");
+			Assert(HasAC50EffectCode(poisonPkts, BattleManager.EffectCodeHp) && HasAC50EffectCode(poisonPkts, BattleManager.EffectCodePoison),
+				"Poison tick emitted AC 50,1 with EffectCodeHp (25) and EffectCodePoison (205)");
+			Assert(poisonRem1 == 1, "Poison remaining turns decremented from 2 to 1 (got " + poisonRem1 + ")");
+
+			procRoundMi.Invoke(null, new object[] { sess });
+			DrainOutgoingPackets(p1);
+			Assert(!(bool)stHas.Invoke(mobStatus, new object[] { BattleStatusType.Poison }), "Poison expired cleanly after final turn");
+
+			// 49h. Post-battle cleanup clears all statuses
+			stApply.Invoke(playerStatus, new object[] { BattleStatusType.Freeze, 3 });
+			stApply.Invoke(mobStatus, new object[] { BattleStatusType.Poison, 3 });
+			BattleManager.ForceClear(cid1);
+			Assert(!BattleManager.IsInBattle(cid1), "Battle cleared via ForceClear");
+			Assert(!(bool)stHasAny.Invoke(playerStatus, null) && !(bool)stHasAny.Invoke(mobStatus, null),
+				"All player and mob statuses cleared after battle end");
+		}
+		finally
+		{
+			for (int i = 0; i < synIds.Length; i++) skillDict.Remove(synIds[i]);
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T50_Battle_ReviveSkillAllyAndPet(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 50] Battle Revive Skill for Fallen Teammate & Pet with State Sync");
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1, cid2 = c.Cid2;
+		GameMap sharedMap = c.Map;
+
+		FieldInfo skillsField = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skillDict = (Dictionary<ushort, SkillInfo>)skillsField.GetValue(null);
+		byte prevActivePet = p1.ActivePetSlot;
+		PetData revPet = p1.GetPet(1);
+		if (revPet == null)
+		{
+			revPet = PetHelper.CreateByNpcId(14162);
+			p1.AddPet(revPet, false);
+		}
+
+		try
+		{
+			SkillInfo skRevive = new SkillInfo();
+			skRevive.SkillID = 65010;
+			skRevive.Name = "\u5fa9\u6d3b\u8853Test";
+			skRevive.EffectType = 8;
+			skRevive.IsAllyTarget = true;
+			skRevive.SpCost = 10;
+			skRevive.Power = 1.0;
+			skRevive.TargetCount = 1;
+			skillDict[65010] = skRevive;
+			Assert(skRevive.IsReviveSkill(), "Synthetic revive skill recognized by IsReviveSkill()");
+
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+
+			p1.CurMap = sharedMap;
+			p2.CurMap = sharedMap;
+			p1.FillHP();
+			p1.FillSP();
+			p2.FillHP();
+			p2.FillSP();
+			revPet.CurHP = Math.Max(50, revPet.FullHP);
+			p1.SetActivePet(revPet.Slot, false);
+
+			string pMsg;
+			Assert(PartyManager.Invite(p1, p2, out pMsg) && PartyManager.AcceptInvite(p2, cid1, out pMsg),
+				"Formed 2-player party for revive test");
+
+			NpcInfo dummy = new NpcInfo();
+			dummy.NpcID = 17001; dummy.Name = "ReviveDummy"; dummy.Level = 5;
+			dummy.HP = 5000; dummy.SP = 50; dummy.STR = 5; dummy.CON = 1; dummy.AGI = 5;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(dummy);
+
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "Started co-op battle for revive test");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "Retrieved co-op BattleSession");
+			object sess = tArgs[1];
+			System.Collections.IList partsList = (System.Collections.IList)sess.GetType().GetField("Participants").GetValue(sess);
+			Assert(partsList.Count == 2, "Co-op session has 2 participants");
+
+			object part1 = partsList[0];
+			object part2 = partsList[1];
+			byte p2Gx = (byte)part2.GetType().GetField("GridX").GetValue(part2);
+			byte p2Gy = (byte)part2.GetType().GetField("GridY").GetValue(part2);
+			byte petGx = (byte)part1.GetType().GetField("PetGridX").GetValue(part1);
+			byte petGy = (byte)part1.GetType().GetField("PetGridY").GetValue(part1);
+
+			object p2Status = part2.GetType().GetField("PlayerStatus").GetValue(part2);
+			object petStatus = part1.GetType().GetField("PetStatus").GetValue(part1);
+			MethodInfo stApply = p2Status.GetType().GetMethod("Apply");
+			MethodInfo stHasAny = p2Status.GetType().GetMethod("HasAny");
+
+			MethodInfo execSkillMi = typeof(BattleManager).GetMethod("ExecutePlayerSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+
+			// 50a. Revive fallen teammate p2 (CurHP = 0)
+			p2.CurHP = 0;
+			stApply.Invoke(p2Status, new object[] { BattleStatusType.Poison, 2 });
+			object revAllyTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(revAllyTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(revAllyTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(revAllyTurn, p2Gx);
+			pendingTurnType.GetField("DstY").SetValue(revAllyTurn, p2Gy);
+			pendingTurnType.GetField("SkillId").SetValue(revAllyTurn, (ushort)65010);
+			execSkillMi.Invoke(null, new object[] { sess, p1, revAllyTurn });
+
+			List<byte[]> p1Pkts = DrainOutgoingPackets(p1);
+			List<byte[]> p2Pkts = DrainOutgoingPackets(p2);
+			Assert(p2.CurHP > 0, "Revive skill restored fallen teammate CurHP > 0 (CurHP=" + p2.CurHP + ")");
+			Assert(!(bool)stHasAny.Invoke(p2Status, null), "Revive skill cleared teammate status effects");
+			Assert(HasAC50HealEffect(p1Pkts) && HasAC50HealEffect(p2Pkts), "Both players received AC 50,1 revive heal packet (dmgType=25, sign=0)");
+			bool saw51_1 = p2Pkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 51 && b[5] == 1 && b[6] == p2Gx && b[7] == p2Gy; });
+			bool saw8_1 = p2Pkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 8 && b[5] == 1 && b[6] == 25; });
+			Assert(saw51_1 && saw8_1, "Revived teammate received AC 51,1 battlefield HP sync and AC 8,1 stat sync");
+
+			// 50b. Revive fallen pet (CurHP = 0)
+			revPet.CurHP = 0;
+			stApply.Invoke(petStatus, new object[] { BattleStatusType.Freeze, 2 });
+			object revPetTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(revPetTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(revPetTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(revPetTurn, petGx);
+			pendingTurnType.GetField("DstY").SetValue(revPetTurn, petGy);
+			pendingTurnType.GetField("SkillId").SetValue(revPetTurn, (ushort)65010);
+			execSkillMi.Invoke(null, new object[] { sess, p1, revPetTurn });
+
+			List<byte[]> petRevPkts = DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			Assert(revPet.CurHP > 0, "Revive skill restored fallen pet CurHP > 0 (CurHP=" + revPet.CurHP + ")");
+			Assert(!(bool)stHasAny.Invoke(petStatus, null), "Revive skill cleared pet status effects");
+			Assert(HasAC50HealEffect(petRevPkts), "Pet revive emitted AC 50,1 heal packet (dmgType=25, sign=0)");
+			bool sawPet51_1 = petRevPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 51 && b[5] == 1 && b[6] == petGx && b[7] == petGy; });
+			bool sawPet8_2 = petRevPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 8 && b[5] == 2; });
+			Assert(sawPet51_1 && sawPet8_2, "Revived pet received AC 51,1 battlefield HP sync and AC 8,2 pet stat sync");
+		}
+		finally
+		{
+			skillDict.Remove(65010);
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			p2.FillHP();
+			p2.FillSP();
+			if (revPet != null) revPet.CurHP = Math.Max(1, revPet.FullHP);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T51_Battle_CaptureProtectionAndProbabilities(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 51] Boss/Quest/Non-Capturable Protection & Capture/Flee Probability Bounds");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		GameMap sharedMap = c.Map;
+		byte prevActivePet = p1.ActivePetSlot;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.SetActivePet(0, false);
+			p1.FillHP();
+			p1.FillSP();
+
+			// 51a. Capture probability formula bounds, monotonicity, level cap, status bonus, and zero-division safety
+			Assert(BattleManager.CalcCaptureChance(10, 16, 1, 100, true) == 0, "Target > playerLevel+5 returns 0% capture chance");
+			int capFullHp = BattleManager.CalcCaptureChance(10, 5, 100, 100, false);
+			int capLowHp = BattleManager.CalcCaptureChance(10, 5, 1, 100, false);
+			Assert(capLowHp > capFullHp, "Lower target HP increases capture chance (" + capFullHp + "% -> " + capLowHp + "%)");
+			int capNoStatus = BattleManager.CalcCaptureChance(10, 5, 50, 100, false);
+			int capWithStatus = BattleManager.CalcCaptureChance(10, 5, 50, 100, true);
+			Assert(capWithStatus > capNoStatus, "Abnormal status increases capture chance (" + capNoStatus + "% -> " + capWithStatus + "%)");
+			int capMaxBound = BattleManager.CalcCaptureChance(99, 1, 1, 100, true);
+			int capMinBound = BattleManager.CalcCaptureChance(1, 6, 100, 100, false);
+			Assert(capMaxBound <= 90 && capMinBound >= 5, "Capture chance bounded in [5, 90] (min=" + capMinBound + ", max=" + capMaxBound + ")");
+			int capZeroHp = BattleManager.CalcCaptureChance(10, 5, 0, 0, false);
+			Assert(capZeroHp >= 5 && capZeroHp <= 90, "CalcCaptureChance handles maxHp=0 without division by zero (got " + capZeroHp + ")");
+
+			// 51b. Flee probability formula bounds, speed monotonicity, and zero-division safety
+			int fleeSlow = BattleManager.CalcFleeChance(10, 5, 10, 100);
+			int fleeFast = BattleManager.CalcFleeChance(10, 100, 10, 5);
+			Assert(fleeFast > fleeSlow, "Higher player SPD increases flee chance (" + fleeSlow + "% -> " + fleeFast + "%)");
+			int fleeHigh = BattleManager.CalcFleeChance(99, 500, 1, 1);
+			int fleeLow = BattleManager.CalcFleeChance(1, 1, 99, 500);
+			Assert(fleeHigh <= 95 && fleeLow >= 10, "Flee chance bounded in [10, 95] (min=" + fleeLow + ", max=" + fleeHigh + ")");
+			int fleeZero = BattleManager.CalcFleeChance(10, 0, 10, 0);
+			Assert(fleeZero >= 10 && fleeZero <= 95, "CalcFleeChance handles zero speeds without division by zero (got " + fleeZero + ")");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+
+			// 51c. Boss capture protection (IsBoss=true / HP>=10000)
+			NpcInfo bossNpc = new NpcInfo();
+			bossNpc.NpcID = 17999; bossNpc.Name = "Test BOSS"; bossNpc.Level = 1;
+			bossNpc.HP = 15000; bossNpc.SP = 50; bossNpc.Catchable = true; bossNpc.IsBoss = true;
+			List<NpcInfo> bossList = new List<NpcInfo>();
+			bossList.Add(bossNpc);
+			Assert(BattleManager.StartWildBattle(p1, bossList, 140), "Started Boss battle");
+			DrainOutgoingPackets(p1);
+			object[] tArgs1 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs1) && tArgs1[1] != null, "Retrieved Boss session");
+			object bossSess = tArgs1[1];
+			List<Game.Battle.MobFighter> bossMobs = (List<Game.Battle.MobFighter>)bossSess.GetType().GetField("Mobs").GetValue(bossSess);
+			Assert(!BattleManager.IsTargetCapturable(bossSess, bossMobs[0]), "Boss target rejected by IsTargetCapturable");
+			object capTurn1 = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(capTurn1, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(capTurn1, 0);
+			pendingTurnType.GetField("DstX").SetValue(capTurn1, bossMobs[0].GridX);
+			pendingTurnType.GetField("DstY").SetValue(capTurn1, bossMobs[0].GridY);
+			pendingTurnType.GetField("SkillId").SetValue(capTurn1, (ushort)10008);
+			bool bossCaptured = BattleManager.ExecutePlayerCaptureTurn(bossSess, p1, capTurn1);
+			List<byte[]> bossCapPkts = DrainOutgoingPackets(p1);
+			Assert(!bossCaptured && HasAC50SkillId(bossCapPkts, 10009), "Boss capture attempt rejected with fail packet skillId=10009");
+			BattleManager.ForceClear(cid1);
+
+			// 51d. Non-capturable NPC (Catchable=false / prop Type=6)
+			NpcInfo propNpc = new NpcInfo();
+			propNpc.NpcID = 16000; propNpc.Name = "PropChest"; propNpc.Level = 1;
+			propNpc.HP = 100; propNpc.SP = 10; propNpc.Type = 6; propNpc.Catchable = false; propNpc.IsBoss = false;
+			List<NpcInfo> propList = new List<NpcInfo>();
+			propList.Add(propNpc);
+			Assert(BattleManager.StartWildBattle(p1, propList, 140), "Started non-capturable NPC battle");
+			DrainOutgoingPackets(p1);
+			object[] tArgs2 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs2) && tArgs2[1] != null, "Retrieved non-capturable session");
+			object propSess = tArgs2[1];
+			List<Game.Battle.MobFighter> propMobs = (List<Game.Battle.MobFighter>)propSess.GetType().GetField("Mobs").GetValue(propSess);
+			Assert(!BattleManager.IsTargetCapturable(propSess, propMobs[0]), "Non-capturable prop rejected by IsTargetCapturable");
+			BattleManager.ForceClear(cid1);
+
+			// 51e. Quest battle protection (eBattleType.quest forbids capturing even normal catchable mobs)
+			NpcInfo normalMob = new NpcInfo();
+			normalMob.NpcID = 17001; normalMob.Name = "QuestJelly"; normalMob.Level = 1;
+			normalMob.HP = 100; normalMob.SP = 10; normalMob.Catchable = true; normalMob.IsBoss = false;
+			List<NpcInfo> questList = new List<NpcInfo>();
+			questList.Add(normalMob);
+			Assert(BattleManager.StartWildBattle(p1, questList, 140, delegate(Player pl, bool won) { }, eBattleType.quest),
+				"Started quest battle with normal mob");
+			DrainOutgoingPackets(p1);
+			object[] tArgs3 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs3) && tArgs3[1] != null, "Retrieved quest session");
+			object questSess = tArgs3[1];
+			List<Game.Battle.MobFighter> questMobs = (List<Game.Battle.MobFighter>)questSess.GetType().GetField("Mobs").GetValue(questSess);
+			Assert(!BattleManager.IsTargetCapturable(questSess, questMobs[0]), "Quest battle mob rejected by IsTargetCapturable");
+			object capTurn3 = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(capTurn3, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(capTurn3, 0);
+			pendingTurnType.GetField("DstX").SetValue(capTurn3, questMobs[0].GridX);
+			pendingTurnType.GetField("DstY").SetValue(capTurn3, questMobs[0].GridY);
+			pendingTurnType.GetField("SkillId").SetValue(capTurn3, (ushort)10008);
+			bool questCaptured = BattleManager.ExecutePlayerCaptureTurn(questSess, p1, capTurn3);
+			List<byte[]> questCapPkts = DrainOutgoingPackets(p1);
+			Assert(!questCaptured && HasAC50SkillId(questCapPkts, 10009), "Quest battle capture attempt rejected with fail packet skillId=10009");
+			BattleManager.ForceClear(cid1);
+
+			// 51f. Normal wild battle with catchable mob is allowed
+			Assert(BattleManager.StartWildBattle(p1, questList, 140), "Started normal wild battle");
+			object[] tArgs4 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs4) && tArgs4[1] != null, "Retrieved normal session");
+			object normSess = tArgs4[1];
+			List<Game.Battle.MobFighter> normMobs = (List<Game.Battle.MobFighter>)normSess.GetType().GetField("Mobs").GetValue(normSess);
+			Assert(BattleManager.IsTargetCapturable(normSess, normMobs[0]), "Normal wild catchable mob passes IsTargetCapturable");
+			BattleManager.ForceClear(cid1);
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

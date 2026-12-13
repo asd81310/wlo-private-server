@@ -26,9 +26,18 @@ namespace Wonderland_Private_Server.ActionCodes
 				wd.DstY_Axis = 243;
 				break;
 			case 2:
-				wd.DstMap = 12000;
-				wd.DstX_Axis = 892;
-				wd.DstY_Axis = 734;
+				if (r != null && r.RecordMap != null && r.RecordMap.DstMap != 0)
+				{
+					wd.DstMap = r.RecordMap.DstMap;
+					wd.DstX_Axis = r.RecordMap.DstX_Axis;
+					wd.DstY_Axis = r.RecordMap.DstY_Axis;
+				}
+				else
+				{
+					wd.DstMap = 12000;
+					wd.DstX_Axis = 892;
+					wd.DstY_Axis = 734;
+				}
 				break;
 			case 3:
 				wd.DstMap = 11094;

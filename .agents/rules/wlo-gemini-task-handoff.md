@@ -32,7 +32,10 @@ description: Gemini Task (cloud agent) vs Antigravity (local agent) division of 
 2. **文件與逆向參考要求**：要求先讀 `docs/01_architecture-map.md`–`docs/05_dev-and-test-playbook.md` 及對應的 `client_re/ac_handlers/AC##.txt`。
 3. **嚴格 C# 5 (`/langversion:5`) 語法限制**：明確禁止在 `server_src/` 使用 C# 6+ 語法（如 `?.`、`$"..."`、expression-bodied `=>`、`nameof`、`out var`、pattern matching 等）。
 4. **修改邊界與環境假設**：只修改版控內檔案（`server_src/`、`tests/`、`docs/`），不修改二進位檔，且不假設雲端環境能執行本機 `csc.exe` 編譯或連線 MariaDB。
-5. **測試同步與交付格式**：要求檢查並同步更新受影響的 `tests/` 測試案例；明確要求交付格式包含 patch/diff、變更摘要、潛在風險點，以及建議在本機執行的驗證指令（如 `tools/dev.ps1`）。
+5. **測試同步與標準 ZIP 交付格式**：要求檢查並同步更新受影響的 `tests/` 測試案例；明確要求將所有產出打包為**單一 `.zip` 壓縮檔**（方便一次下載），內含：
+   - `changes.patch`：標準 `git diff` unified diff（UTF-8、保留原檔換行、路徑自 repo 根目錄起算，可直接 `git apply`）。
+   - `SUMMARY.md`：精簡 4 段式摘要（1. 基準 commit 與修改檔案清單、2. 變更摘要、3. 未確定／風險點、4. 建議本機驗證指令如 `tools/dev.ps1`）。
+   - `files/`（選配）：僅放本次修改後的檔案（維持相對路徑）作為備援比對，不包含未修改檔案或二進位檔。
 6. **動態帶入防呆條款**：從下方「第 4 節：Gemini Task 調整紀錄」挑選與該任務相關的條款，直接寫入 Prompt 的注意事項中。
 
 ## 4. Gemini Task 調整紀錄（Living Pitfall & Prompt-Adjustment Log）

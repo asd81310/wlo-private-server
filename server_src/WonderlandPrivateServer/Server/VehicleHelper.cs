@@ -27,10 +27,30 @@ namespace Server
 		public static uint ResolveMaxFuelTicks(ushort itemId)
 		{
 			ItemPriceInfo info = ItemDatLoader.Get(itemId);
+			if (info == null || info.Rank == 0)
+			{
+				ushort resolved = TrafficDatLoader.ResolveVehicleId(itemId);
+				if (resolved != 0 && resolved != itemId)
+				{
+					info = ItemDatLoader.Get(resolved);
+				}
+			}
 			int rank = (info != null && info.Rank > 0) ? (int)info.Rank : 5;
 			int units = (int)Math.Round(rank * 1.3, MidpointRounding.ToEven);
 			if (units < 1) units = 1;
 			return (uint)(units * 1800);
+		}
+
+		public static uint ComputeFuelTicks(ushort itemId, byte damage)
+		{
+			if (damage > 100) damage = 100;
+			uint maxFuel = ResolveMaxFuelTicks(itemId);
+			return (uint)((ulong)damage * (ulong)maxFuel / 100UL);
+		}
+
+		public static SendPacket BuildDurabilityPacket(byte invSlot, uint charId, uint fuelTicks, ushort damage)
+		{
+			return Tools.FromFormat("bbbDDW", 15, 14, invSlot, charId, fuelTicks, damage);
 		}
 
 		public static bool IsDisposableRaft(ushort itemId)
@@ -97,11 +117,11 @@ namespace Server
 				SendChatNotice(p, disposable
 					? "[載具] 木筏在海上損毀了，已將你送回附近的海岸！"
 					: "[載具] 載具在海上耗盡耐久或燃料，已將你送回附近的岸邊！");
-				if (p.CurMap != null)
+				if (p.CurMap is GameMap)
 				{
 					try
 					{
-						p.CurMap.Teleport(TeleportType.CmD, p, 0, dst);
+						((GameMap)p.CurMap).Teleport(TeleportType.CmD, p, 0, dst);
 					}
 					catch
 					{

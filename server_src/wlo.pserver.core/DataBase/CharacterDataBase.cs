@@ -36,7 +36,22 @@ namespace DataBase
 
 		private Dictionary<string, uint> CharNames = new Dictionary<string, uint>();
 
+		private volatile bool _recordPointColsEnsured;
+
 		public PhxItemDat ItemDat { private get; set; }
+
+		private void EnsureRecordPointColumnsOnce()
+		{
+			if (_recordPointColsEnsured) return;
+			try
+			{
+				EnsureRecordPointColumns();
+				_recordPointColsEnsured = true;
+			}
+			catch
+			{
+			}
+		}
 
 		public CharacterDataBase()
 		{
@@ -372,6 +387,28 @@ namespace DataBase
 				{
 					byte rebVal = 0; byte.TryParse(row0["rebirth"].ToString(), out rebVal); t.Reborn = (rebVal != 0);
 				}
+				if (dataTable.Columns.Contains("record_map") && row0["record_map"] != DBNull.Value)
+				{
+					ushort recMap = 0; ushort.TryParse(row0["record_map"].ToString(), out recMap);
+					ushort recX = 0;
+					ushort recY = 0;
+					if (dataTable.Columns.Contains("record_x") && row0["record_x"] != DBNull.Value)
+					{
+						ushort.TryParse(row0["record_x"].ToString(), out recX);
+					}
+					if (dataTable.Columns.Contains("record_y") && row0["record_y"] != DBNull.Value)
+					{
+						ushort.TryParse(row0["record_y"].ToString(), out recY);
+					}
+					if (recMap != 0)
+					{
+						t.SetRecordPoint(recMap, recX, recY);
+					}
+					else
+					{
+						t.RecordMap = null;
+					}
+				}
 
 				dataTable = GetDataTable("SELECT * FROM stats where charID = @cid", new DbParam("@cid", charID));
 				if (dataTable != null && dataTable.Rows.Count > 0)
@@ -459,13 +496,18 @@ namespace DataBase
 			}
 			DataTable dataTable = null;
 			DataRow[] array = new DataRow[0];
+			EnsureRecordPointColumnsOnce();
 			string safeName = player.CharName ?? "";
 			string safeNick = player.NickName ?? "";
+			Game.Maps.WarpData rec = player.RecordMap;
+			ushort recMap = (rec != null) ? rec.DstMap : (ushort)0;
+			ushort recX = (rec != null) ? rec.DstX_Axis : (ushort)0;
+			ushort recY = (rec != null) ? rec.DstY_Axis : (ushort)0;
 			try
 			{
 				ExecuteNonQuery(
-					"INSERT INTO characters (charID, slot, head, body, name, name_clean, nickname, location_map, location_x, location_y, haircolor, skincolor, clothingcolor, eyecolor, gold, element, rebirth, job, online) " +
-					"VALUES (@cid, @slot, @head, @body, @name, @name_clean, @nick, @map, @x, @y, @hc, @sc, @cc, @ec, @gold, @elem, @reb, @job, @online);",
+					"INSERT INTO characters (charID, slot, head, body, name, name_clean, nickname, location_map, location_x, location_y, record_map, record_x, record_y, haircolor, skincolor, clothingcolor, eyecolor, gold, element, rebirth, job, online) " +
+					"VALUES (@cid, @slot, @head, @body, @name, @name_clean, @nick, @map, @x, @y, @rmap, @rx, @ry, @hc, @sc, @cc, @ec, @gold, @elem, @reb, @job, @online);",
 					new DbParam("@cid", player.CharID),
 					new DbParam("@slot", player.Slot),
 					new DbParam("@head", player.Head),
@@ -476,6 +518,9 @@ namespace DataBase
 					new DbParam("@map", player.LoginMap),
 					new DbParam("@x", player.CurX),
 					new DbParam("@y", player.CurY),
+					new DbParam("@rmap", recMap),
+					new DbParam("@rx", recX),
+					new DbParam("@ry", recY),
 					new DbParam("@hc", player.HairColor),
 					new DbParam("@sc", player.SkinColor),
 					new DbParam("@cc", player.ClothingColor),
@@ -643,8 +688,14 @@ namespace DataBase
 			{
 				Cache[(int)charID] = player;
 			}
+			EnsureRecordPointColumnsOnce();
+			Game.Maps.WarpData saveRec = player.RecordMap;
+			ushort recMap = (saveRec != null) ? saveRec.DstMap : (ushort)0;
+			ushort recX = (saveRec != null) ? saveRec.DstX_Axis : (ushort)0;
+			ushort recY = (saveRec != null) ? saveRec.DstY_Axis : (ushort)0;
 			ExecuteNonQuery(
 				"UPDATE characters SET head = @head, body = @body, nickname = @nick, location_map = @map, location_x = @x, location_y = @y, " +
+				"record_map = @rmap, record_x = @rx, record_y = @ry, " +
 				"haircolor = @hc, skincolor = @sc, clothingcolor = @cc, eyecolor = @ec, gold = @gold, element = @elem, rebirth = @reb, job = @job, online = @online " +
 				"WHERE charID = @cid;",
 				new DbParam("@head", player.Head),
@@ -653,6 +704,9 @@ namespace DataBase
 				new DbParam("@map", saveMap),
 				new DbParam("@x", saveX),
 				new DbParam("@y", saveY),
+				new DbParam("@rmap", recMap),
+				new DbParam("@rx", recX),
+				new DbParam("@ry", recY),
 				new DbParam("@hc", player.HairColor),
 				new DbParam("@sc", player.SkinColor),
 				new DbParam("@cc", player.ClothingColor),
@@ -964,6 +1018,21 @@ namespace DataBase
 			catch (Exception ex)
 			{
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "UpdatePosition", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1295));
+			}
+		}
+
+		public void UpdateRecordPoint(uint charID, ushort mapID, ushort x, ushort y)
+		{
+			if (charID == 0) return;
+			try
+			{
+				EnsureRecordPointColumnsOnce();
+				ExecuteNonQuery("UPDATE characters SET record_map = @rmap, record_x = @rx, record_y = @ry WHERE charID = @cid;",
+					new DbParam("@rmap", mapID), new DbParam("@rx", x), new DbParam("@ry", y), new DbParam("@cid", charID));
+			}
+			catch (Exception ex)
+			{
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "UpdateRecordPoint", "CharacterDataBase.cs", 0));
 			}
 		}
 

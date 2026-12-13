@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using Game;
 using Game.Code;
 using Network;
@@ -13,32 +14,77 @@ namespace Wonderland_Private_Server.ActionCodes
 			get { return 65; }
 		}
 
+		private static void SendUnlock(Player p)
+		{
+			if (p == null) return;
+			try
+			{
+				p.Send(Tools.FromFormat("bb", 20, 8));
+			}
+			catch
+			{
+			}
+		}
+
+		private static void SendNotice(Player p, string msg)
+		{
+			if (p == null || string.IsNullOrEmpty(msg)) return;
+			try
+			{
+				SendPacket pkt = new SendPacket(17652);
+				pkt.Pack8(2);
+				pkt.Pack8(2);
+				pkt.Pack32(p.CharID);
+				byte[] bytes = Encoding.GetEncoding(950).GetBytes(msg);
+				if (bytes.Length > 0) pkt.PackArray(bytes);
+				p.Send(pkt);
+			}
+			catch
+			{
+			}
+		}
+
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
 			try
 			{
+				if (p.GetPtr() + 1 > p.Count)
+				{
+					SendUnlock(r);
+					return;
+				}
 				byte sub = p.Unpack8();
 				switch (sub)
 				{
 				case 1:
 				{
+					if (p.GetPtr() + 4 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
 					uint ownerId = p.Unpack32();
 					GameMap gm = r.CurMap as GameMap;
-					if (gm != null)
+					if (gm != null && !(gm is Tent))
 					{
 						gm.onEnterTent(ownerId, r);
+					}
+					else
+					{
+						SendUnlock(r);
 					}
 					break;
 				}
 				case 3:
 				{
-					if (r.Tent != null)
+					if (r.Tent != null && r.Tent.IsClosed && r.CurMap is GameMap && !(r.CurMap is Tent))
 					{
-						if (r.Tent.IsClosed)
-						{
-							r.Tent.Open();
-						}
+						r.Tent.Open();
+					}
+					else
+					{
+						SendUnlock(r);
 					}
 					break;
 				}
@@ -61,6 +107,10 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 						r.Tent.Close();
 					}
+					else
+					{
+						SendUnlock(r);
+					}
 					break;
 				}
 				case 5:
@@ -68,6 +118,43 @@ namespace Wonderland_Private_Server.ActionCodes
 					if (r.CurMap is Tent)
 					{
 						((Tent)r.CurMap).Exit(r);
+					}
+					else
+					{
+						SendUnlock(r);
+					}
+					break;
+				}
+				case 11:
+				{
+					// C->S 65, 11: Sync tent enlargement / lock status
+					Tent targetTent = (r.CurMap as Tent) ?? r.Tent;
+					if (targetTent != null)
+					{
+						r.Send(targetTent.BuildEnlargedPacket(targetTent.Enlarged));
+						if (targetTent.Enlarged)
+						{
+							r.Send(targetTent.BuildFloor2ColorPacket(targetTent.Floor2Color));
+							r.Send(targetTent.BuildWall2ColorPacket(targetTent.Wall2Color));
+						}
+					}
+					SendUnlock(r);
+					break;
+				}
+				case 12:
+				{
+					// C->S 65, 12: Enlarge tent (2F expansion) sync: [flag(1)] (default 1 = enlarge)
+					Tent targetTent = (r.CurMap as Tent) ?? r.Tent;
+					if (targetTent == null || targetTent.Owner != r)
+					{
+						SendUnlock(r);
+						return;
+					}
+					bool enlarge = (p.GetPtr() + 1 <= p.Count) ? (p.Unpack8() != 0) : true;
+					if (!targetTent.SetEnlarged(enlarge))
+					{
+						SendNotice(r, "[小屋] 二樓仍有家具，無法取消二樓擴建");
+						SendUnlock(r);
 					}
 					break;
 				}
@@ -78,15 +165,21 @@ namespace Wonderland_Private_Server.ActionCodes
 						bool locked = (p.GetPtr() + 1 <= p.Count) ? (p.Unpack8() != 0) : !r.Tent.Locked;
 						r.Tent.SetLocked(locked);
 					}
+					else
+					{
+						SendUnlock(r);
+					}
 					break;
 				}
 				default:
 					PacketTrace.Unhandled(r, p, "AC65 switch has no case for this sub");
+					SendUnlock(r);
 					break;
 				}
 			}
 			catch
 			{
+				SendUnlock(r);
 			}
 		}
 	}

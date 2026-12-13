@@ -432,4 +432,172 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T49_Quest_W0Eq2PetConditionsAndSafeSkipActions(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 49] QuestEventEngine w0==2 Pet Conditions, Prop Guard (w1==3) & Safe Skip Actions");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		try
+		{
+			// 1. w0==2, w1==1 (Pet NpcID ownership + explicit op + w2==0 count/default)
+			EvSub cHasLoka = new EvSub { words = new ushort[6] { 2, 1, 14162, 0, 0, 256 } };
+			EvSub cHasLokaEq0 = new EvSub { words = new ushort[6] { 2, 1, 14162, (ushort)((0 << 8) | 5), 0, 256 } };
+			EvSub cPetCountGe1 = new EvSub { words = new ushort[6] { 2, 1, 0, (ushort)((1 << 8) | 6), 0, 256 } };
+			EvSub cW2ZeroOp0 = new EvSub { words = new ushort[6] { 2, 1, 0, 0, 0, 256 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cHasLoka), "[2,1,14162,0] false without Loka");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cHasLokaEq0), "[2,1,14162,op=5/t=0] true without Loka");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cPetCountGe1), "[2,1,0,op=6/t=1] false when PetCount==0");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cW2ZeroOp0), "[2,1,0,0] stays true safely");
+
+			PetData loka = PetHelper.CreateByNpcId(14162);
+			loka.Amity = 85;
+			p1.AddPet(loka, false);
+			p1.SetActivePet(loka.Slot, false);
+			Assert(QuestEventEngine.EvaluateCondition(p1, cHasLoka), "[2,1,14162,0] true with Loka");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cHasLokaEq0), "[2,1,14162,op=5/t=0] false with Loka");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cPetCountGe1), "[2,1,0,op=6/t=1] true when PetCount>=1");
+
+			// 2. w0==2, w1==9 (Specific companion active/owned: e.g. 11016 ev=3 [2,9,12178])
+			EvSub cComp12178 = new EvSub { words = new ushort[6] { 2, 9, 12178, 0, 0, 256 } };
+			EvSub cComp12178Eq0 = new EvSub { words = new ushort[6] { 2, 9, 12178, (ushort)((0 << 8) | 5), 0, 256 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cComp12178), "[2,9,12178,0] false before adding pet 12178");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cComp12178Eq0), "[2,9,12178,op=5/t=0] true before adding pet 12178");
+			PetData robinson = new PetData { NpcID = 12178, Name = "Robinson", Level = 1, Amity = 60 };
+			p1.AddPet(robinson, false);
+			Assert(QuestEventEngine.EvaluateCondition(p1, cComp12178), "[2,9,12178,0] true when pet 12178 is owned");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cComp12178Eq0), "[2,9,12178,op=5/t=0] false when pet 12178 is owned");
+
+			// 3. w0==2, w1==6 (Amity comparison: [2,6,0,20998,55] >= 82, [2,6,0,261,55] == 1, and specific NpcID w2>=10000)
+			EvSub cAmityGe82 = new EvSub { words = new ushort[6] { 2, 6, 0, 20998, 55, 256 } }; // (82 << 8) | 6
+			EvSub cAmityEq1 = new EvSub { words = new ushort[6] { 2, 6, 0, 261, 55, 256 } };    // (1 << 8) | 5
+			EvSub cLokaAmityGe80 = new EvSub { words = new ushort[6] { 2, 6, 14162, (ushort)((80 << 8) | 6), 55, 256 } };
+			Assert(QuestEventEngine.EvaluateCondition(p1, cAmityGe82), "[2,6,0,20998,55] true when active Loka Amity=85 >= 82");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cAmityEq1), "[2,6,0,261,55] false when active Loka Amity=85 != 1");
+			p1.SetActivePet(robinson.Slot, false);
+			robinson.Amity = 1;
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cAmityGe82), "[2,6,0,20998,55] false when active pet Amity=1 < 82");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cAmityEq1), "[2,6,0,261,55] true when active pet Amity=1 == 1");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cLokaAmityGe80), "[2,6,14162,op=6/t=80] checks specific resting pet Loka Amity=85 >= 80");
+
+			// 4. w0==2, w1==2 & w1==5 (Absence, active status, free slots)
+			EvSub cNoLoka = new EvSub { words = new ushort[6] { 2, 2, 14162, 0, 0, 256 } };
+			EvSub cActiveEq1 = new EvSub { words = new ushort[6] { 2, 2, 0, (ushort)((1 << 8) | 5), 0, 256 } };
+			EvSub cFreeEq0 = new EvSub { words = new ushort[6] { 2, 5, 0, 5, 0, 256 } };
+			EvSub cFreeLt1 = new EvSub { words = new ushort[6] { 2, 5, 0, 257, 0, 256 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cNoLoka), "[2,2,14162,0] false when Loka owned");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cActiveEq1), "[2,2,0,op=5/t=1] true when active pet is set");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cFreeEq0), "[2,5,0,5] false when FreePetSlots==2");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cFreeLt1), "[2,5,0,257] false when FreePetSlots==2");
+			p1.AddPet(new PetData { NpcID = 14001, Name = "P3", Level = 1 }, false);
+			p1.AddPet(new PetData { NpcID = 14002, Name = "P4", Level = 1 }, false);
+			Assert(QuestEventEngine.EvaluateCondition(p1, cFreeEq0), "[2,5,0,5] true when FreePetSlots==0");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cFreeLt1), "[2,5,0,257] true when FreePetSlots<1");
+
+			// 5. Regression guard: (w0 < 1000 && w1 == 3) MUST still evaluate prop state for w0==1 and w0==2
+			EvSub cProp2Intact = new EvSub { words = new ushort[6] { 2, 3, 0, 5, 0, 256 } };
+			QuestEventEngine.SetPropState(p1, 65501, 2, 0);
+			Assert(QuestEventEngine.EvaluateCondition(p1, cProp2Intact, 65501, true), "(w0=2,w1=3) prop state intact == 0");
+			QuestEventEngine.SetPropState(p1, 65501, 2, 1);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cProp2Intact, 65501, true), "(w0=2,w1=3) prop state broken != 0");
+
+			// 6. Safe skip for high-frequency actions dp=1,d1=7 / dp=13 / dp=17 without hanging session
+			EvMap synMap = new EvMap();
+			EvEvent synEv = new EvEvent();
+			synEv.clickID = 1;
+			EvSub synSub = new EvSub();
+			synSub.subIndex = 1;
+			synSub.words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) };
+			synSub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 7, d2 = 2, d3 = 1 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 13, d1 = 1, d2 = 3, d3 = 1, dw1 = 50331648u });
+			synSub.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 17, d1 = 1, d2 = 1, d4 = 256 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 5, d1 = 19999, d2 = 1, d4 = 256 });
+			synEv.subs.Add(synSub);
+			synMap.events[1] = synEv;
+			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 9998 };
+			synNpc.ev.Add(1);
+			mapsDict[65501] = synMap;
+
+			p1.SetQuestFlag(19999, 0);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65501, 1, synNpc), "Started synthetic skip-action event");
+			Assert(p1.GetQuestFlag(19999) == 1, "Trailing dp=5 flag action executed after dp=1,d1=7 & dp=13 & dp=17");
+			List<byte[]> skipOut = DrainOutgoingPackets(p1);
+			Assert(skipOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"Skip-action branch finished cleanly with AC 20,8 unlock");
+		}
+		finally
+		{
+			mapsDict.Remove(65501);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
+	}
+
+	public static void T50_Quest_OpenShopInnRestAndPendingFallback(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 50] AC20.OpenShop d1=7 Inn Rest & Pending RE d1=5,6,9,10,27 Safe Unlock");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		try
+		{
+			// 1. d1=7 Inn rest restores player + all party pets (active & resting) and emits AC 8,1 + AC 8,2 + AC 20,8
+			PetData pet1 = PetHelper.CreateByNpcId(14162);
+			PetData pet2 = new PetData { NpcID = 12178, Name = "Pet2", Level = 10, Con = 10, Wis = 10 };
+			p1.AddPet(pet1, false);
+			p1.AddPet(pet2, false);
+			p1.SetActivePet(pet1.Slot, false);
+			p1.CurHP = 1;
+			p1.CurSP = 1;
+			pet1.CurHP = 1;
+			pet1.CurSP = 1;
+			pet2.CurHP = 1;
+			pet2.CurSP = 1;
+
+			EvMap synMap = new EvMap();
+			ushort[] d1List = new ushort[] { 7, 5, 6, 9, 10, 27 };
+			for (int i = 0; i < d1List.Length; i++)
+			{
+				ushort evId = (ushort)(i + 1);
+				EvEvent ev = new EvEvent { clickID = evId };
+				EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+				sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 7, d1 = d1List[i] });
+				ev.subs.Add(sub);
+				synMap.events[evId] = ev;
+			}
+			mapsDict[65502] = synMap;
+
+			EvNpc innNpc = new EvNpc { clickId = 1, npcId = 9997 };
+			innNpc.ev.Add(1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65502, 1, innNpc), "Started OpenShop d1=7 Inn event");
+			Assert(p1.CurHP == p1.FullHP && p1.CurSP == p1.FullSP, "OpenShop d1=7 restored player HP/SP to full");
+			Assert(pet1.CurHP == pet1.FullHP && pet1.CurSP == pet1.FullSP, "OpenShop d1=7 restored active pet HP/SP to full");
+			Assert(pet2.CurHP == pet2.FullHP && pet2.CurSP == pet2.FullSP, "OpenShop d1=7 restored resting pet HP/SP to full");
+			List<byte[]> innPkts = DrainOutgoingPackets(p1);
+			bool gotAc8_1 = innPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 1; });
+			bool gotAc8_2 = innPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 2; });
+			bool gotAc20_8 = innPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(gotAc8_1 && gotAc8_2 && gotAc20_8, "OpenShop d1=7 emitted AC 8,1 + AC 8,2 + AC 20,8");
+
+			// 2. Pending-RE d1 values (5, 6, 9, 10, 27) must unlock safely with ONLY AC 20,8 (no guessed packets)
+			for (int i = 1; i < d1List.Length; i++)
+			{
+				ushort evId = (ushort)(i + 1);
+				EvNpc npc = new EvNpc { clickId = evId, npcId = 9997 };
+				npc.ev.Add((byte)evId);
+				DrainOutgoingPackets(p1);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 65502, evId, npc), "Started OpenShop d1=" + d1List[i]);
+				List<byte[]> pkts = DrainOutgoingPackets(p1);
+				Assert(pkts.Count == 1 && pkts[0].Length >= 6 && pkts[0][4] == 20 && pkts[0][5] == 8,
+					"OpenShop d1=" + d1List[i] + " emitted only safe AC 20,8 unlock");
+			}
+		}
+		finally
+		{
+			mapsDict.Remove(65502);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
+	}
+
 }

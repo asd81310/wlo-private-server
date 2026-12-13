@@ -81,9 +81,9 @@ namespace Wonderland_Private_Server.ActionCodes
 								vehId = itemId;
 							}
 							bool hasItem = false;
-							if (p.Inv != null)
+							if (p.Inv != null && vehId > 0)
 							{
-								if (invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null && p.Inv[invSlot].ItemID == itemId)
+								if (p.MatchesVehicleItem(invSlot, vehId))
 								{
 									hasItem = true;
 								}
@@ -91,7 +91,7 @@ namespace Wonderland_Private_Server.ActionCodes
 								{
 									for (byte s = 1; s <= 50; s++)
 									{
-										if (p.Inv[s] != null && p.Inv[s].ItemID == itemId)
+										if (p.MatchesVehicleItem(s, vehId))
 										{
 											invSlot = s;
 											hasItem = true;
@@ -193,9 +193,9 @@ namespace Wonderland_Private_Server.ActionCodes
 								vehId = itemId;
 							}
 							bool hasItem = false;
-							if (p.Inv != null)
+							if (p.Inv != null && vehId > 0)
 							{
-								if (invSlot >= 1 && invSlot <= 50 && p.Inv[invSlot] != null && p.Inv[invSlot].ItemID == itemId)
+								if (p.MatchesVehicleItem(invSlot, vehId))
 								{
 									hasItem = true;
 								}
@@ -203,7 +203,7 @@ namespace Wonderland_Private_Server.ActionCodes
 								{
 									for (byte s = 1; s <= 50; s++)
 									{
-										if (p.Inv[s] != null && p.Inv[s].ItemID == itemId)
+										if (p.MatchesVehicleItem(s, vehId))
 										{
 											invSlot = s;
 											hasItem = true;

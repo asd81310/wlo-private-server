@@ -521,4 +521,145 @@ static partial class Phase4Tests
 		bool p2Got32_2 = p2Pkts.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 32 && b[5] == 2 && BitConverter.ToUInt32(b, 6) == p1.CharID && b[10] == 15; });
 		Assert(!p1Got32_2, "Sender p1 did NOT receive AC 32,2 echo");
 		Assert(p2Got32_2, "Other player p2 received AC 32,2 with p1.CharID and emote=15");
-	}}
+	}
+
+	public static void T49_World_VehicleFuelSyncAndCapsule(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1; PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 49] Vehicle Fuel/Durability Sync (AC 15,14) & Capsule Matching");
+
+		// Formula: round(Rank * 1.3) * 1800
+		Assert(VehicleHelper.ResolveMaxFuelTicks(48016) == 10800u, "Rank 5 raft 48016 maxFuel == 10800");
+		Assert(VehicleHelper.ResolveMaxFuelTicks(48003) == 1800u, "Rank 1 canoe 48003 maxFuel == 1800");
+		Assert(VehicleHelper.ComputeFuelTicks(48016, 50) == 5400u, "ComputeFuelTicks(48016, 50) == 5400");
+
+		// Verify BuildDurabilityPacket exact wire format: "bbbDDW", 15, 14, invSlot, charId, fuelTicks, damage
+		byte[] raw14 = VehicleHelper.BuildDurabilityPacket(6, cid1, 5400u, 50).Buffer;
+		Assert(raw14.Length == 17 && raw14[4] == 15 && raw14[5] == 14 && raw14[6] == 6
+			&& BitConverter.ToUInt32(raw14, 7) == cid1
+			&& BitConverter.ToUInt32(raw14, 11) == 5400u
+			&& BitConverter.ToUInt16(raw14, 15) == 50,
+			"VehicleHelper.BuildDurabilityPacket exact AC 15,14 wire format");
+
+		// Fresh mount (Damage=0) via AC 15,9 must emit both AC 15,10 and AC 15,14
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+		InvItem raft = new InvItem();
+		PhxItemInfo rInfo = itemDat.GetItemByID(48016);
+		if (rInfo == null) { rInfo = new PhxItemInfo(); rInfo.ItemID = 48016; }
+		raft.CopyFrom(rInfo);
+		raft.Ammt = 1;
+		raft.Damage = 0;
+		p1.Inv.AddItem(raft, 6, false);
+
+		Wonderland_Private_Server.ActionCodes.AC15 ac15 = new Wonderland_Private_Server.ActionCodes.AC15();
+		DrainOutgoingPackets(p1);
+		RecievePacket mountFresh = new RecievePacket(new byte[] { 244, 68, 5, 0, 15, 9, 6, 144, 187 });
+		mountFresh.Unpack8();
+		ac15.ProcessPkt(p1, mountFresh);
+		Assert(p1.ActiveVehicleId == 48016 && p1.ActiveVehicleSlot == 6, "AC 15,9 mounted fresh raft 48016");
+		List<byte[]> freshOut = DrainOutgoingPackets(p1);
+		bool saw10 = false, saw14Zero = false;
+		for (int i = 0; i < freshOut.Count; i++)
+		{
+			byte[] b = freshOut[i];
+			if (b.Length >= 13 && b[4] == 15 && b[5] == 10 && b[6] == 6 && BitConverter.ToUInt16(b, 11) == 48016) saw10 = true;
+			if (b.Length == 17 && b[4] == 15 && b[5] == 14 && b[6] == 6
+				&& BitConverter.ToUInt32(b, 7) == cid1
+				&& BitConverter.ToUInt32(b, 11) == 0u
+				&& BitConverter.ToUInt16(b, 15) == 0) saw14Zero = true;
+		}
+		Assert(saw10 && saw14Zero, "Fresh mount emitted both AC 15,10 and AC 15,14 (fuelTicks=0, damage=0)");
+		p1.DismountVehicle(false);
+
+		// Capsule 48061 -> Vehicle 48044: mount via AC 15,9 using resolved ID 48044, then move and verify wear + AC 15,14
+		InvItem cap = new InvItem();
+		PhxItemInfo capInfo = itemDat.GetItemByID(48061);
+		if (capInfo == null) { capInfo = new PhxItemInfo(); capInfo.ItemID = 48061; }
+		cap.CopyFrom(capInfo);
+		cap.Ammt = 1;
+		cap.Damage = 0;
+		p1.Inv.AddItem(cap, 1, false);
+		Assert(p1.MatchesVehicleItem(1, 48044), "Player.MatchesVehicleItem matches capsule 48061 to vehicle 48044");
+
+		DrainOutgoingPackets(p1);
+		byte[] veh48044 = BitConverter.GetBytes((ushort)48044);
+		RecievePacket mountCap = new RecievePacket(new byte[] { 244, 68, 5, 0, 15, 9, 1, veh48044[0], veh48044[1] });
+		mountCap.Unpack8();
+		ac15.ProcessPkt(p1, mountCap);
+		Assert(p1.ActiveVehicleId == 48044 && p1.ActiveVehicleItemId == 48061 && p1.ActiveVehicleSlot == 1,
+			"AC 15,9 mounted capsule 48061 as vehicle 48044 at slot 1");
+
+		DrainOutgoingPackets(p1);
+		p1.OnVehicleMove(1000, 1000, 1600, 1000);
+		Assert(p1.ActiveVehicleId == 48044 && p1.Inv[1].Damage == 1,
+			"Moving on capsule vehicle incremented Damage to 1 without false dismount");
+		uint expectedFuel1 = VehicleHelper.ComputeFuelTicks(48044, 1);
+		List<byte[]> capMoveOut = DrainOutgoingPackets(p1);
+		bool sawCap14 = false;
+		for (int i = 0; i < capMoveOut.Count; i++)
+		{
+			byte[] b = capMoveOut[i];
+			if (b.Length == 17 && b[4] == 15 && b[5] == 14 && b[6] == 1
+				&& BitConverter.ToUInt32(b, 7) == cid1
+				&& BitConverter.ToUInt32(b, 11) == expectedFuel1
+				&& BitConverter.ToUInt16(b, 15) == 1) sawCap14 = true;
+		}
+		Assert(sawCap14, "Capsule vehicle move emitted AC 15,14 with exact fuelTicks=" + expectedFuel1 + " and damage=1");
+		p1.DismountVehicle(false);
+	}
+
+	public static void T50_World_RecordPointPersistenceAndFallback(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1; CharacterDataBase cdb = c.Cdb; PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 50] Record Point (AC 5,17 choice=2) DB Persistence & Fallback");
+
+		// Idempotent schema migration for record_map / record_x / record_y
+		Assert(SchemaMigrator.StepCount >= 13, "SchemaMigrator includes record point steps (got " + SchemaMigrator.StepCount + ")");
+		cdb.EnsureRecordPointColumns();
+		cdb.EnsureRecordPointColumns();
+
+		// Unset record point falls back to Kelan Village 12000 (892, 734)
+		p1.RecordMap = null;
+		Game.Maps.WarpData defTarget = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(p1, 2);
+		Assert(defTarget.DstMap == 12000 && defTarget.DstX_Axis == 892 && defTarget.DstY_Axis == 734,
+			"Unset RecordMap falls back to Kelan Village 12000 (892, 734)");
+
+		// Persist new character with unset record point and reload
+		Assert(cdb.WriteNewPlayer(cid1, p1), "WriteNewPlayer succeeded");
+		Player loaded0 = CreateTestPlayer(cid1, "Reload0", itemDat);
+		Assert(cdb.GetCharacterData(cid1, ref loaded0), "GetCharacterData(loaded0) succeeded");
+		Assert(loaded0.RecordMap == null, "Loaded character with record_map=0 has null RecordMap");
+		Game.Maps.WarpData defAfterLoad = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(loaded0, 2);
+		Assert(defAfterLoad.DstMap == 12000 && defAfterLoad.DstX_Axis == 892 && defAfterLoad.DstY_Axis == 734,
+			"Reloaded unset RecordMap still falls back to 12000 (892, 734)");
+
+		// Save custom record point via WritePlayer and verify reload + AC 5,17 choice=2
+		p1.SetRecordPoint(11072, 1234, 567);
+		Assert(cdb.WritePlayer(cid1, p1, false), "WritePlayer persisted RecordMap 11072 (1234, 567)");
+		Player loaded1 = CreateTestPlayer(cid1, "Reload1", itemDat);
+		Assert(cdb.GetCharacterData(cid1, ref loaded1), "GetCharacterData(loaded1) succeeded");
+		Assert(loaded1.RecordMap != null && loaded1.RecordMap.DstMap == 11072
+			&& loaded1.RecordMap.DstX_Axis == 1234 && loaded1.RecordMap.DstY_Axis == 567,
+			"Reloaded RecordMap matches 11072 (1234, 567)");
+		Game.Maps.WarpData customTarget = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(loaded1, 2);
+		Assert(customTarget.DstMap == 11072 && customTarget.DstX_Axis == 1234 && customTarget.DstY_Axis == 567,
+			"AC 5,17 choice=2 resolves saved RecordMap 11072 (1234, 567)");
+
+		// Direct UpdateRecordPoint + reload
+		cdb.UpdateRecordPoint(cid1, 12062, 420, 680);
+		Player loaded2 = CreateTestPlayer(cid1, "Reload2", itemDat);
+		Assert(cdb.GetCharacterData(cid1, ref loaded2), "GetCharacterData(loaded2) succeeded");
+		Game.Maps.WarpData updatedTarget = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(loaded2, 2);
+		Assert(updatedTarget.DstMap == 12062 && updatedTarget.DstX_Axis == 420 && updatedTarget.DstY_Axis == 680,
+			"UpdateRecordPoint persisted 12062 (420, 680) and resolved via AC 5,17 choice=2");
+
+		// Clearing record point reverts to fallback 12000
+		cdb.UpdateRecordPoint(cid1, 0, 0, 0);
+		Player loaded3 = CreateTestPlayer(cid1, "Reload3", itemDat);
+		Assert(cdb.GetCharacterData(cid1, ref loaded3), "GetCharacterData(loaded3) succeeded");
+		Assert(loaded3.RecordMap == null, "Cleared record point reloads as null");
+		Game.Maps.WarpData clearedTarget = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(loaded3, 2);
+		Assert(clearedTarget.DstMap == 12000 && clearedTarget.DstX_Axis == 892 && clearedTarget.DstY_Axis == 734,
+			"Cleared record point falls back to Kelan Village 12000 (892, 734)");
+	}
+}

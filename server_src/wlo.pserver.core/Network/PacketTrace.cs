@@ -219,6 +219,7 @@ namespace Network
 			_acInclude = inc;
 			_acExclude = exc;
 			_traceOn = all || who.Count > 0;
+			_nextCheck = DateTime.UtcNow.AddSeconds(2);
 		}
 
 		private static void ParseInts(string csv, HashSet<int> into)
