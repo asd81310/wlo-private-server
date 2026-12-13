@@ -2198,4 +2198,416 @@ static partial class Phase4Tests
 			fiUdb.SetValue(null, prevUdb);
 		}
 	}
+	private static bool HasAC23Unlock15(List<byte[]> pkts)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 6 && b[4] == 23 && b[5] == 15) return true;
+		}
+		return false;
+	}
+
+	private static bool HasAC26Gold(List<byte[]> pkts, uint expectedGold)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 10 && b[4] == 26 && b[5] == 4)
+			{
+				uint g = (uint)(b[6] | (b[7] << 8) | (b[8] << 16) | (b[9] << 24));
+				if (g == expectedGold) return true;
+			}
+		}
+		return false;
+	}
+
+	private static bool HasAC15PetAdd(List<byte[]> pkts, ushort expectedNpcId)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 12 && b[4] == 15 && b[5] == 1)
+			{
+				ushort npcId = (ushort)(b[10] | (b[11] << 8));
+				if (npcId == expectedNpcId) return true;
+			}
+		}
+		return false;
+	}
+
+	private static void ClearAllPets(Player p)
+	{
+		for (int s = 1; s <= 4; s++)
+		{
+			PetData existing = p.GetPet((byte)s);
+			if (existing != null) p.RemovePetByNpcId(existing.NpcID, false);
+		}
+	}
+
+	public static void T96_Mall_VariantCompanionTicketsAndDefaultEquips(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 96] Variant Companion Exchange Tickets (30452/30458) & Default Exclusive Weapons");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		ClearAllPets(p1);
+		AC23 ac23 = new AC23();
+
+		// 1. 30452 (帝國蘿卡兌換卷) via AC 23,96 -> recruits 17999 and auto-equips 10093 (帝國銀彎刀)
+		p1.Inv.AddItem((ushort)30452, 1);
+		byte sLoca = FindSlot(p1, 30452);
+		Assert(sLoca > 0, "96a Added 30452 to bag");
+		DrainOutgoingPackets(p1);
+		RecievePacket pLoca = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sLoca });
+		pLoca.Unpack8();
+		ac23.ProcessPkt(p1, pLoca);
+		List<byte[]> outLoca = DrainOutgoingPackets(p1);
+		Assert(CountItem(p1, 30452) == 0 && p1.HasPet(17999) && HasAC23Unlock15(outLoca),
+			"96a AC 23,96 consumed 30452, recruited 17999, emitted 23,15");
+		PetData impLoca = p1.GetPet(1);
+		Assert(impLoca != null && impLoca.NpcID == 17999 && impLoca.EquipIds != null && impLoca.EquipIds[2] == 10093,
+			"96a 17999 Imperial Loca auto-equipped 10093 (got " + (impLoca != null && impLoca.EquipIds != null ? impLoca.EquipIds[2] : 0) + ")");
+
+		// 2. Duplicate summon blocked without consuming ticket
+		p1.Inv.AddItem((ushort)30452, 1);
+		byte sDup = FindSlot(p1, 30452);
+		DrainOutgoingPackets(p1);
+		RecievePacket pDup = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sDup });
+		pDup.Unpack8();
+		ac23.ProcessPkt(p1, pDup);
+		Assert(CountItem(p1, 30452) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"96b Duplicate 30452 rejected without consuming and emitted 23,15");
+		ClearBag(p1);
+
+		// 3. 30458 (影弗雷德兌換卷) via AC 23,15 (onItemUsed) -> recruits 12217 and auto-equips 11159 (黯影魔劍)
+		p1.Inv.AddItem((ushort)30458, 1);
+		byte sFred = FindSlot(p1, 30458);
+		Assert(sFred > 0, "96c Added 30458 to bag");
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(sFred, 0, 1);
+		Assert(CountItem(p1, 30458) == 0 && p1.HasPet(12217) && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"96c AC 23,15 consumed 30458, recruited 12217, emitted 23,15");
+		PetData shFred = p1.GetPet(2);
+		Assert(shFred != null && shFred.NpcID == 12217 && shFred.EquipIds != null && shFred.EquipIds[2] == 11159,
+			"96c 12217 Shadow Fred auto-equipped 11159 (got " + (shFred != null && shFred.EquipIds != null ? shFred.EquipIds[2] : 0) + ")");
+
+		// 4. Verify 12218 Shadow Fred Reborn weapon mapping (11160)
+		byte rebSlot;
+		ushort rebItem;
+		Assert(PetHelper.TryGetDefaultEquip(12218, out rebSlot, out rebItem) && rebSlot == 3 && rebItem == 11160,
+			"96d PetHelper.TryGetDefaultEquip(12218) returned slot=3, item=11160");
+
+		// 5. Full pet slots guard (fill slots 3 & 4, then try 30521 雪女兌換卷)
+		p1.AddPet(PetHelper.CreateByNpcId(17214), false);
+		p1.AddPet(PetHelper.CreateByNpcId(17215), false);
+		Assert(p1.FreePetSlots == 0, "96e All 4 pet slots occupied");
+		p1.Inv.AddItem((ushort)30521, 1);
+		byte sSnow = FindSlot(p1, 30521);
+		DrainOutgoingPackets(p1);
+		RecievePacket pSnow = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sSnow });
+		pSnow.Unpack8();
+		ac23.ProcessPkt(p1, pSnow);
+		Assert(CountItem(p1, 30521) == 1 && !p1.HasPet(31148) && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"96e Full pet slots rejected 30521 without consuming and emitted 23,15");
+	}
+
+	public static void T97_Mall_SpecialExchangeTicketsAndType40Cards(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 97] 8 Special Exchange Tickets (30049/34005/etc.) & Type 40 Exchange Cards");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		AC23 ac23 = new AC23();
+
+		// 1. 4 fixed special overrides: 30049->48006, 30756->48077, 30812->48079, 30437->55047
+		ushort[] specialTickets = new ushort[] { 30049, 30756, 30812, 30437 };
+		ushort[] expectedTargets = new ushort[] { 48006, 48077, 48079, 55047 };
+		for (int i = 0; i < specialTickets.Length; i++)
+		{
+			ClearBag(p1);
+			p1.Inv.AddItem(specialTickets[i], 1);
+			byte s = FindSlot(p1, specialTickets[i]);
+			Assert(s > 0, "97a Added special ticket " + specialTickets[i]);
+			DrainOutgoingPackets(p1);
+			RecievePacket pkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, s });
+			pkt.Unpack8();
+			ac23.ProcessPkt(p1, pkt);
+			Assert(CountItem(p1, specialTickets[i]) == 0 && CountItem(p1, expectedTargets[i]) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"97a Ticket " + specialTickets[i] + " exchanged to " + expectedTargets[i]);
+		}
+
+		// 2. 34005 (飄幣兌換卷) -> +10000 Gold + AC 26,4 sync + overflow guard
+		ClearBag(p1);
+		p1.SetGold(5000);
+		p1.Inv.AddItem((ushort)34005, 1);
+		byte sGold = FindSlot(p1, 34005);
+		DrainOutgoingPackets(p1);
+		RecievePacket pGold = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sGold });
+		pGold.Unpack8();
+		ac23.ProcessPkt(p1, pGold);
+		List<byte[]> goldOut = DrainOutgoingPackets(p1);
+		Assert(CountItem(p1, 34005) == 0 && p1.Gold == 15000u && HasAC26Gold(goldOut, 15000u) && HasAC23Unlock15(goldOut),
+			"97b 34005 granted 10000 gold (5000->15000) with AC 26,4 and AC 23,15");
+
+		// Overflow guard: near MaxGold must not consume 34005
+		p1.SetGold((int)(Player.MaxGold - 500u));
+		p1.Inv.AddItem((ushort)34005, 1);
+		byte sGoldCap = FindSlot(p1, 34005);
+		DrainOutgoingPackets(p1);
+		RecievePacket pGoldCap = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sGoldCap });
+		pGoldCap.Unpack8();
+		ac23.ProcessPkt(p1, pGoldCap);
+		Assert(CountItem(p1, 34005) == 1 && p1.Gold == Player.MaxGold - 500u && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"97b 34005 near MaxGold rejected without consuming");
+
+		// 3. Generic tickets 30002, 30029, 30030
+		ushort[] genTickets = new ushort[] { 30002, 30029, 30030 };
+		for (int i = 0; i < genTickets.Length; i++)
+		{
+			ClearBag(p1);
+			p1.Inv.AddItem(genTickets[i], 1);
+			byte s = FindSlot(p1, genTickets[i]);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(s, 0, 1);
+			Assert(CountItem(p1, genTickets[i]) == 0 && p1.Inv.unFilledCount < 50 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"97c Generic ticket " + genTickets[i] + " redeemed cleanly");
+		}
+
+		// 4. Type 40 Exchange Card (50001) via AC 23,96 and full-bag guard
+		ushort cardId = 50001;
+		ItemPriceInfo cardInfo = ItemDatLoader.Get(cardId);
+		if (cardInfo == null || cardInfo.Type != 40)
+		{
+			foreach (ItemPriceInfo it in ItemDatLoader.GetAll())
+			{
+				if (it != null && it.Type == 40 && it.ExclusiveNpcID == 0)
+				{
+					cardId = it.ItemID;
+					break;
+				}
+			}
+		}
+		ClearBag(p1);
+		p1.Inv.AddItem(cardId, 1);
+		byte sCard = FindSlot(p1, cardId);
+		Assert(sCard > 0, "97d Added Type 40 card " + cardId);
+		DrainOutgoingPackets(p1);
+		RecievePacket pCard = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sCard });
+		pCard.Unpack8();
+		ac23.ProcessPkt(p1, pCard);
+		Assert(CountItem(p1, cardId) == 0 && p1.Inv.unFilledCount < 50 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"97d Type 40 card " + cardId + " redeemed via AC 23,96");
+
+		// Full-bag guard: 49 non-stackable items + stack of 2 cards in slot 50 -> cannot fit new item
+		ClearBag(p1);
+		for (int k = 0; k < 49; k++) p1.Inv.AddItem((ushort)34163, 1);
+		p1.Inv.AddItem(cardId, 2);
+		Assert(p1.Inv.unFilledCount == 0, "97e Bag 50/50 full");
+		byte sFullCard = FindSlot(p1, cardId);
+		DrainOutgoingPackets(p1);
+		RecievePacket pFullCard = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 96, sFullCard });
+		pFullCard.Unpack8();
+		ac23.ProcessPkt(p1, pFullCard);
+		Assert(CountItem(p1, cardId) == 2 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"97e Full bag rejected Type 40 card " + cardId + " without consuming");
+	}
+
+	public static void T98_Mall_CompanionRebirthPills(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 98] 20 Companion Rebirth Pills (34421/34427/34500) & Guards");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		ClearAllPets(p1);
+
+		ushort[] all20Pills = new ushort[]
+		{
+			34421, 34427, 34428, 34486, 34500, 34590, 34604, 34621, 34632, 34633,
+			34660, 34670, 34678, 34691, 34704, 34706, 34712, 34732, 34744, 34760
+		};
+		for (int i = 0; i < all20Pills.Length; i++)
+		{
+			Assert(MallBoxHelper.IsKnownFunctionalItem(all20Pills[i]),
+				"98a IsKnownFunctionalItem recognizes rebirth pill " + all20Pills[i]);
+		}
+
+		// 1. Missing companion guard: 34421 without 17999 must not consume
+		p1.Inv.AddItem((ushort)34421, 1);
+		byte sPill = FindSlot(p1, 34421);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(sPill, 0, 1);
+		Assert(CountItem(p1, 34421) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"98b 34421 rejected without matching companion and emitted 23,15");
+
+		// 2. Reborn 17999 (帝國蘿卡) -> 31082 + weapon upgrade 10093 -> 10094
+		PetData impLoca = PetHelper.CreateByNpcId(17999);
+		Assert(impLoca != null && p1.AddPet(impLoca, false), "98c Added 17999 Imperial Loca");
+		p1.SetActivePet(impLoca.Slot, false);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(sPill, 0, 1);
+		List<byte[]> rebOut = DrainOutgoingPackets(p1);
+		Assert(CountItem(p1, 34421) == 0 && impLoca.NpcID == 31082 && impLoca.Reborn,
+			"98c 34421 consumed and transformed 17999 -> 31082 (Reborn=true)");
+		Assert(impLoca.EquipIds != null && impLoca.EquipIds[2] == 10094 && impLoca.CurHP == impLoca.FullHP,
+			"98c 31082 weapon upgraded 10093 -> 10094 and HP restored");
+		Assert(HasAC15PetAdd(rebOut, 31082) && HasAC23Unlock15(rebOut),
+			"98c Emitted AC 15,1 pet sync for 31082 and AC 23,15 unlock");
+
+		// 3. Already-reborn guard: second 34421 must not consume
+		p1.Inv.AddItem((ushort)34421, 1);
+		byte sPill2 = FindSlot(p1, 34421);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(sPill2, 0, 1);
+		Assert(CountItem(p1, 34421) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"98d Already-reborn 31082 rejected second 34421 without consuming");
+
+		// 4. Reborn 12217 (影弗雷德) -> 12218 (weapon 11159 -> 11160) & 31148 (雪女) -> 31153
+		ClearBag(p1);
+		PetData shFred = PetHelper.CreateByNpcId(12217);
+		PetData snow = PetHelper.CreateByNpcId(31148);
+		Assert(shFred != null && p1.AddPet(shFred, false) && snow != null && p1.AddPet(snow, false),
+			"98e Added 12217 and 31148");
+		p1.Inv.AddItem((ushort)34427, 1);
+		p1.Inv.AddItem((ushort)34500, 1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34427), 0, 1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34500), 0, 1);
+		Assert(CountItem(p1, 34427) == 0 && shFred.NpcID == 12218 && shFred.Reborn && shFred.EquipIds[2] == 11160,
+			"98e 34427 transformed 12217 -> 12218 with weapon 11160");
+		Assert(CountItem(p1, 34500) == 0 && snow.NpcID == 31153 && snow.Reborn,
+			"98e 34500 transformed 31148 -> 31153");
+
+		// 5. Custom weapon preservation: do not overwrite player's custom weapon on rebirth
+		ClearAllPets(p1);
+		ClearBag(p1);
+		PetData shFredCustom = PetHelper.CreateByNpcId(12217);
+		shFredCustom.EquipIds[2] = 11101; // 天空之刃
+		Assert(p1.AddPet(shFredCustom, false), "98f Added 12217 with custom weapon 11101");
+		p1.Inv.AddItem((ushort)34427, 1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34427), 0, 1);
+		Assert(shFredCustom.NpcID == 12218 && shFredCustom.Reborn && shFredCustom.EquipIds[2] == 11101,
+			"98f Rebirth preserved player's custom weapon 11101");
+	}
+
+	public static void T99_Mall_DynamicBoxesType26And41(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 99] Dynamic Type 17/26/41 Boxes & Lucky Bags via AC 23,15 and 23,75/128");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		AC23 ac23 = new AC23();
+
+		// 1. 55618 (帝國蘿卡福袋): preview resolves jackpot 34421, opens via AC 23,128 & AC 23,15
+		ItemPriceInfo locaBagInfo = ItemDatLoader.Get(55618);
+		Assert(locaBagInfo != null && MallBoxHelper.IsDynamicBoxItem(locaBagInfo),
+			"99a 55618 recognized as dynamic box item");
+		List<KeyValuePair<ushort, byte>> locaPreview = MallBoxHelper.GetPreviewRewards(55618);
+		bool hasPillJackpot = false;
+		for (int i = 0; i < locaPreview.Count; i++)
+		{
+			if (locaPreview[i].Key == 34421) { hasPillJackpot = true; break; }
+		}
+		Assert(hasPillJackpot, "99a 55618 dynamic pool includes jackpot 34421 (帝國蘿卡轉生丹)");
+
+		p1.Inv.AddItem((ushort)55618, 1);
+		byte s55618 = FindSlot(p1, 55618);
+		DrainOutgoingPackets(p1);
+		RecievePacket p55618 = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 128, s55618, 0 });
+		p55618.Unpack8();
+		ac23.ProcessPkt(p1, p55618);
+		Assert(CountItem(p1, 55618) == 0 && p1.Inv.unFilledCount < 50 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"99a 55618 opened via AC 23,128");
+
+		ClearBag(p1);
+		p1.Inv.AddItem((ushort)55618, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 55618), 0, 1);
+		Assert(CountItem(p1, 55618) == 0 && p1.Inv.unFilledCount < 50 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"99a 55618 opened via AC 23,15");
+
+		// 2. 55005 (鍛造卷驚喜包) via AC 23,75 & 35000 (400元禮盒) via AC 23,15 and AC 23,75
+		ushort[] dynBoxes = new ushort[] { 55005, 35000 };
+		for (int i = 0; i < dynBoxes.Length; i++)
+		{
+			ushort bid = dynBoxes[i];
+			ClearBag(p1);
+			p1.Inv.AddItem(bid, 1);
+			byte bs = FindSlot(p1, bid);
+			Assert(bs > 0, "99b Added dynamic box " + bid);
+			DrainOutgoingPackets(p1);
+			RecievePacket bp = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 75, bs, 0 });
+			bp.Unpack8();
+			ac23.ProcessPkt(p1, bp);
+			Assert(CountItem(p1, bid) == 0 && p1.Inv.unFilledCount < 50 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"99b Dynamic box " + bid + " opened via AC 23,75");
+
+			ClearBag(p1);
+			p1.Inv.AddItem(bid, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, bid), 0, 1);
+			Assert(CountItem(p1, bid) == 0 && p1.Inv.unFilledCount < 50 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"99b Dynamic box " + bid + " opened via AC 23,15");
+		}
+
+		// 3. Full-bag rejection: 49 non-stackable items + stack of 2x 55618 in slot 50 -> must not consume
+		ClearBag(p1);
+		for (int k = 0; k < 49; k++) p1.Inv.AddItem((ushort)34163, 1);
+		p1.Inv.AddItem((ushort)55618, 2);
+		Assert(p1.Inv.unFilledCount == 0, "99c Bag 50/50 full");
+		byte sFull = FindSlot(p1, 55618);
+		DrainOutgoingPackets(p1);
+		RecievePacket pFull = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 128, sFull, 0 });
+		pFull.Unpack8();
+		ac23.ProcessPkt(p1, pFull);
+		Assert(CountItem(p1, 55618) == 2 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"99c Full bag rejected 55618 without consuming");
+
+		// 4. Non-box item (30203 水牛兌換卷) still blocked on AC 23,75 and AC 23,128
+		ClearBag(p1);
+		p1.Inv.AddItem((ushort)30203, 1);
+		RecievePacket pNonBox = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 128, 1, 0 });
+		pNonBox.Unpack8();
+		ac23.ProcessPkt(p1, pNonBox);
+		Assert(CountItem(p1, 30203) == 1 && !p1.HasPet(17224),
+			"99d Non-box ticket 30203 still rejected by AC 23,128");
+	}
+
+	public static void T100_Mall_FixedAndRandomBagsNoRegression(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 100] Existing _fixedBoxes (26001) & _randomBags (34193/56479) Zero Regression");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		AC23 ac23 = new AC23();
+
+		// 1. Fixed box 26001 (天空之刃禮盒) -> 11101 (天空之刃)
+		p1.Inv.AddItem((ushort)26001, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 26001), 0, 1);
+		Assert(CountItem(p1, 26001) == 0 && CountItem(p1, 11101) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"100a 26001 granted exact fixed reward 11101");
+
+		// 2. Random bag 34193 (聖水福袋) via AC 23,75
+		ClearBag(p1);
+		p1.Inv.AddItem((ushort)34193, 1);
+		byte s34193 = FindSlot(p1, 34193);
+		DrainOutgoingPackets(p1);
+		RecievePacket p34193 = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 75, s34193, 0 });
+		p34193.Unpack8();
+		ac23.ProcessPkt(p1, p34193);
+		Assert(CountItem(p1, 34193) == 0 && p1.Inv.unFilledCount < 50 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"100b 34193 opened cleanly via AC 23,75");
+
+		// 3. Random bag 56479 (雪女福袋) preview count == 11 & opens via AC 23,128
+		Assert(MallBoxHelper.GetPreviewRewards(56479).Count == 11,
+			"100c 56479 preview count remains 11");
+		ClearBag(p1);
+		p1.Inv.AddItem((ushort)56479, 1);
+		byte s56479 = FindSlot(p1, 56479);
+		DrainOutgoingPackets(p1);
+		RecievePacket p56479 = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 128, s56479, 0 });
+		p56479.Unpack8();
+		ac23.ProcessPkt(p1, p56479);
+		Assert(CountItem(p1, 56479) == 0 && p1.Inv.unFilledCount < 50 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"100c 56479 opened cleanly via AC 23,128");
+	}
+
 }

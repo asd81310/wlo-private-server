@@ -68,6 +68,72 @@ namespace Server
 			return CreateFromNpc(info, overrideLevel);
 		}
 
+		public static bool RebornPetInPlace(PetData pet, ushort rebornNpcId)
+		{
+			if (pet == null || rebornNpcId == 0 || !NpcDatLoader.Loaded || NpcDatLoader.Count <= 0)
+			{
+				return false;
+			}
+			NpcInfo rebornInfo = NpcDatLoader.Get(rebornNpcId);
+			if (rebornInfo == null || rebornInfo.NpcID == 0)
+			{
+				return false;
+			}
+
+			ushort oldNpcId = pet.NpcID;
+			pet.EnsureArrays();
+			pet.NpcID = rebornNpcId;
+			pet.Reborn = true;
+			if (!string.IsNullOrEmpty(rebornInfo.Name))
+			{
+				pet.Name = rebornInfo.Name;
+			}
+			if (rebornInfo.Element >= 1 && rebornInfo.Element <= 4)
+			{
+				pet.Element = (Affinity)rebornInfo.Element;
+			}
+			if (rebornInfo.STR > pet.Str) pet.Str = rebornInfo.STR;
+			if (rebornInfo.CON > pet.Con) pet.Con = rebornInfo.CON;
+			if (rebornInfo.INT > pet.Int) pet.Int = rebornInfo.INT;
+			if (rebornInfo.WIS > pet.Wis) pet.Wis = rebornInfo.WIS;
+			if (rebornInfo.AGI > pet.Agi) pet.Agi = rebornInfo.AGI;
+
+			if (rebornInfo.SkillIDs != null)
+			{
+				int n = Math.Min(3, rebornInfo.SkillIDs.Length);
+				for (int i = 0; i < n; i++)
+				{
+					if (rebornInfo.SkillIDs[i] > 0 && pet.SkillIDs[i] != rebornInfo.SkillIDs[i])
+					{
+						pet.SkillIDs[i] = rebornInfo.SkillIDs[i];
+						pet.SkillLvs[i] = 1;
+						pet.SkillExps[i] = 0u;
+					}
+				}
+			}
+
+			byte oldDefSlot;
+			ushort oldDefItem;
+			bool hasOldDef = TryGetDefaultEquip(oldNpcId, out oldDefSlot, out oldDefItem);
+			byte newDefSlot;
+			ushort newDefItem;
+			if (TryGetDefaultEquip(rebornNpcId, out newDefSlot, out newDefItem) &&
+				newDefSlot >= 1 && newDefSlot <= 6 && newDefItem > 0)
+			{
+				ushort curEq = pet.EquipIds[newDefSlot - 1];
+				if (curEq == 0 || (hasOldDef && oldDefSlot == newDefSlot && curEq == oldDefItem))
+				{
+					pet.EquipIds[newDefSlot - 1] = newDefItem;
+					pet.EquipDamages[newDefSlot - 1] = 0;
+				}
+			}
+
+			RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
+			pet.CurHP = pet.FullHP;
+			pet.CurSP = pet.FullSP;
+			return true;
+		}
+
 		public static void HydrateLoadedPets(Player p)
 		{
 			if (p == null)
@@ -216,11 +282,40 @@ namespace Server
 				case 31039: wearSlot = 3; itemId = 11153; return true; // 燕玲(轉生) -> 紅炎雙龍刃
 				case 31040: wearSlot = 3; itemId = 10081; return true; // 疾風(轉生) -> 村正
 				case 31082: wearSlot = 3; itemId = 10094; return true; // 帝國蘿卡(轉生) -> 帝國秘銀彎刀
+				case 12218: wearSlot = 3; itemId = 11160; return true; // 影弗雷德(轉生) -> 煉獄之刃
 				case 35834: wearSlot = 3; itemId = 11182; return true; // 貞德(轉生) -> 暮光聖劍
 				case 12320: wearSlot = 3; itemId = 12171; return true; // 雅典娜(轉生) -> 勝利戰矛
 				case 12321: wearSlot = 6; itemId = 25873; return true; // 維納斯(轉生) -> 美神臂環
 
+				// Base companions that intentionally start with no starter equipment
+				case 14081: // 妮絲
+				case 17162: // 猴子
+					wearSlot = 0;
+					itemId = 0;
+					return false;
+
 				default:
+					if (npcId > 0 && ItemDatLoader.Count > 0)
+					{
+						ICollection<ItemPriceInfo> allItems = ItemDatLoader.GetAll();
+						if (allItems != null)
+						{
+							foreach (ItemPriceInfo item in allItems)
+							{
+								if (item != null &&
+									item.ItemID > 0 &&
+									item.ExclusiveNpcID == npcId &&
+									item.WearAt >= 1 &&
+									item.WearAt <= 6 &&
+									!item.IsUnreleased)
+								{
+									wearSlot = item.WearAt;
+									itemId = item.ItemID;
+									return true;
+								}
+							}
+						}
+					}
 					wearSlot = 0;
 					itemId = 0;
 					return false;

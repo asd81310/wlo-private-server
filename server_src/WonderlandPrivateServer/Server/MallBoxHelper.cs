@@ -417,9 +417,166 @@ namespace Server
 			}
 		};
 
+		private struct PetRebornPillInfo
+		{
+			public ushort BaseNpcID;
+			public ushort RebornNpcID;
+
+			public PetRebornPillInfo(ushort baseNpcId, ushort rebornNpcId)
+			{
+				BaseNpcID = baseNpcId;
+				RebornNpcID = rebornNpcId;
+			}
+		}
+
+		// 20 verified companion rebirth pills: PillItemID -> (BaseNpcID, RebornNpcID)
+		private static readonly Dictionary<ushort, PetRebornPillInfo> _petRebornPills = new Dictionary<ushort, PetRebornPillInfo>
+		{
+			{ 34421, new PetRebornPillInfo(17999, 31082) }, // 帝國蘿卡轉生丹
+			{ 34427, new PetRebornPillInfo(12217, 12218) }, // 影弗雷德轉生丹
+			{ 34428, new PetRebornPillInfo(12219, 12220) }, // 聖安琪拉轉生丹
+			{ 34486, new PetRebornPillInfo(12222, 12223) }, // 闇夜依娃轉生丹
+			{ 34500, new PetRebornPillInfo(31148, 31153) }, // 雪女轉生丹
+			{ 34590, new PetRebornPillInfo(31185, 34007) }, // 冰霜龍轉生丹
+			{ 34604, new PetRebornPillInfo(31193, 34019) }, // 冰雪麋鹿轉生丹
+			{ 34621, new PetRebornPillInfo(31199, 34029) }, // 鎮星轉生丹
+			{ 34632, new PetRebornPillInfo(31202, 34030) }, // 海灘螃蟹轉生丹
+			{ 34633, new PetRebornPillInfo(31211, 34031) }, // 河谷小蘭轉生丹
+			{ 34660, new PetRebornPillInfo(31213, 34032) }, // 絡新婦轉生丹
+			{ 34670, new PetRebornPillInfo(31219, 34033) }, // 玫瑰舞者轉生丹
+			{ 34678, new PetRebornPillInfo(31222, 34036) }, // 討鬼團轉生丹
+			{ 34691, new PetRebornPillInfo(31224, 34049) }, // 戰甲白熊轉生丹
+			{ 34704, new PetRebornPillInfo(31229, 34051) }, // 兔女郎轉生丹
+			{ 34706, new PetRebornPillInfo(31237, 34055) }, // 新月巫女轉生丹
+			{ 34712, new PetRebornPillInfo(31241, 34057) }, // 埃及豔后轉生丹
+			{ 34732, new PetRebornPillInfo(31246, 34062) }, // 艾維蘿亞轉生丹
+			{ 34744, new PetRebornPillInfo(31251, 34065) }, // 幻羽哈比轉生丹
+			{ 34760, new PetRebornPillInfo(31264, 34073) }  // 虎獸戰士轉生丹
+		};
+
+		// Special exchange ticket overrides where Item.dat name differs from target item name
+		private static readonly Dictionary<ushort, ushort> _specialTicketOverrides = new Dictionary<ushort, ushort>
+		{
+			{ 30049, 48006 }, // 蒸汽船兌換卷 -> 蒸氣船
+			{ 30756, 48077 }, // 虎祥氣球兌換卷 -> 虎祥熱氣球
+			{ 30812, 48079 }, // 萌兔氣球兌換卷 -> 萌兔熱氣球
+			{ 30437, 55047 }  // 中元兌換卷 -> 中元禮盒
+		};
+
+		private const int GoldExchangeTicketAmount = 10000;
+
+		private static readonly ushort[] _genericTicketPool = new ushort[]
+		{
+			34146, // 2倍經驗聖水
+			34101, // 金菩薩卷
+			34137, // 遺忘寵卷
+			34139, // 回點寵卷
+			34105  // 萬用接著劑
+		};
+
+		// 75% utility filler pool paired with a 25% jackpot item in dynamic lucky bags
+		private static readonly WeightedReward[] _dynUtilityPool = new WeightedReward[]
+		{
+			new WeightedReward(34146, 1, 1200), // 2倍經驗聖水
+			new WeightedReward(34131, 1, 900),  // 3倍經驗聖水
+			new WeightedReward(34143, 1, 700),  // 4倍經驗聖水
+			new WeightedReward(34101, 1, 900),  // 金菩薩卷
+			new WeightedReward(34137, 1, 800),  // 遺忘寵卷
+			new WeightedReward(34139, 1, 700),  // 回點寵卷
+			new WeightedReward(34105, 1, 600),  // 萬用接著劑
+			new WeightedReward(34121, 1, 500),  // 超滿足果凍
+			new WeightedReward(30101, 1, 500),  // 強化卷
+			new WeightedReward(34269, 1, 400),  // 潛能激發丸
+			new WeightedReward(34247, 1, 300)   // 小惡魔鍛造卷
+		};
+
+		private static readonly ushort[] _dynForgePool = new ushort[]
+		{
+			30101, 34247, 34246, 34245, 34244, 34243, 34238
+		};
+
+		private static readonly ushort[] _dynExpPool = new ushort[]
+		{
+			34146, 34147, 34131, 34185, 34143, 34186, 34144, 34101, 34136, 34145
+		};
+
+		private static readonly ushort[] _dynPotentialPool = new ushort[]
+		{
+			34269, 34289, 34350, 34351
+		};
+
+		private static readonly ushort[] _dynPetPool = new ushort[]
+		{
+			34137, 34139, 34119, 34120, 34121, 34172, 27000, 27007, 27005, 27008
+		};
+
+		private static readonly ushort[] _dynFurniturePool = new ushort[]
+		{
+			39091, 39083, 39066, 34022, 34160
+		};
+
+		private static readonly ushort[] _dynFestivePool = new ushort[]
+		{
+			34146, 34131, 34143, 34101, 34137, 34139, 34105, 34121,
+			34133, 34163, 34181, 30101, 34269, 34337, 34338
+		};
+
+		private static readonly ushort[] _cardWingsPool = new ushort[]
+		{
+			25191, 25192, 25215, 22135
+		};
+
+		private static readonly ushort[] _cardHeadgearPool = new ushort[]
+		{
+			22157, 22158, 22159, 22166, 22236
+		};
+
+		private static readonly ushort[] _cardWeaponPool = new ushort[]
+		{
+			11101, 11102, 12072, 14076, 13061, 15050, 12101
+		};
+
+		private static readonly ushort[] _cardRetroMallPool = new ushort[]
+		{
+			34146, 34101, 34137, 34139, 34105, 34121, 34133, 34163, 30101, 34269
+		};
+
+		private static readonly object _descCacheLock = new object();
+		private static readonly Dictionary<ushort, ushort> _descJackpotCache = new Dictionary<ushort, ushort>();
+		private static int _descCacheItemCount = -1;
+
+		public static bool IsDynamicBoxItem(ItemPriceInfo info)
+		{
+			if (info == null || info.ItemID == 0)
+			{
+				return false;
+			}
+			if (info.Type == 17 || info.Type == 26 || info.Type == 41)
+			{
+				return true;
+			}
+			if (info.Type == 25)
+			{
+				string name = !string.IsNullOrEmpty(info.Name) ? info.Name.Trim() : "";
+				if (name.EndsWith("禮盒", StringComparison.Ordinal) ||
+					name.EndsWith("福袋", StringComparison.Ordinal) ||
+					name.EndsWith("寶盒", StringComparison.Ordinal) ||
+					name.EndsWith("驚喜包", StringComparison.Ordinal) ||
+					name.EndsWith("組合包", StringComparison.Ordinal))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
 		public static bool IsBoxItem(ushort itemId)
 		{
-			return _fixedBoxes.ContainsKey(itemId) || _randomBags.ContainsKey(itemId);
+			if (_fixedBoxes.ContainsKey(itemId) || _randomBags.ContainsKey(itemId))
+			{
+				return true;
+			}
+			return IsDynamicBoxItem(ItemDatLoader.Get(itemId));
 		}
 
 		public static List<KeyValuePair<ushort, byte>> GetPreviewRewards(ushort bagItemId)
@@ -439,6 +596,19 @@ namespace Server
 				for (int i = 0; i < weightedList.Length; i++)
 				{
 					list.Add(new KeyValuePair<ushort, byte>(weightedList[i].ItemID, weightedList[i].Qty));
+				}
+			}
+			else
+			{
+				ItemPriceInfo info = ItemDatLoader.Get(bagItemId);
+				bool isFixed;
+				WeightedReward[] dynPool;
+				if (TryResolveDynamicBoxPool(info, out isFixed, out dynPool) && dynPool != null)
+				{
+					for (int i = 0; i < dynPool.Length; i++)
+					{
+						list.Add(new KeyValuePair<ushort, byte>(dynPool[i].ItemID, dynPool[i].Qty));
+					}
 				}
 			}
 			return list;
@@ -523,8 +693,12 @@ namespace Server
 			}
 		}
 
-		private static bool IsFunctionalItemId(ushort iid)
+		public static bool IsKnownFunctionalItem(ushort iid)
 		{
+			if (_petRebornPills.ContainsKey(iid))
+			{
+				return true;
+			}
 			switch (iid)
 			{
 				case 34136: case 34145: case 34086:
@@ -539,6 +713,303 @@ namespace Server
 				default:
 					return false;
 			}
+		}
+
+		private static bool IsFunctionalItemId(ushort iid)
+		{
+			return IsKnownFunctionalItem(iid);
+		}
+
+		private static ushort PickValidItem(ushort[] candidates)
+		{
+			if (candidates == null || candidates.Length == 0)
+			{
+				return 0;
+			}
+			List<ushort> valid = new List<ushort>(candidates.Length);
+			for (int i = 0; i < candidates.Length; i++)
+			{
+				if (candidates[i] > 0 && ItemDatLoader.Get(candidates[i]) != null)
+				{
+					valid.Add(candidates[i]);
+				}
+			}
+			if (valid.Count == 0)
+			{
+				return 0;
+			}
+			int idx;
+			lock (_rngLock)
+			{
+				idx = _rng.Next(valid.Count);
+			}
+			return valid[idx];
+		}
+
+		private static WeightedReward[] BuildValidWeightedPool(ushort[] candidates)
+		{
+			if (candidates == null || candidates.Length == 0)
+			{
+				return null;
+			}
+			List<WeightedReward> list = new List<WeightedReward>(candidates.Length);
+			for (int i = 0; i < candidates.Length; i++)
+			{
+				if (candidates[i] > 0 && ItemDatLoader.Get(candidates[i]) != null)
+				{
+					list.Add(new WeightedReward(candidates[i], 1, 100));
+				}
+			}
+			return (list.Count > 0) ? list.ToArray() : null;
+		}
+
+		private static WeightedReward[] BuildJackpotWeightedPool(ushort jackpotId)
+		{
+			List<WeightedReward> list = new List<WeightedReward>(_dynUtilityPool.Length + 1);
+			if (jackpotId > 0 && ItemDatLoader.Get(jackpotId) != null)
+			{
+				list.Add(new WeightedReward(jackpotId, 1, 2500));
+			}
+			for (int i = 0; i < _dynUtilityPool.Length; i++)
+			{
+				WeightedReward wr = _dynUtilityPool[i];
+				if (wr.ItemID > 0 && wr.ItemID != jackpotId && ItemDatLoader.Get(wr.ItemID) != null)
+				{
+					list.Add(wr);
+				}
+			}
+			return (list.Count > 0) ? list.ToArray() : null;
+		}
+
+		private static string StripBoxSuffix(string name, out string matchedSuffix)
+		{
+			matchedSuffix = null;
+			if (string.IsNullOrEmpty(name))
+			{
+				return "";
+			}
+			string[] suffixes = new string[] { "驚喜包", "組合包", "禮盒", "福袋", "寶盒", "包" };
+			for (int i = 0; i < suffixes.Length; i++)
+			{
+				if (name.EndsWith(suffixes[i], StringComparison.Ordinal) && name.Length > suffixes[i].Length)
+				{
+					matchedSuffix = suffixes[i];
+					return name.Substring(0, name.Length - suffixes[i].Length).Trim();
+				}
+			}
+			return name;
+		}
+
+		private static ushort TryMatchCandidateName(string rawSegment, ushort selfId)
+		{
+			if (string.IsNullOrEmpty(rawSegment))
+			{
+				return 0;
+			}
+			string s = rawSegment.Trim();
+			string[] leadNoise = new string[] { "「", "『", "[", "【", "一個", "一張", "一顆", "一件", "一把", "一隻" };
+			for (int i = 0; i < leadNoise.Length; i++)
+			{
+				if (s.StartsWith(leadNoise[i], StringComparison.Ordinal))
+				{
+					s = s.Substring(leadNoise[i].Length).Trim();
+				}
+			}
+			char[] stopChars = new char[] { '。', '，', ',', '.', '！', '!', '、', '」', '』', ']', '】', '（', '(', ' ', '\r', '\n', '等', '或', '與', '及', 'x', 'X', '*' };
+			int stopIdx = s.IndexOfAny(stopChars);
+			if (stopIdx > 0)
+			{
+				s = s.Substring(0, stopIdx).Trim();
+			}
+			if (s.Length > 14)
+			{
+				s = s.Substring(0, 14);
+			}
+			for (int len = s.Length; len >= 2; len--)
+			{
+				string sub = s.Substring(0, len);
+				ushort id = ItemDatLoader.FindByName(sub);
+				if (id > 0 && id != selfId && ItemDatLoader.Get(id) != null)
+				{
+					return id;
+				}
+			}
+			return 0;
+		}
+
+		private static ushort FindJackpotFromDescription(ItemPriceInfo info, string baseName)
+		{
+			if (info == null || info.ItemID == 0)
+			{
+				return 0;
+			}
+			int curCount = ItemDatLoader.Count;
+			lock (_descCacheLock)
+			{
+				if (_descCacheItemCount != curCount)
+				{
+					_descJackpotCache.Clear();
+					_descCacheItemCount = curCount;
+				}
+				ushort cached;
+				if (_descJackpotCache.TryGetValue(info.ItemID, out cached))
+				{
+					return cached;
+				}
+			}
+
+			ushort found = 0;
+			string desc = !string.IsNullOrEmpty(info.Description) ? info.Description.Trim() : "";
+			if (desc.Length > 0)
+			{
+				string[] triggers = new string[] { "獲得", "內含", "開出", "抽中", "得到" };
+				for (int i = 0; i < triggers.Length && found == 0; i++)
+				{
+					int pos = desc.IndexOf(triggers[i], StringComparison.Ordinal);
+					while (pos >= 0 && found == 0)
+					{
+						int after = pos + triggers[i].Length;
+						if (after < desc.Length)
+						{
+							found = TryMatchCandidateName(desc.Substring(after), info.ItemID);
+						}
+						pos = desc.IndexOf(triggers[i], after, StringComparison.Ordinal);
+					}
+				}
+			}
+
+			if (found == 0 && !string.IsNullOrEmpty(baseName))
+			{
+				string[] relatedSuffixes;
+				if (desc.IndexOf("轉生丹", StringComparison.Ordinal) >= 0)
+				{
+					relatedSuffixes = new string[] { "轉生丹", "兌換卷", "兌換券" };
+				}
+				else
+				{
+					relatedSuffixes = new string[] { "兌換卷", "兌換券", "轉生丹" };
+				}
+				for (int i = 0; i < relatedSuffixes.Length && found == 0; i++)
+				{
+					ushort relId = ItemDatLoader.FindByName(baseName + relatedSuffixes[i]);
+					if (relId > 0 && relId != info.ItemID && ItemDatLoader.Get(relId) != null)
+					{
+						found = relId;
+					}
+				}
+			}
+
+			lock (_descCacheLock)
+			{
+				if (_descCacheItemCount == curCount)
+				{
+					_descJackpotCache[info.ItemID] = found;
+				}
+			}
+			return found;
+		}
+
+		private static bool TryResolveDynamicBoxPool(ItemPriceInfo info, out bool isFixed, out WeightedReward[] pool)
+		{
+			isFixed = false;
+			pool = null;
+			if (!IsDynamicBoxItem(info))
+			{
+				return false;
+			}
+
+			string name = !string.IsNullOrEmpty(info.Name) ? info.Name.Trim() : "";
+			string suffix;
+			string baseName = StripBoxSuffix(name, out suffix);
+
+			// Priority 1: Exact item name match after stripping box/bag suffix
+			if (!string.IsNullOrEmpty(suffix) && !string.IsNullOrEmpty(baseName))
+			{
+				ushort matchedId = ItemDatLoader.FindByName(baseName);
+				if (matchedId > 0 && matchedId != info.ItemID && ItemDatLoader.Get(matchedId) != null)
+				{
+					bool isFixedStyle = (suffix == "禮盒" || suffix == "寶盒" || suffix == "組合包" ||
+						(suffix == "包" && (info.Type == 17 || info.Type == 26)));
+					if (isFixedStyle)
+					{
+						isFixed = true;
+						pool = new WeightedReward[] { new WeightedReward(matchedId, 1, 10000) };
+						return true;
+					}
+					isFixed = false;
+					pool = BuildJackpotWeightedPool(matchedId);
+					return pool != null && pool.Length > 0;
+				}
+			}
+
+			// Priority 2: Description jackpot match (e.g. 55618 帝國蘿卡福袋 -> 34421 帝國蘿卡轉生丹)
+			ushort descJackpot = FindJackpotFromDescription(info, baseName);
+			if (descJackpot > 0 && descJackpot != info.ItemID)
+			{
+				isFixed = false;
+				pool = BuildJackpotWeightedPool(descJackpot);
+				return pool != null && pool.Length > 0;
+			}
+
+			// Priority 3: Category keyword dynamic fallback pool
+			ushort[] categoryPool;
+			if (name.IndexOf("鍛造", StringComparison.Ordinal) >= 0 || name.IndexOf("強化", StringComparison.Ordinal) >= 0)
+			{
+				categoryPool = _dynForgePool;
+			}
+			else if (name.IndexOf("聖水", StringComparison.Ordinal) >= 0 || name.IndexOf("經驗", StringComparison.Ordinal) >= 0)
+			{
+				categoryPool = _dynExpPool;
+			}
+			else if (name.IndexOf("潛能", StringComparison.Ordinal) >= 0)
+			{
+				categoryPool = _dynPotentialPool;
+			}
+			else if (name.IndexOf("夥伴", StringComparison.Ordinal) >= 0 || name.IndexOf("寵物", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("寵卷", StringComparison.Ordinal) >= 0 || name.IndexOf("果凍", StringComparison.Ordinal) >= 0)
+			{
+				categoryPool = _dynPetPool;
+			}
+			else if (name.IndexOf("傢俱", StringComparison.Ordinal) >= 0 || name.IndexOf("家具", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("帳篷", StringComparison.Ordinal) >= 0)
+			{
+				categoryPool = _dynFurniturePool;
+			}
+			else
+			{
+				categoryPool = _dynFestivePool;
+			}
+
+			isFixed = false;
+			pool = BuildValidWeightedPool(categoryPool);
+			if (pool == null || pool.Length == 0)
+			{
+				pool = BuildValidWeightedPool(_dynFestivePool);
+			}
+			return pool != null && pool.Length > 0;
+		}
+
+		public static bool TryResolveDynamicBoxRewards(ItemPriceInfo info, out BoxReward[] rewards)
+		{
+			rewards = null;
+			bool isFixed;
+			WeightedReward[] pool;
+			if (!TryResolveDynamicBoxPool(info, out isFixed, out pool) || pool == null || pool.Length == 0)
+			{
+				return false;
+			}
+			if (isFixed)
+			{
+				rewards = new BoxReward[] { new BoxReward(pool[0].ItemID, pool[0].Qty) };
+				return true;
+			}
+			BoxReward rolled = RollWeighted(pool);
+			if (rolled.ItemID == 0 || rolled.Qty == 0)
+			{
+				return false;
+			}
+			rewards = new BoxReward[] { rolled };
+			return true;
 		}
 
 		public static bool TryOpenBox(Player r, byte slot, ushort expectedItemId)
@@ -591,15 +1062,32 @@ namespace Server
 			}
 			else
 			{
-				if (!allowFallback)
+				ItemPriceInfo boxInfo = ItemDatLoader.Get(boxId);
+				if (IsDynamicBoxItem(boxInfo))
 				{
-					return false;
+					if (RejectIfBusy(r, "[禮包]"))
+					{
+						return true;
+					}
+					if (!TryResolveDynamicBoxRewards(boxInfo, out rewards) || rewards == null || rewards.Length == 0)
+					{
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						SendChatNotice(r, "[禮包] 獎勵設定異常，無法開啟！");
+						return true;
+					}
 				}
-				if (TryUseExchangeTicket(r, slot, expectedItemId))
+				else
 				{
-					return true;
+					if (!allowFallback)
+					{
+						return false;
+					}
+					if (TryUseExchangeTicket(r, slot, expectedItemId))
+					{
+						return true;
+					}
+					return TryUseFunctionalItem(r, slot, expectedItemId);
 				}
-				return TryUseFunctionalItem(r, slot, expectedItemId);
 			}
 
 			if (rewards == null || rewards.Length == 0)
@@ -707,7 +1195,8 @@ namespace Server
 				return false;
 			}
 			string name = !string.IsNullOrEmpty(info.Name) ? info.Name.Trim() : "";
-			bool isTicket = (info.Type == 21) || name.EndsWith("兌換卷", StringComparison.Ordinal) || name.EndsWith("兌換券", StringComparison.Ordinal);
+			bool isCard = (info.Type == 40) || name.EndsWith("兌換卡", StringComparison.Ordinal);
+			bool isTicket = (info.Type == 21) || isCard || name.EndsWith("兌換卷", StringComparison.Ordinal) || name.EndsWith("兌換券", StringComparison.Ordinal);
 			if (!isTicket)
 			{
 				return false;
@@ -767,22 +1256,99 @@ namespace Server
 				return true;
 			}
 
-			// Branch B: Item / Vehicle Exchange Ticket (ExclusiveNpcID == 0, name ends with 兌換卷/兌換券)
-			string targetName = null;
-			if (name.EndsWith("兌換卷", StringComparison.Ordinal))
+			ushort ticketIdForResolve = src.ItemID;
+
+			// Special case: 34005 飄幣兌換卷 -> +10000 Gold with overflow protection & AC 26,4 sync
+			if (ticketIdForResolve == 34005)
 			{
-				targetName = name.Substring(0, name.Length - 3).Trim();
+				if ((long)r.Gold + (long)GoldExchangeTicketAmount > (long)Player.MaxGold)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 金幣已達上限，無法兌換！");
+					return true;
+				}
+				InvItem removedGoldTicket = r.Inv.RemoveItem(slot, 1, true);
+				if (removedGoldTicket == null || removedGoldTicket.Ammt == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				if (!r.AddGold(GoldExchangeTicketAmount))
+				{
+					r.Inv.AddItem(ticketIdForResolve, 1);
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 金幣已達上限，無法兌換！");
+					return true;
+				}
+				r.SendGold();
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[兌換] 使用 {0}，獲得 {1} 金幣！", ResolveItemName(info.ItemID), GoldExchangeTicketAmount));
+				if (Player.OnPlayerDirty != null && r.CharID > 0)
+				{
+					Player.OnPlayerDirty(r.CharID, r);
+				}
+				return true;
 			}
-			else if (name.EndsWith("兌換券", StringComparison.Ordinal))
+
+			// Branch B: Item / Vehicle Exchange Ticket (including 7 verified overrides & generic tickets)
+			ushort targetId = 0;
+			ushort overrideId;
+			if (_specialTicketOverrides.TryGetValue(ticketIdForResolve, out overrideId))
 			{
-				targetName = name.Substring(0, name.Length - 3).Trim();
+				targetId = overrideId;
 			}
-			if (string.IsNullOrEmpty(targetName))
+			else if (ticketIdForResolve == 30002 || ticketIdForResolve == 30029 || ticketIdForResolve == 30030)
 			{
-				return false;
+				targetId = PickValidItem(_genericTicketPool);
 			}
-			ushort targetId = ItemDatLoader.FindByName(targetName);
-			if (targetId == 0 || targetId == src.ItemID)
+
+			if (targetId == 0)
+			{
+				string targetName = null;
+				if (name.EndsWith("兌換卷", StringComparison.Ordinal))
+				{
+					targetName = name.Substring(0, name.Length - 3).Trim();
+				}
+				else if (name.EndsWith("兌換券", StringComparison.Ordinal))
+				{
+					targetName = name.Substring(0, name.Length - 3).Trim();
+				}
+				if (!string.IsNullOrEmpty(targetName))
+				{
+					targetId = ItemDatLoader.FindByName(targetName);
+				}
+			}
+
+			// Branch C: Event / Retro Exchange Card (Type == 40 or ends with 兌換卡)
+			if ((targetId == 0 || targetId == ticketIdForResolve || ItemDatLoader.Get(targetId) == null) && isCard)
+			{
+				targetId = 0;
+				string cardBase = name.EndsWith("兌換卡", StringComparison.Ordinal)
+					? name.Substring(0, name.Length - 3).Trim()
+					: name;
+				if (!string.IsNullOrEmpty(cardBase))
+				{
+					ushort cand = ItemDatLoader.FindByName(cardBase);
+					if (cand == 0 || cand == ticketIdForResolve || ItemDatLoader.Get(cand) == null)
+					{
+						cand = ItemDatLoader.FindByName(cardBase + "禮盒");
+					}
+					if (cand == 0 || cand == ticketIdForResolve || ItemDatLoader.Get(cand) == null)
+					{
+						cand = ItemDatLoader.FindByName(cardBase + "福袋");
+					}
+					if (cand > 0 && cand != ticketIdForResolve && ItemDatLoader.Get(cand) != null)
+					{
+						targetId = cand;
+					}
+				}
+				if (targetId == 0)
+				{
+					targetId = ResolveExchangeCardFallback(name);
+				}
+			}
+
+			if (targetId == 0 || targetId == ticketIdForResolve || ItemDatLoader.Get(targetId) == null)
 			{
 				return false;
 			}
@@ -829,6 +1395,62 @@ namespace Server
 				Player.OnPlayerDirty(r.CharID, r);
 			}
 			return true;
+		}
+
+		private static ushort ResolveExchangeCardFallback(string cardName)
+		{
+			string name = cardName ?? "";
+			ushort[] pool;
+			if (name.IndexOf("翅膀", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("羽翼", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("背飾", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("披風", StringComparison.Ordinal) >= 0)
+			{
+				pool = _cardWingsPool;
+			}
+			else if (name.IndexOf("貓耳", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("兔耳", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("頭飾", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("帽", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("冠", StringComparison.Ordinal) >= 0)
+			{
+				pool = _cardHeadgearPool;
+			}
+			else if (name.IndexOf("武器", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("劍", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("刀", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("杖", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("弓", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("槍", StringComparison.Ordinal) >= 0)
+			{
+				pool = _cardWeaponPool;
+			}
+			else if (name.IndexOf("寵", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("夥伴", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("蛋", StringComparison.Ordinal) >= 0)
+			{
+				pool = _dynPetPool;
+			}
+			else if (name.IndexOf("聖水", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("經驗", StringComparison.Ordinal) >= 0)
+			{
+				pool = _dynExpPool;
+			}
+			else if (name.IndexOf("鍛造", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("強化", StringComparison.Ordinal) >= 0)
+			{
+				pool = _dynForgePool;
+			}
+			else
+			{
+				pool = _cardRetroMallPool;
+			}
+			ushort picked = PickValidItem(pool);
+			if (picked == 0)
+			{
+				picked = PickValidItem(_cardRetroMallPool);
+			}
+			return picked;
 		}
 
 		private struct TownDest
@@ -1105,7 +1727,96 @@ namespace Server
 				return true;
 			}
 
-			// 7. Potential Pills fallback
+			// 7. Companion Rebirth Pills (20 verified pills)
+			PetRebornPillInfo pillInfo;
+			if (_petRebornPills.TryGetValue(iid, out pillInfo))
+			{
+				PetData targetPet = null;
+				bool alreadyRebornMatch = false;
+				if (r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4)
+				{
+					PetData activePet = r.GetPet(r.ActivePetSlot);
+					if (activePet != null)
+					{
+						if (activePet.NpcID == pillInfo.BaseNpcID)
+						{
+							targetPet = activePet;
+						}
+						else if (activePet.NpcID == pillInfo.RebornNpcID && activePet.Reborn)
+						{
+							alreadyRebornMatch = true;
+						}
+					}
+				}
+				if (targetPet == null)
+				{
+					for (byte ps = 1; ps <= 4; ps++)
+					{
+						PetData candPet = r.GetPet(ps);
+						if (candPet == null) continue;
+						if (candPet.NpcID == pillInfo.BaseNpcID)
+						{
+							targetPet = candPet;
+							break;
+						}
+						if (candPet.NpcID == pillInfo.RebornNpcID && candPet.Reborn)
+						{
+							alreadyRebornMatch = true;
+						}
+					}
+				}
+				if (targetPet == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					if (alreadyRebornMatch)
+					{
+						SendChatNotice(r, "[轉生] 該夥伴已經轉生過了！");
+					}
+					else
+					{
+						NpcInfo baseNpcInfo = NpcDatLoader.Get(pillInfo.BaseNpcID);
+						string baseName = (baseNpcInfo != null && !string.IsNullOrEmpty(baseNpcInfo.Name)) ? baseNpcInfo.Name : ("NPC #" + pillInfo.BaseNpcID);
+						SendChatNotice(r, string.Format("[轉生] 身上沒有對應的夥伴（需攜帶 {0}），無法使用轉生丹！", baseName));
+					}
+					return true;
+				}
+				if (targetPet.Reborn)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[轉生] 該夥伴已經轉生過了！");
+					return true;
+				}
+				if (NpcDatLoader.Get(pillInfo.RebornNpcID) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[轉生] 找不到轉生後的夥伴資料（NPC #" + pillInfo.RebornNpcID + "）！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				if (!PetHelper.RebornPetInPlace(targetPet, pillInfo.RebornNpcID))
+				{
+					r.Inv.AddItem(iid, 1);
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[轉生] 夥伴轉生失敗，請稍後再試！");
+					return true;
+				}
+				r.SendPetAdd(targetPet);
+				r.SendPetAllStats(targetPet);
+				r.SavePetsNow();
+				if (Player.OnPlayerDirty != null && r.CharID > 0)
+				{
+					Player.OnPlayerDirty(r.CharID, r);
+				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[轉生] 使用 {0}，夥伴 {1} 成功轉生！", ResolveItemName(iid), targetPet.Name));
+				return true;
+			}
+
+			// 8. Potential Pills fallback
 			if (TryUsePotentialPill(r, slot, 0))
 			{
 				return true;
