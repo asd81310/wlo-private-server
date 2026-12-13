@@ -1,0 +1,84 @@
+﻿################################################################
+## decompile 0x007fe9ec
+################################################################
+/* ===== decompile FUN_007fe9ec @ 007fe9ec ===== */
+
+void FUN_007fe9ec(undefined4 param_1,undefined4 param_2)
+
+{
+  byte bVar1;
+  undefined4 uVar2;
+  int iVar3;
+  int *in_FS_OFFSET;
+  undefined4 **ppuVar4;
+  undefined4 *local_3c;
+  undefined4 uStack_38;
+  undefined4 *puStack_34;
+  undefined1 **ppuStack_30;
+  undefined4 local_2c;
+  undefined4 *puStack_28;
+  int iStack_24;
+  undefined1 *puStack_20;
+  undefined1 *local_1c;
+  undefined4 local_8;
+  
+  local_1c = (undefined1 *)((int)register0x00000010 + -4);
+  iVar3 = 7;
+  do {
+    iVar3 = iVar3 + -1;
+  } while (iVar3 != 0);
+  puStack_20 = &LAB_007febc6;
+  iStack_24 = *in_FS_OFFSET;
+  *in_FS_OFFSET = (int)&iStack_24;
+  local_8 = 2;
+  puStack_28 = &local_8;
+  local_2c = 0;
+  ppuStack_30 = &local_1c;
+  puStack_34 = (undefined4 *)0x7fea2f;
+  FUN_00504f14(*(undefined4 *)PTR_DAT_008b45c0,param_2,3);
+  puStack_34 = (undefined4 *)0x7fea37;
+  iVar3 = FUN_00405188(&local_1c);
+  puStack_34 = &local_8;
+  uStack_38 = 0;
+  local_3c = &local_2c;
+  FUN_00504f14(*(undefined4 *)PTR_DAT_008b45c0,param_2,0);
+  bVar1 = FUN_00405188(&local_2c);
+  ppuVar4 = &local_3c;
+  FUN_00504f14(*(undefined4 *)PTR_DAT_008b45c0,param_2,0,ppuVar4,0,&local_8);
+  uVar2 = FUN_00405188(&local_3c);
+  if (iVar3 == *(int *)(*(int *)PTR_DAT_008b56a0 + 4)) {
+    FUN_00832734(*(undefined4 *)PTR_DAT_008b56a0,bVar1,uVar2);
+    if ((*(char *)(*(int *)PTR_DAT_008b56a0 + 0x1f16) != '\0') &&
+       (*(char *)(*(int *)PTR_DAT_008b56a0 + 0x1f16) != '\x04')) {
+      bVar1 = FUN_007955d8(*(undefined4 *)PTR_DAT_008b5244,
+                           *(undefined4 *)
+                            (*(int *)(*(int *)PTR_DAT_008b56a0 + 0x21e8 + (uint)bVar1 * 4) + 4),
+                           *(undefined4 *)(*(int *)PTR_DAT_008b56a0 + 4));
+      if (bVar1 != 0) {
+        FUN_00846d1c(*(undefined4 *)(*(int *)PTR_DAT_008b5244 + 0x1a0 + (uint)bVar1 * 4),uVar2);
+      }
+    }
+  }
+  else {
+    iVar3 = FUN_00802038(*(undefined4 *)PTR_DAT_008b45bc,iVar3);
+    if (iVar3 != 0) {
+      FUN_00832734(*(int *)(PTR_DAT_008b4ed4 + iVar3 * 4),
+                   *(undefined1 *)(*(int *)(PTR_DAT_008b4ed4 + iVar3 * 4) + 0x2230),uVar2);
+    }
+    iVar3 = *(int *)(PTR_DAT_008b4ed4 + iVar3 * 4);
+    if ((*(char *)(iVar3 + 0x1f16) != '\0') && (*(char *)(iVar3 + 0x1f16) != '\x04')) {
+      bVar1 = FUN_007955d8(*(undefined4 *)PTR_DAT_008b5244,*(undefined4 *)(iVar3 + 0x222c),
+                           *(undefined4 *)(iVar3 + 4));
+      if (bVar1 != 0) {
+        FUN_00846d1c(*(undefined4 *)(*(int *)PTR_DAT_008b5244 + 0x1a0 + (uint)bVar1 * 4),uVar2);
+      }
+    }
+  }
+  *in_FS_OFFSET = (int)ppuVar4;
+  FUN_004048d0(&local_3c,PTR_DAT_004010f0,3,&LAB_007febcd);
+  return;
+}
+
+
+
+[re] saved: D:\Game\WLO\ghidra_out\re\last.txt

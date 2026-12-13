@@ -1,0 +1,21 @@
+﻿################################################################
+## decompile 0x00822ec8
+################################################################
+/* ===== decompile RE_00822ec8 @ 00822ec8 ===== */
+
+bool RE_00822ec8(int param_1,int param_2)
+
+{
+  int iVar1;
+  
+  iVar1 = *(int *)(param_1 + 0x3aa4);
+  if (param_2 <= iVar1) {
+    *(int *)(param_1 + 0x3aa4) = *(int *)(param_1 + 0x3aa4) - param_2;
+    FUN_0069b308(*(undefined4 *)PTR_DAT_008b5104);
+  }
+  return param_2 <= iVar1;
+}
+
+
+
+[re] saved: D:\Game\WLO\ghidra_out\re\last.txt

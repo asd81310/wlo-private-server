@@ -1,0 +1,125 @@
+﻿################################################################
+## disasm 0x006c4601 120
+################################################################
+006c4601: LEA EAX,[EBP + 0xfffffed0]
+006c4607: MOV DL,byte ptr [EBP + -0x5]
+006c460a: MOV byte ptr [EAX + 0x1],DL
+006c460d: MOV byte ptr [EAX],0x1
+006c4610: LEA EDX,[EBP + 0xfffffed0]
+006c4616: LEA EAX,[EBP + 0xfffffecc]
+006c461c: CALL 0x00402bd0
+006c4621: LEA EAX,[EBP + 0xfffffec8]
+006c4627: MOV DL,byte ptr [EBP + -0x6]
+006c462a: MOV byte ptr [EAX + 0x1],DL
+006c462d: MOV byte ptr [EAX],0x1
+006c4630: LEA EDX,[EBP + 0xfffffec8]
+006c4636: LEA EAX,[EBP + 0xfffffecc]
+006c463c: MOV CL,0x2
+006c463e: CALL 0x00402ba0
+006c4643: LEA EDX,[EBP + 0xfffffecc]
+006c4649: LEA EAX,[EBP + 0xfffff670]
+006c464f: CALL 0x004040c8
+006c4654: LEA EAX,[EBP + 0xfffff670]
+006c465a: PUSH EAX
+006c465b: LEA ECX,[EBP + 0xfffff66c]
+006c4661: MOV EAX,[0x008b5104]
+006c4666: MOV EAX,dword ptr [EAX]
+006c4668: MOV EDX,dword ptr [EAX + 0x110]
+006c466e: MOV EAX,[0x008b45c0]
+006c4673: MOV EAX,dword ptr [EAX]
+006c4675: CALL 0x00504b08
+006c467a: MOV EDX,dword ptr [EBP + 0xfffff66c]
+006c4680: POP EAX
+006c4681: CALL 0x0040412c
+006c4686: MOV EDX,dword ptr [EBP + 0xfffff670]
+006c468c: MOV EAX,[0x008b5464]
+006c4691: MOV EAX,dword ptr [EAX]
+006c4693: CALL 0x0088f6a8
+006c4698: JMP 0x006d15cd
+006c469d: LEA EAX,[EBP + 0xfffffed0]
+006c46a3: MOV DL,byte ptr [EBP + -0x5]
+006c46a6: MOV byte ptr [EAX + 0x1],DL
+006c46a9: MOV byte ptr [EAX],0x1
+006c46ac: LEA EDX,[EBP + 0xfffffed0]
+006c46b2: LEA EAX,[EBP + 0xfffffecc]
+006c46b8: CALL 0x00402bd0
+006c46bd: LEA EAX,[EBP + 0xfffffec8]
+006c46c3: MOV DL,byte ptr [EBP + -0x6]
+006c46c6: MOV byte ptr [EAX + 0x1],DL
+006c46c9: MOV byte ptr [EAX],0x1
+006c46cc: LEA EDX,[EBP + 0xfffffec8]
+006c46d2: LEA EAX,[EBP + 0xfffffecc]
+006c46d8: MOV CL,0x2
+006c46da: CALL 0x00402ba0
+006c46df: LEA EDX,[EBP + 0xfffffecc]
+006c46e5: LEA EAX,[EBP + 0xfffff668]
+006c46eb: CALL 0x004040c8
+006c46f0: LEA EAX,[EBP + 0xfffff668]
+006c46f6: PUSH EAX
+006c46f7: LEA ECX,[EBP + 0xfffff664]
+006c46fd: MOV EAX,[0x008b4ba8]
+006c4702: MOV EAX,dword ptr [EAX]
+006c4704: MOV EDX,dword ptr [EAX + 0x100]
+006c470a: MOV EAX,[0x008b45c0]
+006c470f: MOV EAX,dword ptr [EAX]
+006c4711: CALL 0x00504b08
+006c4716: MOV EDX,dword ptr [EBP + 0xfffff664]
+006c471c: POP EAX
+006c471d: CALL 0x0040412c
+006c4722: MOV EDX,dword ptr [EBP + 0xfffff668]
+006c4728: MOV EAX,[0x008b5464]
+006c472d: MOV EAX,dword ptr [EAX]
+006c472f: CALL 0x0088f6a8
+006c4734: JMP 0x006d15cd
+006c4739: LEA EAX,[EBP + 0xfffffed0]
+006c473f: MOV DL,byte ptr [EBP + -0x5]
+006c4742: MOV byte ptr [EAX + 0x1],DL
+006c4745: MOV byte ptr [EAX],0x1
+006c4748: LEA EDX,[EBP + 0xfffffed0]
+006c474e: LEA EAX,[EBP + 0xfffffecc]
+006c4754: CALL 0x00402bd0
+006c4759: LEA EAX,[EBP + 0xfffffec8]
+006c475f: MOV DL,byte ptr [EBP + -0x6]
+006c4762: MOV byte ptr [EAX + 0x1],DL
+006c4765: MOV byte ptr [EAX],0x1
+006c4768: LEA EDX,[EBP + 0xfffffec8]
+006c476e: LEA EAX,[EBP + 0xfffffecc]
+006c4774: MOV CL,0x2
+006c4776: CALL 0x00402ba0
+006c477b: LEA EDX,[EBP + 0xfffffecc]
+006c4781: LEA EAX,[EBP + 0xfffff660]
+006c4787: CALL 0x004040c8
+006c478c: LEA EAX,[EBP + 0xfffff660]
+006c4792: MOV EDX,dword ptr [0x008b471c]
+006c4798: MOV EDX,dword ptr [EDX]
+006c479a: MOV EDX,dword ptr [EDX + 0xfc]
+006c47a0: CALL 0x0040412c
+006c47a5: MOV EDX,dword ptr [EBP + 0xfffff660]
+006c47ab: MOV EAX,[0x008b5464]
+006c47b0: MOV EAX,dword ptr [EAX]
+006c47b2: CALL 0x0088f6a8
+006c47b7: JMP 0x006d15cd
+006c47bc: XOR EAX,EAX
+006c47be: MOV AL,byte ptr [EBP + -0x6]
+006c47c1: CMP EAX,0x5
+006c47c4: JA 0x006d15cd
+006c47ca: JMP dword ptr [EAX*0x4 + 0x6c47d1]
+006c4ba1: MOV AL,byte ptr [EBP + -0x6]
+006c4ba4: DEC AL
+006c4ba6: JZ 0x006c4bc1
+006c4ba8: DEC AL
+006c4baa: JZ 0x006c4c2b
+006c4bac: DEC AL
+006c4bae: JZ 0x006c4cd3
+006c4bb4: DEC AL
+006c4bb6: JZ 0x006c4d7b
+006c4bbc: JMP 0x006d15cd
+006c4bc1: LEA EAX,[EBP + 0xfffffed0]
+006c4bc7: MOV DL,byte ptr [EBP + -0x5]
+006c4bca: MOV byte ptr [EAX + 0x1],DL
+006c4bcd: MOV byte ptr [EAX],0x1
+006c4bd0: LEA EDX,[EBP + 0xfffffed0]
+006c4bd6: LEA EAX,[EBP + 0xfffffecc]
+006c4bdc: CALL 0x00402bd0
+
+[re] saved: D:\Game\WLO\ghidra_out\re\last.txt
