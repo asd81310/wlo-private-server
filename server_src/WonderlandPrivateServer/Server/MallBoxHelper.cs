@@ -972,6 +972,38 @@ namespace Server
 		private static readonly int[] _potentialRates = new int[] { 100, 100, 100, 70, 60, 55, 55, 50, 35, 20, 18, 15 };
 		private static readonly int[] _potentialPointDelta = new int[] { 0, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
 
+		private static ushort AddClampedUShort(ushort cur, int delta)
+		{
+			int next = (int)cur + delta;
+			if (next < 0) return 0;
+			if (next > 30000) return 30000;
+			return (ushort)next;
+		}
+
+		private static void ApplyPotentialStatDelta(Player r, PetData pet, int delta)
+		{
+			if (delta == 0) return;
+			if (pet != null)
+			{
+				pet.Str = AddClampedUShort(pet.Str, delta);
+				pet.Con = AddClampedUShort(pet.Con, delta);
+				pet.Int = AddClampedUShort(pet.Int, delta);
+				pet.Wis = AddClampedUShort(pet.Wis, delta);
+				pet.Agi = AddClampedUShort(pet.Agi, delta);
+				if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
+				if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
+				return;
+			}
+			if (r == null) return;
+			r.Str = AddClampedUShort(r.Str, delta);
+			r.Con = AddClampedUShort(r.Con, delta);
+			r.Int = AddClampedUShort(r.Int, delta);
+			r.Wis = AddClampedUShort(r.Wis, delta);
+			r.Agi = AddClampedUShort(r.Agi, delta);
+			if (r.CurHP > r.FullHP) r.CurHP = r.FullHP;
+			if (r.CurSP > r.FullSP) r.CurSP = r.FullSP;
+		}
+
 		public static bool TryUsePotentialPill(Player r, byte slot, byte target)
 		{
 			if (r == null || r.Inv == null || slot < 1 || slot > 50) return false;
@@ -999,12 +1031,10 @@ namespace Server
 
 			const ushort MaxPotential = 12;
 			ushort cur = (pet != null) ? (ushort)pet.Potential : r.Potential;
-			int curPts = (pet != null) ? (int)pet.SkillPoints : (int)r.SkillPoints;
 			string targetLabel = (pet != null) ? pet.Name : "主角";
 			ushort next = cur;
-			int nextPts = curPts;
+			int statDelta = 0;
 
-			bool reclaimedStats = false;
 			if (iid == 34351) // 潛能還原丸
 			{
 				if (cur == 0)
@@ -1015,20 +1045,14 @@ namespace Server
 				}
 				int sumPts = 0;
 				for (int i = 1; i <= cur && i < _potentialPointDelta.Length; i++) sumPts += _potentialPointDelta[i];
-				if (curPts < sumPts)
-				{
-					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, string.Format("[潛能] {0}未分配能力點不足（需要 {1} 點，目前 {2} 點），無法使用潛能還原丸！", targetLabel, sumPts, curPts));
-					return true;
-				}
 				if (r.Inv.RemoveItem(slot, 1, true) == null)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
 					return true;
 				}
 				next = 0;
-				nextPts = curPts - sumPts;
-				SendChatNotice(r, string.Format("[潛能] 對 {0} 使用潛能還原丸，潛能已重置為 0！", targetLabel));
+				statDelta = -sumPts;
+				SendChatNotice(r, string.Format("[潛能] 對 {0} 使用潛能還原丸，潛能已重置為 0（全屬性 -{1}）！", targetLabel, sumPts));
 			}
 			else if (iid == 34289) // 潛能祝福丸
 			{
@@ -1056,8 +1080,8 @@ namespace Server
 				{
 					next = (ushort)(cur + 1);
 					int addPts = (next < _potentialPointDelta.Length) ? _potentialPointDelta[next] : 0;
-					nextPts = curPts + addPts;
-					SendChatNotice(r, string.Format("[潛能] {0}潛能激發成功！目前潛能：{1}（獲得 +{2} 能力點）", targetLabel, next, addPts));
+					statDelta = addPts;
+					SendChatNotice(r, string.Format("[潛能] {0}潛能激發成功！目前潛能：{1}（全屬性 +{2}）", targetLabel, next, addPts));
 				}
 				else
 				{
@@ -1079,8 +1103,8 @@ namespace Server
 				}
 				next = (ushort)(cur + 1);
 				int addPts = (next < _potentialPointDelta.Length) ? _potentialPointDelta[next] : 0;
-				nextPts = curPts + addPts;
-				SendChatNotice(r, string.Format("[潛能] {0}潛能絕對激發成功！目前潛能：{1}（獲得 +{2} 能力點）", targetLabel, next, addPts));
+				statDelta = addPts;
+				SendChatNotice(r, string.Format("[潛能] {0}潛能絕對激發成功！目前潛能：{1}（全屬性 +{2}）", targetLabel, next, addPts));
 			}
 			else // 34269 潛能激發丸
 			{
@@ -1102,8 +1126,8 @@ namespace Server
 				{
 					next = (ushort)(cur + 1);
 					int addPts = (next < _potentialPointDelta.Length) ? _potentialPointDelta[next] : 0;
-					nextPts = curPts + addPts;
-					SendChatNotice(r, string.Format("[潛能] {0}潛能激發成功！目前潛能：{1}（獲得 +{2} 能力點）", targetLabel, next, addPts));
+					statDelta = addPts;
+					SendChatNotice(r, string.Format("[潛能] {0}潛能激發成功！目前潛能：{1}（全屬性 +{2}）", targetLabel, next, addPts));
 				}
 				else
 				{
@@ -1111,27 +1135,19 @@ namespace Server
 					{
 						int subPts = (cur < _potentialPointDelta.Length) ? _potentialPointDelta[cur] : 0;
 						next = (ushort)(cur - 1);
-						if (curPts >= subPts)
-						{
-							nextPts = curPts - subPts;
-						}
-						else
-						{
-							int shortfall = subPts - curPts;
-							nextPts = 0;
-							ReclaimStatPoints(r, pet, shortfall);
-							reclaimedStats = true;
-						}
+						statDelta = -subPts;
 					}
 					SendChatNotice(r, string.Format("[潛能] {0}潛能激發失敗，倒扣至潛能 {1}！", targetLabel, next));
 				}
 			}
 
+			ApplyPotentialStatDelta(r, pet, statDelta);
+
 			try
 			{
 				global::System.IO.File.AppendAllText(global::System.ServerLog.LogPath("_ac23_debug.log"),
-					string.Format("[{0}] PotentialPill char={1} item={2} target={3} potential {4}->{5} points {6}->{7}\r\n",
-						DateTime.Now.ToString("HH:mm:ss"), r.CharID, iid, target, cur, next, curPts, nextPts));
+					string.Format("[{0}] PotentialPill char={1} item={2} target={3} potential {4}->{5} statDelta={6}\r\n",
+						DateTime.Now.ToString("HH:mm:ss"), r.CharID, iid, target, cur, next, statDelta));
 			}
 			catch
 			{
@@ -1140,20 +1156,15 @@ namespace Server
 			if (pet != null)
 			{
 				pet.Potential = (byte)next;
-				pet.SkillPoints = (ushort)Math.Max(0, nextPts);
-				if (reclaimedStats)
-				{
-					r.SendPetAllStats(pet);
-				}
-				r.SendPetStat(pet.Slot, 62, pet.Potential, 0);
-				r.SendPetStat(pet.Slot, 38, pet.SkillPoints, 0);
+				r.SendPetAllStats(pet);
+				r.Send(Tools.FromFormat("bbbbb", 23, 213, 1, target, (byte)next));
 				r.SavePetsNow();
 			}
 			else
 			{
 				r.Potential = next;
-				r.SkillPoints = (ushort)Math.Max(0, nextPts);
 				r.Send8_1(false);
+				r.Send(Tools.FromFormat("bbbbb", 23, 213, 1, (byte)0, (byte)next));
 				if (Player.OnPlayerDirty != null && r.CharID > 0)
 				{
 					Player.OnPlayerDirty(r.CharID, r);

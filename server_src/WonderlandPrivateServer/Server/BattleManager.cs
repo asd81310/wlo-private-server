@@ -1962,7 +1962,7 @@ namespace Server
 							session.PendingWin = true;
 							session.PendingFlee = false;
 						}
-						ScheduleAnimWait(session, 1300);
+						ScheduleAnimWait(session, GetAnimWaitMs(10008, session.PendingEnd));
 						return;
 					}
 					else
@@ -1975,7 +1975,7 @@ namespace Server
 							session.PendingWin = true;
 							session.PendingFlee = false;
 						}
-						ScheduleAnimWait(session, 1300);
+						ScheduleAnimWait(session, GetAnimWaitMs(turn.SkillId, session.PendingEnd));
 						return;
 					}
 				}
@@ -2024,7 +2024,7 @@ namespace Server
 						session.PendingWin = true;
 						session.PendingFlee = false;
 					}
-					ScheduleAnimWait(session, 1300);
+					ScheduleAnimWait(session, GetAnimWaitMs(turn.SkillId, session.PendingEnd));
 					return;
 				}
 				else
@@ -2065,7 +2065,7 @@ namespace Server
 						ScheduleAnimWait(session, 1100);
 						return;
 					}
-					ExecuteMobTurn(session, mob);
+					ushort mobAnimSkill = ExecuteMobTurn(session, mob);
 					if (!AnyParticipantAlive(session))
 					{
 						session.TurnQueue.Clear();
@@ -2073,7 +2073,7 @@ namespace Server
 						session.PendingWin = false;
 						session.PendingFlee = false;
 					}
-					ScheduleAnimWait(session, 1300);
+					ScheduleAnimWait(session, GetAnimWaitMs(mobAnimSkill, session.PendingEnd));
 					return;
 				}
 			}
@@ -2384,6 +2384,17 @@ namespace Server
 		private static void SendParticipantExit(BattleSession session, BattleParticipant part, bool questNotify)
 		{
 			SendParticipantExit(session, part, questNotify, true);
+		}
+
+		public static int GetAnimWaitMs(ushort skillId, bool isPendingEnd)
+		{
+			bool isBasicAttack = (skillId == 0 || skillId == 10001 || skillId == 10002);
+			int ms = isBasicAttack ? 2200 : 3200;
+			if (isPendingEnd)
+			{
+				ms = Math.Max(ms, isBasicAttack ? 3000 : 3800);
+			}
+			return ms;
 		}
 
 		private static void ScheduleAnimWait(BattleSession session, int ms)
@@ -3135,7 +3146,7 @@ namespace Server
 			}
 		}
 
-		private static void ExecuteMobTurn(BattleSession session, MobFighter mob)
+		private static ushort ExecuteMobTurn(BattleSession session, MobFighter mob)
 		{
 			ushort animSkill = 10001;
 			bool isMagic = false;
@@ -3175,7 +3186,7 @@ namespace Server
 					aliveParts.Add(pt);
 				}
 			}
-			if (aliveParts.Count == 0) return;
+			if (aliveParts.Count == 0) return animSkill;
 
 			BattleParticipant targetPart = aliveParts[NextRand(0, aliveParts.Count)];
 			bool hitPet = (targetPart.Pet != null && targetPart.Pet.CurHP > 0 && NextRand(0, 100) < 45);
@@ -3198,7 +3209,7 @@ namespace Server
 					BroadcastSingleAction(session, mob.GridX, mob.GridY, dstX, dstY, animSkill, 0, 4, EffectCodeHp, 0, 0);
 				}
 				Log(string.Format("Mob {0} status skill={1} type={2} hitPet={3} applied={4}", mob.ID, animSkill, chosenStatusSkill.StatusType, hitPet, applied));
-				return;
+				return animSkill;
 			}
 
 			if (hitPet)
@@ -3224,6 +3235,7 @@ namespace Server
 				BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.GridX, targetPart.GridY, animSkill, 1, 0, 25, (uint)dmg, 1);
 				Log(string.Format("Mob {0} skill={1} hit player {2} dmg={3} playerHP={4}/{5}", mob.ID, animSkill, tp.CharID, dmg, tp.CurHP, tp.FullHP));
 			}
+			return animSkill;
 		}
 
 		public static int CalcCaptureChance(int playerLevel, int targetLevel, int curHp, int maxHp, bool hasStatus)

@@ -215,8 +215,20 @@ static partial class Phase4Tests
 			pet.Level = 1;
 			pet.TotalExp = 0L;
 			ushort conLv1 = pet.Con;
-			Assert(pet.GainExp(PetData.ExpForLevel(2)) && pet.Level == 2, "Reborn pet leveled 1 -> 2");
+			Assert(pet.GainExp(PetData.ExpForLevel(2, true)) && pet.Level == 2, "Reborn pet leveled 1 -> 2");
 			Assert(pet.Con == (ushort)(conLv1 + 2), "Reborn pet gained +2 Con on level-up");
+
+			// Verify client-aligned EXP curve (FUN_00762e30) & SyncExpFloor preventing negative -xx% EXP
+			Assert(PetData.ExpForLevel(2, false) == 20L && PetData.ExpForLevel(18, false) > 35000L,
+				"PetData.ExpForLevel matches aLogin.exe FUN_00762e30 curve");
+			PetData legacyPet = new PetData();
+			legacyPet.Level = 18;
+			legacyPet.TotalExp = 12800L; // Old quadratic formula caused negative -xx% in client
+			legacyPet.SyncExpFloor();
+			Assert(legacyPet.TotalExp == PetData.ExpForLevel(18, false),
+				"SyncExpFloor repaired legacy pet TotalExp to >= client Lv.18 floor");
+			Assert(BattleManager.GetAnimWaitMs(15205, true) >= 3500 && BattleManager.GetAnimWaitMs(10001, true) >= 3000,
+				"BattleManager.GetAnimWaitMs gives sufficient time for skill/killing-blow animations before battle exit");
 
 			// DB round-trip via SavePets / LoadPets
 			Assert(cdb.SavePets(c.Cid1, p1.GetPetsSnapshot()), "SavePets persisted reborn pet");

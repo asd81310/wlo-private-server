@@ -86,7 +86,8 @@
 - **C→S `sub = 75` / `128`**（開啟商城福袋／寵物蛋／琉璃石袋 `type=25/41`）：`23, 75|128, slot(1), extra(1)` — `AC23.RecvOpenLuckyBag` 轉交 `MallBoxHelper.TryOpenBox` 依官網 `mall_p2.asp` 機率抽獎並發送 `23, 9` + `23, 6` + `23, 15`（新版福袋如幽冥戰馬／雪女福袋使用 `sub = 128`）。
 - **C→S `sub = 89`**（`神行卷軸 34163` / `竹蜻蜓 34169` 傳送）：`23, 89, slot(1), destId(1), extra(1)` — `AC23.RecvTeleportScroll` 轉交 `MallBoxHelper.TryUseTeleportScroll` 依 `aLogin.exe` `0x008a192c` 目的地索引 `1..19` 扣次並傳送至對應村莊。
 - **C→S `sub = 96`**（使用寵物／道具兌換卷 `type=21`）：`23, 96, slot(1)` — `AC23.RecvUseExchangeTicket` 轉交 `MallBoxHelper.TryUseExchangeTicket`，依 `Item.Dat` `+413 ExclusiveNpcID` 召喚夥伴或依名稱前綴兌換道具／交通工具（亦相容 `23, 15` 入口）。
-- **C→S `sub = 126`**（潛能藥丸 `34269/34289/34350/34351`）：`23, 126, slot(1), target(1)` — `AC23.RecvUsePotentialPill` 轉交 `MallBoxHelper.TryUsePotentialPill`，更新主角 `Potential`（上限 12）並回覆 `AC 8, 1 (statId=62)` 與 `AC 23, 15`。
+- **C→S `sub = 126`**（潛能藥丸 `34269/34289/34350/34351`）：`23, 126, slot(1), target(1)` — `AC23.RecvUsePotentialPill` 轉交 `MallBoxHelper.TryUsePotentialPill`，依 `aLogin.exe` `0x008a2834` 潛能累加表（`0,1,2,3,4,6,9,13,18,24,31,39,48`）直接加減主角或夥伴五維基礎屬性（`Str/Con/Int/Wis/Agi`），並回覆 `AC 8, 1`（或夥伴 `SendPetAllStats`）+ **`AC 23, 213`（`23, 213, 1, target, newPotential`）** + `AC 23, 15`。
+- **S→C `sub = 213`**（`0x006dc80e` → `FUN_005d8c04`）：`"bbbbb", 23, 213, 1, target(0=主角/1..4=寵物格), newPotential(0..12)` — 立即更新客戶端 `actor + 0x1f9a` 潛能等級、刷新潛能視窗（`FUN_005dad04`）並播放成功（`sound\SEB0300.wav`）或失敗（`sound\wav0152.wav`）音效。
 - **S→C `sub = 2`**（`0x006d99a0` → `FUN_007ca9d4`）：`"bbWb", 23, 2, clickId(2), 1` — 隱藏／移除地圖上的地上撿取物 `clickId`（注意是 `clickId` 而非 `itemId`）。
 - **S→C `sub = 3`**（`0x006d99b4` → `FUN_007ca6b0`）：`23, 3, clickId(2), x(2), y(2), itemId(4)` — 重生／顯示地圖上的地上撿取物。
 - **S→C `sub = 5` / `6` / `11`（道具延伸欄位）**：

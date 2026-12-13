@@ -207,10 +207,11 @@ class TestPhase3D
 		}
 		Assert(captured && pBat.PetCount == 2 && m1.CurHP == 0, "Capture (10008) succeeded, PetCount=2, mob HP=0");
 
-		// Pet EXP gain & level up
+		// Pet EXP gain & level up (client-aligned FUN_00762e30 curve)
 		byte oldPetLv = batPet.Level;
-		bool leveled = batPet.GainExp(1000);
-		Assert(leveled && batPet.Level > oldPetLv, "Pet GainExp(1000) leveled up " + oldPetLv + " -> " + batPet.Level);
+		long reqExp = PetData.ExpForSingleLevel(oldPetLv + 1, batPet.Reborn);
+		bool leveled = batPet.GainExp(reqExp);
+		Assert(leveled && batPet.Level > oldPetLv, "Pet GainExp(" + reqExp + ") leveled up " + oldPetLv + " -> " + batPet.Level);
 
 		Console.WriteLine("ALL PHASE 3D TESTS PASSED");
 		return 0;

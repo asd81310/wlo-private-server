@@ -403,15 +403,51 @@ namespace Game
 			}
 		}
 
+		public static long ExpForSingleLevel(int lv, bool reborn)
+		{
+			if (lv < 1) return 0L;
+			if (!reborn)
+			{
+				return (long)Math.Round(Math.Pow(lv, 3.1) + 5.0);
+			}
+			if (lv <= 150)
+			{
+				return (long)Math.Round(Math.Pow(lv, 3.3) + 50.0);
+			}
+			return (long)Math.Round(Math.Pow(lv, 3.3)) + (long)Math.Round(Math.Pow(lv - 150, 4.9));
+		}
+
+		public static long ExpForLevel(int lv, bool reborn)
+		{
+			if (lv <= 1) return 0L;
+			long total = 0L;
+			for (int i = 1; i <= lv; i++)
+			{
+				total += ExpForSingleLevel(i, reborn);
+			}
+			return total;
+		}
+
 		public static long ExpForLevel(int lv)
 		{
-			if (lv <= 1) return 0;
-			long n = lv - 1;
-			return n * n * 40L + n * 60L;
+			return ExpForLevel(lv, false);
+		}
+
+		public void SyncExpFloor()
+		{
+			if (Level > 1)
+			{
+				long floor = ExpForLevel(Level, Reborn);
+				if (TotalExp < floor)
+				{
+					TotalExp = floor;
+				}
+			}
 		}
 
 		public bool GainExp(long amount)
 		{
+			SyncExpFloor();
 			if (amount > 0)
 			{
 				TotalExp += amount;
@@ -419,7 +455,7 @@ namespace Game
 			bool leveled = false;
 			int conStep = Reborn ? 2 : 1;
 			int primaryStep = Reborn ? 3 : 2;
-			while (Level < 199 && TotalExp >= ExpForLevel(Level + 1))
+			while (Level < 199 && TotalExp >= ExpForLevel(Level + 1, Reborn))
 			{
 				Level++;
 				leveled = true;

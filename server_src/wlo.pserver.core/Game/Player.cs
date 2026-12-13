@@ -1211,6 +1211,7 @@ namespace Game
 		public void SendPetAdd(PetData pet)
 		{
 			if (pet == null) return;
+			pet.SyncExpFloor();
 			Send(BuildPetAddPacket(pet));
 			bool hasEquips = false;
 			if (pet.EquipIds != null)
@@ -1228,10 +1229,15 @@ namespace Game
 			if (hasEquips)
 			{
 				SendPetAllStats(pet);
+				if (pet.Potential > 0) Send(Tools.FromFormat("bbbbb", 23, 213, 1, pet.Slot, pet.Potential));
 			}
 			else
 			{
-				if (pet.Potential > 0) SendPetStat(pet.Slot, 62, pet.Potential, 0);
+				if (pet.Potential > 0)
+				{
+					SendPetStat(pet.Slot, 62, pet.Potential, 0);
+					Send(Tools.FromFormat("bbbbb", 23, 213, 1, pet.Slot, pet.Potential));
+				}
 				if (pet.SkillPoints > 0) SendPetStat(pet.Slot, 38, pet.SkillPoints, 0);
 				if (pet.CurHP != pet.FullHP)
 				{

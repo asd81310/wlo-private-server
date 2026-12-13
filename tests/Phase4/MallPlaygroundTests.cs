@@ -678,43 +678,56 @@ static partial class Phase4Tests
 		p1.Potential = 0;
 		AC23 ac23 = new AC23();
 
-		// 1. 34269 潛能激發丸 at Potential=0 -> 100% succeeds (Potential=1, SkillPoints=+1), emits AC 8,1 stat=62 and AC 23,15
-		ushort basePts = p1.SkillPoints;
+		// 1. 34269 潛能激發丸 at Potential=0 -> 100% succeeds (Potential=1, all 5 stats +1), emits AC 23,213 and AC 23,15
+		ushort baseStr = p1.Str;
+		ushort baseCon = p1.Con;
+		ushort baseInt = p1.Int;
+		ushort baseWis = p1.Wis;
+		ushort baseAgi = p1.Agi;
 		p1.Inv.AddItem((ushort)34269, 1);
 		byte s1 = FindSlot(p1, 34269);
 		DrainOutgoingPackets(p1);
 		RecievePacket pStim = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 126, s1, 0 });
 		pStim.Unpack8();
 		ac23.ProcessPkt(p1, pStim);
-		Assert(p1.Potential == 1 && p1.SkillPoints == (ushort)(basePts + 1) && CountItem(p1, 34269) == 0,
-			"34269 increased Potential 0 -> 1 and granted +1 POINT");
+		Assert(p1.Potential == 1 &&
+			p1.Str == (ushort)(baseStr + 1) && p1.Con == (ushort)(baseCon + 1) &&
+			p1.Int == (ushort)(baseInt + 1) && p1.Wis == (ushort)(baseWis + 1) &&
+			p1.Agi == (ushort)(baseAgi + 1) && CountItem(p1, 34269) == 0,
+			"34269 increased Potential 0 -> 1 and added +1 to all 5 stats");
 		List<byte[]> pkts1 = DrainOutgoingPackets(p1);
-		bool sawStat62 = false, sawUnlock15 = false;
+		bool sawPot213 = false, sawUnlock15 = false;
 		for (int i = 0; i < pkts1.Count; i++)
 		{
 			byte[] d = pkts1[i];
-			if (d.Length >= 8 && d[4] == 8 && d[5] == 1 && d[6] == 62) sawStat62 = true;
+			if (d.Length >= 9 && d[4] == 23 && d[5] == 213 && d[6] == 1 && d[7] == 0 && d[8] == 1) sawPot213 = true;
 			if (d.Length >= 6 && d[4] == 23 && d[5] == 15) sawUnlock15 = true;
 		}
-		Assert(sawStat62 && sawUnlock15, "AC 23,126 emitted AC 8,1 statId=62 and AC 23,15 unlock");
+		Assert(sawPot213 && sawUnlock15, "AC 23,126 emitted AC 23,213 (Potential UI sync) and AC 23,15 unlock");
 
-		// 2. 34350 潛能絕對丸 -> Potential 1 -> 2, SkillPoints +1
+		// 2. 34350 潛能絕對丸 -> Potential 1 -> 2, all 5 stats +2 total
 		p1.Inv.AddItem((ushort)34350, 1);
 		byte sAbs = FindSlot(p1, 34350);
 		RecievePacket pAbs = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 126, sAbs, 0 });
 		pAbs.Unpack8();
 		ac23.ProcessPkt(p1, pAbs);
-		Assert(p1.Potential == 2 && p1.SkillPoints == (ushort)(basePts + 2) && CountItem(p1, 34350) == 0,
-			"34350 increased Potential 1 -> 2 and granted +1 POINT");
+		Assert(p1.Potential == 2 &&
+			p1.Str == (ushort)(baseStr + 2) && p1.Con == (ushort)(baseCon + 2) &&
+			p1.Int == (ushort)(baseInt + 2) && p1.Wis == (ushort)(baseWis + 2) &&
+			p1.Agi == (ushort)(baseAgi + 2) && CountItem(p1, 34350) == 0,
+			"34350 increased Potential 1 -> 2 and added +1 to all 5 stats");
 
-		// 3. 34351 潛能還原丸 -> Potential 2 -> 0, SkillPoints back to basePts
+		// 3. 34351 潛能還原丸 -> Potential 2 -> 0, all 5 stats reverted to baseline
 		p1.Inv.AddItem((ushort)34351, 1);
 		byte sRes = FindSlot(p1, 34351);
 		RecievePacket pRes = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 126, sRes, 0 });
 		pRes.Unpack8();
 		ac23.ProcessPkt(p1, pRes);
-		Assert(p1.Potential == 0 && p1.SkillPoints == basePts && CountItem(p1, 34351) == 0,
-			"34351 reset Potential 2 -> 0 and reverted POINT");
+		Assert(p1.Potential == 0 &&
+			p1.Str == baseStr && p1.Con == baseCon &&
+			p1.Int == baseInt && p1.Wis == baseWis &&
+			p1.Agi == baseAgi && CountItem(p1, 34351) == 0,
+			"34351 reset Potential 2 -> 0 and reverted all 5 stats");
 
 		// 3b. Pet Potential Pill (target=1) + Pet Stat Allocation via AC08
 		for (int slotIdx = 1; slotIdx <= 4; slotIdx++)
@@ -725,19 +738,30 @@ static partial class Phase4Tests
 		PetData pet = PetHelper.CreateByNpcId(17216);
 		p1.AddPet(pet, false);
 		ushort petBaseStr = pet.Str;
+		ushort petBaseCon = pet.Con;
 		p1.Inv.AddItem((ushort)34269, 1);
 		byte sPetPill = FindSlot(p1, 34269);
+		DrainOutgoingPackets(p1);
 		RecievePacket pPetPill = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 126, sPetPill, pet.Slot });
 		pPetPill.Unpack8();
 		ac23.ProcessPkt(p1, pPetPill);
-		Assert(pet.Potential == 1 && pet.SkillPoints == 1 && CountItem(p1, 34269) == 0,
-			"Pet 34269 increased pet Potential 0 -> 1 and granted +1 POINT");
+		Assert(pet.Potential == 1 && pet.Str == (ushort)(petBaseStr + 1) && pet.Con == (ushort)(petBaseCon + 1) && CountItem(p1, 34269) == 0,
+			"Pet 34269 increased pet Potential 0 -> 1 and added +1 to all 5 pet stats");
+		List<byte[]> petPotPkts = DrainOutgoingPackets(p1);
+		bool sawPetPot213 = false;
+		for (int i = 0; i < petPotPkts.Count; i++)
+		{
+			byte[] d = petPotPkts[i];
+			if (d.Length >= 9 && d[4] == 23 && d[5] == 213 && d[6] == 1 && d[7] == pet.Slot && d[8] == 1) sawPetPot213 = true;
+		}
+		Assert(sawPetPot213, "Pet AC 23,126 emitted AC 23,213 with pet.Slot and new potential");
 
+		pet.SkillPoints = 1;
 		AC08 ac08 = new AC08();
 		RecievePacket pAllocPet = new RecievePacket(new byte[] { 244, 68, 10, 0, 8, 1, pet.Slot, 1, 28, 1, 0, 0, 0 });
 		pAllocPet.Unpack8();
 		ac08.ProcessPkt(p1, pAllocPet);
-		Assert(pet.Str == (ushort)(petBaseStr + 1) && pet.SkillPoints == 0,
+		Assert(pet.Str == (ushort)(petBaseStr + 2) && pet.SkillPoints == 0,
 			"AC 8,1 allocated 1 POINT into pet.Str");
 
 		// 4. 34289 潛能祝福丸 at Potential=0 -> rejected without consuming, still emits AC 23,15
