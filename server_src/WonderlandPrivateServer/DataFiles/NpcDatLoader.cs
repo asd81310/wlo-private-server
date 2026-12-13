@@ -174,6 +174,13 @@ namespace DataFiles
 			return npcs.TryGetValue(id, out val) ? val : null;
 		}
 
+		public static ICollection<NpcInfo> GetAll()
+		{
+			Dictionary<ushort, NpcInfo> npcs = _npcs;
+			if (npcs == null) return new List<NpcInfo>();
+			return npcs.Values;
+		}
+
 		public static bool IsCapturable(NpcInfo info)
 		{
 			if (info == null) return false;

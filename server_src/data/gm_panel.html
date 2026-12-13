@@ -1,0 +1,1324 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WLO 私服本機 GM 後台</title>
+<style>
+:root {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-2: #273549;
+  --border: #334155;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --primary: #3b82f6;
+  --primary-hover: #2563eb;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --danger-hover: #dc2626;
+  --accent: #a855f7;
+  --radius: 10px;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+button, input, select {
+  font-family: inherit;
+  font-size: 13px;
+}
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+  padding: 12px 20px;
+}
+.topbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+.brand {
+  font-size: 16px;
+  font-weight: 700;
+  color: #60a5fa;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.char-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 300px;
+  min-width: 240px;
+}
+.char-select-wrap select {
+  flex: 1;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+.status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.pill {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.pill b { color: #93c5fd; }
+.pill.gold b { color: #fbbf24; }
+.pill.im b { color: #c084fc; }
+.pill.hp b { color: #4ade80; }
+.pill.battle { background: rgba(239, 68, 68, 0.18); border-color: var(--danger); color: #fca5a5; }
+.pill.offline { background: rgba(148, 163, 184, 0.15); color: var(--muted); }
+
+.container {
+  max-width: 1440px;
+  margin: 16px auto 40px;
+  padding: 0 20px;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+  padding-bottom: 8px;
+}
+.tab-btn {
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 14px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: all 0.15s;
+}
+.tab-btn:hover { color: var(--text); border-color: #475569; }
+.tab-btn.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px;
+}
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.card h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  color: #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sub-note {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 90px;
+}
+.field label {
+  font-size: 12px;
+  color: var(--muted);
+}
+input[type="text"], input[type="number"], select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 9px;
+  outline: none;
+}
+input:focus, select:focus { border-color: var(--primary); }
+.btn {
+  background: var(--primary);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 12px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: background 0.15s;
+  white-space: nowrap;
+}
+.btn:hover { background: var(--primary-hover); }
+.btn-secondary { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+.btn-secondary:hover { background: #334155; }
+.btn-success { background: #16a34a; }
+.btn-success:hover { background: #15803d; }
+.btn-warn { background: #d97706; }
+.btn-warn:hover { background: #b45309; }
+.btn-danger { background: var(--danger); }
+.btn-danger:hover { background: var(--danger-hover); }
+.btn-accent { background: #7c3aed; }
+.btn-accent:hover { background: #6d28d9; }
+.btn-sm { padding: 4px 8px; font-size: 12px; }
+
+.table-wrap {
+  overflow-x: auto;
+  max-height: 460px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+th, td {
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+th {
+  background: var(--surface-2);
+  color: #cbd5e1;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  white-space: nowrap;
+}
+tr:hover td { background: rgba(59, 130, 246, 0.08); }
+.mono { font-family: Consolas, "Courier New", monospace; }
+.badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: #cbd5e1;
+}
+.badge.green { background: rgba(34, 197, 94, 0.2); color: #86efac; }
+.badge.purple { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
+.badge.amber { background: rgba(245, 158, 11, 0.2); color: #fde68a; }
+
+.pet-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+.pet-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+.toast-container {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 380px;
+}
+.toast {
+  padding: 10px 14px;
+  border-radius: 8px;
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+  animation: fadeIn 0.15s ease-out;
+}
+.toast.ok { background: #15803d; border: 1px solid #22c55e; }
+.toast.err { background: #b91c1c; border: 1px solid #ef4444; }
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.inline-input {
+  width: 72px;
+  padding: 4px 6px !important;
+}
+.inline-input-wide {
+  width: 140px;
+  padding: 4px 6px !important;
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-row">
+    <div class="brand">⚡ WLO GM 後台</div>
+    <div class="char-select-wrap">
+      <select id="charSelect" title="選擇目標角色"></select>
+      <button class="btn btn-secondary" id="btnRefreshAll">🔄 刷新</button>
+    </div>
+    <div class="status-pills" id="statusPills">
+      <span class="pill">載入角色清單中...</span>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <nav class="tabs" id="tabNav">
+    <button class="tab-btn active" data-tab="tab-char">① 角色與點數</button>
+    <button class="tab-btn" data-tab="tab-items">② 道具與背包</button>
+    <button class="tab-btn" data-tab="tab-map">③ 地圖傳送</button>
+    <button class="tab-btn" data-tab="tab-pets">④ 夥伴管理</button>
+    <button class="tab-btn" data-tab="tab-skills">⑤ 技能與任務旗標</button>
+    <button class="tab-btn" data-tab="tab-mall">⑥ 商城上架與自訂禮包</button>
+  </nav>
+
+  <!-- TAB 1: Character & Points -->
+  <section id="tab-char" class="tab-panel active">
+    <div class="grid-2">
+      <div class="card">
+        <h3>💎 商城點數 (IM) 與金幣 <span class="badge purple">線上／離線皆可修改</span></h3>
+        <div class="sub-note">線上角色將即時同步至客戶端並寫入 MariaDB；離線角色直接更新資料庫。</div>
+        <div class="form-row">
+          <div class="field">
+            <label>商城點數 IM（設定值）</label>
+            <input type="number" id="inIm" min="0" max="2000000000" value="0">
+          </div>
+          <button class="btn btn-accent" id="btnSetIm">設定 IM</button>
+          <button class="btn btn-secondary btn-sm" onclick="addPoints({addIm: 1000})">+1,000</button>
+          <button class="btn btn-secondary btn-sm" onclick="addPoints({addIm: 10000})">+10,000</button>
+          <button class="btn btn-secondary btn-sm" onclick="addPoints({addIm: 100000})">+100,000</button>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label>金幣 Gold（設定值）</label>
+            <input type="number" id="inGold" min="0" max="999999999" value="0">
+          </div>
+          <button class="btn btn-warn" id="btnSetGold">設定金幣</button>
+          <button class="btn btn-secondary btn-sm" onclick="addPoints({addGold: 100000})">+10萬</button>
+          <button class="btn btn-secondary btn-sm" onclick="addPoints({addGold: 1000000})">+100萬</button>
+          <button class="btn btn-secondary btn-sm" onclick="addPoints({addGold: 10000000})">+1000萬</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>⚡ 快捷操作 <span class="badge green">線上即時</span></h3>
+        <div class="sub-note">單機除錯與防卡點常用一鍵指令。</div>
+        <div class="form-row">
+          <button class="btn btn-success" onclick="doQuick('heal')">❤️ 角色＋夥伴全補滿</button>
+          <button class="btn btn-warn" onclick="doQuick('escape_battle')">🏃 強制脫戰</button>
+          <button class="btn btn-danger" onclick="doQuick('unstuck')">🆘 解除卡點（回威靈村）</button>
+          <button class="btn btn-secondary" onclick="doQuick('save')">💾 強制存檔</button>
+        </div>
+        <div class="form-row" style="margin-top: 12px;">
+          <div class="field">
+            <label>和平拉麵免遇敵（分鐘）</label>
+            <input type="number" id="inPeaceMin" min="1" max="1440" value="60" style="width:110px;">
+          </div>
+          <button class="btn" onclick="doQuick('peace_ramen_on')">🍜 開啟免遇敵</button>
+          <button class="btn btn-secondary" onclick="doQuick('peace_ramen_off')">關閉免遇敵</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>📊 角色等級與屬性編輯 <span class="badge green">即時同步 AC 8,1</span></h3>
+      <div class="form-row">
+        <div class="field"><label>等級 Level</label><input type="number" id="stLevel" min="1" max="199" style="width:85px;"></div>
+        <div class="field"><label>增加經驗 addExp</label><input type="number" id="stAddExp" min="0" value="0" style="width:120px;"></div>
+        <div class="field"><label>力量 STR</label><input type="number" id="stStr" min="1" max="9999" style="width:85px;"></div>
+        <div class="field"><label>體質 CON</label><input type="number" id="stCon" min="1" max="9999" style="width:85px;"></div>
+        <div class="field"><label>智力 INT</label><input type="number" id="stInt" min="1" max="9999" style="width:85px;"></div>
+        <div class="field"><label>智慧 WIS</label><input type="number" id="stWis" min="1" max="9999" style="width:85px;"></div>
+        <div class="field"><label>敏捷 AGI</label><input type="number" id="stAgi" min="1" max="9999" style="width:85px;"></div>
+        <div class="field"><label>技能點</label><input type="number" id="stSp" min="0" max="65535" style="width:85px;"></div>
+        <div class="field"><label>潛能點</label><input type="number" id="stPot" min="0" max="65535" style="width:85px;"></div>
+        <div class="field">
+          <label>轉生</label>
+          <select id="stReborn">
+            <option value="false">未轉生</option>
+            <option value="true">已轉生</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>職業 Job</label>
+          <select id="stJob">
+            <option value="0">0 無職業</option>
+            <option value="1">1 殺手 (Killer)</option>
+            <option value="2">2 戰士 (Warrior)</option>
+            <option value="3">3 騎士 (Knight)</option>
+            <option value="4">4 智者 (Wit)</option>
+            <option value="5">5 牧師 (Priest)</option>
+            <option value="6">6 先知 (Seer)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <button class="btn" id="btnSaveStats">套用屬性與等級變更</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: Items & Bag -->
+  <section id="tab-items" class="tab-panel">
+    <div class="grid-2">
+      <div class="card">
+        <h3>🔍 道具中文搜尋與發放</h3>
+        <div class="form-row">
+          <input type="text" id="itemQuery" placeholder="輸入中文關鍵字或 ItemID（如：轉生丹、福袋、10093）" style="flex:1; min-width:180px;">
+          <select id="itemType">
+            <option value="all">全部分類</option>
+            <option value="equip">裝備</option>
+            <option value="material">材料</option>
+            <option value="box">禮盒福袋</option>
+            <option value="ticket">兌換卷卡</option>
+            <option value="rebirth">轉生丹</option>
+            <option value="consumable">功能消耗品</option>
+            <option value="furniture">家具</option>
+          </select>
+          <input type="number" id="giveQty" min="1" max="50" value="1" style="width:70px;" title="發放數量">
+          <button class="btn" id="btnSearchItems">搜尋</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>ID</th><th>道具名稱</th><th>類型</th><th>操作</th></tr>
+            </thead>
+            <tbody id="itemSearchBody">
+              <tr><td colspan="4" class="sub-note">請輸入關鍵字或點擊搜尋</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>🎒 角色背包（1..50 格）</span>
+          <button class="btn btn-danger btn-sm" id="btnClearBag">🗑️ 清空背包</button>
+        </h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>格</th><th>ItemID</th><th>名稱</th><th>數量</th><th>操作</th></tr>
+            </thead>
+            <tbody id="bagBody">
+              <tr><td colspan="5" class="sub-note">尚未載入角色背包</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: Maps & Teleport -->
+  <section id="tab-map" class="tab-panel">
+    <div class="card">
+      <h3>🧭 常用地點快速傳送</h3>
+      <div class="form-row">
+        <button class="btn btn-secondary" onclick="doTeleport(12000, 1000, 1000)">🏘️ 威靈村 (12000)</button>
+        <button class="btn btn-secondary" onclick="doTeleport(11000, 1000, 1000)">🌴 克蘭村 (11000)</button>
+        <button class="btn btn-secondary" onclick="doTeleport(13000, 1000, 1000)">⛪ 基督村 (13000)</button>
+        <button class="btn btn-secondary" onclick="doTeleport(11094, 1000, 1000)">🎡 遊樂場 (11094)</button>
+        <button class="btn btn-secondary" onclick="doTeleport(10066, 1000, 1000)">⚔️ 練功島 (10066)</button>
+      </div>
+      <div class="form-row" style="margin-top:10px;">
+        <div class="field"><label>自訂 MapID</label><input type="number" id="tpMapId" min="1" max="65535" value="12000" style="width:110px;"></div>
+        <div class="field"><label>X 座標（0 自動安全座標）</label><input type="number" id="tpX" min="0" max="65535" value="0" style="width:110px;"></div>
+        <div class="field"><label>Y 座標（0 自動安全座標）</label><input type="number" id="tpY" min="0" max="65535" value="0" style="width:110px;"></div>
+        <button class="btn" id="btnManualTp">🚀 立即傳送</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>🗺️ 地圖繁中名稱搜尋（SceneData.Dat）</h3>
+      <div class="form-row">
+        <input type="text" id="mapQuery" placeholder="輸入地名關鍵字或 MapID（如：威靈、克蘭、司徒華島、12000）" style="flex:1;">
+        <button class="btn" id="btnSearchMaps">搜尋地圖</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>MapID</th><th>繁中地名</th><th>操作</th></tr>
+          </thead>
+          <tbody id="mapSearchBody">
+            <tr><td colspan="3" class="sub-note">請輸入關鍵字或點擊搜尋</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: Pets -->
+  <section id="tab-pets" class="tab-panel">
+    <div class="card">
+      <h3>🐾 身上夥伴（1..4 格）</h3>
+      <div class="grid-2" id="petCards">
+        <div class="sub-note">目前角色沒有夥伴</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>🔍 夥伴／NPC 中文搜尋與召喚（自動配專武）</h3>
+      <div class="form-row">
+        <input type="text" id="npcQuery" placeholder="輸入夥伴名稱或 NpcID（如：蘿卡、妮絲、小蘭、17999）" style="flex:1;">
+        <div class="field"><label>召喚等級（0=預設）</label><input type="number" id="petSummonLv" min="0" max="199" value="0" style="width:100px;"></div>
+        <button class="btn" id="btnSearchNpcs">搜尋夥伴</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>NpcID</th><th>名稱</th><th>預設等級</th><th>HP / SP</th><th>操作</th></tr>
+          </thead>
+          <tbody id="npcSearchBody">
+            <tr><td colspan="5" class="sub-note">請輸入關鍵字或點擊搜尋</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: Skills & Quests -->
+  <section id="tab-skills" class="tab-panel">
+    <div class="grid-2">
+      <div class="card">
+        <h3>✨ 技能搜尋與學習（1..30 級）</h3>
+        <div class="form-row">
+          <input type="text" id="skillQuery" placeholder="輸入技能名稱或 SkillID" style="flex:1;">
+          <input type="number" id="skillLearnLv" min="1" max="30" value="10" style="width:75px;" title="學習等級">
+          <button class="btn" id="btnSearchSkills">搜尋</button>
+        </div>
+        <div class="table-wrap" style="max-height:240px; margin-bottom:14px;">
+          <table>
+            <thead><tr><th>SkillID</th><th>技能名</th><th>SP</th><th>操作</th></tr></thead>
+            <tbody id="skillSearchBody"><tr><td colspan="4" class="sub-note">請輸入關鍵字搜尋</td></tr></tbody>
+          </table>
+        </div>
+        <h3>📘 已學技能清單</h3>
+        <div class="table-wrap" style="max-height:240px;">
+          <table>
+            <thead><tr><th>SkillID</th><th>技能名</th><th>目前等級</th><th>調整</th></tr></thead>
+            <tbody id="learnedSkillsBody"><tr><td colspan="4" class="sub-note">尚無技能</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>🚩 任務旗標（charquest）管理</h3>
+        <div class="sub-note">將旗標值設為 0 會刪除該任務旗標紀錄。</div>
+        <div class="form-row">
+          <div class="field"><label>QuestID</label><input type="number" id="inQuestId" min="1" max="65535" style="width:110px;"></div>
+          <div class="field"><label>旗標值 Value（0=刪除）</label><input type="number" id="inQuestVal" min="0" value="1" style="width:130px;"></div>
+          <button class="btn" id="btnSetQuest">寫入旗標</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>QuestID</th><th>Value</th><th>操作</th></tr></thead>
+            <tbody id="questsBody"><tr><td colspan="3" class="sub-note">尚無任務旗標</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 6: Mall Catalog & Custom Boxes -->
+  <section id="tab-mall" class="tab-panel">
+    <div class="card">
+      <h3>
+        <span>🛒 商城動態上架管理（data/mall.csv 熱重載）</span>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-secondary btn-sm" id="btnReloadMall">重新讀取</button>
+          <button class="btn btn-success btn-sm" id="btnSaveMall">💾 儲存並熱重載商城</button>
+        </div>
+      </h3>
+      <div class="sub-note">修改完成後按「儲存並熱重載商城」，會原子寫回 data/mall.csv 並即時推送 AC 75,1 給所有線上玩家。</div>
+      <div class="form-row">
+        <input type="number" id="mallAddId" placeholder="ItemID" style="width:100px;">
+        <input type="text" id="mallAddName" placeholder="商品顯示名稱（可留空自動取）" style="width:180px;">
+        <input type="number" id="mallAddCount" placeholder="數量" value="1" min="1" max="255" style="width:70px;">
+        <input type="number" id="mallAddCost" placeholder="價格 IM" value="10" min="0" max="65535" style="width:90px;">
+        <input type="number" id="mallAddDiscount" placeholder="折扣%" value="100" min="0" max="100" style="width:75px;">
+        <select id="mallAddCat" title="分類">
+          <option value="1">1 裝備</option>
+          <option value="2">2 藥水/消耗</option>
+          <option value="3" selected>3 禮盒/功能</option>
+          <option value="4">4 夥伴/其他</option>
+        </select>
+        <button class="btn" id="btnMallAddRow">＋ 新增至清單</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>排序</th><th>ItemID</th><th>名稱</th><th>數量</th><th>價格(IM)</th><th>折扣</th><th>標籤</th><th>分類</th><th>操作</th></tr>
+          </thead>
+          <tbody id="mallCatalogBody">
+            <tr><td colspan="9" class="sub-note">載入中...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <span>🎁 自訂禮包內容覆蓋（data/custom_boxes.csv 熱重載）</span>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-secondary btn-sm" id="btnReloadBoxes">重新讀取</button>
+          <button class="btn btn-success btn-sm" id="btnSaveBoxes">💾 儲存並熱重載禮包</button>
+        </div>
+      </h3>
+      <div class="sub-note">覆蓋表優先權高於預設動態解析。fixed = 必開固定獎勵；random = 依權重隨機抽一項。</div>
+      <div class="form-row">
+        <input type="number" id="boxAddBoxId" placeholder="禮盒 ItemID" style="width:110px;">
+        <select id="boxAddMode">
+          <option value="fixed">fixed（固定全給）</option>
+          <option value="random">random（權重隨機）</option>
+        </select>
+        <input type="number" id="boxAddRewardId" placeholder="獎勵 ItemID" style="width:110px;">
+        <input type="number" id="boxAddQty" placeholder="數量" value="1" min="1" max="255" style="width:70px;">
+        <input type="number" id="boxAddWeight" placeholder="權重" value="100" min="0" style="width:80px;">
+        <button class="btn" id="btnBoxAddRow">＋ 新增覆蓋規則</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>禮盒 ID</th><th>禮盒名稱</th><th>模式</th><th>獎勵 ID</th><th>獎勵名稱</th><th>數量</th><th>權重</th><th>操作</th></tr>
+          </thead>
+          <tbody id="customBoxesBody">
+            <tr><td colspan="8" class="sub-note">尚未設定自訂禮包覆蓋</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast-container" id="toasts"></div>
+
+<script>
+(function () {
+  var state = {
+    characters: [],
+    selectedCharId: 0,
+    charDetail: null,
+    mallItems: [],
+    customBoxes: []
+  };
+
+  function $(id) { return document.getElementById(id); }
+
+  function escHtml(s) {
+    if (s === null || s === undefined) return "";
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function toast(msg, isErr) {
+    var box = $("toasts");
+    var el = document.createElement("div");
+    el.className = "toast " + (isErr ? "err" : "ok");
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(function () {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 3200);
+  }
+
+  function apiGet(url) {
+    return fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); });
+  }
+
+  function apiPost(url, payload) {
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(payload || {})
+    }).then(function (r) { return r.json(); });
+  }
+
+  function requireCharId() {
+    if (!state.selectedCharId) {
+      toast("請先在頂部選擇一位角色", true);
+      return 0;
+    }
+    return state.selectedCharId;
+  }
+
+  // Tabs
+  var tabBtns = document.querySelectorAll(".tab-btn");
+  for (var i = 0; i < tabBtns.length; i++) {
+    tabBtns[i].addEventListener("click", function () {
+      var target = this.getAttribute("data-tab");
+      for (var j = 0; j < tabBtns.length; j++) tabBtns[j].classList.remove("active");
+      this.classList.add("active");
+      var panels = document.querySelectorAll(".tab-panel");
+      for (var k = 0; k < panels.length; k++) panels[k].classList.remove("active");
+      $(target).classList.add("active");
+      if (target === "tab-mall") {
+        loadMallCatalog();
+        loadCustomBoxes();
+      }
+    });
+  }
+
+  function loadCharacters(keepSelection) {
+    return apiGet("/api/characters").then(function (res) {
+      if (!res.ok) {
+        toast(res.error || "讀取角色清單失敗", true);
+        return;
+      }
+      state.characters = res.characters || [];
+      var sel = $("charSelect");
+      var prev = keepSelection ? state.selectedCharId : 0;
+      sel.innerHTML = "";
+      if (state.characters.length === 0) {
+        var opt0 = document.createElement("option");
+        opt0.value = "0";
+        opt0.textContent = "目前無任何角色（請先登入遊戲）";
+        sel.appendChild(opt0);
+        state.selectedCharId = 0;
+        renderStatusPills(null);
+        return;
+      }
+      var foundPrev = false;
+      for (var i = 0; i < state.characters.length; i++) {
+        var c = state.characters[i];
+        var opt = document.createElement("option");
+        opt.value = String(c.charId);
+        var badge = c.online ? "🟢" : "⚪";
+        var lvTxt = c.online ? (" Lv." + c.level) : " (離線)";
+        opt.textContent = badge + " " + c.name + lvTxt + " [ID:" + c.charId + "] - " + c.mapName;
+        sel.appendChild(opt);
+        if (prev && c.charId === prev) foundPrev = true;
+      }
+      state.selectedCharId = foundPrev ? prev : state.characters[0].charId;
+      sel.value = String(state.selectedCharId);
+      return loadCharDetail(state.selectedCharId);
+    }).catch(function (e) {
+      toast("連線失敗: " + e.message, true);
+    });
+  }
+
+  function loadCharDetail(charId) {
+    if (!charId) return Promise.resolve();
+    return apiGet("/api/character?charId=" + encodeURIComponent(charId)).then(function (res) {
+      if (!res.ok) {
+        toast(res.error || "讀取角色詳情失敗", true);
+        return;
+      }
+      state.charDetail = res.character;
+      renderCharDetail(res.character);
+    });
+  }
+
+  function renderStatusPills(c) {
+    var wrap = $("statusPills");
+    if (!c) {
+      wrap.innerHTML = '<span class="pill offline">未選擇角色</span>';
+      return;
+    }
+    var html = "";
+    html += '<span class="pill ' + (c.online ? "" : "offline") + '">' + (c.online ? "🟢 線上" : "⚪ 離線") + ' Lv.<b>' + c.level + '</b></span>';
+    html += '<span class="pill">🗺️ <b>' + escHtml(c.mapName) + '</b> (' + c.mapId + ')</span>';
+    html += '<span class="pill gold">🪙 <b>' + Number(c.gold).toLocaleString() + '</b></span>';
+    html += '<span class="pill im">💎 IM <b>' + Number(c.im).toLocaleString() + '</b></span>';
+    if (c.online) {
+      html += '<span class="pill hp">HP <b>' + c.curHp + '/' + c.fullHp + '</b> | SP <b>' + c.curSp + '/' + c.fullSp + '</b></span>';
+    }
+    if (c.inBattle) {
+      html += '<span class="pill battle">⚔️ 戰鬥中</span>';
+    }
+    if (c.peaceRamenMin > 0) {
+      html += '<span class="pill">🍜 免遇敵 ' + c.peaceRamenMin + 'm</span>';
+    }
+    wrap.innerHTML = html;
+  }
+
+  function renderCharDetail(c) {
+    renderStatusPills(c);
+    $("inIm").value = c.im;
+    $("inGold").value = c.gold;
+    $("stLevel").value = c.level;
+    $("stAddExp").value = 0;
+    $("stStr").value = c.str;
+    $("stCon").value = c.con;
+    $("stInt").value = c.int;
+    $("stWis").value = c.wis;
+    $("stAgi").value = c.agi;
+    $("stSp").value = c.skillPoints;
+    $("stPot").value = c.potential;
+    $("stReborn").value = c.reborn ? "true" : "false";
+    $("stJob").value = String(c.job || 0);
+
+    // Bag
+    var bagBody = $("bagBody");
+    var bag = c.bag || [];
+    if (bag.length === 0) {
+      bagBody.innerHTML = '<tr><td colspan="5" class="sub-note">' + (c.online ? "背包為空" : "離線角色無法顯示即時背包") + '</td></tr>';
+    } else {
+      var bHtml = "";
+      for (var i = 0; i < bag.length; i++) {
+        var b = bag[i];
+        bHtml += '<tr>' +
+          '<td class="mono">' + b.slot + '</td>' +
+          '<td class="mono">' + b.itemId + '</td>' +
+          '<td>' + escHtml(b.name) + '</td>' +
+          '<td class="mono">' + b.qty + '</td>' +
+          '<td><button class="btn btn-danger btn-sm" onclick="deleteBagSlot(' + b.slot + ')">刪除</button></td>' +
+          '</tr>';
+      }
+      bagBody.innerHTML = bHtml;
+    }
+
+    // Pets
+    var petWrap = $("petCards");
+    var pets = c.pets || [];
+    if (pets.length === 0) {
+      petWrap.innerHTML = '<div class="sub-note">' + (c.online ? "目前沒有夥伴" : "離線角色無法管理夥伴") + '</div>';
+    } else {
+      var pHtml = "";
+      for (var p = 0; p < pets.length; p++) {
+        var pt = pets[p];
+        pHtml += '<div class="pet-card">' +
+          '<div class="pet-header">' +
+            '<span>格 #' + pt.slot + ' ' + escHtml(pt.name) + ' <span class="mono" style="color:#94a3b8;">(#' + pt.npcId + ')</span></span>' +
+            '<span>' + (pt.isActive ? '<span class="badge green">出戰中</span> ' : '') + (pt.reborn ? '<span class="badge purple">已轉生</span>' : '') + '</span>' +
+          '</div>' +
+          '<div class="sub-note">HP ' + pt.curHp + '/' + pt.fullHp + ' | SP ' + pt.curSp + '/' + pt.fullSp + ' | 專武/裝備: [' + (pt.equipIds || []).join(', ') + ']</div>' +
+          '<div class="form-row">' +
+            '<div class="field"><label>等級</label><input type="number" id="petLv_' + pt.slot + '" value="' + pt.level + '" min="1" max="199" class="inline-input"></div>' +
+            '<div class="field"><label>友好度</label><input type="number" id="petAmity_' + pt.slot + '" value="' + pt.amity + '" min="0" max="100" class="inline-input"></div>' +
+            '<div class="field"><label>原地轉生 NpcID</label><input type="number" id="petReborn_' + pt.slot + '" placeholder="如 31082" class="inline-input"></div>' +
+          '</div>' +
+          '<div class="form-row">' +
+            '<button class="btn btn-sm" onclick="updatePet(' + pt.slot + ', false)">儲存等級/友好</button>' +
+            '<button class="btn btn-success btn-sm" onclick="quickPet(' + pt.slot + ', {heal:true})">補滿</button>' +
+            '<button class="btn btn-secondary btn-sm" onclick="quickPet(' + pt.slot + ', {setActive:true})">設為出戰</button>' +
+            '<button class="btn btn-accent btn-sm" onclick="rebornPet(' + pt.slot + ')">原地轉生</button>' +
+            '<button class="btn btn-danger btn-sm" onclick="removePet(' + pt.slot + ')">移除</button>' +
+          '</div>' +
+        '</div>';
+      }
+      petWrap.innerHTML = pHtml;
+    }
+
+    // Skills
+    var skBody = $("learnedSkillsBody");
+    var skills = c.skills || [];
+    if (skills.length === 0) {
+      skBody.innerHTML = '<tr><td colspan="4" class="sub-note">尚無已學技能</td></tr>';
+    } else {
+      var sHtml = "";
+      for (var s = 0; s < skills.length; s++) {
+        var sk = skills[s];
+        sHtml += '<tr>' +
+          '<td class="mono">' + sk.skillId + '</td>' +
+          '<td>' + escHtml(sk.name) + '</td>' +
+          '<td class="mono">Lv.' + sk.level + '</td>' +
+          '<td>' +
+            '<input type="number" id="skLv_' + sk.skillId + '" value="' + sk.level + '" min="1" max="30" class="inline-input"> ' +
+            '<button class="btn btn-sm" onclick="setSkill(' + sk.skillId + ', document.getElementById(\'skLv_' + sk.skillId + '\').value)">更新</button>' +
+          '</td>' +
+        '</tr>';
+      }
+      skBody.innerHTML = sHtml;
+    }
+
+    // Quests
+    var qBody = $("questsBody");
+    var quests = c.quests || [];
+    if (quests.length === 0) {
+      qBody.innerHTML = '<tr><td colspan="3" class="sub-note">尚無任務旗標</td></tr>';
+    } else {
+      var qHtml = "";
+      for (var q = 0; q < quests.length; q++) {
+        var qf = quests[q];
+        qHtml += '<tr>' +
+          '<td class="mono">' + qf.questId + '</td>' +
+          '<td class="mono">' + qf.value + '</td>' +
+          '<td><button class="btn btn-danger btn-sm" onclick="setQuest(' + qf.questId + ', 0)">刪除 (設0)</button></td>' +
+        '</tr>';
+      }
+      qBody.innerHTML = qHtml;
+    }
+  }
+
+  // Event bindings
+  $("charSelect").addEventListener("change", function () {
+    state.selectedCharId = parseInt(this.value, 10) || 0;
+    loadCharDetail(state.selectedCharId);
+  });
+  $("btnRefreshAll").addEventListener("click", function () {
+    loadCharacters(true).then(function () { toast("已刷新最新狀態"); });
+  });
+
+  // Tab 1 actions
+  window.addPoints = function (delta) {
+    var cid = requireCharId(); if (!cid) return;
+    var payload = { charId: cid };
+    if (delta.addIm !== undefined) payload.addIm = delta.addIm;
+    if (delta.addGold !== undefined) payload.addGold = delta.addGold;
+    apiPost("/api/char/points", payload).then(function (r) {
+      if (!r.ok) return toast(r.error || "更新失敗", true);
+      toast("點數已更新：IM=" + r.im + " / Gold=" + r.gold);
+      loadCharDetail(cid);
+    });
+  };
+  $("btnSetIm").addEventListener("click", function () {
+    var cid = requireCharId(); if (!cid) return;
+    apiPost("/api/char/points", { charId: cid, im: parseInt($("inIm").value, 10) || 0 }).then(function (r) {
+      if (!r.ok) return toast(r.error || "設定 IM 失敗", true);
+      toast("IM 點數已設為 " + r.im);
+      loadCharDetail(cid);
+    });
+  });
+  $("btnSetGold").addEventListener("click", function () {
+    var cid = requireCharId(); if (!cid) return;
+    apiPost("/api/char/points", { charId: cid, gold: parseInt($("inGold").value, 10) || 0 }).then(function (r) {
+      if (!r.ok) return toast(r.error || "設定金幣失敗", true);
+      toast("金幣已設為 " + r.gold);
+      loadCharDetail(cid);
+    });
+  });
+  $("btnSaveStats").addEventListener("click", function () {
+    var cid = requireCharId(); if (!cid) return;
+    var payload = {
+      charId: cid,
+      level: parseInt($("stLevel").value, 10) || 1,
+      addExp: parseInt($("stAddExp").value, 10) || 0,
+      str: parseInt($("stStr").value, 10) || 1,
+      con: parseInt($("stCon").value, 10) || 1,
+      int: parseInt($("stInt").value, 10) || 1,
+      wis: parseInt($("stWis").value, 10) || 1,
+      agi: parseInt($("stAgi").value, 10) || 1,
+      skillPoints: parseInt($("stSp").value, 10) || 0,
+      potential: parseInt($("stPot").value, 10) || 0,
+      reborn: $("stReborn").value === "true",
+      job: parseInt($("stJob").value, 10) || 0
+    };
+    apiPost("/api/char/stats", payload).then(function (r) {
+      if (!r.ok) return toast(r.error || "修改屬性失敗", true);
+      toast("已套用屬性（Lv." + r.level + "）");
+      loadCharDetail(cid);
+    });
+  });
+  window.doQuick = function (action) {
+    var cid = requireCharId(); if (!cid) return;
+    var payload = { charId: cid, action: action };
+    if (action === "peace_ramen_on") payload.minutes = parseInt($("inPeaceMin").value, 10) || 60;
+    apiPost("/api/char/quick", payload).then(function (r) {
+      if (!r.ok) return toast(r.error || "快捷指令失敗", true);
+      toast(r.message || "執行成功");
+      loadCharDetail(cid);
+    });
+  };
+
+  // Tab 2 actions
+  function searchItems() {
+    var q = $("itemQuery").value.trim();
+    var t = $("itemType").value;
+    apiGet("/api/search/items?q=" + encodeURIComponent(q) + "&type=" + encodeURIComponent(t) + "&limit=60").then(function (r) {
+      if (!r.ok) return toast(r.error || "搜尋失敗", true);
+      var items = r.items || [];
+      var body = $("itemSearchBody");
+      if (items.length === 0) {
+        body.innerHTML = '<tr><td colspan="4" class="sub-note">查無符合道具</td></tr>';
+        return;
+      }
+      var html = "";
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        html += '<tr>' +
+          '<td class="mono">' + it.itemId + '</td>' +
+          '<td title="' + escHtml(it.desc) + '">' + escHtml(it.name) + '</td>' +
+          '<td class="mono">T' + it.type + (it.wearAt ? '/W' + it.wearAt : '') + '</td>' +
+          '<td><button class="btn btn-sm" onclick="giveItem(' + it.itemId + ')">發放</button></td>' +
+        '</tr>';
+      }
+      body.innerHTML = html;
+    });
+  }
+  $("btnSearchItems").addEventListener("click", searchItems);
+  $("itemQuery").addEventListener("keydown", function (e) { if (e.key === "Enter") searchItems(); });
+  $("itemType").addEventListener("change", searchItems);
+
+  window.giveItem = function (itemId) {
+    var cid = requireCharId(); if (!cid) return;
+    var qty = parseInt($("giveQty").value, 10) || 1;
+    apiPost("/api/char/give-item", { charId: cid, itemId: itemId, qty: qty }).then(function (r) {
+      if (!r.ok) return toast(r.error || "發放失敗", true);
+      toast("已發放 " + r.name + " x" + r.qty);
+      loadCharDetail(cid);
+    });
+  };
+  window.deleteBagSlot = function (slot) {
+    var cid = requireCharId(); if (!cid) return;
+    apiPost("/api/char/bag-delete", { charId: cid, slot: slot }).then(function (r) {
+      if (!r.ok) return toast(r.error || "刪除失敗", true);
+      toast("已刪除背包第 " + slot + " 格");
+      loadCharDetail(cid);
+    });
+  };
+  $("btnClearBag").addEventListener("click", function () {
+    var cid = requireCharId(); if (!cid) return;
+    if (!confirm("確定要清空此角色背包所有 1..50 格道具嗎？此動作無法復原。")) return;
+    apiPost("/api/char/bag-delete", { charId: cid, slot: 0 }).then(function (r) {
+      if (!r.ok) return toast(r.error || "清空失敗", true);
+      toast("已清空背包（共移除 " + r.removed + " 格）");
+      loadCharDetail(cid);
+    });
+  });
+
+  // Tab 3 actions
+  function searchMaps() {
+    var q = $("mapQuery").value.trim();
+    apiGet("/api/search/maps?q=" + encodeURIComponent(q) + "&limit=60").then(function (r) {
+      if (!r.ok) return toast(r.error || "搜尋地圖失敗", true);
+      var maps = r.maps || [];
+      var body = $("mapSearchBody");
+      if (maps.length === 0) {
+        body.innerHTML = '<tr><td colspan="3" class="sub-note">查無符合地圖</td></tr>';
+        return;
+      }
+      var html = "";
+      for (var i = 0; i < maps.length; i++) {
+        var m = maps[i];
+        html += '<tr>' +
+          '<td class="mono">' + m.mapId + '</td>' +
+          '<td>' + escHtml(m.name) + '</td>' +
+          '<td><button class="btn btn-sm" onclick="doTeleport(' + m.mapId + ', 0, 0)">傳送</button></td>' +
+        '</tr>';
+      }
+      body.innerHTML = html;
+    });
+  }
+  $("btnSearchMaps").addEventListener("click", searchMaps);
+  $("mapQuery").addEventListener("keydown", function (e) { if (e.key === "Enter") searchMaps(); });
+
+  window.doTeleport = function (mapId, x, y) {
+    var cid = requireCharId(); if (!cid) return;
+    apiPost("/api/char/teleport", { charId: cid, mapId: mapId, x: x || 0, y: y || 0 }).then(function (r) {
+      if (!r.ok) return toast(r.error || "傳送失敗", true);
+      toast("已傳送至 " + r.mapName + " (" + r.mapId + " @ " + r.x + "," + r.y + ")");
+      loadCharDetail(cid);
+    });
+  };
+  $("btnManualTp").addEventListener("click", function () {
+    doTeleport(parseInt($("tpMapId").value, 10) || 0, parseInt($("tpX").value, 10) || 0, parseInt($("tpY").value, 10) || 0);
+  });
+
+  // Tab 4 actions
+  function searchNpcs() {
+    var q = $("npcQuery").value.trim();
+    apiGet("/api/search/npcs?q=" + encodeURIComponent(q) + "&limit=60").then(function (r) {
+      if (!r.ok) return toast(r.error || "搜尋夥伴失敗", true);
+      var npcs = r.npcs || [];
+      var body = $("npcSearchBody");
+      if (npcs.length === 0) {
+        body.innerHTML = '<tr><td colspan="5" class="sub-note">查無符合夥伴</td></tr>';
+        return;
+      }
+      var html = "";
+      for (var i = 0; i < npcs.length; i++) {
+        var n = npcs[i];
+        html += '<tr>' +
+          '<td class="mono">' + n.npcId + '</td>' +
+          '<td>' + escHtml(n.name) + '</td>' +
+          '<td class="mono">Lv.' + n.level + '</td>' +
+          '<td class="mono">' + n.hp + ' / ' + n.sp + '</td>' +
+          '<td><button class="btn btn-sm" onclick="addPet(' + n.npcId + ')">召喚</button></td>' +
+        '</tr>';
+      }
+      body.innerHTML = html;
+    });
+  }
+  $("btnSearchNpcs").addEventListener("click", searchNpcs);
+  $("npcQuery").addEventListener("keydown", function (e) { if (e.key === "Enter") searchNpcs(); });
+
+  window.addPet = function (npcId) {
+    var cid = requireCharId(); if (!cid) return;
+    var lv = parseInt($("petSummonLv").value, 10) || 0;
+    apiPost("/api/char/pet/add", { charId: cid, npcId: npcId, level: lv }).then(function (r) {
+      if (!r.ok) return toast(r.error || "召喚失敗", true);
+      toast("已召喚 " + r.name + "（格 #" + r.slot + "）");
+      loadCharDetail(cid);
+    });
+  };
+  window.updatePet = function (slot) {
+    var cid = requireCharId(); if (!cid) return;
+    var lv = parseInt($("petLv_" + slot).value, 10) || 1;
+    var amity = parseInt($("petAmity_" + slot).value, 10) || 0;
+    apiPost("/api/char/pet/update", { charId: cid, slot: slot, level: lv, amity: amity }).then(function (r) {
+      if (!r.ok) return toast(r.error || "更新夥伴失敗", true);
+      toast("已更新夥伴 #" + slot + "（Lv." + r.level + ", 友好 " + r.amity + "）");
+      loadCharDetail(cid);
+    });
+  };
+  window.quickPet = function (slot, extra) {
+    var cid = requireCharId(); if (!cid) return;
+    var payload = { charId: cid, slot: slot };
+    for (var k in extra) payload[k] = extra[k];
+    apiPost("/api/char/pet/update", payload).then(function (r) {
+      if (!r.ok) return toast(r.error || "操作夥伴失敗", true);
+      toast("已更新夥伴 #" + slot);
+      loadCharDetail(cid);
+    });
+  };
+  window.rebornPet = function (slot) {
+    var cid = requireCharId(); if (!cid) return;
+    var rid = parseInt($("petReborn_" + slot).value, 10) || 0;
+    if (!rid) return toast("請先填入轉生後目標 NpcID（例如 31082）", true);
+    apiPost("/api/char/pet/update", { charId: cid, slot: slot, rebornNpcId: rid }).then(function (r) {
+      if (!r.ok) return toast(r.error || "原地轉生失敗", true);
+      toast("夥伴 #" + slot + " 已原地轉生為 " + r.name + " (#" + r.npcId + ")");
+      loadCharDetail(cid);
+    });
+  };
+  window.removePet = function (slot) {
+    var cid = requireCharId(); if (!cid) return;
+    if (!confirm("確定要移除第 " + slot + " 格夥伴嗎？")) return;
+    apiPost("/api/char/pet/update", { charId: cid, slot: slot, remove: true }).then(function (r) {
+      if (!r.ok) return toast(r.error || "移除夥伴失敗", true);
+      toast("已移除夥伴 #" + slot);
+      loadCharDetail(cid);
+    });
+  };
+
+  // Tab 5 actions
+  function searchSkills() {
+    var q = $("skillQuery").value.trim();
+    apiGet("/api/search/skills?q=" + encodeURIComponent(q) + "&limit=60").then(function (r) {
+      if (!r.ok) return toast(r.error || "搜尋技能失敗", true);
+      var list = r.skills || [];
+      var body = $("skillSearchBody");
+      if (list.length === 0) {
+        body.innerHTML = '<tr><td colspan="4" class="sub-note">查無符合技能</td></tr>';
+        return;
+      }
+      var html = "";
+      for (var i = 0; i < list.length; i++) {
+        var sk = list[i];
+        html += '<tr>' +
+          '<td class="mono">' + sk.skillId + '</td>' +
+          '<td>' + escHtml(sk.name) + '</td>' +
+          '<td class="mono">' + sk.spCost + '</td>' +
+          '<td><button class="btn btn-sm" onclick="setSkill(' + sk.skillId + ', document.getElementById(\'skillLearnLv\').value)">學習</button></td>' +
+        '</tr>';
+      }
+      body.innerHTML = html;
+    });
+  }
+  $("btnSearchSkills").addEventListener("click", searchSkills);
+  $("skillQuery").addEventListener("keydown", function (e) { if (e.key === "Enter") searchSkills(); });
+
+  window.setSkill = function (skillId, lv) {
+    var cid = requireCharId(); if (!cid) return;
+    apiPost("/api/char/skill/set", { charId: cid, skillId: skillId, level: parseInt(lv, 10) || 1 }).then(function (r) {
+      if (!r.ok) return toast(r.error || "設定技能失敗", true);
+      toast("已設定技能 " + r.name + " Lv." + r.level);
+      loadCharDetail(cid);
+    });
+  };
+  window.setQuest = function (questId, value) {
+    var cid = requireCharId(); if (!cid) return;
+    apiPost("/api/char/quest/set", { charId: cid, questId: questId, value: value }).then(function (r) {
+      if (!r.ok) return toast(r.error || "設定任務旗標失敗", true);
+      toast("任務旗標 #" + r.questId + " 已設為 " + r.value);
+      loadCharDetail(cid);
+    });
+  };
+  $("btnSetQuest").addEventListener("click", function () {
+    var qid = parseInt($("inQuestId").value, 10) || 0;
+    var val = parseInt($("inQuestVal").value, 10) || 0;
+    if (!qid) return toast("請輸入有效的 QuestID", true);
+    setQuest(qid, val);
+  });
+
+  // Tab 6 actions - Mall Catalog
+  function loadMallCatalog() {
+    apiGet("/api/mall/catalog").then(function (r) {
+      if (!r.ok) return toast(r.error || "讀取商城目錄失敗", true);
+      state.mallItems = r.items || [];
+      renderMallCatalog();
+    });
+  }
+  function renderMallCatalog() {
+    var body = $("mallCatalogBody");
+    if (state.mallItems.length === 0) {
+      body.innerHTML = '<tr><td colspan="9" class="sub-note">商城目錄為空</td></tr>';
+      return;
+    }
+    var html = "";
+    for (var i = 0; i < state.mallItems.length; i++) {
+      var m = state.mallItems[i];
+      html += '<tr>' +
+        '<td><input type="number" class="inline-input" value="' + m.order + '" onchange="editMall(' + i + ',\'order\',this.value)"></td>' +
+        '<td class="mono">' + m.itemId + '</td>' +
+        '<td><input type="text" class="inline-input-wide" value="' + escHtml(m.name) + '" onchange="editMall(' + i + ',\'name\',this.value)"></td>' +
+        '<td><input type="number" class="inline-input" value="' + m.count + '" min="1" max="255" onchange="editMall(' + i + ',\'count\',this.value)"></td>' +
+        '<td><input type="number" class="inline-input" value="' + m.cost + '" min="0" max="65535" onchange="editMall(' + i + ',\'cost\',this.value)"></td>' +
+        '<td><input type="number" class="inline-input" value="' + m.discount + '" min="0" max="100" onchange="editMall(' + i + ',\'discount\',this.value)"></td>' +
+        '<td><input type="number" class="inline-input" value="' + m.tag + '" min="0" max="255" onchange="editMall(' + i + ',\'tag\',this.value)"></td>' +
+        '<td><input type="number" class="inline-input" value="' + m.category + '" min="1" max="255" onchange="editMall(' + i + ',\'category\',this.value)"></td>' +
+        '<td><button class="btn btn-danger btn-sm" onclick="removeMallRow(' + i + ')">下架</button></td>' +
+      '</tr>';
+    }
+    body.innerHTML = html;
+  }
+  window.editMall = function (idx, field, val) {
+    if (!state.mallItems[idx]) return;
+    state.mallItems[idx][field] = (field === "name") ? val : (parseInt(val, 10) || 0);
+  };
+  window.removeMallRow = function (idx) {
+    var row = state.mallItems[idx];
+    if (!row) return;
+    if (!confirm("確定要下架商城商品 #" + row.itemId + " " + row.name + " 嗎？（按儲存後生效）")) return;
+    state.mallItems.splice(idx, 1);
+    renderMallCatalog();
+  };
+  $("btnMallAddRow").addEventListener("click", function () {
+    var itemId = parseInt($("mallAddId").value, 10) || 0;
+    if (!itemId) return toast("請輸入商品 ItemID", true);
+    state.mallItems.unshift({
+      itemId: itemId,
+      name: $("mallAddName").value.trim(),
+      count: parseInt($("mallAddCount").value, 10) || 1,
+      cost: parseInt($("mallAddCost").value, 10) || 0,
+      discount: parseInt($("mallAddDiscount").value, 10) || 100,
+      tag: 0,
+      category: parseInt($("mallAddCat").value, 10) || 3,
+      order: state.mallItems.length + 1
+    });
+    renderMallCatalog();
+    toast("已加入草稿清單，請按「儲存並熱重載商城」生效");
+  });
+  $("btnReloadMall").addEventListener("click", loadMallCatalog);
+  $("btnSaveMall").addEventListener("click", function () {
+    apiPost("/api/mall/save", { items: state.mallItems }).then(function (r) {
+      if (!r.ok) return toast(r.error || "儲存商城失敗", true);
+      toast("已儲存並熱重載商城（共 " + r.count + " 項商品）");
+      loadMallCatalog();
+    });
+  });
+
+  // Tab 6 actions - Custom Boxes
+  function loadCustomBoxes() {
+    apiGet("/api/mall/custom-boxes").then(function (r) {
+      if (!r.ok) return toast(r.error || "讀取自訂禮包失敗", true);
+      state.customBoxes = r.entries || [];
+      renderCustomBoxes();
+    });
+  }
+  function renderCustomBoxes() {
+    var body = $("customBoxesBody");
+    if (state.customBoxes.length === 0) {
+      body.innerHTML = '<tr><td colspan="8" class="sub-note">目前無自訂禮包覆蓋規則</td></tr>';
+      return;
+    }
+    var html = "";
+    for (var i = 0; i < state.customBoxes.length; i++) {
+      var e = state.customBoxes[i];
+      html += '<tr>' +
+        '<td class="mono">' + e.boxItemId + '</td>' +
+        '<td>' + escHtml(e.boxName || "") + '</td>' +
+        '<td>' +
+          '<select onchange="editBox(' + i + ',\'mode\',this.value)">' +
+            '<option value="fixed"' + (e.mode === "fixed" ? " selected" : "") + '>fixed</option>' +
+            '<option value="random"' + (e.mode === "random" ? " selected" : "") + '>random</option>' +
+          '</select>' +
+        '</td>' +
+        '<td class="mono">' + e.rewardItemId + '</td>' +
+        '<td>' + escHtml(e.rewardName || "") + '</td>' +
+        '<td><input type="number" class="inline-input" value="' + e.qty + '" min="1" max="255" onchange="editBox(' + i + ',\'qty\',this.value)"></td>' +
+        '<td><input type="number" class="inline-input" value="' + e.weight + '" min="0" onchange="editBox(' + i + ',\'weight\',this.value)"></td>' +
+        '<td><button class="btn btn-danger btn-sm" onclick="removeBoxRow(' + i + ')">刪除</button></td>' +
+      '</tr>';
+    }
+    body.innerHTML = html;
+  }
+  window.editBox = function (idx, field, val) {
+    if (!state.customBoxes[idx]) return;
+    state.customBoxes[idx][field] = (field === "mode") ? val : (parseInt(val, 10) || 0);
+  };
+  window.removeBoxRow = function (idx) {
+    state.customBoxes.splice(idx, 1);
+    renderCustomBoxes();
+  };
+  $("btnBoxAddRow").addEventListener("click", function () {
+    var bid = parseInt($("boxAddBoxId").value, 10) || 0;
+    var rid = parseInt($("boxAddRewardId").value, 10) || 0;
+    if (!bid || !rid) return toast("請輸入有效的禮盒 ItemID 與獎勵 ItemID", true);
+    state.customBoxes.push({
+      boxItemId: bid,
+      boxName: "",
+      mode: $("boxAddMode").value,
+      rewardItemId: rid,
+      rewardName: "",
+      qty: parseInt($("boxAddQty").value, 10) || 1,
+      weight: parseInt($("boxAddWeight").value, 10) || 100
+    });
+    renderCustomBoxes();
+    toast("已新增覆蓋規則草稿，請按「儲存並熱重載禮包」生效");
+  });
+  $("btnReloadBoxes").addEventListener("click", loadCustomBoxes);
+  $("btnSaveBoxes").addEventListener("click", function () {
+    apiPost("/api/mall/custom-boxes/save", { entries: state.customBoxes }).then(function (r) {
+      if (!r.ok) return toast(r.error || "儲存自訂禮包失敗", true);
+      toast("已儲存並熱重載自訂禮包（共 " + r.count + " 條規則）");
+      loadCustomBoxes();
+    });
+  });
+
+  // Initial load
+  loadCharacters(false);
+})();
+</script>
+</body>
+</html>

@@ -140,5 +140,12 @@ if ($Deploy) {
     Copy-Item (Join-Path $outDir 'wlo.pserver.core.pdb') (Join-Path $srvDir 'wlo.pserver.core.pdb') -Force
     Copy-Item (Join-Path $outDir 'Wonderland Private Server.exe') (Join-Path $srvDir 'Wonderland Private Server.exe') -Force
     Copy-Item (Join-Path $outDir 'Wonderland Private Server.pdb') (Join-Path $srvDir 'Wonderland Private Server.pdb') -Force
+    $gmPanelSrc = Join-Path $srcRoot 'data\gm_panel.html'
+    if (Test-Path $gmPanelSrc) {
+        $gmDataDst = Join-Path $srvDir 'data'
+        New-Item -ItemType Directory -Force -Path $gmDataDst | Out-Null
+        Copy-Item $gmPanelSrc (Join-Path $gmDataDst 'gm_panel.html') -Force
+        Write-Host "Deployed GM web panel to $gmDataDst\gm_panel.html"
+    }
     Write-Host "Deployed to $srvDir (previous binaries backed up with suffix .bak_$ts)"
 }

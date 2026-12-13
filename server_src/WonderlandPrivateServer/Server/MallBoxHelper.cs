@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using DataFiles;
 using Game;
@@ -10,6 +11,15 @@ using Wonderland_Private_Server.ActionCodes;
 
 namespace Server
 {
+	public sealed class CustomBoxEntry
+	{
+		public ushort BoxItemID;
+		public string Mode;
+		public ushort RewardItemID;
+		public byte Qty;
+		public int Weight;
+	}
+
 	public static class MallBoxHelper
 	{
 		public struct BoxReward
@@ -40,6 +50,230 @@ namespace Server
 
 		private static readonly object _rngLock = new object();
 		private static readonly Random _rng = new Random();
+
+		private static readonly object _customBoxLock = new object();
+		private static Dictionary<ushort, BoxReward[]> _customFixedBoxes = new Dictionary<ushort, BoxReward[]>();
+		private static Dictionary<ushort, WeightedReward[]> _customRandomBags = new Dictionary<ushort, WeightedReward[]>();
+		private static List<CustomBoxEntry> _customBoxEntries = new List<CustomBoxEntry>();
+		private static string _customBoxesCsvPath;
+
+		public static string CustomBoxesCsvPath
+		{
+			get { return _customBoxesCsvPath; }
+		}
+
+		public static int LoadCustomBoxes(string csvPath)
+		{
+			if (!string.IsNullOrEmpty(csvPath))
+			{
+				_customBoxesCsvPath = csvPath;
+			}
+			if (string.IsNullOrEmpty(csvPath) || !File.Exists(csvPath))
+			{
+				lock (_customBoxLock)
+				{
+					_customFixedBoxes = new Dictionary<ushort, BoxReward[]>();
+					_customRandomBags = new Dictionary<ushort, WeightedReward[]>();
+					_customBoxEntries = new List<CustomBoxEntry>();
+				}
+				return 0;
+			}
+			List<CustomBoxEntry> parsed = new List<CustomBoxEntry>();
+			try
+			{
+				string[] lines = File.ReadAllLines(csvPath, Encoding.UTF8);
+				for (int i = 0; i < lines.Length; i++)
+				{
+					string line = (lines[i] != null) ? lines[i].Trim() : "";
+					if (line.Length == 0 || line.StartsWith("#")) continue;
+					string[] parts = line.Split(',');
+					if (parts.Length < 4) continue;
+					ushort boxId, rewardId;
+					byte qty;
+					int weight = 100;
+					if (!ushort.TryParse(parts[0].Trim(), out boxId) || boxId == 0) continue;
+					string mode = parts[1].Trim().ToLowerInvariant();
+					if (mode != "fixed" && mode != "random") mode = "fixed";
+					if (!ushort.TryParse(parts[2].Trim(), out rewardId) || rewardId == 0) continue;
+					if (!byte.TryParse(parts[3].Trim(), out qty) || qty == 0) qty = 1;
+					if (parts.Length >= 5)
+					{
+						int parsedW;
+						if (int.TryParse(parts[4].Trim(), out parsedW) && parsedW > 0) weight = parsedW;
+					}
+					parsed.Add(new CustomBoxEntry
+					{
+						BoxItemID = boxId,
+						Mode = mode,
+						RewardItemID = rewardId,
+						Qty = qty,
+						Weight = (mode == "fixed") ? 0 : weight
+					});
+				}
+			}
+			catch
+			{
+				return 0;
+			}
+			ApplyCustomBoxEntries(parsed);
+			return parsed.Count;
+		}
+
+		private static void ApplyCustomBoxEntries(List<CustomBoxEntry> entries)
+		{
+			Dictionary<ushort, List<BoxReward>> fixedBuild = new Dictionary<ushort, List<BoxReward>>();
+			Dictionary<ushort, List<WeightedReward>> randomBuild = new Dictionary<ushort, List<WeightedReward>>();
+			List<CustomBoxEntry> clean = new List<CustomBoxEntry>();
+			if (entries != null)
+			{
+				for (int i = 0; i < entries.Count; i++)
+				{
+					CustomBoxEntry e = entries[i];
+					if (e == null || e.BoxItemID == 0 || e.RewardItemID == 0) continue;
+					byte qty = (e.Qty == 0) ? (byte)1 : e.Qty;
+					string mode = (!string.IsNullOrEmpty(e.Mode) && string.Equals(e.Mode.Trim(), "random", StringComparison.OrdinalIgnoreCase)) ? "random" : "fixed";
+					int weight = (mode == "random") ? (e.Weight > 0 ? e.Weight : 100) : 0;
+					clean.Add(new CustomBoxEntry
+					{
+						BoxItemID = e.BoxItemID,
+						Mode = mode,
+						RewardItemID = e.RewardItemID,
+						Qty = qty,
+						Weight = weight
+					});
+					if (mode == "fixed")
+					{
+						List<BoxReward> fl;
+						if (!fixedBuild.TryGetValue(e.BoxItemID, out fl))
+						{
+							fl = new List<BoxReward>();
+							fixedBuild[e.BoxItemID] = fl;
+						}
+						fl.Add(new BoxReward(e.RewardItemID, qty));
+					}
+					else
+					{
+						List<WeightedReward> rl;
+						if (!randomBuild.TryGetValue(e.BoxItemID, out rl))
+						{
+							rl = new List<WeightedReward>();
+							randomBuild[e.BoxItemID] = rl;
+						}
+						rl.Add(new WeightedReward(e.RewardItemID, qty, weight));
+					}
+				}
+			}
+			Dictionary<ushort, BoxReward[]> nextFixed = new Dictionary<ushort, BoxReward[]>();
+			foreach (KeyValuePair<ushort, List<BoxReward>> kv in fixedBuild)
+			{
+				nextFixed[kv.Key] = kv.Value.ToArray();
+			}
+			Dictionary<ushort, WeightedReward[]> nextRandom = new Dictionary<ushort, WeightedReward[]>();
+			foreach (KeyValuePair<ushort, List<WeightedReward>> kv in randomBuild)
+			{
+				nextRandom[kv.Key] = kv.Value.ToArray();
+			}
+			lock (_customBoxLock)
+			{
+				_customFixedBoxes = nextFixed;
+				_customRandomBags = nextRandom;
+				_customBoxEntries = clean;
+			}
+		}
+
+		public static List<CustomBoxEntry> GetCustomBoxesSnapshot()
+		{
+			List<CustomBoxEntry> copy = new List<CustomBoxEntry>();
+			lock (_customBoxLock)
+			{
+				if (_customBoxEntries != null)
+				{
+					for (int i = 0; i < _customBoxEntries.Count; i++)
+					{
+						CustomBoxEntry e = _customBoxEntries[i];
+						if (e == null) continue;
+						copy.Add(new CustomBoxEntry
+						{
+							BoxItemID = e.BoxItemID,
+							Mode = e.Mode,
+							RewardItemID = e.RewardItemID,
+							Qty = e.Qty,
+							Weight = e.Weight
+						});
+					}
+				}
+			}
+			return copy;
+		}
+
+		public static bool SaveAndReloadCustomBoxes(List<CustomBoxEntry> entries, string csvPath)
+		{
+			StringBuilder sb = new StringBuilder();
+			sb.AppendLine("# WLO Custom Gift Box Overrides");
+			sb.AppendLine("# Format: BoxItemID,Mode(fixed|random),RewardItemID,Qty,Weight");
+			List<CustomBoxEntry> clean = new List<CustomBoxEntry>();
+			if (entries != null)
+			{
+				for (int i = 0; i < entries.Count; i++)
+				{
+					CustomBoxEntry e = entries[i];
+					if (e == null || e.BoxItemID == 0 || e.RewardItemID == 0) continue;
+					string mode = (!string.IsNullOrEmpty(e.Mode) && string.Equals(e.Mode.Trim(), "random", StringComparison.OrdinalIgnoreCase)) ? "random" : "fixed";
+					byte qty = (e.Qty == 0) ? (byte)1 : e.Qty;
+					int weight = (mode == "random") ? (e.Weight > 0 ? e.Weight : 100) : 0;
+					clean.Add(new CustomBoxEntry
+					{
+						BoxItemID = e.BoxItemID,
+						Mode = mode,
+						RewardItemID = e.RewardItemID,
+						Qty = qty,
+						Weight = weight
+					});
+					sb.AppendFormat("{0},{1},{2},{3},{4}\n", e.BoxItemID, mode, e.RewardItemID, qty, weight);
+				}
+			}
+			string targetPath = !string.IsNullOrEmpty(csvPath) ? csvPath : _customBoxesCsvPath;
+			if (string.IsNullOrEmpty(targetPath))
+			{
+				targetPath = Path.Combine(Path.Combine(Environment.CurrentDirectory, "Data"), "custom_boxes.csv");
+			}
+			try
+			{
+				string dir = Path.GetDirectoryName(targetPath);
+				if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+				{
+					Directory.CreateDirectory(dir);
+				}
+				string tmpPath = targetPath + ".tmp";
+				File.WriteAllText(tmpPath, sb.ToString(), new UTF8Encoding(false));
+				File.Copy(tmpPath, targetPath, true);
+				try { File.Delete(tmpPath); } catch { }
+			}
+			catch
+			{
+				return false;
+			}
+			ApplyCustomBoxEntries(clean);
+			return true;
+		}
+
+		private static bool TryGetCustomBox(ushort boxId, out BoxReward[] customFixed, out WeightedReward[] customRandom)
+		{
+			customFixed = null;
+			customRandom = null;
+			lock (_customBoxLock)
+			{
+				if (_customFixedBoxes != null && _customFixedBoxes.TryGetValue(boxId, out customFixed) && customFixed != null && customFixed.Length > 0)
+				{
+					return true;
+				}
+				if (_customRandomBags != null && _customRandomBags.TryGetValue(boxId, out customRandom) && customRandom != null && customRandom.Length > 0)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
 
 		// Fixed-content Mall gift boxes (type=17) and combo packs (type=26)
 		private static readonly Dictionary<ushort, BoxReward[]> _fixedBoxes = new Dictionary<ushort, BoxReward[]>
@@ -572,6 +806,12 @@ namespace Server
 
 		public static bool IsBoxItem(ushort itemId)
 		{
+			BoxReward[] cf;
+			WeightedReward[] cr;
+			if (TryGetCustomBox(itemId, out cf, out cr))
+			{
+				return true;
+			}
 			if (_fixedBoxes.ContainsKey(itemId) || _randomBags.ContainsKey(itemId))
 			{
 				return true;
@@ -582,6 +822,26 @@ namespace Server
 		public static List<KeyValuePair<ushort, byte>> GetPreviewRewards(ushort bagItemId)
 		{
 			List<KeyValuePair<ushort, byte>> list = new List<KeyValuePair<ushort, byte>>();
+			BoxReward[] customFixed;
+			WeightedReward[] customRandom;
+			if (TryGetCustomBox(bagItemId, out customFixed, out customRandom))
+			{
+				if (customFixed != null)
+				{
+					for (int i = 0; i < customFixed.Length; i++)
+					{
+						list.Add(new KeyValuePair<ushort, byte>(customFixed[i].ItemID, customFixed[i].Qty));
+					}
+				}
+				else if (customRandom != null)
+				{
+					for (int i = 0; i < customRandom.Length; i++)
+					{
+						list.Add(new KeyValuePair<ushort, byte>(customRandom[i].ItemID, customRandom[i].Qty));
+					}
+				}
+				return list;
+			}
 			BoxReward[] fixedList;
 			WeightedReward[] weightedList;
 			if (_fixedBoxes.TryGetValue(bagItemId, out fixedList))
@@ -1202,9 +1462,33 @@ namespace Server
 
 			ushort boxId = src.ItemID;
 			BoxReward[] rewards;
+			BoxReward[] customFixed;
+			WeightedReward[] customRandom;
 			BoxReward[] fixedList;
 			WeightedReward[] weightedList;
-			if (_fixedBoxes.TryGetValue(boxId, out fixedList))
+			if (TryGetCustomBox(boxId, out customFixed, out customRandom))
+			{
+				if (RejectIfBusy(r, "[禮包]"))
+				{
+					return true;
+				}
+				if (customFixed != null)
+				{
+					rewards = customFixed;
+				}
+				else
+				{
+					BoxReward rolled = RollWeighted(customRandom);
+					if (rolled.ItemID == 0 || rolled.Qty == 0)
+					{
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						SendChatNotice(r, "[禮包] 獎勵設定異常，無法開啟！");
+						return true;
+					}
+					rewards = new BoxReward[] { rolled };
+				}
+			}
+			else if (_fixedBoxes.TryGetValue(boxId, out fixedList))
 			{
 				if (RejectIfBusy(r, "[禮包]"))
 				{

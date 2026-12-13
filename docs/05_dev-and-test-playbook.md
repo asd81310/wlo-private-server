@@ -69,3 +69,16 @@
 - **封包時間軸**：`C:\Program Files\Wireshark\Wireshark.exe`
 - **Hook 腳本**：`frida` ＋ `D:\Game\WLO\tools\frida_trace.py`
 - **PE 辨識**：`D:\Tools\DIE\die.exe`
+---
+
+## 6. 伺服器內建本機 Web GM 後台（`http://127.0.0.1:8088/`）
+- **啟動方式**：伺服端 `Wonderland Private Server.exe` 啟動完成後會自動以 `TcpListener` 僅綁定本機迴路 `127.0.0.1:8088`（免系統管理員權限／免 `URLACL`，無外部 DLL 相依），關閉伺服器時自動釋放。
+- **快速開啟**：可直接在 WinForms 主視窗點擊 **「開啟 GM 後台」** 按鈕，或於本機瀏覽器開啟 `http://127.0.0.1:8088/`。
+- **前端部署**：前端為單頁離線檔 `server_src/data/gm_panel.html`（不依賴外部 CDN）。執行 `server_src/build.ps1 -Deploy` 時會自動同步至 `D:\Game\WLO\server\data\gm_panel.html`。
+- **六大分頁功能（線上即時同步免重登）**：
+  1. **角色與點數**：線上角色自動置頂鎖定；支援線上／離線修改商城點數 `IM`（同步 `AC 75,3/9`）與金幣（同步 `AC 26,4`）、等級與五維屬性（`AC 8,1`）、轉生/職業、全補滿、強制脫戰、解除卡點、和平拉麵免遇敵與強制存檔。
+  2. **道具與背包**：中文模糊／ID／分類搜尋 `Item.dat`、即時發放 `1..50` 個道具、單格刪除或清空背包。
+  3. **地圖傳送**：透過 `SceneDataLoader` 搜尋 `Data/SceneData.Dat` 繁中地名並即時傳送（附威靈村 12000／克蘭村 11000／基督村 13000／遊樂場 11094／練功島 10066 快捷鈕）。
+  4. **夥伴管理**：搜尋 `Npc.dat` 召喚夥伴（自動配專武）、調整等級／友好度／補滿／出戰／原地轉生（`PetHelper.RebornPetInPlace`）與移除。
+  5. **技能與任務旗標**：搜尋學習或調整技能（`1..30` 級），以及新增／修改／刪除（設為 `0`）`charquest` 任務旗標。
+  6. **商城上架與自訂禮包熱重載**：線上增刪改價 `data/mall.csv`（原子寫回並即時推送 `AC 75,1` 給所有線上玩家），以及編輯 `data/custom_boxes.csv` 自訂禮包固定／權重隨機獎勵（優先權高於動態解析，儲存即熱重載）。

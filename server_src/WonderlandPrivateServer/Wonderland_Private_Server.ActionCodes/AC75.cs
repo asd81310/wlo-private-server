@@ -10,6 +10,18 @@ using Server;
 
 namespace Wonderland_Private_Server.ActionCodes
 {
+	public sealed class MallCatalogEntry
+	{
+		public ushort ItemID;
+		public string Name;
+		public byte Count;
+		public ushort Cost;
+		public byte Discount;
+		public byte Tag;
+		public byte Category;
+		public ushort Order;
+	}
+
 	public class AC75 : AC
 	{
 		private class MallItem
@@ -85,7 +97,14 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private const byte MaxBuyQtyPerRow = 50;
 
+		private static readonly object _catalogLock = new object();
 		private static MallItem[] MallItems = DefaultMallItems;
+		private static string _catalogCsvPath;
+
+		public static string CatalogCsvPath
+		{
+			get { return _catalogCsvPath; }
+		}
 
 		private static bool IsPlayerBusy(Player r)
 		{
@@ -115,10 +134,17 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public static int LoadCatalog(string csvPath)
 		{
+			if (!string.IsNullOrEmpty(csvPath))
+			{
+				_catalogCsvPath = csvPath;
+			}
 			if (string.IsNullOrEmpty(csvPath) || !File.Exists(csvPath))
 			{
-				MallItems = DefaultMallItems;
-				return MallItems.Length;
+				lock (_catalogLock)
+				{
+					MallItems = DefaultMallItems;
+					return MallItems.Length;
+				}
 			}
 			try
 			{
@@ -150,20 +176,131 @@ namespace Wonderland_Private_Server.ActionCodes
 						Order = order
 					});
 				}
-				if (loaded.Count > 0)
+				lock (_catalogLock)
 				{
-					MallItems = loaded.ToArray();
-				}
-				else
-				{
-					MallItems = DefaultMallItems;
+					if (loaded.Count > 0)
+					{
+						MallItems = loaded.ToArray();
+					}
+					else
+					{
+						MallItems = DefaultMallItems;
+					}
 				}
 			}
 			catch
 			{
-				MallItems = DefaultMallItems;
+				lock (_catalogLock)
+				{
+					MallItems = DefaultMallItems;
+				}
 			}
-			return MallItems.Length;
+			lock (_catalogLock)
+			{
+				return MallItems.Length;
+			}
+		}
+
+		public static List<MallCatalogEntry> GetMallCatalogSnapshot()
+		{
+			MallItem[] snap;
+			lock (_catalogLock)
+			{
+				snap = MallItems ?? DefaultMallItems;
+			}
+			List<MallCatalogEntry> result = new List<MallCatalogEntry>(snap.Length);
+			for (int i = 0; i < snap.Length; i++)
+			{
+				MallItem m = snap[i];
+				if (m == null) continue;
+				ItemPriceInfo info = ItemDatLoader.Get(m.ItemID);
+				string itemName = (info != null && !string.IsNullOrEmpty(info.Name)) ? info.Name.Trim() : "";
+				result.Add(new MallCatalogEntry
+				{
+					ItemID = m.ItemID,
+					Name = itemName,
+					Count = m.Count,
+					Cost = m.Cost,
+					Discount = m.Discount,
+					Tag = m.Tag,
+					Category = m.Category,
+					Order = m.Order
+				});
+			}
+			return result;
+		}
+
+		public static bool SaveAndReloadCatalog(List<MallCatalogEntry> entries, string csvPath)
+		{
+			if (entries == null || entries.Count == 0)
+			{
+				return false;
+			}
+			List<MallItem> nextList = new List<MallItem>(entries.Count);
+			global::System.Text.StringBuilder sb = new global::System.Text.StringBuilder();
+			sb.AppendLine("# WLO Item Mall Catalog Configuration");
+			sb.AppendLine("# Format: ItemID,Count,Cost,Discount,Tag,Category,Order,Comment");
+			sb.AppendLine("# Category: 1=裝備屋, 2=武器屋, 3=道具屋, 5=傢俱屋");
+			sb.AppendLine("# Tag: 0=一般, 1=推薦, 2=最新");
+			sb.AppendLine();
+			for (int i = 0; i < entries.Count; i++)
+			{
+				MallCatalogEntry e = entries[i];
+				if (e == null || e.ItemID == 0) continue;
+				byte count = (e.Count == 0) ? (byte)1 : e.Count;
+				byte cat = (e.Category == 0) ? (byte)3 : e.Category;
+				ushort order = (e.Order == 0) ? (ushort)(nextList.Count + 1) : e.Order;
+				MallItem mi = new MallItem
+				{
+					ItemID = e.ItemID,
+					Count = count,
+					Cost = e.Cost,
+					Discount = e.Discount,
+					Tag = e.Tag,
+					Category = cat,
+					Order = order
+				};
+				nextList.Add(mi);
+				string comment = e.Name;
+				if (string.IsNullOrEmpty(comment))
+				{
+					ItemPriceInfo info = ItemDatLoader.Get(e.ItemID);
+					comment = (info != null && !string.IsNullOrEmpty(info.Name)) ? info.Name.Trim() : "";
+				}
+				comment = comment.Replace(",", " ").Replace("\r", "").Replace("\n", "");
+				sb.AppendFormat("{0},{1},{2},{3},{4},{5},{6},{7}\n",
+					mi.ItemID, mi.Count, mi.Cost, mi.Discount, mi.Tag, mi.Category, mi.Order, comment);
+			}
+			if (nextList.Count == 0)
+			{
+				return false;
+			}
+			string targetPath = !string.IsNullOrEmpty(csvPath) ? csvPath : _catalogCsvPath;
+			if (string.IsNullOrEmpty(targetPath))
+			{
+				targetPath = Path.Combine(Path.Combine(Environment.CurrentDirectory, "Data"), "mall.csv");
+			}
+			try
+			{
+				string dir = Path.GetDirectoryName(targetPath);
+				if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+				{
+					Directory.CreateDirectory(dir);
+				}
+				string tmpPath = targetPath + ".tmp";
+				File.WriteAllText(tmpPath, sb.ToString(), new global::System.Text.UTF8Encoding(false));
+				File.Copy(tmpPath, targetPath, true);
+				try { File.Delete(tmpPath); } catch { }
+			}
+			catch
+			{
+				return false;
+			}
+			lock (_catalogLock)
+			{
+				MallItems = nextList.ToArray();
+			}
+			return true;
 		}
 
 		public override int ID

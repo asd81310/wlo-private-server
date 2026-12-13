@@ -193,6 +193,8 @@ namespace Wonderland_Private_Server
 
 		private Button button1;
 
+		private Button btnOpenGmWeb;
+
 		private Label thrd_label;
 
 		private Label label11;
@@ -441,6 +443,15 @@ namespace Wonderland_Private_Server
 			DebugSystem.Write("[Init] - Intializing Server Please Wait.....");
 			cGlobal.gWorld.Initialize();
 			cGlobal.gLoginServer.Initialize();
+			try
+			{
+				GmWebServer.Start(8088);
+				DebugSystem.Write("[Init] - GM Web Console listening on http://127.0.0.1:8088/");
+			}
+			catch (Exception gmEx)
+			{
+				DebugSystem.Write("[Init] - GM Web Console failed to start: " + gmEx.Message);
+			}
 			Thread.Sleep(2);
 			do
 			{
@@ -453,6 +464,13 @@ namespace Wonderland_Private_Server
 
 		public void ShutDown()
 		{
+			try
+			{
+				GmWebServer.Stop();
+			}
+			catch
+			{
+			}
 			MethodInvoker runShutdownUi = delegate
 			{
 				if (base.IsDisposed) return;
@@ -488,6 +506,18 @@ namespace Wonderland_Private_Server
 			catch (Exception ex)
 			{
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "GitClient_GitinfoUpdated", "d:\\Wonderland-Private-Server-Develop\\Src\\Gui\\MainForm1.cs", 343));
+			}
+		}
+
+		private void btnOpenGmWeb_Click(object sender, EventArgs e)
+		{
+			try
+			{
+				global::System.Diagnostics.Process.Start("http://127.0.0.1:8088/");
+			}
+			catch (Exception ex)
+			{
+				DebugSystem.Write("[GM Web] 無法開啟瀏覽器: " + ex.Message);
 			}
 		}
 
@@ -663,6 +693,7 @@ namespace Wonderland_Private_Server
 			this.tabPage7 = new System.Windows.Forms.TabPage();
 			this.MainOutput = new System.Windows.Forms.RichTextBox();
 			this.button1 = new System.Windows.Forms.Button();
+			this.btnOpenGmWeb = new System.Windows.Forms.Button();
 			this.thrd_label = new System.Windows.Forms.Label();
 			this.label11 = new System.Windows.Forms.Label();
 			this.label10 = new System.Windows.Forms.Label();
@@ -1408,6 +1439,7 @@ namespace Wonderland_Private_Server
 			this.tabControl3.TabIndex = 0;
 			this.tabPage7.Controls.Add(this.MainOutput);
 			this.tabPage7.Controls.Add(this.button1);
+			this.tabPage7.Controls.Add(this.btnOpenGmWeb);
 			this.tabPage7.Controls.Add(this.thrd_label);
 			this.tabPage7.Controls.Add(this.label11);
 			this.tabPage7.Controls.Add(this.label10);
@@ -1433,6 +1465,13 @@ namespace Wonderland_Private_Server
 			this.button1.TabIndex = 7;
 			this.button1.Text = "button1";
 			this.button1.UseVisualStyleBackColor = true;
+			this.btnOpenGmWeb.Location = new System.Drawing.Point(90, 380);
+			this.btnOpenGmWeb.Name = "btnOpenGmWeb";
+			this.btnOpenGmWeb.Size = new System.Drawing.Size(120, 23);
+			this.btnOpenGmWeb.TabIndex = 9;
+			this.btnOpenGmWeb.Text = "開啟 GM 後台";
+			this.btnOpenGmWeb.UseVisualStyleBackColor = true;
+			this.btnOpenGmWeb.Click += new System.EventHandler(btnOpenGmWeb_Click);
 			this.thrd_label.AutoSize = true;
 			this.thrd_label.Location = new System.Drawing.Point(6, 94);
 			this.thrd_label.Name = "thrd_label";

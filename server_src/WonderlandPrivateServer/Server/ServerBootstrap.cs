@@ -91,6 +91,12 @@ namespace Server
 			int mallCount = Wonderland_Private_Server.ActionCodes.AC75.LoadCatalog(ResolveDataFile(dataDir, "mall.csv"));
 			if (log != null) log("[Init] - Mall catalog loaded: " + mallCount + " items");
 
+			SceneDataLoader.Load(ResolveDataFile(dataDir, "SceneData.Dat"));
+			if (log != null) log("[Init] - SceneData.Dat loaded: " + SceneDataLoader.Count + " maps");
+
+			int customBoxCount = MallBoxHelper.LoadCustomBoxes(ResolveDataFile(dataDir, "custom_boxes.csv"));
+			if (log != null) log("[Init] - Custom boxes loaded: " + customBoxCount + " entries");
+
 			return itemDat;
 		}
 
