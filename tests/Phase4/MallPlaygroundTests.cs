@@ -1529,4 +1529,361 @@ static partial class Phase4Tests
 			TradeManager.OnPlayerDisconnect(cid2);
 		}
 	}
+
+	private static bool HasAC75Balance(List<byte[]> pkts, byte sub, uint expectedIm)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 10 && b[4] == 75 && b[5] == sub && BitConverter.ToUInt32(b, 6) == expectedIm)
+				return true;
+		}
+		return false;
+	}
+
+	private static bool HasAC23AddItem(List<byte[]> pkts, ushort expectedItemId, byte expectedQty)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 9 && b[4] == 23 && b[5] == 6
+				&& BitConverter.ToUInt16(b, 6) == expectedItemId && b[8] == expectedQty)
+				return true;
+		}
+		return false;
+	}
+
+	private static bool HasAC23Remove(List<byte[]> pkts, byte expectedQty)
+	{
+		if (pkts == null) return false;
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			byte[] b = pkts[i];
+			if (b != null && b.Length >= 8 && b[4] == 23 && b[5] == 9 && b[7] == expectedQty)
+				return true;
+		}
+		return false;
+	}
+
+	public static void T88_Mall_PlaygroundItemDisplayAndAllMachines(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 88] Playground AC71 All Machines: Item.dat Pools, Display/Bag Consistency, IM/Token Sync & Guards");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		ClearBag(p1);
+		ClearBag(p2);
+
+		// 88a. Verify ALL configured prize IDs exist in Item.dat & ItemDatLoader, and invalid IDs fall back safely
+		ushort[] allPrizes = AC71.GetAllConfiguredPrizeItemIds();
+		Assert(allPrizes != null && allPrizes.Length >= 40, "88a GetAllConfiguredPrizeItemIds returned " + (allPrizes != null ? allPrizes.Length : 0) + " items");
+		for (int i = 0; i < allPrizes.Length; i++)
+		{
+			ushort pid = allPrizes[i];
+			PhxItemInfo phx = c.ItemDat.GetItemByID(pid);
+			Assert(phx != null && phx.ItemID == pid, "88a Item.dat contains playground prize ItemID=" + pid);
+			ItemPriceInfo datInfo = ItemDatLoader.Get(pid);
+			Assert(datInfo != null && datInfo.ItemID == pid, "88a ItemDatLoader.Get(" + pid + ") resolved");
+			Assert(AC71.IsValidDatItem(pid), "88a AC71.IsValidDatItem(" + pid + ") == true");
+		}
+		Assert(AC71.Gacha1Prizes.Length == 11 && AC71.Gacha1Prizes[0] == 0 && AC71.Gacha1Prizes[1] == 32162 && AC71.Gacha1Prizes[10] == 22166,
+			"88a Gacha1Prizes matches aLogin.exe 0x8a0c54");
+		Assert(AC71.Gacha2Prizes.Length == 11 && AC71.Gacha2Prizes[0] == 0 && AC71.Gacha2Prizes[1] == 32162 && AC71.Gacha2Prizes[10] == 22115,
+			"88a Gacha2Prizes matches aLogin.exe 0x8a0c80");
+		Assert(AC71.Slot1Prizes.Length == 11 && AC71.Slot1Prizes[0] == 30063 && AC71.Slot1Prizes[1] == 61044 && AC71.Slot1Prizes[10] == 61026,
+			"88a Slot1Prizes matches aLogin.exe 0x8a0cac");
+		Assert(!AC71.IsValidDatItem(0) && !AC71.IsValidDatItem(65534), "88a Invalid ItemIDs (0, 65534) rejected by IsValidDatItem");
+		Assert(AC71.ResolveSafePrizeItemId(65534) == AC71.FallbackPrizeItemId && AC71.FallbackPrizeItemId == 32162,
+			"88a Invalid ItemID falls back to 32162 (披薩)");
+
+		// Slot1 reel -> prizeIdx mapping verification
+		for (byte sym = 1; sym <= 8; sym++)
+		{
+			Assert(AC71.ComputeSlotPrizeIndex(sym, sym, sym) == sym, "88a Slot1 3x sym=" + sym + " -> prizeIdx=" + sym);
+		}
+		Assert(AC71.ComputeSlotPrizeIndex(1, 8, 8) == 9, "88a Slot1 (1,8,8) -> prizeIdx=9 (紫彩鑽)");
+		Assert(AC71.ComputeSlotPrizeIndex(1, 2, 8) == 10, "88a Slot1 (1,2,8) -> prizeIdx=10 (紅彩鑽)");
+		Assert(AC71.ComputeSlotPrizeIndex(1, 2, 3) == 0, "88a Slot1 (1,2,3) -> prizeIdx=0 (彩票)");
+
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		fiUdb.SetValue(null, udb);
+
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+
+		User testUsr = new User();
+		testUsr.DataBaseID = cid1 - 10000u;
+		testUsr.UserName = "phase4_t88_playground";
+		testUsr.IM = 500;
+		fiUa.SetValue(p1, testUsr);
+		p1.Slot = 1;
+		Assert(p1.CharID == cid1, "88.0 Injected UserAcc preserves p1.CharID == cid1");
+
+		AC71 ac71 = new AC71();
+
+		try
+		{
+			// 88b. Gacha1 (sub=6, payMode=1 IM -> -15, 75,3 & 75,9 balance sync, 100% prizeIdx <-> bag match)
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 6, 1 });
+			Assert(p1.UserAcc.IM == 485, "88b Gacha1 payMode=1 deducted 15 IM (500 -> 485)");
+			List<byte[]> g1Out = DrainOutgoingPackets(p1);
+			byte g1Idx = 0;
+			bool g1ExtraZero = false;
+			for (int i = 0; i < g1Out.Count; i++)
+			{
+				byte[] b = g1Out[i];
+				if (b != null && b.Length == 9 && b[4] == 71 && b[5] == 6 && b[6] == 1)
+				{
+					g1Idx = b[7];
+					g1ExtraZero = (b[8] == 0);
+				}
+			}
+			Assert(g1Idx >= 1 && g1Idx <= 10 && g1ExtraZero, "88b Gacha1 emitted 71,6,1,prizeIdx(1..10),0");
+			ushort g1ExpectedItem = AC71.Gacha1Prizes[g1Idx];
+			Assert(CountItem(p1, g1ExpectedItem) == 1 && HasAC23AddItem(g1Out, g1ExpectedItem, 1),
+				"88b Gacha1 inventory item & AC 23,6 match prizeIdx=" + g1Idx + " (itemId=" + g1ExpectedItem + ")");
+			Assert(HasAC75Balance(g1Out, 3, 485u) && HasAC75Balance(g1Out, 9, 485u),
+				"88b Gacha1 payMode=1 emitted AC 75,3 and 75,9 with IM=485");
+
+			// 88b2. Gacha2 (sub=22, payMode=2 Token 34007 -> -1, AC 23,9 sync, 100% prizeIdx <-> bag match)
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 5);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 22, 2 });
+			Assert(CountItem(p1, AC71.PlaygroundTokenItemId) == 4 && p1.UserAcc.IM == 485,
+				"88b2 Gacha2 payMode=2 deducted 1x 34007 (5 -> 4) without touching IM");
+			List<byte[]> g2Out = DrainOutgoingPackets(p1);
+			byte g2Idx = 0;
+			bool g2ExtraZero = false;
+			for (int i = 0; i < g2Out.Count; i++)
+			{
+				byte[] b = g2Out[i];
+				if (b != null && b.Length == 9 && b[4] == 71 && b[5] == 22 && b[6] == 1)
+				{
+					g2Idx = b[7];
+					g2ExtraZero = (b[8] == 0);
+				}
+			}
+			Assert(g2Idx >= 1 && g2Idx <= 10 && g2ExtraZero, "88b2 Gacha2 emitted 71,22,1,prizeIdx(1..10),0");
+			ushort g2ExpectedItem = AC71.Gacha2Prizes[g2Idx];
+			Assert(CountItem(p1, g2ExpectedItem) == 1 && HasAC23AddItem(g2Out, g2ExpectedItem, 1) && HasAC23Remove(g2Out, 1),
+				"88b2 Gacha2 inventory item, AC 23,6 & AC 23,9 match prizeIdx=" + g2Idx + " (itemId=" + g2ExpectedItem + ")");
+
+			// 88c. Slot1 (sub=8, payMode=1 IM -> -10, 71,8,1,prizeIdx,r1,r2,r3,0 matches bag & ComputeSlotPrizeIndex)
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 8, 1 });
+			Assert(p1.UserAcc.IM == 475, "88c Slot1 payMode=1 deducted 10 IM (485 -> 475)");
+			List<byte[]> slotOut = DrainOutgoingPackets(p1);
+			bool sawSlot = false;
+			byte slotIdx = 255, r1 = 0, r2 = 0, r3 = 0, slotExtra = 255;
+			for (int i = 0; i < slotOut.Count; i++)
+			{
+				byte[] b = slotOut[i];
+				if (b != null && b.Length == 12 && b[4] == 71 && b[5] == 8 && b[6] == 1)
+				{
+					sawSlot = true;
+					slotIdx = b[7];
+					r1 = b[8];
+					r2 = b[9];
+					r3 = b[10];
+					slotExtra = b[11];
+				}
+			}
+			Assert(sawSlot && slotIdx <= 10 && r1 >= 1 && r1 <= 8 && r2 >= 1 && r2 <= 8 && r3 >= 1 && r3 <= 8 && slotExtra == 0,
+				"88c Slot1 emitted valid 71,8,1,prizeIdx,r1,r2,r3,0");
+			Assert(slotIdx == AC71.ComputeSlotPrizeIndex(r1, r2, r3), "88c Slot1 prizeIdx matches reel1..3");
+			ushort slotExpectedItem = AC71.Slot1Prizes[slotIdx];
+			Assert(CountItem(p1, slotExpectedItem) == 1 && HasAC23AddItem(slotOut, slotExpectedItem, 1),
+				"88c Slot1 inventory item & AC 23,6 match Slot1Prizes[" + slotIdx + "]=" + slotExpectedItem);
+			Assert(HasAC75Balance(slotOut, 3, 475u) && HasAC75Balance(slotOut, 9, 475u),
+				"88c Slot1 payMode=1 emitted AC 75,3 and 75,9 with IM=475");
+
+			// 88d. Claw (sub=7) & Boxing (sub=9): 71,7,1 + 71,7,3,itemId(4),qty(1) and 71,9,1 + 71,9,4,itemId(4),qty(1)
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 7, 1 });
+			Assert(p1.UserAcc.IM == 465, "88d Claw payMode=1 deducted 10 IM (475 -> 465)");
+			List<byte[]> clawOut = DrainOutgoingPackets(p1);
+			bool sawClawStart = HasAC71Reply(clawOut, 7, 1);
+			uint clawItemId = 0u;
+			byte clawQty = 0;
+			for (int i = 0; i < clawOut.Count; i++)
+			{
+				byte[] b = clawOut[i];
+				if (b != null && b.Length == 12 && b[4] == 71 && b[5] == 7 && b[6] == 3)
+				{
+					clawItemId = BitConverter.ToUInt32(b, 7);
+					clawQty = b[11];
+				}
+			}
+			Assert(sawClawStart && clawItemId > 0u && clawItemId <= 65535u && clawQty == 1,
+				"88d Claw emitted 71,7,1 and 71,7,3,itemId(4),qty(1) (itemId=" + clawItemId + ")");
+			Assert(AC71.IsValidDatItem((ushort)clawItemId) && CountItem(p1, (ushort)clawItemId) == 1 && HasAC23AddItem(clawOut, (ushort)clawItemId, 1),
+				"88d Claw prize item exists in Item.dat and matches inventory & AC 23,6");
+			Assert(HasAC75Balance(clawOut, 3, 465u) && HasAC75Balance(clawOut, 9, 465u),
+				"88d Claw payMode=1 emitted AC 75,3 and 75,9 with IM=465");
+
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 9, 1 });
+			Assert(p1.UserAcc.IM == 455, "88d Boxing payMode=1 deducted 10 IM (465 -> 455)");
+			List<byte[]> boxOut = DrainOutgoingPackets(p1);
+			bool sawBoxStart = HasAC71Reply(boxOut, 9, 1);
+			uint boxItemId = 0u;
+			byte boxQty = 0;
+			for (int i = 0; i < boxOut.Count; i++)
+			{
+				byte[] b = boxOut[i];
+				if (b != null && b.Length == 12 && b[4] == 71 && b[5] == 9 && b[6] == 4)
+				{
+					boxItemId = BitConverter.ToUInt32(b, 7);
+					boxQty = b[11];
+				}
+			}
+			Assert(sawBoxStart && boxItemId > 0u && boxItemId <= 65535u && boxQty == 1,
+				"88d Boxing emitted 71,9,1 and 71,9,4,itemId(4),qty(1) (itemId=" + boxItemId + ")");
+			Assert(AC71.IsValidDatItem((ushort)boxItemId) && CountItem(p1, (ushort)boxItemId) == 1 && HasAC23AddItem(boxOut, (ushort)boxItemId, 1),
+				"88d Boxing prize item exists in Item.dat and matches inventory & AC 23,6");
+			Assert(HasAC75Balance(boxOut, 3, 455u) && HasAC75Balance(boxOut, 9, 455u),
+				"88d Boxing payMode=1 emitted AC 75,3 and 75,9 with IM=455");
+
+			// 88d2. Boxing payMode=2 Token sync (handles edge case where Boxing rolls 34007 itself)
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 5);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 9, 2 });
+			List<byte[]> boxTokOut = DrainOutgoingPackets(p1);
+			uint boxTokItem = 0u;
+			for (int i = 0; i < boxTokOut.Count; i++)
+			{
+				byte[] b = boxTokOut[i];
+				if (b != null && b.Length == 12 && b[4] == 71 && b[5] == 9 && b[6] == 4)
+					boxTokItem = BitConverter.ToUInt32(b, 7);
+			}
+			int expectedTokensAfterBox = (boxTokItem == AC71.PlaygroundTokenItemId) ? 5 : 4;
+			Assert(boxTokItem > 0u && HasAC23Remove(boxTokOut, 1) && CountItem(p1, AC71.PlaygroundTokenItemId) == expectedTokensAfterBox,
+				"88d2 Boxing payMode=2 emitted AC 23,9 and updated tokens cleanly (prize=" + boxTokItem + ")");
+
+			// 88e. Remaining jump-table stub machines (sub=10,11,12,14,16,19,20,21) -> safe 71,sub,2 unlock without deducting
+			//      and client default-ignored slots (sub=13,15,17,18) -> 20,8 unlock without deducting
+			byte[] stubSubs = new byte[] { 10, 11, 12, 14, 16, 19, 20, 21 };
+			for (int i = 0; i < stubSubs.Length; i++)
+			{
+				byte ssub = stubSubs[i];
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, ssub, 1 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), ssub, 2) && p1.UserAcc.IM == 455,
+					"88e AC71 stub sub=" + ssub + " (with payload) safely unlocked with 71," + ssub + ",2 without deducting IM");
+
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 2, 0, 71, ssub });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), ssub, 2) && p1.UserAcc.IM == 455,
+					"88e AC71 stub sub=" + ssub + " (2-byte packet) safely unlocked with 71," + ssub + ",2 without deducting IM");
+			}
+
+			byte[] ignoredSubs = new byte[] { 13, 15, 17, 18 };
+			for (int i = 0; i < ignoredSubs.Length; i++)
+			{
+				byte isub = ignoredSubs[i];
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, isub, 1 });
+				Assert(HasPacket(DrainOutgoingPackets(p1), 20, 8) && p1.UserAcc.IM == 455,
+					"88e AC71 non-AC71/ignored sub=" + isub + " safely unlocked with 20,8 without deducting IM");
+			}
+
+			// 88f. RefundPayment (IM & Token), Full-bag IM guard, Battle & Trade guards across all 5 implemented machines
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+			AC71.RefundPayment(p1, 1, 15, 0);
+			List<byte[]> refundImOut = DrainOutgoingPackets(p1);
+			Assert(p1.UserAcc.IM == 470 && HasAC75Balance(refundImOut, 3, 470u) && HasAC75Balance(refundImOut, 9, 470u),
+				"88f RefundPayment(IM=15) restored IM 455 -> 470 and synced 75,3 & 75,9");
+
+			DrainOutgoingPackets(p1);
+			AC71.RefundPayment(p1, 2, 0, 1);
+			List<byte[]> refundTokOut = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, AC71.PlaygroundTokenItemId) == 1 && HasAC23AddItem(refundTokOut, AC71.PlaygroundTokenItemId, 1),
+				"88f RefundPayment(Token=1) restored 1x 34007 and emitted AC 23,6");
+
+			// Full bag (50/50 non-stackable 34163) blocks all 5 machines on payMode=1 without deducting IM
+			ClearBag(p1);
+			for (byte s = 1; s <= 50; s++) p1.Inv.AddItem((ushort)34163, 1);
+			Assert(p1.Inv.unFilledCount == 0, "88f Bag 50/50 full");
+			byte[] implSubs = new byte[] { 6, 7, 8, 9, 22 };
+			for (int i = 0; i < implSubs.Length; i++)
+			{
+				byte msub = implSubs[i];
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 1 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), msub, 2) && p1.UserAcc.IM == 470,
+					"88f Full bag blocked sub=" + msub + " payMode=1 without deducting IM");
+			}
+
+			// In-Battle guard across all 5 machines
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 5);
+			List<NpcInfo> mobs88 = new List<NpcInfo>();
+			NpcInfo m88 = NpcDatLoader.Get(17003);
+			if (m88 == null) { m88 = new NpcInfo { NpcID = 17003, Name = "Slime", Level = 1, HP = 40, SP = 10 }; }
+			mobs88.Add(m88);
+			Assert(BattleManager.StartWildBattle(p1, mobs88, 140), "88f Started battle for in-battle guard");
+			try
+			{
+				for (int i = 0; i < implSubs.Length; i++)
+				{
+					byte msub = implSubs[i];
+					DrainOutgoingPackets(p1);
+					DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 1 });
+					Assert(HasAC71Reply(DrainOutgoingPackets(p1), msub, 2) && p1.UserAcc.IM == 470 && CountItem(p1, AC71.PlaygroundTokenItemId) == 5,
+						"88f Battle blocked sub=" + msub + " with 71," + msub + ",2");
+				}
+			}
+			finally
+			{
+				BattleManager.ForceClear(cid1);
+			}
+
+			// In-Trade guard across all 5 machines
+			string tradeMsg88;
+			Assert(TradeManager.RequestTrade(p1, p2, out tradeMsg88) && TradeManager.IsInTrade(p1.CharID),
+				"88f Opened trade for in-trade guard");
+			try
+			{
+				for (int i = 0; i < implSubs.Length; i++)
+				{
+					byte msub = implSubs[i];
+					DrainOutgoingPackets(p1);
+					DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 2 });
+					Assert(HasAC71Reply(DrainOutgoingPackets(p1), msub, 2) && p1.UserAcc.IM == 470 && CountItem(p1, AC71.PlaygroundTokenItemId) == 5,
+						"88f Trade blocked sub=" + msub + " with 71," + msub + ",2");
+				}
+			}
+			finally
+			{
+				TradeManager.CancelTrade(p1);
+				TradeManager.OnPlayerDisconnect(cid1);
+				TradeManager.OnPlayerDisconnect(cid2);
+			}
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			TradeManager.OnPlayerDisconnect(cid1);
+			TradeManager.OnPlayerDisconnect(cid2);
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
+		}
+	}
 }

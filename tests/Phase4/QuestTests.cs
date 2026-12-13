@@ -1589,4 +1589,174 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T89_Quest_PlaygroundAC57RoutingAndBounds(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 89] Playground AC57 Routing (dp=9 d1=6/7/8/9/11/12/15/22), Stale Singleton Close & Sub 1..12 Bounds Safety");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		string playgroundLogPath = global::System.ServerLog.LogPath("_playground_debug.log");
+		string unhandledLogPath = global::System.ServerLog.LogPath("_unhandled.log");
+		try
+		{
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+
+			EvMap synMap = new EvMap();
+			ushort[] machineTypes = new ushort[] { 6, 7, 8, 9, 11, 12, 15, 22 };
+			for (int i = 0; i < machineTypes.Length; i++)
+			{
+				ushort evId = (ushort)(i + 1);
+				ushort d1Val = machineTypes[i];
+				ushort d2Val = (ushort)(10000 + d1Val);
+				ushort d3Val = (ushort)(1 + (i % 3));
+				EvEvent ev = new EvEvent { clickID = evId };
+				EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+				sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 9, d1 = d1Val, d2 = d2Val, d3 = d3Val });
+				ev.subs.Add(sub);
+				synMap.events[evId] = ev;
+			}
+			// Out-of-range dp=9 cases: d1=2 (below 6) and d1=23 (above 22)
+			ushort[] skippedTypes = new ushort[] { 2, 23 };
+			for (int i = 0; i < skippedTypes.Length; i++)
+			{
+				ushort evId = (ushort)(machineTypes.Length + i + 1);
+				EvEvent ev = new EvEvent { clickID = evId };
+				EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+				sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 9, d1 = skippedTypes[i], d2 = 100, d3 = 1 });
+				ev.subs.Add(sub);
+				synMap.events[evId] = ev;
+			}
+			mapsDict[65508] = synMap;
+
+			Wonderland_Private_Server.ActionCodes.AC57 ac57 = new Wonderland_Private_Server.ActionCodes.AC57();
+			Assert(ac57.ID == 57, "T89 AC57.ID == 57");
+
+			Func<byte[], bool, RecievePacket> makePkt = delegate(byte[] body, bool unpackAc)
+			{
+				byte[] rawPkt = new byte[4 + body.Length];
+				rawPkt[0] = 244; rawPkt[1] = 68;
+				rawPkt[2] = (byte)(body.Length & 0xFF);
+				rawPkt[3] = (byte)((body.Length >> 8) & 0xFF);
+				Buffer.BlockCopy(body, 0, rawPkt, 4, body.Length);
+				RecievePacket rp = new RecievePacket(rawPkt);
+				if (unpackAc && body.Length > 0) rp.Unpack8();
+				return rp;
+			};
+
+			// 1. Clean open + close cycle for every machine d1 in {6, 7, 8, 9, 11, 12, 15, 22}
+			for (int i = 0; i < machineTypes.Length; i++)
+			{
+				ushort evId = (ushort)(i + 1);
+				ushort d1Val = machineTypes[i];
+				ushort d2Val = (ushort)(10000 + d1Val);
+				byte d3Val = (byte)(1 + (i % 3));
+				EvNpc npc = new EvNpc { clickId = evId, npcId = 18000 };
+				npc.ev.Add((byte)evId);
+
+				DrainOutgoingPackets(p1);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 65508, evId, npc), "T89 StartNpcInteraction d1=" + d1Val);
+				List<byte[]> openPkts = DrainOutgoingPackets(p1);
+				Assert(openPkts.Count == 1
+					&& openPkts[0].Length == 10
+					&& openPkts[0][4] == 57 && openPkts[0][5] == 1
+					&& openPkts[0][6] == (byte)d1Val
+					&& BitConverter.ToUInt16(openPkts[0], 7) == d2Val
+					&& openPkts[0][9] == d3Val,
+					"T89 dp=9 d1=" + d1Val + " emitted exact S->C 57,1," + d1Val + "," + d2Val + "," + d3Val);
+
+				// Alternate closing via C->S 57,1,0 and C->S 57,2
+				byte[] closeBody = (i % 2 == 0) ? new byte[] { 57, 1, 0 } : new byte[] { 57, 2 };
+				ac57.ProcessPkt(p1, makePkt(closeBody, true));
+				List<byte[]> closePkts = DrainOutgoingPackets(p1);
+				Assert(closePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 57 && b[5] == 2; })
+					&& closePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+					"T89 AC57 close emitted S->C 57,2 and 20,8 after d1=" + d1Val);
+			}
+
+			// 2. Switching directly between machines without prior AC57 close emits S->C 57,2 before 57,1
+			EvNpc slotNpc = new EvNpc { clickId = 3, npcId = 18000 }; slotNpc.ev.Add((byte)3); // d1=8
+			EvNpc flipNpc = new EvNpc { clickId = 5, npcId = 18000 }; flipNpc.ev.Add((byte)5); // d1=11
+			EvNpc gacha1Npc = new EvNpc { clickId = 1, npcId = 18000 }; gacha1Npc.ev.Add((byte)1); // d1=6
+			EvNpc gacha2Npc = new EvNpc { clickId = 8, npcId = 18000 }; gacha2Npc.ev.Add((byte)8); // d1=22
+
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65508, 3, slotNpc), "T89 open d1=8 (slot) succeeded");
+			List<byte[]> slotFirst = DrainOutgoingPackets(p1);
+			Assert(slotFirst.Count == 1 && slotFirst[0][4] == 57 && slotFirst[0][5] == 1 && slotFirst[0][6] == 8,
+				"T89 initial d1=8 open emitted only S->C 57,1,8");
+
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65508, 5, flipNpc), "T89 switch directly to d1=11 succeeded");
+			List<byte[]> switchTo11 = DrainOutgoingPackets(p1);
+			Assert(switchTo11.Count == 2
+				&& switchTo11[0].Length == 6 && switchTo11[0][4] == 57 && switchTo11[0][5] == 2
+				&& switchTo11[1].Length == 10 && switchTo11[1][4] == 57 && switchTo11[1][5] == 1 && switchTo11[1][6] == 11,
+				"T89 direct switch 8->11 emitted S->C 57,2 (close stale singleton) before 57,1,11");
+
+			// Shared singleton PTR_DAT_008b4be0 switch: d1=6 -> d1=22
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65508, 1, gacha1Npc), "T89 switch to d1=6 succeeded");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65508, 8, gacha2Npc), "T89 switch 6->22 succeeded");
+			List<byte[]> switch6To22 = DrainOutgoingPackets(p1);
+			Assert(switch6To22.Count == 2
+				&& switch6To22[0].Length == 6 && switch6To22[0][4] == 57 && switch6To22[0][5] == 2
+				&& switch6To22[1].Length == 10 && switch6To22[1][4] == 57 && switch6To22[1][5] == 1 && switch6To22[1][6] == 22,
+				"T89 direct switch 6->22 emitted S->C 57,2 before 57,1,22");
+
+			// 3. Out-of-range dp=9 (d1=2, d1=23) skipped safely with AC 20,8 and no AC 57,1
+			for (int i = 0; i < skippedTypes.Length; i++)
+			{
+				ushort evId = (ushort)(machineTypes.Length + i + 1);
+				EvNpc skipNpc = new EvNpc { clickId = evId, npcId = 18000 };
+				skipNpc.ev.Add((byte)evId);
+				DrainOutgoingPackets(p1);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 65508, evId, skipNpc), "T89 skipped dp=9 d1=" + skippedTypes[i]);
+				List<byte[]> skipPkts = DrainOutgoingPackets(p1);
+				Assert(!skipPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 57 && b[5] == 1; })
+					&& skipPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+					"T89 dp=9 d1=" + skippedTypes[i] + " skipped 57,1 and unlocked with 20,8");
+			}
+
+			// 4. AC57 sub=3..12 safe handling + hex logging to _playground_debug.log (no crash, emits 20,8 without 57,2)
+			long pgLenBefore = File.Exists(playgroundLogPath) ? new FileInfo(playgroundLogPath).Length : 0L;
+			for (byte subCode = 3; subCode <= 12; subCode++)
+			{
+				DrainOutgoingPackets(p1);
+				ac57.ProcessPkt(p1, makePkt(new byte[] { 57, subCode, 0x01, 0xAB }, true));
+				List<byte[]> subOut = DrainOutgoingPackets(p1);
+				bool saw20_8 = subOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+				bool saw57_2 = subOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 57 && b[5] == 2; });
+				Assert(saw20_8 && !saw57_2, "T89 AC57 sub=" + subCode + " safely emitted AC 20,8 without AC 57,2");
+			}
+			long pgLenAfter = File.Exists(playgroundLogPath) ? new FileInfo(playgroundLogPath).Length : 0L;
+			Assert(pgLenAfter > pgLenBefore, "T89 AC57 sub=3..12 wrote hex payload entries to _playground_debug.log");
+			string pgTail = File.ReadAllText(playgroundLogPath);
+			Assert(pgTail.IndexOf("39 03 01 AB", StringComparison.OrdinalIgnoreCase) >= 0
+				&& pgTail.IndexOf("39 0C 01 AB", StringComparison.OrdinalIgnoreCase) >= 0,
+				"T89 _playground_debug.log contains full hex payload for sub=3..12");
+
+			// 5. AC57 null, Buffer==null, empty, truncated, and unknown sub=99 bounds safety (T79 compatibility)
+			DrainOutgoingPackets(p1);
+			ac57.ProcessPkt(null, null);
+			ac57.ProcessPkt(p1, null);
+			ac57.ProcessPkt(p1, new RecievePacket((byte[])null));
+			ac57.ProcessPkt(p1, new RecievePacket());
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57 }, true));
+			Assert(DrainOutgoingPackets(p1).Count == 0, "T89 AC57 safely ignored null/empty/truncated packets");
+
+			long uhBefore = File.Exists(unhandledLogPath) ? new FileInfo(unhandledLogPath).Length : 0L;
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 99 }, true));
+			long uhAfter = File.Exists(unhandledLogPath) ? new FileInfo(unhandledLogPath).Length : 0L;
+			List<byte[]> unkOut = DrainOutgoingPackets(p1);
+			Assert(uhAfter > uhBefore
+				&& unkOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; })
+				&& !unkOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 57 && b[5] == 2; }),
+				"T89 AC57 unknown sub=99 preserved T79 behavior (_unhandled.log + AC 20,8 without 57,2)");
+		}
+		finally
+		{
+			mapsDict.Remove(65508);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
+	}
+
 }

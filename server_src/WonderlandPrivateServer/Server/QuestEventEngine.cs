@@ -530,6 +530,7 @@ namespace Server
 				AC20._lastShopKind.TryRemove(charId, out dKind);
 				DateTime dDt;
 				AC32._lastDialog.TryRemove(charId, out dDt);
+				AC57.ClearActiveMiniGame(charId);
 			}
 			catch
 			{
@@ -1302,14 +1303,36 @@ namespace Server
 				{
 					if (ss.d1 >= 6 && ss.d1 <= 22)
 					{
+						byte machineType = (byte)ss.d1;
+						byte prevMachine = 0;
+						bool closedPrev = false;
+						if (p.CharID > 0 && AC57.HasActiveMiniGame(p.CharID, out prevMachine))
+						{
+							// FUN_007b07b0 checks singleton PTR_DAT_008bXXXX == 0 (e.g. case 6/22 share 0x008b4be0,
+							// and switching machines without prior close leaves stale UI alive). Emit S->C 57,2
+							// (FUN_007af538) first so the client releases the active mini-game singleton cleanly.
+							p.Send(Tools.FromFormat("bb", 57, 2));
+							closedPrev = true;
+						}
 						session.ShowedInteraction = true;
-						p.Send(Tools.FromFormat("bbbWb", 57, 1, (byte)ss.d1, ss.d2, (byte)ss.d3));
-						Log(string.Format("OpenMiniGame char={0} type={1} param={2} flag={3}", p.CharID, ss.d1, ss.d2, ss.d3));
+						p.Send(Tools.FromFormat("bbbWb", 57, 1, machineType, ss.d2, (byte)ss.d3));
+						if (p.CharID > 0)
+						{
+							AC57.TrackMiniGameOpen(p.CharID, machineType);
+						}
+						ushort evId = (session.Event != null) ? session.Event.clickID : (ushort)0;
+						string openMsg = string.Format(
+							"OpenMiniGame char={0} map={1} click={2} ev={3} type={4} param={5} flag={6} d4={7} closedPrev={8}",
+							p.CharID, session.MapId, session.ClickId, evId, ss.d1, ss.d2, ss.d3, ss.d4,
+							closedPrev ? prevMachine.ToString() : "0");
+						Log(openMsg);
+						AC57.LogPlayground(openMsg);
 						ClearSession(p.CharID);
 						AC32._lastDialog[p.CharID] = DateTime.Now;
 						return;
 					}
-					Log(string.Format("Skip emote dp={0} d1={1} d2={2}", ss.dialogPtr, ss.d1, ss.d2));
+					Log(string.Format("Skip dp=9 d1={0} d2={1} d3={2} d4={3} map={4} click={5}",
+						ss.d1, ss.d2, ss.d3, ss.d4, session.MapId, session.ClickId));
 					continue;
 				}
 
