@@ -250,6 +250,17 @@ namespace Game
 			return 1.0;
 		}
 
+		public DateTime PeaceRamenUntilUtc { get; set; }
+
+		public bool IsPeaceRamenActive()
+		{
+			return PeaceRamenUntilUtc > DateTime.UtcNow;
+		}
+
+		public ushort SavedWarpMapId { get; set; }
+		public ushort SavedWarpX { get; set; }
+		public ushort SavedWarpY { get; set; }
+
 		public TimeSpan TimeIdle
 		{
 			get
@@ -537,6 +548,10 @@ namespace Game
 			BankGold = 0u;
 			ExpBoostMultiplier = 0.0;
 			ExpBoostUntil = DateTime.MinValue;
+			PeaceRamenUntilUtc = DateTime.MinValue;
+			SavedWarpMapId = 0;
+			SavedWarpX = 0;
+			SavedWarpY = 0;
 			QueueData = new ConcurrentQueue<SendPacket>();
 			if (UserAcc != null) UserAcc.Clear();
 			base.Clear();

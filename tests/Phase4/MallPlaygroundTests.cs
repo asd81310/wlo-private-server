@@ -2610,4 +2610,318 @@ static partial class Phase4Tests
 			"100c 56479 opened cleanly via AC 23,128");
 	}
 
+
+	private static bool HasAC20Unlock8(List<byte[]> pkts)
+	{
+		for (int i = 0; i < pkts.Count; i++)
+		{
+			if (pkts[i] != null && pkts[i].Length >= 6 && pkts[i][4] == 20 && pkts[i][5] == 8)
+				return true;
+		}
+		return false;
+	}
+
+	private static ushort ReadPlayerBaseStat(Player p, byte statId)
+	{
+		List<long[]> stats = p.Stat_toSave;
+		for (int i = 0; i < stats.Count; i++)
+		{
+			if (stats[i][0] == statId)
+			{
+				return (ushort)stats[i][1];
+			}
+		}
+		return 0;
+	}
+
+	public static void T101_Mall_StatResetScrollsPlayerAndPet(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 101] Stat Reset Scrolls (34089/34122 Player, 34137/34139 Active Pet)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		ClearAllPets(p1);
+
+		Assert(MallBoxHelper.IsKnownFunctionalItem(34089) &&
+			MallBoxHelper.IsKnownFunctionalItem(34122) &&
+			MallBoxHelper.IsKnownFunctionalItem(34137) &&
+			MallBoxHelper.IsKnownFunctionalItem(34139),
+			"101a All 4 stat reset scrolls registered in IsKnownFunctionalItem");
+
+		// 1. Player stat reset (34122 遺忘之卷): reclaim up to 5 points from highest base stat into SkillPoints
+		p1.Potential = 0;
+		p1.SkillPoints = 0;
+		p1.SetBaseStat((byte)28, (ushort)20); // STR = 20
+		p1.SetBaseStat((byte)29, (ushort)1);  // CON = 1
+		p1.SetBaseStat((byte)27, (ushort)1);  // INT = 1
+		p1.SetBaseStat((byte)33, (ushort)1);  // WIS = 1
+		p1.SetBaseStat((byte)30, (ushort)1);  // AGI = 1
+
+		p1.Inv.AddItem((ushort)34122, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34122), 0, 1);
+		Assert(CountItem(p1, 34122) == 0 && ReadPlayerBaseStat(p1, 28) == 15 && p1.SkillPoints == 5 &&
+			HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"101b 34122 reclaimed 5 STR (20->15) into SkillPoints=5 and unlocked AC 23,15");
+
+		// 2. Player guard: no reclaimable points (all at floor 1) -> do not consume 34089
+		p1.SetBaseStat((byte)28, (ushort)1);
+		p1.Inv.AddItem((ushort)34089, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34089), 0, 1);
+		Assert(CountItem(p1, 34089) == 1 && p1.SkillPoints == 5 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"101c 34089 did not consume when player has no reclaimable stat points");
+
+		// 3. Pet scroll guard: no active pet -> 34137 and 34139 do not consume
+		ClearBag(p1);
+		p1.Inv.AddItem((ushort)34137, 1);
+		p1.Inv.AddItem((ushort)34139, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34137), 0, 1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34139), 0, 1);
+		Assert(CountItem(p1, 34137) == 1 && CountItem(p1, 34139) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"101d 34137/34139 did not consume without an active pet");
+
+		// 4. Active pet 34137 (highest -> random weaker) and 34139 (lowest non-main -> main)
+		PetData pet = PetHelper.CreateByNpcId(14162);
+		Assert(pet != null && p1.AddPet(pet, false), "101e Added companion 14162");
+		p1.SetActivePet(pet.Slot, false);
+		pet.Potential = 0;
+		pet.Str = 20; pet.Con = 5; pet.Int = 3; pet.Wis = 4; pet.Agi = 6;
+		int totalBefore = (int)pet.Str + (int)pet.Con + (int)pet.Int + (int)pet.Wis + (int)pet.Agi;
+
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34137), 0, 1);
+		int totalAfter34137 = (int)pet.Str + (int)pet.Con + (int)pet.Int + (int)pet.Wis + (int)pet.Agi;
+		Assert(CountItem(p1, 34137) == 0 && pet.Str == 19 && totalAfter34137 == totalBefore &&
+			HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"101e 34137 moved 1 pt from highest stat (STR 20->19) to weaker stat conserving total");
+
+		// Reset stats cleanly for deterministic 34139 verification: STR=20 (main), INT=2 (lowest non-main > 1)
+		pet.Str = 20; pet.Con = 5; pet.Int = 2; pet.Wis = 4; pet.Agi = 6;
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34139), 0, 1);
+		Assert(CountItem(p1, 34139) == 0 && pet.Str == 21 && pet.Int == 1 &&
+			HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"101f 34139 moved 1 pt from lowest non-main (INT 2->1) to main stat (STR 20->21)");
+
+		// Guard: all non-main stats at 1 -> 34139 must not consume
+		pet.Con = 1; pet.Int = 1; pet.Wis = 1; pet.Agi = 1;
+		p1.Inv.AddItem((ushort)34139, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34139), 0, 1);
+		Assert(CountItem(p1, 34139) == 1 && pet.Str == 21 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"101g 34139 did not consume when all non-main stats are at floor 1");
+	}
+
+	public static void T102_Mall_CompanionSnacksRiceballsAndJellies(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 102] Companion Snacks (27003/27016), Exclusive Riceballs (34208) & Jellies (34098)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		ClearAllPets(p1);
+
+		Assert(MallBoxHelper.IsKnownFunctionalItem(27003) &&
+			MallBoxHelper.IsKnownFunctionalItem(27016) &&
+			MallBoxHelper.IsKnownFunctionalItem(34208) &&
+			MallBoxHelper.IsKnownFunctionalItem(34098),
+			"102a Snacks, exclusive riceballs, and jellies registered in IsKnownFunctionalItem");
+
+		// 1. Missing companion guard: 27003 (蘿卡香水) and 34208 (蘿卡飯糰) must not consume
+		p1.Inv.AddItem((ushort)27003, 1);
+		p1.Inv.AddItem((ushort)34208, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 27003), 0, 1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34208), 0, 1);
+		Assert(CountItem(p1, 27003) == 1 && CountItem(p1, 34208) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102b 27003 and 34208 did not consume when required companion is absent");
+
+		// 2. Add 蘿卡 (14162, active) & 弗雷德 (12095, standby)
+		PetData loca = PetHelper.CreateByNpcId(14162);
+		PetData fred = PetHelper.CreateByNpcId(12095);
+		Assert(loca != null && fred != null && p1.AddPet(loca, false) && p1.AddPet(fred, false),
+			"102c Added 蘿卡(14162) and 弗雷德(12095)");
+		p1.SetActivePet(loca.Slot, false);
+		loca.Amity = 60; loca.Str = 15; loca.Int = 5; loca.CurHP = 10;
+		fred.Amity = 50; fred.Str = 20; fred.Int = 10;
+
+		// 3. Use 27003 (蘿卡香水) -> 蘿卡 Amity +5, STR +1, HP full
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 27003), 0, 1);
+		Assert(CountItem(p1, 27003) == 0 && loca.Amity == 65 && loca.Str == 16 && loca.CurHP == loca.FullHP &&
+			HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102d 27003 boosted active 蘿卡 Amity 60->65, STR 15->16, and restored HP");
+
+		// 4. Use 27016 (神力魔豆 -> 12095 弗雷德 in standby slot) -> scans slots 1..4
+		p1.Inv.AddItem((ushort)27016, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 27016), 0, 1);
+		Assert(CountItem(p1, 27016) == 0 && fred.Amity == 55 && fred.Str == 21 &&
+			HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102e 27016 found standby 弗雷德 and boosted Amity 50->55, STR 20->21");
+
+		// 5. Exclusive riceball 34208 (蘿卡飯糰) -> Amity +10 (65->75)
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34208), 0, 1);
+		Assert(CountItem(p1, 34208) == 0 && loca.Amity == 75 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102f 34208 boosted 蘿卡 Amity 65->75");
+
+		// 6. General jelly 34098 (大滿足果凍) -> active pet Amity +10 (75->85)
+		p1.Inv.AddItem((ushort)34098, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34098), 0, 1);
+		Assert(CountItem(p1, 34098) == 0 && loca.Amity == 85 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102g 34098 boosted active pet Amity 75->85");
+
+		// 7. Amity == 100 guard: neither 34098 nor 34208 may consume
+		loca.Amity = 100;
+		p1.Inv.AddItem((ushort)34098, 1);
+		p1.Inv.AddItem((ushort)34208, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34098), 0, 1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34208), 0, 1);
+		Assert(CountItem(p1, 34098) == 1 && CountItem(p1, 34208) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102h 34098 and 34208 did not consume when pet Amity is already 100");
+	}
+
+	public static void T103_Mall_HighTierExpCapsulesStatuesAndHpSpPotions(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 103] High-Tier EXP Capsules (34061/34437), Statues (34087/34191) & HP/SP Potions (34281/34282/34330)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+
+		// 1. 34061 (5% EXP capsule)
+		long expBeforePct = p1.TotalExp;
+		p1.Inv.AddItem((ushort)34061, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34061), 0, 1);
+		Assert(CountItem(p1, 34061) == 0 && p1.TotalExp > expBeforePct && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103a 34061 (5% EXP) consumed and increased TotalExp (" + expBeforePct + " -> " + p1.TotalExp + ")");
+
+		// 2. 34437 (+50,000 fixed EXP capsule)
+		long expBeforeFixed = p1.TotalExp;
+		p1.Inv.AddItem((ushort)34437, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34437), 0, 1);
+		Assert(CountItem(p1, 34437) == 0 && p1.TotalExp >= expBeforeFixed + 50000L && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103b 34437 (+50,000 EXP) consumed and granted 50,000 EXP");
+
+		// 3. 34087 (泥菩薩 1.5x 4h) & 34191 (金菩薩像 2.0x 12h)
+		p1.Inv.AddItem((ushort)34087, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34087), 0, 1);
+		Assert(CountItem(p1, 34087) == 0 && Math.Abs(p1.GetActiveExpMultiplier() - 1.5) < 0.01 &&
+			HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103c 34087 activated 1.5x EXP boost");
+
+		p1.Inv.AddItem((ushort)34191, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34191), 0, 1);
+		Assert(CountItem(p1, 34191) == 0 && Math.Abs(p1.GetActiveExpMultiplier() - 2.0) < 0.01 &&
+			HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103d 34191 activated 2.0x EXP boost");
+
+		// 4. HP potions (34281 full-HP guard, 34330 injured restore)
+		p1.CurHP = p1.FullHP;
+		p1.Inv.AddItem((ushort)34281, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34281), 0, 1);
+		Assert(CountItem(p1, 34281) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103e 34281 did not consume when HP is full");
+
+		p1.CurHP = 1;
+		p1.Inv.AddItem((ushort)34330, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34330), 0, 1);
+		Assert(CountItem(p1, 34330) == 0 && p1.CurHP == Math.Min(p1.FullHP, 5001) && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103f 34330 restored HP up to FullHP and consumed");
+
+		// 5. SP potions (34282 full-SP guard + low-SP restore)
+		p1.CurSP = p1.FullSP;
+		p1.Inv.AddItem((ushort)34282, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34282), 0, 1);
+		Assert(CountItem(p1, 34282) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103g 34282 did not consume when SP is full");
+
+		p1.CurSP = 0;
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34282), 0, 1);
+		Assert(CountItem(p1, 34282) == 0 && p1.CurSP == Math.Min(p1.FullSP, 10000) && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103h 34282 restored SP up to FullSP and consumed");
+	}
+
+	public static void T104_Mall_PeaceRamenMemoryChipAndSatelliteLocator(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 104] Peace Ramen (34073), Memory Chip (37257), Satellite Locator (34006) & Escape Button (34164)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		IMap prevMap = p1.CurMap;
+
+		try
+		{
+			// 1. Peace Ramen (34073): activates 30m buff, stacks/extends, blocks BattleManager.OnStep encounters
+			Assert(!p1.IsPeaceRamenActive(), "104a Peace Ramen initially inactive");
+			p1.Inv.AddItem((ushort)34073, 2);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34073), 0, 1);
+			DateTime firstUntil = p1.PeaceRamenUntilUtc;
+			Assert(CountItem(p1, 34073) == 1 && p1.IsPeaceRamenActive() && firstUntil > DateTime.UtcNow.AddMinutes(25) &&
+				HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"104a 34073 activated 30m no-encounter buff");
+
+			p1.Inv.onItemUsed(FindSlot(p1, 34073), 0, 1);
+			Assert(CountItem(p1, 34073) == 0 && p1.PeaceRamenUntilUtc >= firstUntil.AddMinutes(29),
+				"104b Second 34073 extended PeaceRamenUntilUtc by 30 minutes");
+
+			p1.CurMap = new GenericMap(11000);
+			for (int step = 0; step < 30; step++)
+			{
+				BattleManager.OnStep(p1);
+			}
+			Assert(!BattleManager.IsInBattle(p1.CharID),
+				"104c Peace Ramen prevented random wild encounter across 30 steps");
+
+			// 2. Satellite Locator (34006) before Memory Chip -> must not consume
+			p1.SavedWarpMapId = 0;
+			p1.Inv.AddItem((ushort)34006, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34006), 0, 1);
+			Assert(CountItem(p1, 34006) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"104d 34006 did not consume before any coordinates were saved");
+
+			// 3. Memory Chip (37257) records current map & coords
+			p1.CurMap = new GenericMap(12050);
+			p1.CurX = 1234;
+			p1.CurY = 567;
+			p1.Inv.AddItem((ushort)37257, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 37257), 0, 1);
+			Assert(CountItem(p1, 37257) == 0 && p1.SavedWarpMapId == 12050 && p1.SavedWarpX == 1234 && p1.SavedWarpY == 567 &&
+				HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"104e 37257 recorded (Map=12050, X=1234, Y=567)");
+
+			// 4. Satellite Locator (34006) after recording -> consumes and safely emits AC 20,8 + AC 23,15 when gWorld==null
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34006), 0, 1);
+			List<byte[]> locPkts = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34006) == 0 && HasAC20Unlock8(locPkts) && HasAC23Unlock15(locPkts),
+				"104f 34006 consumed and safely triggered teleport (AC 20,8 + AC 23,15)");
+
+			// 5. Escape Button (34164) outside battle -> consumes and safely teleports (AC 20,8 + AC 23,15)
+			p1.Inv.AddItem((ushort)34164, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34164), 0, 1);
+			List<byte[]> escPkts = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34164) == 0 && HasAC20Unlock8(escPkts) && HasAC23Unlock15(escPkts),
+				"104g 34164 non-battle teleport consumed and safely emitted AC 20,8 + AC 23,15");
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+			p1.PeaceRamenUntilUtc = DateTime.MinValue;
+			p1.SavedWarpMapId = 0;
+			BattleManager.ForceClear(p1.CharID);
+		}
+	}
+
 }

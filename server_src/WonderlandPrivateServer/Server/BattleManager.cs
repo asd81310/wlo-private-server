@@ -855,6 +855,7 @@ namespace Server
 		{
 			if (p == null || p.CurMap == null || p.isDisconnected()) return;
 			if (IsInBattle(p.CharID)) return;
+			if (p.IsPeaceRamenActive()) return;
 
 			ushort mapId = (ushort)p.CurMap.MapID;
 			if (_safeMaps.Contains(mapId) || p.CurMap.Type == MapType.Tent)
@@ -2028,7 +2029,14 @@ namespace Server
 					if (turn.IsItemUse)
 					{
 						ExecuteParticipantItemTurn(session, part, turn);
-						ScheduleAnimWait(session, 1000);
+						if (!session.PendingEnd && session.Mobs.All(m => m.CurHP <= 0))
+						{
+							session.TurnQueue.Clear();
+							session.PendingEnd = true;
+							session.PendingWin = true;
+							session.PendingFlee = false;
+						}
+						ScheduleAnimWait(session, session.PendingEnd ? 1200 : 1000);
 						return;
 					}
 
@@ -2054,39 +2062,7 @@ namespace Server
 						Log(string.Format("Flee char={0} chance={1} ok={2}", p.CharID, fleeChance, ok));
 						if (ok)
 						{
-							int activeCount = session.Participants.Count(pt => pt != null && !pt.Fled && pt.Player != null && !pt.Player.isDisconnected());
-							if (activeCount <= 1)
-							{
-								session.TurnQueue.Clear();
-								session.PendingEnd = true;
-								session.PendingFlee = true;
-								session.PendingWin = false;
-							}
-							else
-							{
-								part.Fled = true;
-								part.PlayerStatus.Clear();
-								part.PetStatus.Clear();
-								BattleSession dummy;
-								_sessions.TryRemove(p.CharID, out dummy);
-								BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.GridX, part.GridY));
-								if (part.Pet != null)
-								{
-									BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.PetGridX, part.PetGridY));
-									p.SendPetStat(part.Pet.Slot, 25, Math.Max(0, part.Pet.CurHP), 0);
-									p.SendPetStat(part.Pet.Slot, 26, Math.Max(0, part.Pet.CurSP), 0);
-									p.SavePetsNow();
-								}
-								p.Send8_1(false);
-								SendParticipantExit(session, part, false);
-								if (!AnyParticipantAlive(session))
-								{
-									session.TurnQueue.Clear();
-									session.PendingEnd = true;
-									session.PendingWin = false;
-									session.PendingFlee = false;
-								}
-							}
+							ApplyParticipantFleeSuccess(session, part);
 						}
 						ScheduleAnimWait(session, 1200);
 						return;
@@ -2163,7 +2139,7 @@ namespace Server
 						return;
 					}
 					ExecuteParticipantPetTurn(session, part, part.Pet, turn);
-					if (session.Mobs.All(m => m.CurHP <= 0))
+					if (!session.PendingEnd && session.Mobs.All(m => m.CurHP <= 0))
 					{
 						session.TurnQueue.Clear();
 						session.PendingEnd = true;
@@ -2793,6 +2769,74 @@ namespace Server
 			ExecuteParticipantItemTurn(session, EnsureParticipantForLegacy(session, p), turn);
 		}
 
+		private static void ApplyParticipantFleeSuccess(BattleSession session, BattleParticipant part)
+		{
+			if (session == null || part == null || part.Player == null) return;
+			Player p = part.Player;
+			int activeCount = session.Participants.Count(pt => pt != null && !pt.Fled && pt.Player != null && !pt.Player.isDisconnected());
+			if (activeCount <= 1)
+			{
+				session.TurnQueue.Clear();
+				session.PendingEnd = true;
+				session.PendingFlee = true;
+				session.PendingWin = false;
+			}
+			else
+			{
+				part.Fled = true;
+				part.PlayerStatus.Clear();
+				part.PetStatus.Clear();
+				BattleSession dummy;
+				_sessions.TryRemove(p.CharID, out dummy);
+				BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.GridX, part.GridY));
+				if (part.Pet != null)
+				{
+					BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.PetGridX, part.PetGridY));
+					p.SendPetStat(part.Pet.Slot, 25, Math.Max(0, part.Pet.CurHP), 0);
+					p.SendPetStat(part.Pet.Slot, 26, Math.Max(0, part.Pet.CurSP), 0);
+					p.SavePetsNow();
+				}
+				p.Send8_1(false);
+				SendParticipantExit(session, part, false);
+				if (!AnyParticipantAlive(session))
+				{
+					session.TurnQueue.Clear();
+					session.PendingEnd = true;
+					session.PendingWin = false;
+					session.PendingFlee = false;
+				}
+			}
+		}
+
+		private static MobFighter FindLivingMobAtOrFirst(BattleSession session, byte dstX, byte dstY)
+		{
+			if (session == null || session.Mobs == null) return null;
+			MobFighter target = session.Mobs.FirstOrDefault(m => m != null && m.CurHP > 0 && m.GridX == dstX && m.GridY == dstY);
+			if (target == null)
+			{
+				target = session.Mobs.FirstOrDefault(m => m != null && m.CurHP > 0);
+			}
+			return target;
+		}
+
+		private static void SendBattleChatNotice(Player p, string msg)
+		{
+			if (p == null || string.IsNullOrEmpty(msg)) return;
+			try
+			{
+				SendPacket sp = new SendPacket(17652);
+				sp.Pack8(2);
+				sp.Pack8(2);
+				sp.Pack32(0);
+				byte[] bytes = global::System.Text.Encoding.GetEncoding(950).GetBytes(msg);
+				if (bytes.Length > 0) sp.PackArray(bytes);
+				p.Send(sp);
+			}
+			catch
+			{
+			}
+		}
+
 		private static void ExecuteParticipantItemTurn(BattleSession session, BattleParticipant part, PendingTurn turn)
 		{
 			Player p = part.Player;
@@ -2821,19 +2865,170 @@ namespace Server
 						}
 					}
 				}
-				if (foundSlot > 0)
+			}
+
+			byte actorX = (turn.ActorIndex == -1) ? part.PetGridX : part.GridX;
+			byte actorY = (turn.ActorIndex == -1) ? part.PetGridY : part.GridY;
+
+			// Special battle item: 34164 逃生按鈕 (guaranteed escape from normal wild battle; blocked in quest battle)
+			if (turn.ItemId == 34164)
+			{
+				if (foundSlot == 0)
 				{
-					InvItem src = p.Inv[foundSlot];
-					hpPer = src.RestoreHP;
-					spPer = src.RestoreSP;
-					if (hpPer > 0 || spPer > 0)
+					BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 10024, 0, 4, EffectCodeHp, 0, 0);
+					return;
+				}
+				if (session.BattleType == eBattleType.quest || session.OnBattleFinished != null)
+				{
+					BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 18001, 0, 17, EffectCodeHp, 0, 0);
+					SendBattleChatNotice(p, "[戰鬥] 任務戰鬥中無法使用逃生按鈕逃跑！");
+					Log(string.Format("Battle item 34164 blocked in quest battle char={0}", p.CharID));
+					return;
+				}
+				InvItem remEsc = p.Inv.RemoveItem(foundSlot, 1, true);
+				if (remEsc == null || remEsc.Ammt == 0)
+				{
+					BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 18001, 0, 17, EffectCodeHp, 0, 0);
+					return;
+				}
+				BroadcastSingleAction(session, part.GridX, part.GridY, part.GridX, part.GridY, 18001, 1, 17, EffectCodeHp, 0, 0);
+				ApplyParticipantFleeSuccess(session, part);
+				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
+				Log(string.Format("Battle item 34164 escaped char={0} slot={1}", p.CharID, foundSlot));
+				return;
+			}
+
+			// Special battle offensive/status items: 33052 制式手榴彈, 33055 強力保齡球, 33053 韓國辣年糕, 33054 好孩子棒棒糖
+			if (turn.ItemId == 33052 || turn.ItemId == 33055 || turn.ItemId == 33053 || turn.ItemId == 33054)
+			{
+				if (turn.ItemId == 33053)
+				{
+					bool isAllySelf = (turn.DstX == part.GridX && turn.DstY == part.GridY);
+					bool isAllyPet = (part.Pet != null && part.Pet.CurHP > 0 && turn.DstX == part.PetGridX && turn.DstY == part.PetGridY);
+					if (isAllySelf || isAllyPet)
 					{
-						InvItem removed = p.Inv.RemoveItem(foundSlot, 1, true);
-						if (removed == null || removed.Ammt == 0)
+						if (foundSlot == 0)
 						{
-							hpPer = 0;
-							spPer = 0;
+							BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 10024, 0, 4, EffectCodeHp, 0, 0);
+							return;
 						}
+						InvItem remCake = p.Inv.RemoveItem(foundSlot, 1, true);
+						if (remCake == null || remCake.Ammt == 0)
+						{
+							BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 10024, 0, 4, EffectCodeHp, 0, 0);
+							return;
+						}
+						const int cakeHeal = 500;
+						byte healX = isAllyPet ? part.PetGridX : part.GridX;
+						byte healY = isAllyPet ? part.PetGridY : part.GridY;
+						if (isAllyPet)
+						{
+							part.Pet.CurHP = Math.Min(part.Pet.FullHP, part.Pet.CurHP + cakeHeal);
+						}
+						else
+						{
+							p.CurHP = Math.Min(p.FullHP, p.CurHP + cakeHeal);
+						}
+						BattleTargetResult healRes = new BattleTargetResult();
+						healRes.DstX = healX;
+						healRes.DstY = healY;
+						healRes.Hit = 1;
+						healRes.AtkType = 4;
+						healRes.Effects.Add(new BattleEffect(EffectCodeHp, (uint)cakeHeal, 0));
+						List<BattleTargetResult> healTargets = new List<BattleTargetResult>(1);
+						healTargets.Add(healRes);
+						BroadcastMultiAction(session, actorX, actorY, 10024, healTargets);
+						if (isAllyPet)
+						{
+							BroadcastBattleStat(session, part.PetGridX, part.PetGridY, EffectCodeHp, Math.Max(0, part.Pet.CurHP));
+							p.SendPetStat(part.Pet.Slot, EffectCodeHp, Math.Max(0, part.Pet.CurHP), 0);
+							p.SavePetsNow();
+						}
+						else
+						{
+							BroadcastBattleStat(session, part.GridX, part.GridY, EffectCodeHp, Math.Max(0, p.CurHP));
+							p.Send8_1(false);
+						}
+						if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
+						Log(string.Format("Battle item 33053 heal char={0} targetPet={1} hp+={2}", p.CharID, isAllyPet, cakeHeal));
+						return;
+					}
+				}
+
+				MobFighter targetMob = FindLivingMobAtOrFirst(session, turn.DstX, turn.DstY);
+				if (foundSlot == 0 || targetMob == null)
+				{
+					BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 10024, 0, 4, EffectCodeHp, 0, 0);
+					return;
+				}
+				InvItem remOff = p.Inv.RemoveItem(foundSlot, 1, true);
+				if (remOff == null || remOff.Ammt == 0)
+				{
+					BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 10024, 0, 4, EffectCodeHp, 0, 0);
+					return;
+				}
+
+				BattleStatusState ms = GetMobStatus(session, targetMob);
+				BattleTargetResult offRes = new BattleTargetResult();
+				offRes.DstX = targetMob.GridX;
+				offRes.DstY = targetMob.GridY;
+				offRes.Hit = 1;
+
+				if (turn.ItemId == 33054)
+				{
+					// 好孩子棒棒糖: Sleep 2 turns
+					ms.Apply(BattleStatusType.Sleep, 2);
+					offRes.AtkType = 4;
+					offRes.Effects.Add(new BattleEffect(EffectCodeSleep, 2u, 0));
+					List<BattleTargetResult> sleepTargets = new List<BattleTargetResult>(1);
+					sleepTargets.Add(offRes);
+					BroadcastMultiAction(session, actorX, actorY, 10024, sleepTargets);
+					if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
+					Log(string.Format("Battle item 33054 sleep char={0} mob={1}({2},{3}) turns=2",
+						p.CharID, targetMob.ID, targetMob.GridX, targetMob.GridY));
+					return;
+				}
+
+				int fixedCap = (turn.ItemId == 33052) ? 9999 : ((turn.ItemId == 33055) ? 3000 : 500);
+				int dmg = Math.Min(targetMob.CurHP, fixedCap);
+				targetMob.CurHP = Math.Max(0, targetMob.CurHP - dmg);
+				if (dmg > 0)
+				{
+					ms.Remove(BattleStatusType.Sleep);
+				}
+				offRes.AtkType = 0;
+				offRes.Effects.Add(new BattleEffect(EffectCodeHp, (uint)dmg, 1));
+				if (targetMob.CurHP <= 0)
+				{
+					ms.Clear();
+				}
+				else if (turn.ItemId == 33053)
+				{
+					ms.Apply(BattleStatusType.Confuse, 2);
+					offRes.Effects.Add(new BattleEffect(EffectCodeConfuse, 2u, 0));
+				}
+				List<BattleTargetResult> offTargets = new List<BattleTargetResult>(1);
+				offTargets.Add(offRes);
+				BroadcastMultiAction(session, actorX, actorY, 10024, offTargets);
+				BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
+				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
+				Log(string.Format("Battle item {0} char={1} hit mob={2}({3},{4}) dmg={5} mobHP={6}/{7}",
+					turn.ItemId, p.CharID, targetMob.ID, targetMob.GridX, targetMob.GridY, dmg, targetMob.CurHP, targetMob.MaxHP));
+				return;
+			}
+
+			if (foundSlot > 0 && p.Inv != null)
+			{
+				InvItem src = p.Inv[foundSlot];
+				hpPer = src.RestoreHP;
+				spPer = src.RestoreSP;
+				if (hpPer > 0 || spPer > 0)
+				{
+					InvItem removed = p.Inv.RemoveItem(foundSlot, 1, true);
+					if (removed == null || removed.Ammt == 0)
+					{
+						hpPer = 0;
+						spPer = 0;
 					}
 				}
 			}

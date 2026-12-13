@@ -2441,4 +2441,166 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T95_Battle_ThrowablesAndEscapeButtonInBattle(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 95] In-Battle Throwables (33052/33055/33054) & Escape Button (34164) via AC 50,2");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		GameMap sharedMap = c.Map;
+		byte prevActivePet = p1.ActivePetSlot;
+		Wonderland_Private_Server.ActionCodes.AC50 ac50 = new Wonderland_Private_Server.ActionCodes.AC50();
+
+		try
+		{
+			// 1. Wild battle with high-HP mob (15000 HP, AGI=1) and fast player (AGI=80)
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.SetActivePet(0, false);
+			p1.FillHP();
+			p1.FillSP();
+			p1.SetBaseStat((byte)30, (ushort)80);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Inv.AddItem((ushort)33052, 2); // 制式手榴彈 x2
+			p1.Inv.AddItem((ushort)33055, 1); // 強力保齡球 x1
+			p1.Inv.AddItem((ushort)33054, 1); // 好孩子棒棒糖 x1
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17001; mobInfo.Name = "ThrowableDummy"; mobInfo.Level = 5;
+			mobInfo.HP = 15000; mobInfo.SP = 10; mobInfo.STR = 5; mobInfo.CON = 1; mobInfo.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "95a: Started throwable test battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "95a: Retrieved BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList sessMobs = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
+			byte mobX = mob0.GridX;
+			byte mobY = mob0.GridY;
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			object tqObj = sessType.GetField("TurnQueue").GetValue(sess);
+			MethodInfo tqClear = tqObj.GetType().GetMethod("Clear");
+
+			// 95b. 33052 制式手榴彈 -> 9999 fixed damage (15000 -> 5001)
+			byte sGrenade = FindSlot(p1, 33052);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, mobX, mobY, (byte)(33052 & 0xFF), (byte)(33052 >> 8), 0, 0, sGrenade }));
+			int guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> grPkts = DrainOutgoingPackets(p1);
+			ushort skOut; byte hitOut, atkTypeOut, dmgTypeOut, signOut; uint amtOut; int blkCnt;
+			int hpAfterGrenade = mob0.CurHP;
+			Assert(CountItem(p1, 33052) == 1 && hpAfterGrenade == 5001,
+				"95b: 33052 dealt 9999 dmg (mobHP=" + hpAfterGrenade + ", rem33052=" + CountItem(p1, 33052) + ")");
+			Assert(FindAC50ActionBlock(grPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10024 && hitOut == 1 && atkTypeOut == 0 && dmgTypeOut == 25 && amtOut == 9999 && signOut == 1,
+				"95b: 33052 emitted AC 50,1 skill=10024, hit=1, atkType=0, dmgType=25, amt=9999, sign=1");
+
+			// 95c. 33055 強力保齡球 -> 3000 fixed damage (5001 -> 2001)
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			DrainOutgoingPackets(p1);
+			byte sBowl = FindSlot(p1, 33055);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, mobX, mobY, (byte)(33055 & 0xFF), (byte)(33055 >> 8), 0, 0, sBowl }));
+			guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> bowlPkts = DrainOutgoingPackets(p1);
+			int hpAfterBowl = mob0.CurHP;
+			Assert(CountItem(p1, 33055) == 0 && hpAfterBowl == 2001,
+				"95c: 33055 dealt 3000 dmg (mobHP=" + hpAfterBowl + ")");
+			Assert(FindAC50ActionBlock(bowlPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10024 && hitOut == 1 && atkTypeOut == 0 && dmgTypeOut == 25 && amtOut == 3000 && signOut == 1,
+				"95c: 33055 emitted AC 50,1 skill=10024, hit=1, atkType=0, dmgType=25, amt=3000, sign=1");
+
+			// 95d. 33054 好孩子棒棒糖 -> Sleep 2 turns (EffectCodeSleep = 204)
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			DrainOutgoingPackets(p1);
+			byte sLolli = FindSlot(p1, 33054);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, mobX, mobY, (byte)(33054 & 0xFF), (byte)(33054 >> 8), 0, 0, sLolli }));
+			guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			List<byte[]> sleepPkts = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 33054) == 0 && HasAC50EffectCode(sleepPkts, BattleManager.EffectCodeSleep),
+				"95d: 33054 consumed and emitted EffectCodeSleep (204)");
+
+			// 95e. Second 33052 finishes remaining 2001 HP -> triggers victory finish on anim done
+			tqClear.Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			DrainOutgoingPackets(p1);
+			byte sGrenade2 = FindSlot(p1, 33052);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, mobX, mobY, (byte)(33052 & 0xFF), (byte)(33052 >> 8), 0, 0, sGrenade2 }));
+			guard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			Assert(mob0.CurHP == 0 && (bool)sessType.GetField("PendingEnd").GetValue(sess) &&
+				(bool)sessType.GetField("PendingWin").GetValue(sess),
+				"95e: 33052 killed mob and set PendingEnd=true, PendingWin=true");
+			sessType.GetField("LastActionSentAt").SetValue(sess, DateTime.Now.AddSeconds(-5));
+			BattleManager.OnClientAnimDone(p1);
+			Assert(!BattleManager.IsInBattle(cid1), "95e: Battle ended cleanly after OnClientAnimDone");
+
+			// 95f. 34164 逃生按鈕 in normal wild battle -> guaranteed flee & consumes 1
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Inv.AddItem((ushort)34164, 1);
+			NpcInfo wildMob = new NpcInfo();
+			wildMob.NpcID = 17001; wildMob.Name = "WildMob"; wildMob.Level = 99;
+			wildMob.HP = 5000; wildMob.SP = 10; wildMob.STR = 5; wildMob.CON = 1; wildMob.AGI = 1;
+			List<NpcInfo> wildList = new List<NpcInfo>();
+			wildList.Add(wildMob);
+			Assert(BattleManager.StartWildBattle(p1, wildList, 140), "95f: Started normal wild battle for 34164");
+			DrainOutgoingPackets(p1);
+			byte sEsc = FindSlot(p1, 34164);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, (byte)(34164 & 0xFF), (byte)(34164 >> 8), 0, 0, sEsc }));
+			List<byte[]> escOut = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34164) == 0 &&
+				FindAC50ActionBlock(escOut, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 18001 && hitOut == 1 && atkTypeOut == 17,
+				"95f: 34164 consumed and emitted flee success (skill=18001, hit=1, atkType=17)");
+			object[] tArgsEsc = new object[] { cid1, null };
+			if ((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgsEsc) && tArgsEsc[1] != null)
+			{
+				sessType.GetField("LastActionSentAt").SetValue(tArgsEsc[1], DateTime.Now.AddSeconds(-5));
+			}
+			BattleManager.OnClientAnimDone(p1);
+			Assert(!BattleManager.IsInBattle(cid1), "95f: 34164 exited wild battle cleanly");
+
+			// 95g. 34164 逃生按鈕 in quest battle -> blocked, NOT consumed, stays in battle
+			p1.Inv.AddItem((ushort)34164, 1);
+			List<NpcInfo> questList = new List<NpcInfo>();
+			questList.Add(wildMob);
+			Assert(BattleManager.StartWildBattle(p1, questList, 140, null, eBattleType.quest), "95g: Started quest battle for 34164");
+			DrainOutgoingPackets(p1);
+			byte sEscQ = FindSlot(p1, 34164);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, (byte)(34164 & 0xFF), (byte)(34164 >> 8), 0, 0, sEscQ }));
+			List<byte[]> escQOut = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34164) == 1 && BattleManager.IsInBattle(cid1) &&
+				FindAC50ActionBlock(escQOut, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 18001 && hitOut == 0 && atkTypeOut == 17,
+				"95g: 34164 blocked in quest battle without consuming and kept player in battle");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }
