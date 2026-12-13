@@ -14,6 +14,17 @@ namespace Wonderland_Private_Server.ActionCodes
 	/// </summary>
 	public class AC89 : AC
 	{
+		private static bool HasRemaining(RecievePacket p, int bytes)
+		{
+			if (p == null || p.Buffer == null || bytes < 0)
+			{
+				return false;
+			}
+			int len = p.Buffer.Length;
+			int ptr = p.GetPtr();
+			return ptr >= 0 && ptr <= len && ptr <= p.Count && (len - ptr) >= bytes;
+		}
+
 		public override int ID
 		{
 			get { return 89; }
@@ -21,24 +32,32 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
-			if (r == null || p == null) return;
-			if (p.GetPtr() >= p.Count) return;
-
-			byte sub = p.Unpack8();
-			if (sub == 0)
+			if (r == null || !HasRemaining(p, 1))
 			{
-				// C->S 89, 0, param(4) (e.g. 59 00 5f 00 00 00 at login).
-				if (p.GetPtr() + 4 <= p.Count)
+				return;
+			}
+			try
+			{
+				byte sub = p.Unpack8();
+				if (sub == 0)
 				{
-					p.Unpack32();
+					// C->S 89, 0, param(4) (e.g. 59 00 5f 00 00 00 at login).
+					if (HasRemaining(p, 4))
+					{
+						p.Unpack32();
+					}
+					return;
 				}
-				return;
+				if (sub == 1)
+				{
+					return;
+				}
+				PacketTrace.Unhandled(r, p, "AC89 unhandled sub");
 			}
-			if (sub == 1)
+			catch (Exception ex)
 			{
-				return;
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "ProcessPkt", "AC89.cs", 0));
 			}
-			PacketTrace.Unhandled(r, p, "AC89 unhandled sub");
 		}
 	}
 }

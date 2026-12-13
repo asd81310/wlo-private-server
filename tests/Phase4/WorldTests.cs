@@ -1899,4 +1899,217 @@ static partial class Phase4Tests
 			try { udb.ExecuteNonQuery("DELETE FROM user WHERE username = '" + testAcc + "';"); } catch { }
 		}
 	}
+
+	public static void T79_World_MiscAC0AC12AC34AC57AC89AC195BoundsSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 79] Misc AC0 / AC12 / AC34 / AC57 / AC89 / AC195 Bounds, Null, Truncated & Unhandled Safety");
+
+		FieldInfo uf = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		object origUserAcc = (uf != null) ? uf.GetValue(p1) : null;
+		byte origSlot = p1.Slot;
+		PlayerFlagManager origFlags = p1.Flags;
+		string unhandledPath = global::System.ServerLog.LogPath("_unhandled.log");
+
+		Func<byte[], bool, RecievePacket> makePkt = delegate(byte[] payload, bool consumeAc)
+		{
+			byte[] buf = new byte[4 + payload.Length];
+			buf[0] = 244;
+			buf[1] = 68;
+			buf[2] = (byte)(payload.Length & 0xFF);
+			buf[3] = (byte)((payload.Length >> 8) & 0xFF);
+			Buffer.BlockCopy(payload, 0, buf, 4, payload.Length);
+			RecievePacket rp = new RecievePacket(buf);
+			if (consumeAc)
+			{
+				rp.Unpack8();
+			}
+			return rp;
+		};
+
+		try
+		{
+			// 1. AC0: null, Buffer==null, empty/truncated header, and valid handshake
+			Network.ActionCodes.AC0 ac0 = new Network.ActionCodes.AC0();
+			Assert(ac0.ID == 0, "AC0.ID == 0");
+			DrainOutgoingPackets(p1);
+			ac0.ProcessPkt(null, null);
+			ac0.ProcessPkt(p1, null);
+			ac0.ProcessPkt(p1, new RecievePacket((byte[])null));
+			ac0.ProcessPkt(p1, new RecievePacket());
+			ac0.ProcessPkt(p1, new RecievePacket(new byte[] { 244, 68, 1, 0 }));
+			Assert(DrainOutgoingPackets(p1).Count == 0, "AC0 safely ignored null, Buffer==null, empty, and truncated packets");
+
+			ac0.ProcessPkt(p1, makePkt(new byte[] { 0 }, true));
+			List<byte[]> ac0Out = DrainOutgoingPackets(p1);
+			bool sawAc0_1_9 = ac0Out.Exists(delegate(byte[] b) { return b.Length >= 9 && b[4] == 1 && b[5] == 9 && b[6] == 107 && b[7] == 0 && b[8] == 1; });
+			bool sawAc0_54_29 = ac0Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 54 && b[5] == 29; });
+			Assert(sawAc0_1_9 && sawAc0_54_29, "AC0 valid packet emitted S->C AC 1,9 and AC 54,29");
+
+			// 2. AC12: null, Buffer==null, truncated, unknown sub, valid (with/without Unpack8), and null Flags safety
+			Wonderland_Private_Server.ActionCodes.AC12 ac12 = new Wonderland_Private_Server.ActionCodes.AC12();
+			Assert(ac12.ID == 12, "AC12.ID == 12");
+			DrainOutgoingPackets(p1);
+			ac12.ProcessPkt(null, null);
+			ac12.ProcessPkt(p1, null);
+			ac12.ProcessPkt(p1, new RecievePacket((byte[])null));
+			ac12.ProcessPkt(p1, new RecievePacket());
+			ac12.ProcessPkt(p1, makePkt(new byte[] { 12 }, true));
+			Assert(DrainOutgoingPackets(p1).Count == 0, "AC12 safely ignored null, Buffer==null, empty, and truncated packets");
+
+			long uhBefore12 = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
+			ac12.ProcessPkt(p1, makePkt(new byte[] { 12, 99 }, true));
+			long uhAfter12 = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
+			Assert(DrainOutgoingPackets(p1).Count == 0 && uhAfter12 > uhBefore12, "AC12 unknown sub logged to _unhandled.log and emitted 0 packets");
+
+			if (p1.Flags != null) p1.Flags.Remove(PlayerFlag.InMap);
+			ac12.ProcessPkt(p1, makePkt(new byte[] { 12, 1 }, true));
+			List<byte[]> ac12Out1 = DrainOutgoingPackets(p1);
+			bool ac12Saw20_8 = ac12Out1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			bool ac12Saw5_4 = ac12Out1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 5 && b[5] == 4; });
+			Assert(ac12Saw20_8 && ac12Saw5_4 && p1.Flags != null && p1.Flags.HasFlag(PlayerFlag.InMap),
+				"AC12 sub=1 (dispatched ptr=5) emitted AC 20,8 + AC 5,4 and set PlayerFlag.InMap");
+
+			ac12.ProcessPkt(p1, makePkt(new byte[] { 12, 1 }, false));
+			List<byte[]> ac12Out2 = DrainOutgoingPackets(p1);
+			bool ac12Direct5_4 = ac12Out2.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 5 && b[5] == 4; });
+			Assert(ac12Direct5_4, "AC12 sub=1 (direct ptr=4 compat) emitted AC 5,4");
+
+			p1.Flags = null;
+			ac12.ProcessPkt(p1, makePkt(new byte[] { 12, 1 }, true));
+			List<byte[]> ac12NullFlagOut = DrainOutgoingPackets(p1);
+			Assert(ac12NullFlagOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 5 && b[5] == 4; }),
+				"AC12 sub=1 handled null Player.Flags safely and still emitted AC 5,4");
+			p1.Flags = origFlags;
+
+			// 3. AC34: null, Buffer==null, truncated, unknown sub, null/valid/negative UserAcc.IM
+			Wonderland_Private_Server.ActionCodes.AC34 ac34 = new Wonderland_Private_Server.ActionCodes.AC34();
+			Assert(ac34.ID == 34, "AC34.ID == 34");
+			DrainOutgoingPackets(p1);
+			ac34.ProcessPkt(null, null);
+			ac34.ProcessPkt(p1, null);
+			ac34.ProcessPkt(p1, new RecievePacket((byte[])null));
+			ac34.ProcessPkt(p1, new RecievePacket());
+			ac34.ProcessPkt(p1, makePkt(new byte[] { 34 }, true));
+			Assert(DrainOutgoingPackets(p1).Count == 0, "AC34 safely ignored null, Buffer==null, empty, and truncated packets");
+
+			long uhBefore34 = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
+			ac34.ProcessPkt(p1, makePkt(new byte[] { 34, 99 }, true));
+			long uhAfter34 = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
+			List<byte[]> ac34UnkOut = DrainOutgoingPackets(p1);
+			Assert(uhAfter34 > uhBefore34 && ac34UnkOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"AC34 unknown sub logged to _unhandled.log and emitted AC 20,8 unlock");
+
+			if (uf != null) uf.SetValue(p1, null);
+			ac34.ProcessPkt(p1, makePkt(new byte[] { 34, 1, 0 }, true));
+			List<byte[]> ac34NullAccOut = DrainOutgoingPackets(p1);
+			bool saw35_4_zero = ac34NullAccOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 35 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == 0u; });
+			bool saw75_1_null = ac34NullAccOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 75 && b[5] == 1; });
+			bool saw75_3_zero = ac34NullAccOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 75 && b[5] == 3 && BitConverter.ToUInt32(b, 6) == 0u; });
+			bool saw75_9_zero = ac34NullAccOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 75 && b[5] == 9 && BitConverter.ToUInt32(b, 6) == 0u; });
+			Assert(saw35_4_zero && saw75_1_null && saw75_3_zero && saw75_9_zero,
+				"AC34 sub=1 with UserAcc==null emitted AC 35,4(0), AC 75,1, AC 75,3(0), AC 75,9(0)");
+
+			User testUser = new User();
+			testUser.DataBaseID = cid1 - 10000u;
+			testUser.IM = 250;
+			p1.Slot = 1;
+			if (uf != null) uf.SetValue(p1, testUser);
+			ac34.ProcessPkt(p1, makePkt(new byte[] { 34, 1, 0 }, true));
+			List<byte[]> ac34AccOut = DrainOutgoingPackets(p1);
+			bool saw35_4_250 = ac34AccOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 35 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == 250u; });
+			bool saw75_3_250 = ac34AccOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 75 && b[5] == 3 && BitConverter.ToUInt32(b, 6) == 250u; });
+			bool saw75_9_250 = ac34AccOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 75 && b[5] == 9 && BitConverter.ToUInt32(b, 6) == 250u; });
+			Assert(saw35_4_250 && saw75_3_250 && saw75_9_250,
+				"AC34 sub=1 with UserAcc.IM=250 emitted AC 35,4(250), AC 75,3(250), AC 75,9(250)");
+
+			testUser.IM = -50;
+			ac34.ProcessPkt(p1, makePkt(new byte[] { 34, 1 }, true));
+			List<byte[]> ac34NegOut = DrainOutgoingPackets(p1);
+			bool saw35_4_clamp = ac34NegOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 35 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == 0u; });
+			Assert(saw35_4_clamp, "AC34 sub=1 clamped negative UserAcc.IM to 0 and handled missing trailing byte");
+
+			// 4. AC57: null, Buffer==null, truncated, unknown sub, and valid sub=1/sub=2
+			Wonderland_Private_Server.ActionCodes.AC57 ac57 = new Wonderland_Private_Server.ActionCodes.AC57();
+			Assert(ac57.ID == 57, "AC57.ID == 57");
+			DrainOutgoingPackets(p1);
+			ac57.ProcessPkt(null, null);
+			ac57.ProcessPkt(p1, null);
+			ac57.ProcessPkt(p1, new RecievePacket((byte[])null));
+			ac57.ProcessPkt(p1, new RecievePacket());
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57 }, true));
+			Assert(DrainOutgoingPackets(p1).Count == 0, "AC57 safely ignored null, Buffer==null, empty, and truncated packets");
+
+			long uhBefore57 = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 99 }, true));
+			long uhAfter57 = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
+			List<byte[]> ac57UnkOut = DrainOutgoingPackets(p1);
+			bool ac57UnkSaw20_8 = ac57UnkOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			bool ac57UnkSaw57_2 = ac57UnkOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 57 && b[5] == 2; });
+			Assert(uhAfter57 > uhBefore57 && ac57UnkSaw20_8 && !ac57UnkSaw57_2,
+				"AC57 unknown sub logged to _unhandled.log and emitted AC 20,8 without AC 57,2");
+
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 1, 0 }, true));
+			List<byte[]> ac57Sub1Out = DrainOutgoingPackets(p1);
+			Assert(ac57Sub1Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 57 && b[5] == 2; })
+				&& ac57Sub1Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"AC57 sub=1,0 emitted AC 57,2 and AC 20,8");
+
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 2 }, true));
+			List<byte[]> ac57Sub2Out = DrainOutgoingPackets(p1);
+			Assert(ac57Sub2Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 57 && b[5] == 2; })
+				&& ac57Sub2Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"AC57 sub=2 emitted AC 57,2 and AC 20,8");
+
+			// 5. AC89: null, Buffer==null, truncated, valid sub=0/sub=1, and unknown sub
+			Wonderland_Private_Server.ActionCodes.AC89 ac89 = new Wonderland_Private_Server.ActionCodes.AC89();
+			Assert(ac89.ID == 89, "AC89.ID == 89");
+			DrainOutgoingPackets(p1);
+			long uhBefore89Valid = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
+			ac89.ProcessPkt(null, null);
+			ac89.ProcessPkt(p1, null);
+			ac89.ProcessPkt(p1, new RecievePacket((byte[])null));
+			ac89.ProcessPkt(p1, new RecievePacket());
+			ac89.ProcessPkt(p1, makePkt(new byte[] { 89 }, true));
+			ac89.ProcessPkt(p1, makePkt(new byte[] { 89, 0, 0x5f, 0x00, 0x00, 0x00 }, true));
+			ac89.ProcessPkt(p1, makePkt(new byte[] { 89, 0 }, true));
+			ac89.ProcessPkt(p1, makePkt(new byte[] { 89, 1 }, true));
+			long uhAfter89Valid = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
+			Assert(DrainOutgoingPackets(p1).Count == 0 && uhAfter89Valid == uhBefore89Valid,
+				"AC89 safely ignored null/Buffer==null/truncated and silently consumed valid sub=0/1 without _unhandled.log noise");
+
+			ac89.ProcessPkt(p1, makePkt(new byte[] { 89, 99 }, true));
+			long uhAfter89Unk = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
+			Assert(DrainOutgoingPackets(p1).Count == 0 && uhAfter89Unk > uhAfter89Valid,
+				"AC89 unknown sub logged to _unhandled.log and emitted 0 packets");
+
+			// 6. AC195: null, Buffer==null, empty/truncated header, and valid login init response
+			Network.ActionCodes.AC195 ac195 = new Network.ActionCodes.AC195();
+			Assert(ac195.ID == 195, "AC195.ID == 195");
+			DrainOutgoingPackets(p1);
+			ac195.ProcessPkt(null, null);
+			ac195.ProcessPkt(p1, null);
+			ac195.ProcessPkt(p1, new RecievePacket((byte[])null));
+			ac195.ProcessPkt(p1, new RecievePacket());
+			ac195.ProcessPkt(p1, new RecievePacket(new byte[] { 244, 68, 1, 0 }));
+			Assert(DrainOutgoingPackets(p1).Count == 0, "AC195 safely ignored null, Buffer==null, empty, and truncated packets");
+
+			ac195.ProcessPkt(p1, makePkt(new byte[] { 195 }, true));
+			List<byte[]> ac195Out = DrainOutgoingPackets(p1);
+			bool saw186_16 = ac195Out.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 186 && b[5] == 16 && b[6] == 0; });
+			bool saw1_12 = ac195Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 1 && b[5] == 12; });
+			bool saw1_9 = ac195Out.Exists(delegate(byte[] b) { return b.Length >= 9 && b[4] == 1 && b[5] == 9 && b[6] == 245 && b[7] == 1 && b[8] == 1; });
+			bool saw54_246 = ac195Out.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 54 && b[5] == 246; });
+			Assert(saw186_16 && saw1_12 && saw1_9 && saw54_246,
+				"AC195 valid packet emitted S->C AC 186,16, AC 1,12, AC 1,9, and AC 54,246");
+		}
+		finally
+		{
+			if (uf != null) uf.SetValue(p1, origUserAcc);
+			p1.Slot = origSlot;
+			p1.Flags = origFlags;
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

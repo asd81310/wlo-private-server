@@ -129,27 +129,31 @@ namespace DataFiles
 
 		public static int Count
 		{
-			get { return _skills.Count; }
+			get
+			{
+				Dictionary<ushort, SkillInfo> skills = _skills;
+				return (skills != null) ? skills.Count : 0;
+			}
 		}
 
 		public static bool Load(string filePath)
 		{
+			if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+			{
+				return false;
+			}
 			Dictionary<ushort, SkillInfo> dict = new Dictionary<ushort, SkillInfo>();
 			Dictionary<ushort, ushort> upgrades = new Dictionary<ushort, ushort>();
 			try
 			{
-				if (!File.Exists(filePath))
-				{
-					return false;
-				}
 				byte[] data = File.ReadAllBytes(filePath);
-				if (data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
+				if (data == null || data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
 				{
 					return false;
 				}
 
-				Encoding big5 = Encoding.GetEncoding(950);
-				for (int off = RecordBytes; off < data.Length; off += RecordBytes)
+				Encoding big5 = GetBig5Encoding();
+				for (int off = RecordBytes; off + RecordBytes <= data.Length; off += RecordBytes)
 				{
 					ushort skillId = DecodeWord(data, off + 22);
 					if (skillId == 0)
@@ -165,7 +169,7 @@ namespace DataFiles
 					byte[] nb = new byte[20];
 					Array.Copy(data, off + 1, nb, 0, 20);
 					Array.Reverse(nb);
-					string name = big5.GetString(nb, 0, nlen).TrimEnd('\0');
+					string name = (nlen > 0) ? big5.GetString(nb, 0, nlen).TrimEnd('\0') : "";
 
 					SkillInfo info = new SkillInfo();
 					info.SkillID = skillId;
@@ -200,6 +204,10 @@ namespace DataFiles
 						}
 					}
 				}
+				if (dict.Count == 0)
+				{
+					return false;
+				}
 			}
 			catch
 			{
@@ -219,8 +227,11 @@ namespace DataFiles
 
 		public static SkillInfo Get(ushort skillId)
 		{
+			if (skillId == 0) return null;
+			Dictionary<ushort, SkillInfo> skills = _skills;
+			if (skills == null) return null;
 			SkillInfo info;
-			return _skills.TryGetValue(skillId, out info) ? info : null;
+			return skills.TryGetValue(skillId, out info) ? info : null;
 		}
 
 		public static void PopulateStatusMetadata(SkillInfo info)
@@ -291,25 +302,36 @@ namespace DataFiles
 
 		public static ICollection<SkillInfo> GetAll()
 		{
-			return _skills.Values;
+			Dictionary<ushort, SkillInfo> skills = _skills;
+			if (skills == null) return new List<SkillInfo>();
+			return skills.Values;
 		}
 
 		public static ushort GetLearnedSlotIdx(ushort skillId)
 		{
+			if (skillId == 0) return 0;
+			Dictionary<ushort, SkillInfo> skills = _skills;
+			if (skills == null) return 0;
 			SkillInfo info;
-			return _skills.TryGetValue(skillId, out info) ? info.LearnedSlotIdx : (ushort)0;
+			return (skills.TryGetValue(skillId, out info) && info != null) ? info.LearnedSlotIdx : (ushort)0;
 		}
 
 		public static byte GetMaxLevel(ushort skillId)
 		{
+			if (skillId == 0) return 0;
+			Dictionary<ushort, SkillInfo> skills = _skills;
+			if (skills == null) return 0;
 			SkillInfo info;
-			return _skills.TryGetValue(skillId, out info) ? info.MaxLevel : (byte)0;
+			return (skills.TryGetValue(skillId, out info) && info != null) ? info.MaxLevel : (byte)0;
 		}
 
 		public static ushort GetUpgradeSkill(ushort skillId)
 		{
+			if (skillId == 0) return 0;
+			Dictionary<ushort, ushort> upgrades = _upgradesByPrereq;
+			if (upgrades == null) return 0;
 			ushort nextId;
-			return _upgradesByPrereq.TryGetValue(skillId, out nextId) ? nextId : (ushort)0;
+			return upgrades.TryGetValue(skillId, out nextId) ? nextId : (ushort)0;
 		}
 
 		public static uint ExpDeltaForLevel(byte targetLevel)
@@ -470,6 +492,10 @@ namespace DataFiles
 				for (int i = 0; i < tree.Length; i++)
 				{
 					SkillTreeEntry node = tree[i];
+					if (node == null)
+					{
+						continue;
+					}
 					if (hasSkill(node.SkillID) || added.Contains(node.SkillID))
 					{
 						continue;
@@ -495,6 +521,18 @@ namespace DataFiles
 			return new List<ushort>();
 		}
 
+		private static Encoding GetBig5Encoding()
+		{
+			try
+			{
+				return Encoding.GetEncoding(950);
+			}
+			catch
+			{
+				return Encoding.ASCII;
+			}
+		}
+
 		private static byte DecodeByte(byte raw)
 		{
 			return (byte)(((raw ^ 0xFD) - 4) & 0xFF);
@@ -502,12 +540,14 @@ namespace DataFiles
 
 		private static ushort DecodeWord(byte[] data, int off)
 		{
+			if (data == null || off < 0 || off + 2 > data.Length) return 0;
 			int v = (U16(data, off) ^ 0x6EA0) - 4;
 			return (v <= 0 || v >= 0xFFFF) ? (ushort)0 : (ushort)v;
 		}
 
 		private static ushort U16(byte[] data, int off)
 		{
+			if (data == null || off < 0 || off + 2 > data.Length) return 0;
 			return (ushort)(data[off] | (data[off + 1] << 8));
 		}
 	}

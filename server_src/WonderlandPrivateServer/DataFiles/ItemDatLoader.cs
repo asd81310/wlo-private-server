@@ -50,7 +50,8 @@ namespace DataFiles
 		{
 			get
 			{
-				return _items.Count;
+				Dictionary<ushort, ItemPriceInfo> items = _items;
+				return (items != null) ? items.Count : 0;
 			}
 		}
 
@@ -65,13 +66,17 @@ namespace DataFiles
 			try
 			{
 				byte[] array = File.ReadAllBytes(filename);
-				if (array.Length < 902 || array.Length % 451 != 0)
+				if (array == null || array.Length < RecordBytes * (HeaderRecords + 1) || array.Length % RecordBytes != 0)
 				{
 					return false;
 				}
-				for (int i = 451; i < array.Length; i += 451)
+				for (int i = RecordBytes; i + RecordBytes <= array.Length; i += RecordBytes)
 				{
 					byte[] array2 = Decrypt(array, i);
+					if (array2 == null || array2.Length < RecordBytes)
+					{
+						continue;
+					}
 					int num = array2[0];
 					if (num > 14)
 					{
@@ -105,12 +110,18 @@ namespace DataFiles
 						if (trimmedName.Length > 0)
 						{
 							ushort existingId;
-							if (!byName.TryGetValue(trimmedName, out existingId) || (itemPriceInfo.WearAt != 0 && dictionary[existingId].WearAt == 0))
+							ItemPriceInfo existingInfo;
+							if (!byName.TryGetValue(trimmedName, out existingId) ||
+								(itemPriceInfo.WearAt != 0 && dictionary.TryGetValue(existingId, out existingInfo) && existingInfo != null && existingInfo.WearAt == 0))
 							{
 								byName[trimmedName] = num2;
 							}
 						}
 					}
+				}
+				if (dictionary.Count == 0)
+				{
+					return false;
 				}
 			}
 			catch
@@ -126,14 +137,22 @@ namespace DataFiles
 		public static ushort FindByName(string name)
 		{
 			if (string.IsNullOrEmpty(name)) return 0;
+			string trimmed = name.Trim();
+			if (trimmed.Length == 0) return 0;
+			Dictionary<string, ushort> byName = _byName;
+			if (byName == null) return 0;
 			ushort id;
-			return _byName.TryGetValue(name.Trim(), out id) ? id : (ushort)0;
+			return byName.TryGetValue(trimmed, out id) ? id : (ushort)0;
 		}
 
 		private static byte[] Decrypt(byte[] data, int offset)
 		{
-			byte[] array = new byte[451];
-			Array.Copy(data, offset, array, 0, 451);
+			if (data == null || offset < 0 || offset + RecordBytes > data.Length)
+			{
+				return null;
+			}
+			byte[] array = new byte[RecordBytes];
+			Array.Copy(data, offset, array, 0, RecordBytes);
 			Array.Reverse(array, 1, 14);
 			Array.Reverse(array, 147, 254);
 			for (int i = 0; i < ByteOffsets.Length; i++)
@@ -162,19 +181,23 @@ namespace DataFiles
 
 		private static string DecodeName(byte[] rec, int len)
 		{
+			if (rec == null || len <= 0 || rec.Length <= 1) return "";
+			int take = Math.Min(len, Math.Min(14, rec.Length - 1));
+			if (take <= 0) return "";
 			try
 			{
-				return Encoding.GetEncoding(950).GetString(rec, 1, len).TrimEnd('\0');
+				return Encoding.GetEncoding(950).GetString(rec, 1, take).TrimEnd('\0');
 			}
 			catch
 			{
-				return Encoding.ASCII.GetString(rec, 1, len).TrimEnd('\0');
+				return Encoding.ASCII.GetString(rec, 1, take).TrimEnd('\0');
 			}
 		}
 
 		private static string DecodeDesc(byte[] rec)
 		{
-			int dlen = Math.Min((int)rec[146], 254);
+			if (rec == null || rec.Length <= 147) return "";
+			int dlen = Math.Min((int)rec[146], Math.Min(254, rec.Length - 147));
 			if (dlen <= 0) return "";
 			try
 			{
@@ -188,19 +211,33 @@ namespace DataFiles
 
 		public static ItemPriceInfo Get(ushort id)
 		{
+			if (id == 0) return null;
+			Dictionary<ushort, ItemPriceInfo> items = _items;
+			if (items == null) return null;
 			ItemPriceInfo value;
-			return _items.TryGetValue(id, out value) ? value : null;
+			return items.TryGetValue(id, out value) ? value : null;
 		}
 
 		public static ICollection<ItemPriceInfo> GetAll()
 		{
-			return _items.Values;
+			Dictionary<ushort, ItemPriceInfo> items = _items;
+			if (items == null) return new List<ItemPriceInfo>();
+			return items.Values;
 		}
 
 		public static List<ItemPriceInfo> GetByTypeAndRankRange(byte itemType, int minRank, int maxRank)
 		{
 			List<ItemPriceInfo> result = new List<ItemPriceInfo>();
-			foreach (ItemPriceInfo info in _items.Values)
+			if (minRank > maxRank || maxRank < 0)
+			{
+				return result;
+			}
+			Dictionary<ushort, ItemPriceInfo> items = _items;
+			if (items == null || items.Count == 0)
+			{
+				return result;
+			}
+			foreach (ItemPriceInfo info in items.Values)
 			{
 				if (info == null || info.Type != itemType || string.IsNullOrEmpty(info.Name))
 				{
@@ -221,11 +258,13 @@ namespace DataFiles
 
 		private static ushort U16(byte[] d, int p)
 		{
+			if (d == null || p < 0 || p + 2 > d.Length) return 0;
 			return (ushort)(d[p] | (d[p + 1] << 8));
 		}
 
 		private static uint U32(byte[] d, int p)
 		{
+			if (d == null || p < 0 || p + 4 > d.Length) return 0u;
 			return (uint)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (uint)(d[p + 3] << 24));
 		}
 	}

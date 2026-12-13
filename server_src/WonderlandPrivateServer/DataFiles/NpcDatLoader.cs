@@ -36,26 +36,30 @@ namespace DataFiles
 
 		public static int Count
 		{
-			get { return _npcs.Count; }
+			get
+			{
+				Dictionary<ushort, NpcInfo> npcs = _npcs;
+				return (npcs != null) ? npcs.Count : 0;
+			}
 		}
 
 		public static bool Load(string filename)
 		{
+			if (string.IsNullOrEmpty(filename) || !File.Exists(filename))
+			{
+				return false;
+			}
 			Dictionary<ushort, NpcInfo> dict = new Dictionary<ushort, NpcInfo>();
 			List<NpcInfo> mobs = new List<NpcInfo>();
 			try
 			{
-				if (!File.Exists(filename))
-				{
-					return false;
-				}
 				byte[] data = File.ReadAllBytes(filename);
-				if (data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
+				if (data == null || data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
 				{
 					return false;
 				}
-				Encoding big5 = Encoding.GetEncoding(950);
-				for (int off = RecordBytes; off < data.Length; off += RecordBytes)
+				Encoding big5 = GetBig5Encoding();
+				for (int off = RecordBytes; off + RecordBytes <= data.Length; off += RecordBytes)
 				{
 					byte nlen = data[off];
 					if (nlen > 10)
@@ -65,7 +69,7 @@ namespace DataFiles
 					byte[] nb = new byte[10];
 					Array.Copy(data, off + 1, nb, 0, 10);
 					Array.Reverse(nb);
-					string name = big5.GetString(nb, 0, nlen);
+					string name = (nlen > 0) ? big5.GetString(nb, 0, nlen) : "";
 
 					ushort id = DecodeNpcWord(data, off + 12);
 					if (id == 0)
@@ -121,6 +125,10 @@ namespace DataFiles
 						}
 					}
 				}
+				if (dict.Count == 0)
+				{
+					return false;
+				}
 			}
 			catch
 			{
@@ -159,8 +167,11 @@ namespace DataFiles
 
 		public static NpcInfo Get(ushort id)
 		{
+			if (id == 0) return null;
+			Dictionary<ushort, NpcInfo> npcs = _npcs;
+			if (npcs == null) return null;
 			NpcInfo val;
-			return _npcs.TryGetValue(id, out val) ? val : null;
+			return npcs.TryGetValue(id, out val) ? val : null;
 		}
 
 		public static bool IsCapturable(NpcInfo info)
@@ -179,6 +190,10 @@ namespace DataFiles
 		public static List<NpcInfo> PickWildMobs(ushort mapId, byte playerLevel, Random rng)
 		{
 			List<NpcInfo> result = new List<NpcInfo>();
+			if (rng == null)
+			{
+				rng = new Random();
+			}
 			int count = rng.Next(1, 4); // 1 to 3 mobs
 
 			// Starter island maps: gentle Lv 1-5 mobs (波斯貓, 虎斑貓, 小拉拉, 柴犬 etc.)
@@ -190,18 +205,25 @@ namespace DataFiles
 				maxLv = Math.Max(3, Math.Min(8, playerLevel + 2));
 			}
 
+			List<NpcInfo> mobs = _mobs;
 			List<NpcInfo> pool = new List<NpcInfo>();
-			for (int i = 0; i < _mobs.Count; i++)
+			if (mobs != null)
 			{
-				NpcInfo m = _mobs[i];
-				if (m.Level >= minLv && m.Level <= maxLv)
+				for (int i = 0; i < mobs.Count; i++)
 				{
-					pool.Add(m);
+					NpcInfo m = mobs[i];
+					if (m != null && m.Level >= minLv && m.Level <= maxLv)
+					{
+						pool.Add(m);
+					}
 				}
-			}
-			if (pool.Count == 0 && _mobs.Count > 0)
-			{
-				pool = _mobs;
+				if (pool.Count == 0 && mobs.Count > 0)
+				{
+					for (int i = 0; i < mobs.Count; i++)
+					{
+						if (mobs[i] != null) pool.Add(mobs[i]);
+					}
+				}
 			}
 
 			for (int i = 0; i < count; i++)
@@ -231,8 +253,21 @@ namespace DataFiles
 			return result;
 		}
 
+		private static Encoding GetBig5Encoding()
+		{
+			try
+			{
+				return Encoding.GetEncoding(950);
+			}
+			catch
+			{
+				return Encoding.ASCII;
+			}
+		}
+
 		private static ushort DecodeNpcWord(byte[] d, int p)
 		{
+			if (d == null || p < 0 || p + 2 > d.Length) return 0;
 			int v = (U16(d, p) ^ 0x5209) - 1;
 			return (v <= 0 || v >= 0xFFFF) ? (ushort)0 : (ushort)v;
 		}
@@ -250,12 +285,14 @@ namespace DataFiles
 
 		private static ushort U16(byte[] d, int p)
 		{
+			if (d == null || p < 0 || p + 2 > d.Length) return 0;
 			return (ushort)(d[p] | (d[p + 1] << 8));
 		}
 
 		private static uint U32(byte[] d, int p)
 		{
-			return (uint)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (d[p + 3] << 24));
+			if (d == null || p < 0 || p + 4 > d.Length) return 0u;
+			return (uint)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (uint)(d[p + 3] << 24));
 		}
 	}
 }

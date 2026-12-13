@@ -759,4 +759,181 @@ static partial class Phase4Tests
 			p1.DismountVehicle(false);
 		}
 	}
+
+	public static void T82_Pet_PlayerAndPetDataBoundsAndExpSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 82] PetData & Player Bounds, Overflow/EXP Safety, Amity Clamp, Invalid Pet Slots & SendPetAdd Potential Sync");
+
+		System.Reflection.BindingFlags bf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+		System.Reflection.FieldInfo userField = typeof(Player).GetField("m_useracc", bf);
+		object origUser = (userField != null) ? userField.GetValue(p1) : null;
+		byte origSlot = p1.Slot;
+		IMap origMap = p1.CurMap;
+
+		try
+		{
+			// 1. PetData.ExpForLevel (FUN_00762e30), SyncExpFloor & GainExp overflow/negative/cap safety
+			Assert(PetData.ExpForLevel(2, false) == 20L && PetData.ExpForLevel(1, false) == 0L,
+				"PetData.ExpForLevel preserved aLogin.exe FUN_00762e30 formula");
+
+			PetData expPet = new PetData { NpcID = 14162, Name = "ExpGuard", Level = 1, TotalExp = -500L, Str = 10, Con = 10, Int = 10, Wis = 10, Agi = 10 };
+			expPet.SyncExpFloor();
+			Assert(expPet.TotalExp == 0L && expPet.Level == 1, "SyncExpFloor clamped negative Lv.1 TotalExp to 0");
+
+			expPet.Level = 20;
+			expPet.TotalExp = 100L;
+			expPet.SyncExpFloor();
+			Assert(expPet.TotalExp == PetData.ExpForLevel(20, false),
+				"SyncExpFloor repaired below-floor Lv.20 TotalExp to " + expPet.TotalExp);
+
+			long expBeforeInvalid = expPet.TotalExp;
+			Assert(!expPet.GainExp(0L) && !expPet.GainExp(-99999L) && expPet.TotalExp == expBeforeInvalid && expPet.Level == 20,
+				"PetData.GainExp rejected 0 and negative amounts without side effects");
+
+			expPet.Str = (ushort)(ushort.MaxValue - 1);
+			expPet.Con = (ushort)(ushort.MaxValue - 1);
+			expPet.EquipMaxHP = int.MaxValue;
+			Assert(expPet.GainExp(long.MaxValue) && expPet.Level == PetData.MaxLevel && expPet.TotalExp > 0L,
+				"PetData.GainExp(long.MaxValue) capped safely at Lv.199 without long overflow");
+			Assert(expPet.FullHP == int.MaxValue && expPet.CurHP == expPet.FullHP && expPet.Str == ushort.MaxValue && expPet.Con == ushort.MaxValue,
+				"PetData level-up HP and base stats clamped cleanly without int/ushort overflow");
+			Assert(!expPet.GainExp(1000L) && expPet.Level == PetData.MaxLevel,
+				"PetData.GainExp at MaxLevel returned false");
+
+			// 2. PetData Amity 0..100 clamp, null/short array guards & RecalcEquipBonuses consistency
+			PetData arrPet = new PetData { NpcID = 14162, Name = null, Level = 5, Con = 10, Wis = 10, Amity = 60 };
+			Assert(arrPet.AdjustAmity(int.MaxValue) == 100 && arrPet.Amity == 100, "PetData.AdjustAmity clamped +int.MaxValue to 100");
+			Assert(arrPet.AdjustAmity(int.MinValue) == 0 && arrPet.Amity == 0, "PetData.AdjustAmity clamped -int.MinValue to 0");
+			arrPet.Amity = 150;
+			byte lost = arrPet.ApplyDeathPenalty(1);
+			Assert(lost == 1 && arrPet.Amity == 99, "ApplyDeathPenalty clamped out-of-range Amity 150 -> 100 -> 99");
+
+			arrPet.EquipIds = new ushort[] { 10063, 0 };
+			arrPet.EquipDamages = null;
+			arrPet.SkillIDs = null;
+			arrPet.SkillLvs = null;
+			arrPet.SkillExps = null;
+			Assert(arrPet.SerializeEquips() == "1:10063:0", "SerializeEquips handled short EquipIds & null EquipDamages safely");
+			Assert(!arrPet.SetEquip(0, 10063, 0) && !arrPet.SetEquip(7, 10063, 0) && arrPet.GetEquipId(-1) == 0 && arrPet.GetEquipId(6) == 0,
+				"PetData equip accessors rejected OOB slots");
+			Assert(arrPet.GetSkillId(-1) == 0 && arrPet.GetSkillId(3) == 0 && arrPet.GetSkillLevel(3) == 1 && arrPet.GetSkillExp(3) == 0u,
+				"PetData skill accessors handled null/OOB safely");
+			arrPet.CurHP = arrPet.FullHP + 500;
+			arrPet.RecalcEquipBonuses(c.ItemDat);
+			int selfAtk = arrPet.EquipAtk;
+			PetHelper.RecalcPetEquipBonuses(arrPet, c.ItemDat);
+			Assert(arrPet.EquipAtk == selfAtk && arrPet.CurHP <= arrPet.FullHP && arrPet.EquipIds.Length == 6 && arrPet.SkillIDs.Length == 3,
+				"PetData.RecalcEquipBonuses matched PetHelper and ensured arrays & HP bounds");
+			arrPet.RecalcEquipBonuses(null);
+			Assert(arrPet.EquipAtk == 0 && arrPet.EquipMaxHP == 0, "PetData.RecalcEquipBonuses(null) reset equip bonuses cleanly");
+
+			// 3. Player Gold, BankGold, IM (with m_useracc DataBaseID & Slot=1) & Player.GainExp bounds
+			p1.SetGold(-100);
+			Assert(p1.Gold == 0u, "Player.SetGold clamped negative to 0");
+			p1.SetGold(2000000);
+			Assert(p1.Gold == Player.MaxGold, "Player.SetGold clamped > 999999 to 999999");
+			Assert(!p1.AddGold(0) && !p1.AddGold(-50) && !p1.AddGold(1) && !p1.AddGold(int.MaxValue),
+				"Player.AddGold rejected <= 0 and overflow past 999999");
+			Assert(!p1.TakeGold(0) && !p1.TakeGold(-10) && !p1.TakeGold((int)Player.MaxGold + 1),
+				"Player.TakeGold rejected <= 0 and insufficient funds");
+			Assert(p1.TakeGold(999) && p1.Gold == Player.MaxGold - 999u && p1.AddGold(500) && p1.Gold == Player.MaxGold - 499u,
+				"Player.TakeGold & AddGold updated Gold accurately within bounds");
+
+			p1.BankGold = 20000000u;
+			Assert(p1.BankGold == Player.MaxBankGold, "Player.BankGold setter clamped to 9999999");
+			Assert(!p1.AddBankGold(0) && !p1.AddBankGold(-1) && !p1.AddBankGold(1) && !p1.AddBankGold(int.MaxValue),
+				"Player.AddBankGold rejected <= 0 and overflow past 9999999");
+			Assert(!p1.TakeBankGold(0) && !p1.TakeBankGold(-1) && p1.TakeBankGold(1000) && p1.BankGold == Player.MaxBankGold - 1000u,
+				"Player.TakeBankGold enforced bounds");
+
+			User acc = new User();
+			acc.DataBaseID = c.Cid1 - 10000u;
+			acc.IM = 500;
+			if (userField != null) userField.SetValue(p1, acc);
+			p1.Slot = 1;
+			Assert(p1.CharID == c.Cid1, "Player.CharID preserved UserAcc.Character1ID when Slot == 1");
+			Assert(p1.IM == 500 && !p1.AddIM(0) && !p1.AddIM(-50) && !p1.AddIM(int.MaxValue),
+				"Player.AddIM rejected <= 0 and overflow");
+			Assert(!p1.TakeIM(0) && !p1.TakeIM(-5) && !p1.TakeIM(501) && p1.TakeIM(100) && p1.IM == 400,
+				"Player.TakeIM rejected invalid/insufficient amounts and deducted valid IM");
+			Assert(p1.AddIM(250) && p1.IM == 650, "Player.AddIM increased IM 400 -> 650");
+			p1.IM = -999;
+			Assert(p1.IM == 0, "Player.IM setter clamped negative to 0");
+			p1.IM = int.MaxValue;
+			Assert(p1.IM == Player.MaxIM, "Player.IM setter clamped to MaxIM");
+
+			long pExpBefore = p1.TotalExp;
+			byte pLvBefore = p1.Level;
+			Assert(!p1.GainExp(0L) && !p1.GainExp(-500L) && p1.TotalExp == pExpBefore && p1.Level == pLvBefore,
+				"Player.GainExp rejected 0 and negative amounts");
+			Assert(p1.GainExp(long.MaxValue) && p1.Level == Player.MaxLevel && p1.TotalExp > 0L,
+				"Player.GainExp(long.MaxValue) capped safely at Lv.199 without overflow");
+			Assert(!p1.GainExp(500L) && p1.Level == Player.MaxLevel,
+				"Player.GainExp at MaxLevel returned false");
+
+			// 4. Invalid pet slots (0/5), null pet, null CurMap & SendPetAdd Potential + SyncExpFloor sync
+			Assert(!p1.AddPet(null, false) && !p1.AddPet(new PetData { NpcID = 0 }, false),
+				"Player.AddPet rejected null and NpcID==0 pets");
+			Assert(p1.GetPet(0) == null && p1.GetPet(5) == null, "Player.GetPet returned null for slots 0 and 5");
+			Assert(!p1.RemovePet(0, false) && !p1.RemovePet(5, false) && !p1.SetActivePet(5, false)
+				&& !p1.MountPet(0, false) && !p1.MountPet(5, false)
+				&& !p1.OnPetDeath(0, 1, false) && !p1.OnPetDeath(5, 1, false)
+				&& !p1.RevivePet(0) && !p1.RevivePet(5)
+				&& !p1.PerformPetReborn(0, 1) && !p1.PerformPetReborn(5, 1)
+				&& !p1.AddPetSkillExp(0, 11016, 10u, null, null, false)
+				&& !p1.AddPetSkillExp(5, 11016, 10u, null, null, false),
+				"All Player pet slot operations safely rejected invalid slots 0 and 5");
+
+			PetData potPet = PetHelper.CreateByNpcId(14162);
+			potPet.Level = 15;
+			potPet.TotalExp = 100L;
+			potPet.Potential = 3;
+			Assert(p1.AddPet(potPet, false) && !p1.AddPet(potPet, false),
+				"Player.AddPet succeeded once and rejected duplicate pet reference");
+			Assert(p1.AdjustPetAmity(14162, int.MaxValue) && potPet.Amity == 100
+				&& p1.AdjustPetAmity(14162, int.MinValue) && potPet.Amity == 0,
+				"Player.AdjustPetAmity clamped extreme deltas to 0..100 without overflow");
+
+			p1.CurMap = null;
+			p1.SendRestPet();
+			p1.SendMountPet(potPet.Slot, potPet.NpcID);
+			p1.SendDismountPet();
+			p1.CurMap = origMap;
+
+			DrainOutgoingPackets(p1);
+			p1.SendPetAdd(potPet);
+			Assert(potPet.TotalExp == PetData.ExpForLevel(15, false),
+				"SendPetAdd invoked SyncExpFloor() and repaired Lv.15 TotalExp");
+			List<byte[]> addPkts = DrainOutgoingPackets(p1);
+			bool has15_1 = addPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 15 && b[5] == 1; });
+			bool has23_213 = addPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 213 && b[6] == 1 && b[7] == potPet.Slot && b[8] == 3;
+			});
+			Assert(has15_1 && has23_213, "SendPetAdd emitted AC 15,1 and AC 23,213 Potential sync");
+
+			// 5. Friends, Skills, PerformReborn & ResolveVehicleIdFunc bounds
+			Assert(!p1.AddFriend(0u) && !p1.AddFriend(p1.CharID) && p1.AddFriend(c.Cid2) && !p1.AddFriend(c.Cid2),
+				"Player.AddFriend rejected 0, self, and duplicates");
+			Assert(!p1.RemoveFriend(0u) && p1.RemoveFriend(c.Cid2) && !p1.HasFriend(c.Cid2),
+				"Player.RemoveFriend enforced bounds");
+			Assert(!p1.LearnSkill(0, 1, false) && !p1.HasSkill(0) && p1.GetSkillLevel(0) == 0,
+				"Player skill methods rejected skillId 0");
+			Assert(p1.LearnSkill(11016, 2, false) && p1.HasSkill(11016) && p1.GetSkillLevel(11016) == 2,
+				"Player.LearnSkill learned skill 11016 Lv.2");
+			Assert(!p1.PerformReborn(RebornJob.none) && !p1.PerformReborn((RebornJob)99),
+				"Player.PerformReborn rejected none and out-of-range enum values");
+			Assert(p1.PerformReborn(RebornJob.Warrior) && !p1.PerformReborn(RebornJob.Knight),
+				"Player.PerformReborn succeeded once and rejected second rebirth");
+			Assert(Player.ResolveVehicleIdFunc != null && Player.ResolveVehicleIdFunc(48061) == 48044,
+				"Player.ResolveVehicleIdFunc delegate behavior preserved");
+		}
+		finally
+		{
+			p1.CurMap = origMap;
+			p1.Slot = origSlot;
+			if (userField != null) userField.SetValue(p1, origUser);
+		}
+	}
 }

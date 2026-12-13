@@ -34,9 +34,43 @@ namespace Server
 			MapList = new ConcurrentDictionary<ushort, GameMap>();
 		}
 
+		private ConcurrentQueue<Player> EnsureLoginQueue()
+		{
+			if (QueuedPlayerLogin == null)
+			{
+				Interlocked.CompareExchange(ref QueuedPlayerLogin, new ConcurrentQueue<Player>(), null);
+			}
+			return QueuedPlayerLogin;
+		}
+
+		private ConcurrentDictionary<ushort, GameMap> EnsureWorldMapList()
+		{
+			return EnsureMapDictionary(ref MapList);
+		}
+
+		private static bool IsPlayerDisconnectedSafe(Player p)
+		{
+			if (p == null)
+			{
+				return true;
+			}
+			try
+			{
+				return p.isDisconnected();
+			}
+			catch
+			{
+				return true;
+			}
+		}
+
 		public void OnLogin(Player client)
 		{
-			QueuedPlayerLogin.Enqueue(client);
+			if (IsPlayerDisconnectedSafe(client))
+			{
+				return;
+			}
+			EnsureLoginQueue().Enqueue(client);
 		}
 
 		public void QueueAssistToolClient(Socket client)
@@ -46,26 +80,58 @@ namespace Server
 		public void Initialize()
 		{
 			killFlag = false;
-			Mainthrd = new Thread(MainLoop);
-			Mainthrd.Name = "World Manager Main Thread";
-			Mainthrd.Init();
-			Eventthrd = new Thread(Eventwrk);
-			Eventthrd.Name = "World Manager Event Thread";
-			Eventthrd.Init();
+			if (Mainthrd == null || !Mainthrd.IsAlive)
+			{
+				Mainthrd = new Thread(MainLoop);
+				Mainthrd.Name = "World Manager Main Thread";
+				Mainthrd.IsBackground = true;
+				Mainthrd.Init();
+			}
+			if (Eventthrd == null || !Eventthrd.IsAlive)
+			{
+				Eventthrd = new Thread(Eventwrk);
+				Eventthrd.Name = "World Manager Event Thread";
+				Eventthrd.IsBackground = true;
+				Eventthrd.Init();
+			}
 		}
 
 		public void Kill()
 		{
 			killFlag = true;
-			mylock.Set();
-			while (Mainthrd != null && Mainthrd.IsAlive)
+			StopMapThread();
+			if (mylock != null)
 			{
-				Thread.Sleep(1);
+				try
+				{
+					mylock.Set();
+				}
+				catch
+				{
+				}
+			}
+			Thread main = Mainthrd;
+			if (main != null && main.IsAlive)
+			{
+				try
+				{
+					main.Join(2000);
+				}
+				catch
+				{
+				}
 			}
 			Mainthrd = null;
-			while (Eventthrd != null && Eventthrd.IsAlive)
+			Thread ev = Eventthrd;
+			if (ev != null && ev.IsAlive)
 			{
-				Thread.Sleep(1);
+				try
+				{
+					ev.Join(2000);
+				}
+				catch
+				{
+				}
 			}
 			Eventthrd = null;
 		}
@@ -74,10 +140,11 @@ namespace Server
 		{
 			do
 			{
+				ConcurrentQueue<Player> loginQueue = EnsureLoginQueue();
 				Player src;
-				while (QueuedPlayerLogin.TryDequeue(out src))
+				while (loginQueue.TryDequeue(out src))
 				{
-					if (src == null || src.isDisconnected()) continue;
+					if (IsPlayerDisconnectedSafe(src)) continue;
 					try
 					{
 						CommenceLogin(src);
@@ -95,21 +162,7 @@ namespace Server
 				{
 					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "BattleManager.TickAll", "WorldServer.cs", 88));
 				}
-				foreach (KeyValuePair<ushort, GameMap> kv in MapList)
-				{
-					GenericMap gen = kv.Value as GenericMap;
-					if (gen != null)
-					{
-						try
-						{
-							gen.TickMobWandering();
-						}
-						catch (Exception ex)
-						{
-							DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "TickMobWandering", "WorldServer.cs", 98));
-						}
-					}
-				}
+				TickMobWandering();
 				Thread.Sleep(2);
 			}
 			while (!killFlag);
@@ -135,47 +188,181 @@ namespace Server
 
 		public bool isOnline(uint Databaseid)
 		{
-			return cGlobal.gCharacterDataBase != null && cGlobal.gCharacterDataBase.GetOnlinePlayer(Databaseid) != null;
+			if (Databaseid == 0 || cGlobal.gCharacterDataBase == null)
+			{
+				return false;
+			}
+			try
+			{
+				Player pl = cGlobal.gCharacterDataBase.GetOnlinePlayer(Databaseid);
+				return pl != null && !IsPlayerDisconnectedSafe(pl);
+			}
+			catch
+			{
+				return false;
+			}
 		}
 
 		public void DisconnectPlayer(uint Databaseid)
 		{
-			Player pl = cGlobal.gCharacterDataBase != null ? cGlobal.gCharacterDataBase.GetOnlinePlayer(Databaseid) : null;
-			if (pl != null) pl.Disconnect();
+			if (Databaseid == 0 || cGlobal.gCharacterDataBase == null)
+			{
+				return;
+			}
+			Player pl = null;
+			try
+			{
+				pl = cGlobal.gCharacterDataBase.GetOnlinePlayer(Databaseid);
+			}
+			catch
+			{
+				return;
+			}
+			if (pl != null)
+			{
+				try
+				{
+					pl.Disconnect();
+				}
+				catch
+				{
+				}
+			}
 		}
 
-		public new GameMap GetMap(ushort ID)
+		public override GameMap GetMap(ushort ID)
 		{
+			if (ID == 0)
+			{
+				return null;
+			}
+			ConcurrentDictionary<ushort, GameMap> maps = EnsureWorldMapList();
 			GameMap existing;
-			if (MapList.TryGetValue(ID, out existing))
+			if (maps.TryGetValue(ID, out existing) && existing != null)
 			{
 				return existing;
 			}
-			GameMap created = base.GetMap(ID);
-			if (created == null)
+			lock (EnsureMapLock())
 			{
-				created = new GenericMap(ID);
-				DebugSystem.Write(DebugItemType.Info_Heavy, "Created Generic Map {0}", ID);
+				if (maps.TryGetValue(ID, out existing) && existing != null)
+				{
+					return existing;
+				}
+				GameMap created = ResolvePluginMap(ID);
+				if (created == null)
+				{
+					created = new GenericMap(ID);
+					DebugSystem.Write(DebugItemType.Info_Heavy, "Created Generic Map {0}", ID);
+				}
+				else
+				{
+					DebugSystem.Write(DebugItemType.Info_Heavy, "Loaded Map {0}", created.MapID);
+				}
+				maps[ID] = created;
+				return created;
 			}
-			else
+		}
+
+		public override GameMap[] GetMapsSnapshot()
+		{
+			ConcurrentDictionary<ushort, GameMap> maps = EnsureWorldMapList();
+			List<GameMap> snapshot = new List<GameMap>();
+			foreach (GameMap map in maps.Values)
 			{
-				DebugSystem.Write(DebugItemType.Info_Heavy, "Loaded Map {0}", created.MapID);
+				if (map != null)
+				{
+					snapshot.Add(map);
+				}
 			}
-			return MapList.GetOrAdd(ID, created);
+			return snapshot.ToArray();
 		}
 
 		public void Broadcast(SendPacket pkt)
 		{
+			Broadcast(pkt, null, false);
 		}
 
 		public void Broadcast(SendPacket pkt, uint? directTo = null, bool exclude = false)
 		{
+			if (pkt == null || pkt.Buffer == null || pkt.Buffer.Length == 0)
+			{
+				return;
+			}
+			if (cGlobal.gCharacterDataBase == null)
+			{
+				return;
+			}
+			if (directTo.HasValue && !exclude)
+			{
+				if (directTo.Value == 0)
+				{
+					return;
+				}
+				Player single = null;
+				try
+				{
+					single = cGlobal.gCharacterDataBase.GetOnlinePlayer(directTo.Value);
+				}
+				catch
+				{
+					return;
+				}
+				if (single != null && !IsPlayerDisconnectedSafe(single))
+				{
+					try
+					{
+						single.Send(pkt);
+					}
+					catch (Exception ex)
+					{
+						DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WorldServer.Broadcast", "WorldServer.cs", 0));
+					}
+				}
+				return;
+			}
+			List<Player> snapshot = null;
+			try
+			{
+				snapshot = cGlobal.gCharacterDataBase.GetAllOnlinePlayers();
+			}
+			catch
+			{
+				return;
+			}
+			if (snapshot == null || snapshot.Count == 0)
+			{
+				return;
+			}
+			for (int i = 0; i < snapshot.Count; i++)
+			{
+				Player target = snapshot[i];
+				if (target == null)
+				{
+					continue;
+				}
+				if (exclude && directTo.HasValue && target.CharID == directTo.Value)
+				{
+					continue;
+				}
+				if (IsPlayerDisconnectedSafe(target))
+				{
+					continue;
+				}
+				try
+				{
+					target.Send(pkt);
+				}
+				catch (Exception ex)
+				{
+					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WorldServer.Broadcast", "WorldServer.cs", 0));
+				}
+			}
 		}
 
 		public void CommenceLogin(Player src)
 		{
-			if (src == null) return;
-			src.Flags.Add(PlayerFlag.Logging_into_Map);
+			if (src == null || IsPlayerDisconnectedSafe(src)) return;
+			if (src.Flags != null) src.Flags.Add(PlayerFlag.Logging_into_Map);
 			src.Send(Tools.FromFormat("bb", 20, 8));
 			src.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)183, (byte)0));
 			src.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)53, (byte)0));
@@ -205,9 +392,12 @@ namespace Server
 			if (src.SkillCount == 0 && DataFiles.SkillDatLoader.Loaded)
 			{
 				ushort[] starters = DataFiles.SkillDatLoader.GetStarterSkills(src.Element);
-				for (int si = 0; si < starters.Length; si++)
+				if (starters != null)
 				{
-					src.SetSkill(starters[si], 1, false);
+					for (int si = 0; si < starters.Length; si++)
+					{
+						src.SetSkill(starters[si], 1, false);
+					}
 				}
 			}
 			src.SendCharacterData();
@@ -222,8 +412,12 @@ namespace Server
 			PetHelper.HydrateLoadedPets(src);
 			src.SendAllPetsOnLogin();
 			MissionHelper.SendAllMissionsOnLogin(src);
-			src.Send(new SendPacket(src.Inv.GetAC23_5()));
-			src.Send(new SendPacket(src._23_11Data));
+			if (src.Inv != null)
+			{
+				byte[] ac23_5 = src.Inv.GetAC23_5();
+				if (ac23_5 != null) src.Send(new SendPacket(ac23_5));
+			}
+			if (src._23_11Data != null) src.Send(new SendPacket(src._23_11Data));
 			src.Send(Tools.FromFormat("bbd", 26, 4, src.Gold));
 			try { AC29.SendBankBalance(src); } catch { }
 			if (src.Settings != null) src.Send(new SendPacket(src.Settings.ToArray()));
@@ -232,7 +426,7 @@ namespace Server
 			{
 				Exception ex = new Exception("Map " + src.LoginMap + " not found for player");
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "CommenceLogin", "d:\\Wonderland-Private-Server-Develop\\Src\\Server\\WorldServer.cs", 556));
-				src.Disconnect();
+				try { src.Disconnect(); } catch { }
 				throw ex;
 			}
 			gameMap.Teleport(TeleportType.Login, src, 0, new WarpData
@@ -285,13 +479,23 @@ namespace Server
 			src.Send(Tools.FromFormat("bbdddd", 35, 4, 0, 0, 0, 0));
 			src.Send(Tools.FromFormat("bbbbbb", 90, 1, 0, 2, 2, 3));
 			src.Send(Tools.FromFormat("bb", 5, 4));
-			src.Flags.Add(PlayerFlag.InMap);
+			if (src.Flags != null) src.Flags.Add(PlayerFlag.InMap);
 			try { AC14.SendFriendListOnLogin(src); } catch { }
 			try { AC14.NotifyOnlineStatus(src, true); } catch { }
 		}
 
 		private void OnPlayerDisconnected(Player p)
 		{
+			if (p != null)
+			{
+				try
+				{
+					p.Disconnected -= OnPlayerDisconnected;
+				}
+				catch
+				{
+				}
+			}
 			CleanupDisconnectedPlayer(p);
 		}
 

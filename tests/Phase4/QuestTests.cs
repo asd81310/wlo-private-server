@@ -11,6 +11,7 @@ using DataFiles;
 using Game;
 using Game.Code;
 using Network;
+using Network.Packets;
 using Server;
 // Domain: Quest (tests run in original order; use dev.ps1 -TestFilter Quest)
 static partial class Phase4Tests
@@ -1197,6 +1198,231 @@ static partial class Phase4Tests
 		DrainOutgoingPackets(p1);
 		ac65.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 65, 99 }));
 		Assert(hasAc20_8(DrainOutgoingPackets(p1)), "AC65 unknown sub 99 emitted safe AC 20,8 unlock");
+	}
+
+
+	public static void T80_Quest_MissionHelperAndPacketsBoundsSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 80] MissionHelper & MissionPackets Null, Empty, Bounds, Wire Format & Idempotency");
+
+		// 1. MissionPackets invalid ID / delta / bitIndex bounds guards
+		Assert(MissionPackets.ProgressAdd(0, 1) == null, "ProgressAdd(0, 1) returns null for invalid flagId=0");
+		Assert(MissionPackets.ProgressAdd(13044, 0) == null, "ProgressAdd(13044, 0) returns null for zero delta");
+		Assert(MissionPackets.ProgressSub(0, 1) == null, "ProgressSub(0, 1) returns null for invalid flagId=0");
+		Assert(MissionPackets.ProgressSub(13044, 0) == null, "ProgressSub(13044, 0) returns null for zero delta");
+		Assert(MissionPackets.Clear(0) == null, "Clear(0) returns null for invalid flagId=0");
+		Assert(MissionPackets.SetBit(0, 1) == null, "SetBit(0, 1) returns null for invalid bitIndex=0");
+		Assert(MissionPackets.SetBit(2041, 1) == null, "SetBit(2041, 1) returns null for out-of-range bitIndex > 2040");
+		Assert(MissionPackets.SetBit(ushort.MaxValue, 1) == null, "SetBit(ushort.MaxValue, 1) returns null");
+
+		// TryGetBitPosition boundary checks
+		int bIdx;
+		byte bMask;
+		Assert(!MissionPackets.TryGetBitPosition(0, out bIdx, out bMask), "TryGetBitPosition(0) is false");
+		Assert(MissionPackets.TryGetBitPosition(1, out bIdx, out bMask) && bIdx == 1 && bMask == 0x01, "TryGetBitPosition(1) -> (1, 0x01)");
+		Assert(MissionPackets.TryGetBitPosition(32, out bIdx, out bMask) && bIdx == 4 && bMask == 0x80, "TryGetBitPosition(32) -> (4, 0x80)");
+		Assert(MissionPackets.TryGetBitPosition(59, out bIdx, out bMask) && bIdx == 8 && bMask == 0x04, "TryGetBitPosition(59) -> (8, 0x04)");
+		Assert(MissionPackets.TryGetBitPosition(2040, out bIdx, out bMask) && bIdx == 255 && bMask == 0x80, "TryGetBitPosition(2040) -> (255, 0x80)");
+		Assert(!MissionPackets.TryGetBitPosition(2041, out bIdx, out bMask), "TryGetBitPosition(2041) is false");
+
+		// 2. MissionPackets exact framing, endianness & bitVal normalization
+		byte[] bAdd = MissionPackets.ProgressAdd(13044, 2).Buffer;
+		Assert(bAdd.Length == 9 && bAdd[0] == 0xF4 && bAdd[1] == 0x44 && BitConverter.ToUInt16(bAdd, 2) == 5
+			&& bAdd[4] == 24 && bAdd[5] == 1 && BitConverter.ToUInt16(bAdd, 6) == 13044 && bAdd[8] == 2,
+			"ProgressAdd(13044, 2) exact LE wire format");
+
+		byte[] bSub = MissionPackets.ProgressSub(13044, 3).Buffer;
+		Assert(bSub.Length == 9 && bSub[0] == 0xF4 && bSub[1] == 0x44 && BitConverter.ToUInt16(bSub, 2) == 5
+			&& bSub[4] == 24 && bSub[5] == 2 && BitConverter.ToUInt16(bSub, 6) == 13044 && bSub[8] == 3,
+			"ProgressSub(13044, 3) exact LE wire format");
+
+		byte[] bClr = MissionPackets.Clear(13044).Buffer;
+		Assert(bClr.Length == 8 && bClr[0] == 0xF4 && bClr[1] == 0x44 && BitConverter.ToUInt16(bClr, 2) == 4
+			&& bClr[4] == 24 && bClr[5] == 4 && BitConverter.ToUInt16(bClr, 6) == 13044,
+			"Clear(13044) exact LE wire format");
+
+		byte[] bBitMax = MissionPackets.SetBit(2040, 7).Buffer;
+		Assert(bBitMax.Length == 9 && BitConverter.ToUInt16(bBitMax, 2) == 5
+			&& bBitMax[4] == 24 && bBitMax[5] == 5 && BitConverter.ToUInt16(bBitMax, 6) == 2040 && bBitMax[8] == 1,
+			"SetBit(2040, 7) normalized bitVal to 1 with exact LE bitIndex");
+
+		byte[] bBitZero = MissionPackets.SetBit(59, 0).Buffer;
+		Assert(bBitZero.Length == 9 && bBitZero[4] == 24 && bBitZero[5] == 5
+			&& BitConverter.ToUInt16(bBitZero, 6) == 59 && bBitZero[8] == 0,
+			"SetBit(59, 0) exact wire format");
+
+		// 3. MissionPackets.SyncOngoing null / empty / invalid entries / duplicate / >200 cap
+		byte[] bOngNull = MissionPackets.SyncOngoing(null).Buffer;
+		Assert(bOngNull.Length == 6 && BitConverter.ToUInt16(bOngNull, 2) == 2 && bOngNull[4] == 24 && bOngNull[5] == 6,
+			"SyncOngoing(null) returns safe empty 6B AC 24,6 frame");
+
+		byte[] bOngEmpty = MissionPackets.SyncOngoing(new List<KeyValuePair<ushort, byte>>()).Buffer;
+		Assert(bOngEmpty.Length == 6 && BitConverter.ToUInt16(bOngEmpty, 2) == 2 && bOngEmpty[4] == 24 && bOngEmpty[5] == 6,
+			"SyncOngoing(empty) returns safe empty 6B AC 24,6 frame");
+
+		List<KeyValuePair<ushort, byte>> bigOngoing = new List<KeyValuePair<ushort, byte>>();
+		bigOngoing.Add(new KeyValuePair<ushort, byte>(0, 5));     // invalid flagId=0
+		bigOngoing.Add(new KeyValuePair<ushort, byte>(10001, 0)); // invalid progress=0
+		bigOngoing.Add(new KeyValuePair<ushort, byte>(10002, 4));
+		bigOngoing.Add(new KeyValuePair<ushort, byte>(10002, 9)); // duplicate flagId
+		for (int i = 0; i < 260; i++)
+		{
+			bigOngoing.Add(new KeyValuePair<ushort, byte>((ushort)(20000 + i), 1));
+		}
+		byte[] bOngBig = MissionPackets.SyncOngoing(bigOngoing).Buffer;
+		Assert(bOngBig.Length == 4 + 2 + MissionPackets.MaxOngoingSlots * 4
+			&& BitConverter.ToUInt16(bOngBig, 2) == 2 + MissionPackets.MaxOngoingSlots * 4,
+			"SyncOngoing caps at 200 slots and skips flagId=0, progress=0, and duplicates");
+		Assert(bOngBig[6] == 1 && BitConverter.ToUInt16(bOngBig, 7) == 10002 && bOngBig[9] == 4,
+			"SyncOngoing slot 1 is first valid entry (10002, 4)");
+		int lastSlotOff = 6 + (MissionPackets.MaxOngoingSlots - 1) * 4;
+		Assert(bOngBig[lastSlotOff] == 200 && BitConverter.ToUInt16(bOngBig, lastSlotOff + 1) == 20198 && bOngBig[lastSlotOff + 3] == 1,
+			"SyncOngoing last slot is 200 without byte wraparound");
+
+		// 4. MissionPackets.SyncCompletedBits null / empty / len=1 / all-zero / oversized array
+		byte[] bBitsNull = MissionPackets.SyncCompletedBits(null).Buffer;
+		Assert(bBitsNull.Length == 6 && BitConverter.ToUInt16(bBitsNull, 2) == 2 && bBitsNull[4] == 24 && bBitsNull[5] == 7,
+			"SyncCompletedBits(null) returns safe empty 6B AC 24,7 frame");
+
+		byte[] bBitsLen0 = MissionPackets.SyncCompletedBits(new byte[0]).Buffer;
+		byte[] bBitsLen1 = MissionPackets.SyncCompletedBits(new byte[] { 0xFF }).Buffer;
+		byte[] bBitsZero = MissionPackets.SyncCompletedBits(new byte[256]).Buffer;
+		Assert(bBitsLen0.Length == 6 && bBitsLen1.Length == 6 && bBitsZero.Length == 6,
+			"SyncCompletedBits(len=0 / len=1 / all-zero) ignores index 0 and returns 6B AC 24,7 frame");
+
+		byte[] oversizedBits = new byte[300];
+		oversizedBits[0] = 0xFF;   // index 0 ignored
+		oversizedBits[4] = 0x80;   // valid
+		oversizedBits[255] = 0x01; // max valid byteIdx
+		oversizedBits[256] = 0xFF; // out of client range, ignored
+		oversizedBits[299] = 0xFF; // out of client range, ignored
+		byte[] bBitsOver = MissionPackets.SyncCompletedBits(oversizedBits).Buffer;
+		Assert(bBitsOver.Length == 10 && BitConverter.ToUInt16(bBitsOver, 2) == 6
+			&& bBitsOver[4] == 24 && bBitsOver[5] == 7
+			&& bBitsOver[6] == 4 && bBitsOver[7] == 0x80
+			&& bBitsOver[8] == 255 && bBitsOver[9] == 0x01,
+			"SyncCompletedBits caps at byteIdx=255 and ignores index 0 and >=256");
+
+		// 5. MissionHelper null / uninitialized Player / CurMap==null / invalid flagId guards
+		MissionHelper.OnQuestFlagChanged(null, 13044, 0, 1);
+		MissionHelper.SendAllMissionsOnLogin(null);
+
+		Player uninitPlayer = (Player)global::System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(Player));
+		MissionHelper.OnQuestFlagChanged(uninitPlayer, 13044, 0, 1);
+		MissionHelper.SendAllMissionsOnLogin(uninitPlayer);
+
+		IMap prevMap = p1.CurMap;
+		try
+		{
+			Assert(MarkDatLoader.Loaded, "MarkDatLoader.Loaded is true in Phase4");
+			Assert(MarkDatLoader.Get(13044) != null && MarkDatLoader.Get(13044).BitIndex == 0, "Mark 13044 is ongoing (BitIndex=0)");
+			Assert(MarkDatLoader.Get(13004) != null && MarkDatLoader.Get(13004).BitIndex == 0, "Mark 13004 is ongoing (BitIndex=0)");
+			Assert(MarkDatLoader.Get(13045) != null && MarkDatLoader.Get(13045).BitIndex == 59, "Mark 13045 is bit 59");
+			Assert(MarkDatLoader.Get(13033) != null && MarkDatLoader.Get(13033).BitIndex == 32, "Mark 13033 is bit 32");
+
+			// Invalid / unknown flag IDs emit nothing
+			DrainOutgoingPackets(p1);
+			MissionHelper.OnQuestFlagChanged(p1, 0, 0, 1);
+			MissionHelper.OnQuestFlagChanged(p1, 65534, 0, 1);
+			Assert(DrainOutgoingPackets(p1).Count == 0, "OnQuestFlagChanged ignores flagId=0 and unknown mark IDs");
+
+			// Ongoing flag idempotency, negative values, and int overflow clamping
+			DrainOutgoingPackets(p1);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, 0, 0);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, 2, 2);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, -5, -1);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, 0, -2);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, 255, 300);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, 300, 260);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, 300, 305);
+			Assert(DrainOutgoingPackets(p1).Count == 0, "Ongoing OnQuestFlagChanged no-ops on identical, non-positive, or >=255 clamped transitions");
+
+			DrainOutgoingPackets(p1);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, -10, 3);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, int.MinValue, int.MaxValue);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, 300, 200);
+			MissionHelper.OnQuestFlagChanged(p1, 13044, int.MaxValue, int.MinValue);
+			List<byte[]> edgeOngoing = DrainOutgoingPackets(p1);
+			Assert(edgeOngoing.Count == 4, "Ongoing boundary transitions emitted 4 packets (got " + edgeOngoing.Count + ")");
+			Assert(edgeOngoing[0].Length == 9 && edgeOngoing[0][4] == 24 && edgeOngoing[0][5] == 1 && BitConverter.ToUInt16(edgeOngoing[0], 6) == 13044 && edgeOngoing[0][8] == 3,
+				"(-10 -> 3) emitted ProgressAdd(13044, 3)");
+			Assert(edgeOngoing[1].Length == 9 && edgeOngoing[1][4] == 24 && edgeOngoing[1][5] == 1 && BitConverter.ToUInt16(edgeOngoing[1], 6) == 13044 && edgeOngoing[1][8] == 255,
+				"(int.MinValue -> int.MaxValue) clamped safely to ProgressAdd(13044, 255)");
+			Assert(edgeOngoing[2].Length == 9 && edgeOngoing[2][4] == 24 && edgeOngoing[2][5] == 2 && BitConverter.ToUInt16(edgeOngoing[2], 6) == 13044 && edgeOngoing[2][8] == 55,
+				"(300 -> 200) clamped oldVal to 255 and emitted ProgressSub(13044, 55)");
+			Assert(edgeOngoing[3].Length == 8 && edgeOngoing[3][4] == 24 && edgeOngoing[3][5] == 4 && BitConverter.ToUInt16(edgeOngoing[3], 6) == 13044,
+				"(int.MaxValue -> int.MinValue) emitted Clear(13044)");
+
+			// Completed bit flag idempotency (1->2 and 0->-1 must not emit duplicate AC 24,5)
+			DrainOutgoingPackets(p1);
+			MissionHelper.OnQuestFlagChanged(p1, 13045, 0, 1);
+			MissionHelper.OnQuestFlagChanged(p1, 13045, 1, 2);
+			MissionHelper.OnQuestFlagChanged(p1, 13045, 1, 1);
+			MissionHelper.OnQuestFlagChanged(p1, 13045, 1, 0);
+			MissionHelper.OnQuestFlagChanged(p1, 13045, 0, -1);
+			List<byte[]> bitPkts = DrainOutgoingPackets(p1);
+			Assert(bitPkts.Count == 2, "Completed bit transitions emitted only 2 packets (0->1 and 1->0, got " + bitPkts.Count + ")");
+			Assert(bitPkts[0].Length == 9 && bitPkts[0][4] == 24 && bitPkts[0][5] == 5 && BitConverter.ToUInt16(bitPkts[0], 6) == 59 && bitPkts[0][8] == 1,
+				"Bit transition 0->1 emitted SetBit(59, 1)");
+			Assert(bitPkts[1].Length == 9 && bitPkts[1][4] == 24 && bitPkts[1][5] == 5 && BitConverter.ToUInt16(bitPkts[1], 6) == 59 && bitPkts[1][8] == 0,
+				"Bit transition 1->0 emitted SetBit(59, 0)");
+
+			// 6. SendAllMissionsOnLogin empty / non-positive / CurMap==null / deterministic idempotency
+			p1.CurMap = null;
+			p1.LoadQuestFlags(null);
+			DrainOutgoingPackets(p1);
+			MissionHelper.SendAllMissionsOnLogin(p1);
+			Assert(DrainOutgoingPackets(p1).Count == 0, "SendAllMissionsOnLogin with empty flags emits 0 packets");
+
+			p1.SetQuestFlag(13044, -5);
+			p1.SetQuestFlag(65534, 10);
+			DrainOutgoingPackets(p1);
+			MissionHelper.SendAllMissionsOnLogin(p1);
+			Assert(DrainOutgoingPackets(p1).Count == 0, "SendAllMissionsOnLogin with only negative/unknown flags emits 0 packets");
+
+			p1.LoadQuestFlags(null);
+			p1.SetQuestFlag(13044, 500); // ongoing, clamped to 255
+			p1.SetQuestFlag(13004, 2);   // ongoing, sorted before 13044
+			p1.SetQuestFlag(13045, 1);   // bit 59 -> byteIdx=8, mask=0x04
+			p1.SetQuestFlag(13033, 1);   // bit 32 -> byteIdx=4, mask=0x80
+			DrainOutgoingPackets(p1);
+
+			MissionHelper.SendAllMissionsOnLogin(p1);
+			List<byte[]> sync1 = DrainOutgoingPackets(p1);
+			MissionHelper.SendAllMissionsOnLogin(p1);
+			List<byte[]> sync2 = DrainOutgoingPackets(p1);
+
+			Assert(sync1.Count == 2 && sync2.Count == 2, "SendAllMissionsOnLogin emitted 2 packets (24,6 + 24,7) consistently on CurMap==null");
+			byte[] s1Ong = sync1[0];
+			byte[] s1Bit = sync1[1];
+			Assert(s1Ong.Length == 14 && s1Ong[4] == 24 && s1Ong[5] == 6
+				&& s1Ong[6] == 1 && BitConverter.ToUInt16(s1Ong, 7) == 13004 && s1Ong[9] == 2
+				&& s1Ong[10] == 2 && BitConverter.ToUInt16(s1Ong, 11) == 13044 && s1Ong[13] == 255,
+				"SendAllMissionsOnLogin AC 24,6 deterministic sorted order & 255 clamp");
+			Assert(s1Bit.Length == 10 && s1Bit[4] == 24 && s1Bit[5] == 7
+				&& s1Bit[6] == 4 && s1Bit[7] == 0x80
+				&& s1Bit[8] == 8 && s1Bit[9] == 0x04,
+				"SendAllMissionsOnLogin AC 24,7 exact bitmask bytes (4:0x80, 8:0x04)");
+
+			bool identical = (sync1[0].Length == sync2[0].Length) && (sync1[1].Length == sync2[1].Length);
+			for (int i = 0; identical && i < sync1[0].Length; i++)
+			{
+				if (sync1[0][i] != sync2[0][i]) identical = false;
+			}
+			for (int i = 0; identical && i < sync1[1].Length; i++)
+			{
+				if (sync1[1][i] != sync2[1][i]) identical = false;
+			}
+			Assert(identical, "Repeated SendAllMissionsOnLogin is byte-for-byte idempotent");
+			Assert(p1.GetQuestFlag(13004) == 2 && p1.GetQuestFlag(13044) == 500
+				&& p1.GetQuestFlag(13045) == 1 && p1.GetQuestFlag(13033) == 1,
+				"SendAllMissionsOnLogin does not mutate player quest flags");
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+		}
 	}
 
 }

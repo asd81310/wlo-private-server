@@ -22,7 +22,11 @@ namespace DataFiles
 
 		public static int Count
 		{
-			get { return _marks.Count; }
+			get
+			{
+				Dictionary<ushort, MarkInfo> marks = _marks;
+				return (marks != null) ? marks.Count : 0;
+			}
 		}
 
 		public static bool Load(string filename)
@@ -35,11 +39,11 @@ namespace DataFiles
 			try
 			{
 				byte[] data = File.ReadAllBytes(filename);
-				if (data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
+				if (data == null || data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
 				{
 					return false;
 				}
-				Encoding big5 = Encoding.GetEncoding(950);
+				Encoding big5 = GetBig5Encoding();
 				for (int off = RecordBytes; off + RecordBytes <= data.Length; off += RecordBytes)
 				{
 					ushort markId = (ushort)((U16(data, off + 256) ^ 0x2774) - 7);
@@ -66,6 +70,10 @@ namespace DataFiles
 						dict[markId] = info;
 					}
 				}
+				if (dict.Count == 0)
+				{
+					return false;
+				}
 			}
 			catch
 			{
@@ -78,12 +86,28 @@ namespace DataFiles
 
 		public static MarkInfo Get(ushort markId)
 		{
+			if (markId == 0) return null;
+			Dictionary<ushort, MarkInfo> marks = _marks;
+			if (marks == null) return null;
 			MarkInfo info;
-			return _marks.TryGetValue(markId, out info) ? info : null;
+			return marks.TryGetValue(markId, out info) ? info : null;
+		}
+
+		private static Encoding GetBig5Encoding()
+		{
+			try
+			{
+				return Encoding.GetEncoding(950);
+			}
+			catch
+			{
+				return Encoding.ASCII;
+			}
 		}
 
 		private static ushort U16(byte[] d, int p)
 		{
+			if (d == null || p < 0 || p + 2 > d.Length) return 0;
 			return (ushort)(d[p] | (d[p + 1] << 8));
 		}
 	}

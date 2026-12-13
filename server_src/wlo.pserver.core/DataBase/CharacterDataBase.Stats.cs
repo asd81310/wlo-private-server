@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
+using System.IO;
 using Game;
 using MySql.Data.MySqlClient;
 using RCLibrary.Core;
@@ -13,29 +15,90 @@ namespace DataBase
 
 		private volatile bool _bankGoldColEnsured;
 
+		private readonly object _statsSchemaLock = new object();
+
+		private static bool TryGetColumnString(DataTable table, DataRow row, string colName, out string value)
+		{
+			value = null;
+			if (table == null || row == null || string.IsNullOrEmpty(colName)) return false;
+			if (!table.Columns.Contains(colName)) return false;
+			object raw = row[colName];
+			if (raw == null || raw == DBNull.Value) return false;
+			value = raw.ToString();
+			return value != null;
+		}
+
+		private static bool TryGetByte(DataTable table, DataRow row, string colName, out byte value)
+		{
+			value = 0;
+			string s;
+			if (!TryGetColumnString(table, row, colName, out s)) return false;
+			return byte.TryParse(s, out value);
+		}
+
+		private static bool TryGetUShort(DataTable table, DataRow row, string colName, out ushort value)
+		{
+			value = 0;
+			string s;
+			if (!TryGetColumnString(table, row, colName, out s)) return false;
+			return ushort.TryParse(s, out value);
+		}
+
+		private static bool TryGetInt(DataTable table, DataRow row, string colName, out int value)
+		{
+			value = 0;
+			string s;
+			if (!TryGetColumnString(table, row, colName, out s)) return false;
+			return int.TryParse(s, out value);
+		}
+
+		private static bool TryGetUInt(DataTable table, DataRow row, string colName, out uint value)
+		{
+			value = 0u;
+			string s;
+			if (!TryGetColumnString(table, row, colName, out s)) return false;
+			return uint.TryParse(s, out value);
+		}
+
+		private static bool TryGetLong(DataTable table, DataRow row, string colName, out long value)
+		{
+			value = 0L;
+			string s;
+			if (!TryGetColumnString(table, row, colName, out s)) return false;
+			return long.TryParse(s, out value);
+		}
+
 		private void EnsureRecordPointColumnsOnce()
 		{
 			if (_recordPointColsEnsured) return;
-			try
+			lock (_statsSchemaLock)
 			{
-				EnsureRecordPointColumns();
-				_recordPointColsEnsured = true;
-			}
-			catch
-			{
+				if (_recordPointColsEnsured) return;
+				try
+				{
+					EnsureRecordPointColumns();
+					_recordPointColsEnsured = true;
+				}
+				catch
+				{
+				}
 			}
 		}
 
 		private void EnsureBankGoldColumnOnce()
 		{
 			if (_bankGoldColEnsured) return;
-			try
+			lock (_statsSchemaLock)
 			{
-				EnsureBankGoldColumn();
-				_bankGoldColEnsured = true;
-			}
-			catch
-			{
+				if (_bankGoldColEnsured) return;
+				try
+				{
+					EnsureBankGoldColumn();
+					_bankGoldColEnsured = true;
+				}
+				catch
+				{
+				}
 			}
 		}
 
@@ -48,21 +111,16 @@ namespace DataBase
 
 		private static void LoadPlayerRecordPointAndBankGold(DataTable dataTable, DataRow row0, Player t)
 		{
-			if (dataTable.Columns.Contains("record_map") && row0["record_map"] != DBNull.Value)
+			if (dataTable == null || row0 == null || t == null) return;
+			if (dataTable.Columns.Contains("record_map"))
 			{
-				ushort recMap = 0; ushort.TryParse(row0["record_map"].ToString(), out recMap);
-				ushort recX = 0;
-				ushort recY = 0;
-				if (dataTable.Columns.Contains("record_x") && row0["record_x"] != DBNull.Value)
+				ushort recMap;
+				if (TryGetUShort(dataTable, row0, "record_map", out recMap) && recMap != 0)
 				{
-					ushort.TryParse(row0["record_x"].ToString(), out recX);
-				}
-				if (dataTable.Columns.Contains("record_y") && row0["record_y"] != DBNull.Value)
-				{
-					ushort.TryParse(row0["record_y"].ToString(), out recY);
-				}
-				if (recMap != 0)
-				{
+					ushort recX;
+					ushort recY;
+					TryGetUShort(dataTable, row0, "record_x", out recX);
+					TryGetUShort(dataTable, row0, "record_y", out recY);
 					t.SetRecordPoint(recMap, recX, recY);
 				}
 				else
@@ -70,10 +128,9 @@ namespace DataBase
 					t.RecordMap = null;
 				}
 			}
-			if (dataTable.Columns.Contains("bankGold") && row0["bankGold"] != DBNull.Value)
+			uint bankGoldVal;
+			if (TryGetUInt(dataTable, row0, "bankGold", out bankGoldVal))
 			{
-				uint bankGoldVal = 0u;
-				uint.TryParse(row0["bankGold"].ToString(), out bankGoldVal);
 				t.BankGold = bankGoldVal;
 			}
 			else
@@ -86,110 +143,128 @@ namespace DataBase
 		{
 			if (charID == 0 || character == null) return;
 			DataTable dataTable = GetDataTable("SELECT * FROM stats where charID = @cid", new DbParam("@cid", charID));
-			if (dataTable != null && dataTable.Rows.Count > 0)
+			if (dataTable == null || dataTable.Rows.Count == 0) return;
+
+			bool potLoaded = false;
+			foreach (DataRow dataRow in dataTable.Rows)
 			{
-				bool potLoaded = false;
-				foreach (DataRow dataRow in dataTable.Rows)
+				try
 				{
-					if (!potLoaded && dataRow["potential"] != DBNull.Value)
+					if (!potLoaded)
 					{
-						ushort pot = 0;
-						if (ushort.TryParse(dataRow["potential"].ToString(), out pot))
+						ushort pot;
+						if (TryGetUShort(dataTable, dataRow, "potential", out pot))
 						{
 							character.Potential = pot;
 							potLoaded = true;
 						}
 					}
-					long num = 0;
-					long.TryParse(dataRow["statID"].ToString(), out num);
-					if (num == 25L)
+
+					long statId;
+					if (!TryGetLong(dataTable, dataRow, "statID", out statId)) continue;
+
+					if (statId == 25L)
 					{
-						int hpVal = 0; int.TryParse(dataRow["StatusUp"].ToString(), out hpVal);
-						character.CurHP = hpVal;
+						int hpVal;
+						if (TryGetInt(dataTable, dataRow, "StatusUp", out hpVal))
+						{
+							character.CurHP = Math.Max(0, hpVal);
+						}
 					}
-					else if (num == 26L)
+					else if (statId == 26L)
 					{
-						ushort spVal = 0; ushort.TryParse(dataRow["StatusUp"].ToString(), out spVal);
-						character.CurSP = spVal;
+						ushort spVal;
+						if (TryGetUShort(dataTable, dataRow, "StatusUp", out spVal))
+						{
+							character.CurSP = spVal;
+						}
 					}
-					else if (num == 38L)
+					else if (statId == 38L)
 					{
-						ushort ptVal = 0; ushort.TryParse(dataRow["StatusUp"].ToString(), out ptVal);
-						character.SkillPoints = ptVal;
+						ushort ptVal;
+						if (TryGetUShort(dataTable, dataRow, "StatusUp", out ptVal))
+						{
+							character.SkillPoints = ptVal;
+						}
 					}
-					else if (num == 36L)
+					else if (statId == 36L)
 					{
-						long expVal = 0; long.TryParse(dataRow["StatusUp"].ToString(), out expVal);
-						character.TotalExp = Math.Max(0L, expVal);
+						long expVal;
+						if (TryGetLong(dataTable, dataRow, "StatusUp", out expVal))
+						{
+							character.TotalExp = Math.Max(0L, expVal);
+						}
 					}
-					else if (!restrictBaseStats || num == 27L || num == 28L || num == 29L || num == 30L || num == 33L)
+					else if (statId >= 1L && statId <= 255L && (!restrictBaseStats || statId == 27L || statId == 28L || statId == 29L || statId == 30L || statId == 33L))
 					{
-						ushort statVal = 0;
-						ushort.TryParse(dataRow["StatusUp"].ToString(), out statVal);
-						character.SetBaseStat((byte)num, statVal);
+						ushort statVal;
+						if (TryGetUShort(dataTable, dataRow, "StatusUp", out statVal))
+						{
+							character.SetBaseStat((byte)statId, statVal);
+						}
 					}
+				}
+				catch
+				{
 				}
 			}
 		}
 
+		private void SaveStatsInTransaction(uint charID, Player player)
+		{
+			if (charID == 0 || player == null) return;
+			List<long[]> stats = player.Stat_toSave;
+			if (stats == null || stats.Count == 0) return;
+
+			RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
+			{
+				for (int i = 0; i < stats.Count; i++)
+				{
+					long[] item = stats[i];
+					if (item == null || item.Length < 2) continue;
+					ExecuteNonQueryInTx(conn, tx,
+						"DELETE FROM stats WHERE charID = @cid AND statID = @sid;",
+						new DbParam("@cid", charID),
+						new DbParam("@sid", item[0]));
+					ExecuteNonQueryInTx(conn, tx,
+						"INSERT INTO stats (statIdx,charID,statID,StatusUp,potential) VALUES(0,@cid,@sid,@val,@pot);",
+						new DbParam("@cid", charID),
+						new DbParam("@sid", item[0]),
+						new DbParam("@val", item[1]),
+						new DbParam("@pot", player.Potential));
+				}
+			});
+		}
+
 		private void SaveNewPlayerStats(uint charID, Player player)
 		{
-			DataTable dataTable = null;
-			foreach (long[] item in player.Stat_toSave)
+			if (charID == 0 || player == null) return;
+			try
 			{
-				try
-				{
-					dataTable = GetDataTable(string.Format("SELECT * FROM {0} where {1}", "stats", "charID = '" + charID + "' AND statID = '" + item[0] + "'"));
-				}
-				catch (MySqlException ex)
-				{
-					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WriteNewPlayer", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1108));
-				}
-				Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
-				dictionary2.Add("statIdx", "0");
-				dictionary2.Add("charID", charID.ToString());
-				dictionary2.Add("statID", item[0].ToString());
-				dictionary2.Add("StatusUp", item[1].ToString());
-				dictionary2.Add("potential", player.Potential.ToString());
-				if (dataTable == null || dataTable.Rows.Count == 0)
-				{
-					try
-					{
-						Insert("stats", dictionary2);
-					}
-					catch (MySqlException ex)
-					{
-						DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WriteNewPlayer", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1125));
-						throw;
-					}
-					continue;
-				}
-				try
-				{
-					Update("stats", dictionary2, "charID = '" + charID + "' AND statID = '" + item[0] + "';");
-				}
-				catch (MySqlException ex)
-				{
-					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WriteNewPlayer", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1130));
-					throw;
-				}
+				SaveStatsInTransaction(charID, player);
+			}
+			catch (MySqlException ex)
+			{
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "WriteNewPlayer", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\DataBase\\CharacterDataBase.cs", 1125));
+				throw;
 			}
 		}
 
 		private void SavePlayerStats(uint charID, Player player)
 		{
-			foreach (long[] item in player.Stat_toSave)
+			if (charID == 0 || player == null) return;
+			try
 			{
-				DataTable stDt = GetDataTable("SELECT statID FROM stats WHERE charID = @cid AND statID = @sid", new DbParam("@cid", charID), new DbParam("@sid", item[0]));
-				if (stDt == null || stDt.Rows.Count == 0)
+				SaveStatsInTransaction(charID, player);
+			}
+			catch (Exception ex)
+			{
+				try
 				{
-					ExecuteNonQuery("INSERT INTO stats (statIdx,charID,statID,StatusUp,potential) VALUES(0,@cid,@sid,@val,@pot);",
-						new DbParam("@cid", charID), new DbParam("@sid", item[0]), new DbParam("@val", item[1]), new DbParam("@pot", player.Potential));
+					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[STATS] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
 				}
-				else
+				catch
 				{
-					ExecuteNonQuery("UPDATE stats SET StatusUp = @val, potential = @pot WHERE charID = @cid AND statID = @sid;",
-						new DbParam("@cid", charID), new DbParam("@sid", item[0]), new DbParam("@val", item[1]), new DbParam("@pot", player.Potential));
 				}
 			}
 		}

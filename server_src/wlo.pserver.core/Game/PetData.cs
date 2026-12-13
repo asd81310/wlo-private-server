@@ -1,4 +1,5 @@
 using System;
+using DataFiles;
 
 namespace Game
 {
@@ -10,6 +11,10 @@ namespace Game
 		public const ushort RebornBaseStatBonus = 5;
 		public const byte DefaultMaxSkillLevel = 10;
 		public const byte MaxRebornJob = 7;
+		public const byte MaxLevel = 199;
+		public const byte MaxAmity = 100;
+		public const int EquipSlotCount = 6;
+		public const int SkillSlotCount = 3;
 
 		public byte Slot;
 		public ushort NpcID;
@@ -55,94 +60,268 @@ namespace Game
 			get { return CurHP <= 0; }
 		}
 
-		private int ApplyRebornBonus(int baseVal)
+		private static int ClampStatInt(long val, int minVal)
 		{
-			if (!Reborn) return baseVal;
-			return baseVal + (baseVal / 5);
+			if (val < (long)minVal) return minVal;
+			if (val > (long)int.MaxValue) return int.MaxValue;
+			return (int)val;
+		}
+
+		private int ApplyRebornBonus(long baseVal)
+		{
+			if (Reborn && baseVal > 0L)
+			{
+				long bonus = baseVal / 5L;
+				baseVal = (baseVal > (long)int.MaxValue - bonus) ? (long)int.MaxValue : (baseVal + bonus);
+			}
+			if (baseVal > (long)int.MaxValue) return int.MaxValue;
+			if (baseVal < (long)int.MinValue) return int.MinValue;
+			return (int)baseVal;
 		}
 
 		private static void AddStatClamped(ref ushort stat, int delta)
 		{
 			if (delta <= 0) return;
-			int next = (int)stat + delta;
-			stat = (next > ushort.MaxValue) ? ushort.MaxValue : (ushort)next;
+			long next = (long)stat + (long)delta;
+			stat = (next > (long)ushort.MaxValue) ? ushort.MaxValue : (ushort)next;
+		}
+
+		public byte ClampAmity()
+		{
+			if (Amity > MaxAmity) Amity = MaxAmity;
+			return Amity;
+		}
+
+		public byte AdjustAmity(int delta)
+		{
+			long cur = (Amity > MaxAmity) ? (long)MaxAmity : (long)Amity;
+			long next = cur + (long)delta;
+			if (next < 0L) next = 0L;
+			else if (next > (long)MaxAmity) next = (long)MaxAmity;
+			Amity = (byte)next;
+			return Amity;
+		}
+
+		public void EnsureArrays()
+		{
+			if (Name == null) Name = "";
+			if (EquipIds == null || EquipIds.Length < EquipSlotCount)
+			{
+				ushort[] next = new ushort[EquipSlotCount];
+				if (EquipIds != null)
+				{
+					int n = Math.Min(EquipIds.Length, EquipSlotCount);
+					for (int i = 0; i < n; i++) next[i] = EquipIds[i];
+				}
+				EquipIds = next;
+			}
+			if (EquipDamages == null || EquipDamages.Length < EquipSlotCount)
+			{
+				byte[] next = new byte[EquipSlotCount];
+				if (EquipDamages != null)
+				{
+					int n = Math.Min(EquipDamages.Length, EquipSlotCount);
+					for (int i = 0; i < n; i++) next[i] = EquipDamages[i];
+				}
+				EquipDamages = next;
+			}
+			if (SkillIDs == null || SkillIDs.Length < SkillSlotCount)
+			{
+				ushort[] next = new ushort[SkillSlotCount];
+				if (SkillIDs != null)
+				{
+					int n = Math.Min(SkillIDs.Length, SkillSlotCount);
+					for (int i = 0; i < n; i++) next[i] = SkillIDs[i];
+				}
+				SkillIDs = next;
+			}
+			if (SkillLvs == null || SkillLvs.Length < SkillSlotCount)
+			{
+				byte[] next = new byte[SkillSlotCount];
+				for (int i = 0; i < SkillSlotCount; i++)
+				{
+					next[i] = (SkillLvs != null && i < SkillLvs.Length && SkillLvs[i] > 0) ? SkillLvs[i] : (byte)1;
+				}
+				SkillLvs = next;
+			}
+			if (SkillExps == null || SkillExps.Length < SkillSlotCount)
+			{
+				uint[] next = new uint[SkillSlotCount];
+				if (SkillExps != null)
+				{
+					int n = Math.Min(SkillExps.Length, SkillSlotCount);
+					for (int i = 0; i < n; i++) next[i] = SkillExps[i];
+				}
+				SkillExps = next;
+			}
+		}
+
+		public ushort GetEquipId(int slotIndex)
+		{
+			if (EquipIds == null || slotIndex < 0 || slotIndex >= EquipIds.Length || slotIndex >= EquipSlotCount) return 0;
+			return EquipIds[slotIndex];
+		}
+
+		public byte GetEquipDamage(int slotIndex)
+		{
+			if (EquipDamages == null || slotIndex < 0 || slotIndex >= EquipDamages.Length || slotIndex >= EquipSlotCount) return 0;
+			return EquipDamages[slotIndex];
+		}
+
+		public bool SetEquip(byte equipSlot, ushort itemId, byte damage)
+		{
+			if (equipSlot < 1 || equipSlot > EquipSlotCount) return false;
+			EnsureArrays();
+			EquipIds[equipSlot - 1] = itemId;
+			EquipDamages[equipSlot - 1] = (itemId == 0) ? (byte)0 : damage;
+			return true;
+		}
+
+		public ushort GetSkillId(int idx)
+		{
+			if (SkillIDs == null || idx < 0 || idx >= SkillIDs.Length || idx >= SkillSlotCount) return 0;
+			return SkillIDs[idx];
+		}
+
+		public byte GetSkillLevel(int idx)
+		{
+			if (SkillLvs == null || idx < 0 || idx >= SkillLvs.Length || idx >= SkillSlotCount) return 1;
+			return (SkillLvs[idx] == 0) ? (byte)1 : SkillLvs[idx];
+		}
+
+		public uint GetSkillExp(int idx)
+		{
+			if (SkillExps == null || idx < 0 || idx >= SkillExps.Length || idx >= SkillSlotCount) return 0u;
+			return SkillExps[idx];
+		}
+
+		public void RecalcEquipBonuses(PhxItemDat itemDat)
+		{
+			EnsureArrays();
+			long hp = 0L;
+			long sp = 0L;
+			long atk = 0L;
+			long def = 0L;
+			long matk = 0L;
+			long mdef = 0L;
+			long spd = 0L;
+
+			if (itemDat != null && itemDat.Count > 0 && EquipIds != null)
+			{
+				int equipCount = Math.Min(EquipSlotCount, EquipIds.Length);
+				for (int i = 0; i < equipCount; i++)
+				{
+					ushort iid = EquipIds[i];
+					if (iid == 0) continue;
+					PhxItemInfo info = itemDat.GetItemByID(iid);
+					if (info == null || info.ItemID == 0 || info.StatusType == null || info.StatusUp == null) continue;
+					for (int j = 0; j < 2 && j < info.StatusType.Length && j < info.StatusUp.Length; j++)
+					{
+						if (info.StatusUp[j] <= 0) continue;
+						long bonus = (long)info.StatusUp[j] - 100L;
+						switch (info.StatusType[j])
+						{
+							case 207: hp += bonus; break;
+							case 208: sp += bonus; break;
+							case 210: atk += bonus; break;
+							case 211: def += bonus; break;
+							case 214: spd += bonus; break;
+							case 215: matk += bonus; break;
+							case 216: mdef += bonus; break;
+						}
+					}
+				}
+			}
+
+			EquipMaxHP = ClampStatInt(hp, int.MinValue);
+			EquipMaxSP = ClampStatInt(sp, int.MinValue);
+			EquipAtk = ClampStatInt(atk, int.MinValue);
+			EquipDef = ClampStatInt(def, int.MinValue);
+			EquipMatk = ClampStatInt(matk, int.MinValue);
+			EquipMdef = ClampStatInt(mdef, int.MinValue);
+			EquipSpd = ClampStatInt(spd, int.MinValue);
+
+			if (CurHP < 0) CurHP = 0;
+			if (CurHP > FullHP) CurHP = FullHP;
+			if (CurSP < 0) CurSP = 0;
+			if (CurSP > FullSP) CurSP = FullSP;
 		}
 
 		public int RawHP
 		{
-			get { return ApplyRebornBonus(Math.Max(20, Con * 12 + Level * 18 + 30)); }
+			get { return ApplyRebornBonus(Math.Max(20L, (long)Con * 12L + (long)Level * 18L + 30L)); }
 		}
 
 		public int RawSP
 		{
-			get { return ApplyRebornBonus(Math.Max(10, Wis * 6 + Level * 8 + 20)); }
+			get { return ApplyRebornBonus(Math.Max(10L, (long)Wis * 6L + (long)Level * 8L + 20L)); }
 		}
 
 		public int RawAtk
 		{
-			get { return ApplyRebornBonus(Math.Max(5, Str * 2 + Level * 2 + 5)); }
+			get { return ApplyRebornBonus(Math.Max(5L, (long)Str * 2L + (long)Level * 2L + 5L)); }
 		}
 
 		public int RawDef
 		{
-			get { return ApplyRebornBonus(Math.Max(3, Con * 2 + Level + 3)); }
+			get { return ApplyRebornBonus(Math.Max(3L, (long)Con * 2L + (long)Level + 3L)); }
 		}
 
 		public int RawMatk
 		{
-			get { return ApplyRebornBonus(Math.Max(5, Int * 2 + Level * 2 + 5)); }
+			get { return ApplyRebornBonus(Math.Max(5L, (long)Int * 2L + (long)Level * 2L + 5L)); }
 		}
 
 		public int RawMdef
 		{
-			get { return ApplyRebornBonus(Math.Max(3, Wis * 2 + Level + 3)); }
+			get { return ApplyRebornBonus(Math.Max(3L, (long)Wis * 2L + (long)Level + 3L)); }
 		}
 
 		public int RawSpd
 		{
-			get { return ApplyRebornBonus(Math.Max(2, Agi * 2 + Level + 2)); }
+			get { return ApplyRebornBonus(Math.Max(2L, (long)Agi * 2L + (long)Level + 2L)); }
 		}
 
 		public int FullHP
 		{
-			get { return Math.Max(20, RawHP + EquipMaxHP); }
+			get { return ClampStatInt((long)RawHP + (long)EquipMaxHP, 20); }
 		}
 
 		public int FullSP
 		{
-			get { return Math.Max(10, RawSP + EquipMaxSP); }
+			get { return ClampStatInt((long)RawSP + (long)EquipMaxSP, 10); }
 		}
 
 		public int FullAtk
 		{
-			get { return Math.Max(5, RawAtk + EquipAtk); }
+			get { return ClampStatInt((long)RawAtk + (long)EquipAtk, 5); }
 		}
 
 		public int FullDef
 		{
-			get { return Math.Max(3, RawDef + EquipDef); }
+			get { return ClampStatInt((long)RawDef + (long)EquipDef, 3); }
 		}
 
 		public int FullMatk
 		{
-			get { return Math.Max(5, RawMatk + EquipMatk); }
+			get { return ClampStatInt((long)RawMatk + (long)EquipMatk, 5); }
 		}
 
 		public int FullMdef
 		{
-			get { return Math.Max(3, RawMdef + EquipMdef); }
+			get { return ClampStatInt((long)RawMdef + (long)EquipMdef, 3); }
 		}
 
 		public int FullSpd
 		{
-			get { return Math.Max(2, RawSpd + EquipSpd); }
+			get { return ClampStatInt((long)RawSpd + (long)EquipSpd, 2); }
 		}
 
 		public byte ApplyDeathPenalty(byte amityLoss = DefaultDeathAmityPenalty)
 		{
 			CurHP = 0;
-			byte before = Amity;
-			int next = (int)Amity - (int)amityLoss;
+			byte before = ClampAmity();
+			int next = (int)before - (int)amityLoss;
 			Amity = (next < 0) ? (byte)0 : (byte)next;
 			return (byte)(before - Amity);
 		}
@@ -189,8 +368,8 @@ namespace Game
 
 			int extraLv = (int)Level - (int)RebornMinLevel;
 			int bonusSp = (int)RebornBonusSkillPoints + (extraLv / 2);
-			int nextSp = (int)SkillPoints + bonusSp;
-			SkillPoints = (nextSp > ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
+			long nextSp = (long)SkillPoints + (long)bonusSp;
+			SkillPoints = (nextSp > (long)ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
 
 			AddStatClamped(ref Str, RebornBaseStatBonus);
 			AddStatClamped(ref Con, RebornBaseStatBonus);
@@ -327,9 +506,9 @@ namespace Game
 		public string SerializeEquips()
 		{
 			System.Text.StringBuilder sb = new System.Text.StringBuilder();
-			for (int i = 0; i < 6; i++)
+			for (int i = 0; i < EquipSlotCount; i++)
 			{
-				if (EquipIds != null && EquipIds[i] > 0)
+				if (EquipIds != null && i < EquipIds.Length && EquipIds[i] > 0)
 				{
 					if (sb.Length > 0) sb.Append(',');
 					byte dmg = (EquipDamages != null && i < EquipDamages.Length) ? EquipDamages[i] : (byte)0;
@@ -435,6 +614,9 @@ namespace Game
 
 		public void SyncExpFloor()
 		{
+			if (Level < 1) Level = 1;
+			if (Level > MaxLevel) Level = MaxLevel;
+			if (TotalExp < 0L) TotalExp = 0L;
 			if (Level > 1)
 			{
 				long floor = ExpForLevel(Level, Reborn);
@@ -447,15 +629,31 @@ namespace Game
 
 		public bool GainExp(long amount)
 		{
+			if (amount <= 0L)
+			{
+				return false;
+			}
 			SyncExpFloor();
-			if (amount > 0)
+			if (Level >= MaxLevel)
+			{
+				if (CurHP < 0) CurHP = 0;
+				if (CurHP > FullHP) CurHP = FullHP;
+				if (CurSP < 0) CurSP = 0;
+				if (CurSP > FullSP) CurSP = FullSP;
+				return false;
+			}
+			if (TotalExp > long.MaxValue - amount)
+			{
+				TotalExp = long.MaxValue;
+			}
+			else
 			{
 				TotalExp += amount;
 			}
 			bool leveled = false;
 			int conStep = Reborn ? 2 : 1;
 			int primaryStep = Reborn ? 3 : 2;
-			while (Level < 199 && TotalExp >= ExpForLevel(Level + 1, Reborn))
+			while (Level < MaxLevel && TotalExp >= ExpForLevel(Level + 1, Reborn))
 			{
 				Level++;
 				leveled = true;
@@ -482,7 +680,9 @@ namespace Game
 				CurHP = FullHP;
 				CurSP = FullSP;
 			}
+			if (CurHP < 0) CurHP = 0;
 			if (CurHP > FullHP) CurHP = FullHP;
+			if (CurSP < 0) CurSP = 0;
 			if (CurSP > FullSP) CurSP = FullSP;
 			return leveled;
 		}

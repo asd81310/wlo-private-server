@@ -96,6 +96,11 @@ namespace Game
 
 		public uint VehicleFuelTicks { get; private set; }
 
+		public const uint MaxGold = 999999u;
+		public const uint MaxBankGold = 9999999u;
+		public const int MaxIM = 2000000000;
+		public const byte MaxLevel = 199;
+
 		private uint m_bankGold;
 
 		public uint BankGold
@@ -111,9 +116,126 @@ namespace Game
 			{
 				lock (mlock)
 				{
-					m_bankGold = value;
+					m_bankGold = (value > MaxBankGold) ? MaxBankGold : value;
 				}
 			}
+		}
+
+		public new bool AddGold(int g)
+		{
+			if (g <= 0) return false;
+			long next = (long)Gold + (long)g;
+			if (next > (long)MaxGold) return false;
+			return base.AddGold(g);
+		}
+
+		public new bool TakeGold(int g)
+		{
+			if (g <= 0 || (long)Gold < (long)g) return false;
+			return base.TakeGold(g);
+		}
+
+		public new void SetGold(int g)
+		{
+			base.SetGold(g);
+		}
+
+		public bool AddBankGold(int amount)
+		{
+			if (amount <= 0) return false;
+			lock (mlock)
+			{
+				long next = (long)m_bankGold + (long)amount;
+				if (next > (long)MaxBankGold) return false;
+				m_bankGold = (uint)next;
+				return true;
+			}
+		}
+
+		public bool TakeBankGold(int amount)
+		{
+			if (amount <= 0) return false;
+			lock (mlock)
+			{
+				if ((long)m_bankGold < (long)amount) return false;
+				m_bankGold -= (uint)amount;
+				return true;
+			}
+		}
+
+		public int IM
+		{
+			get
+			{
+				User acc = m_useracc;
+				if (acc == null) return 0;
+				int val = acc.IM;
+				return (val < 0) ? 0 : val;
+			}
+			set
+			{
+				User acc = m_useracc;
+				if (acc == null) return;
+				if (value < 0) acc.IM = 0;
+				else if (value > MaxIM) acc.IM = MaxIM;
+				else acc.IM = value;
+			}
+		}
+
+		public bool AddIM(int amount)
+		{
+			User acc = m_useracc;
+			if (acc == null || amount <= 0) return false;
+			lock (acc)
+			{
+				int cur = acc.IM;
+				if (cur < 0) cur = 0;
+				long next = (long)cur + (long)amount;
+				if (next > (long)MaxIM) return false;
+				acc.IM = (int)next;
+				return true;
+			}
+		}
+
+		public bool TakeIM(int amount)
+		{
+			User acc = m_useracc;
+			if (acc == null || amount <= 0) return false;
+			lock (acc)
+			{
+				int cur = acc.IM;
+				if (cur < 0 || cur < amount) return false;
+				acc.IM = cur - amount;
+				return true;
+			}
+		}
+
+		public bool GainExp(long amount)
+		{
+			if (amount <= 0L) return false;
+			if (TotalExp < 0L) TotalExp = 0L;
+			SyncCurExpFromTotalExp();
+			if (Level >= MaxLevel) return false;
+
+			long remaining = (TotalExp > long.MaxValue - amount) ? (long.MaxValue - TotalExp) : amount;
+			if (remaining <= 0L) return false;
+
+			byte beforeLv = Level;
+			long beforeExp = TotalExp;
+			while (remaining > 0L && Level < MaxLevel)
+			{
+				int chunk = (remaining > (long)int.MaxValue) ? int.MaxValue : (int)remaining;
+				long expBeforeChunk = TotalExp;
+				CurExp = chunk;
+				long consumed = TotalExp - expBeforeChunk;
+				if (consumed <= 0L) break;
+				remaining -= consumed;
+			}
+			if (CurHP < 0) CurHP = 0;
+			if (CurHP > FullHP) CurHP = FullHP;
+			if (CurSP < 0) CurSP = 0;
+			if (CurSP > FullSP) CurSP = FullSP;
+			return (Level > beforeLv) || (TotalExp > beforeExp);
 		}
 
 		public double ExpBoostMultiplier { get; set; }
@@ -132,7 +254,7 @@ namespace Game
 		{
 			get
 			{
-				return m_socket.Elapsed();
+				return (m_socket != null) ? m_socket.Elapsed() : TimeSpan.Zero;
 			}
 		}
 
@@ -166,9 +288,10 @@ namespace Game
 		{
 			get
 			{
-				if (UserAcc == null) return base.CharID;
-				if (base.Slot == 1) return UserAcc.Character1ID;
-				if (base.Slot == 2) return UserAcc.Character2ID;
+				User acc = UserAcc;
+				if (acc == null) return base.CharID;
+				if (base.Slot == 1) return acc.Character1ID;
+				if (base.Slot == 2) return acc.Character2ID;
 				return 0u;
 			}
 			set
@@ -255,12 +378,13 @@ namespace Game
 			}
 			set
 			{
-				if (base.CurMap != null && base.CurMap is GameMap)
+				IMap prev = base.CurMap;
+				if (prev != null && prev is GameMap)
 				{
 					lock (mlock)
 					{
 						prevMap = new WarpData();
-						prevMap.DstMap = (ushort)base.CurMap.MapID;
+						prevMap.DstMap = (ushort)prev.MapID;
 						prevMap.DstX_Axis = base.CurX;
 						prevMap.DstY_Axis = base.CurY;
 					}
@@ -323,9 +447,11 @@ namespace Game
 		{
 			get
 			{
-				uint uid = (UserAcc != null) ? UserAcc.UserID : 0u;
-				string uname = (UserAcc != null) ? UserAcc.UserName : "";
-				return SockAddress() + " ID: " + uid + " User: " + uname + " Char: " + base.CharName;
+				User acc = UserAcc;
+				uint uid = (acc != null) ? acc.UserID : 0u;
+				string uname = (acc != null && acc.UserName != null) ? acc.UserName : "";
+				string cname = (base.CharName != null) ? base.CharName : "";
+				return SockAddress() + " ID: " + uid + " User: " + uname + " Char: " + cname;
 			}
 		}
 
@@ -334,12 +460,14 @@ namespace Game
 		public new event PropertyChangedEventHandler PropertyChanged;
 
 		public Player(SocketClient src, PhxItemDat itemdat)
-			: base(src.SendPacket, itemdat)
+			: base((src != null) ? new Action<IPacket>(src.SendPacket) : null, itemdat)
 		{
 			m_socket = src;
-			SocketClient socket = m_socket;
-			socket.onConnectionLost = (Action)Delegate.Combine(socket.onConnectionLost, new Action(m_socket_onConnectionLost));
-			m_socket.onPacketRecved = ProcessSocket;
+			if (m_socket != null)
+			{
+				m_socket.onConnectionLost = (Action)Delegate.Combine(m_socket.onConnectionLost, new Action(m_socket_onConnectionLost));
+				m_socket.onPacketRecved = ProcessSocket;
+			}
 			QueueData = new ConcurrentQueue<SendPacket>();
 			m_inv = new Inventory(this, itemdat);
 			m_storage = new Inventory(this, itemdat);
@@ -349,12 +477,15 @@ namespace Game
 			m_useracc = new User();
 			Flags = new PlayerFlagManager();
 			m_settings = new ClientSettings();
-			IPacket result;
-			while (m_socket.m_IncomingPackets.TryDequeue(out result))
+			if (m_socket != null && m_socket.m_IncomingPackets != null)
 			{
-				if (result != null)
+				IPacket result;
+				while (m_socket.m_IncomingPackets.TryDequeue(out result))
 				{
-					ProcessSocket(result);
+					if (result != null)
+					{
+						ProcessSocket(result);
+					}
 				}
 			}
 		}
@@ -539,6 +670,7 @@ namespace Game
 
 		public bool HasSkill(ushort skillId)
 		{
+			if (skillId == 0) return false;
 			lock (_skillLock)
 			{
 				byte lv;
@@ -548,11 +680,19 @@ namespace Game
 
 		public byte GetSkillLevel(ushort skillId)
 		{
+			if (skillId == 0) return 0;
 			lock (_skillLock)
 			{
 				byte lv;
 				return _skills.TryGetValue(skillId, out lv) ? lv : (byte)0;
 			}
+		}
+
+		public bool LearnSkill(ushort skillId, byte level = 1, bool notifyClient = false)
+		{
+			if (skillId == 0) return false;
+			if (level == 0) level = 1;
+			return SetSkill(skillId, level, notifyClient);
 		}
 
 		public uint GetSkillExp(ushort skillId)
@@ -635,8 +775,8 @@ namespace Game
 					exp = (sumExp > (ulong)uint.MaxValue) ? uint.MaxValue : (uint)sumExp;
 					while (curLv < maxLv)
 					{
-						uint nextReq = (cumulativeExpForLevel != null) ? cumulativeExpForLevel((byte)(curLv + 1)) : (uint)(curLv * 100);
-						if (exp < nextReq) break;
+						uint nextReq = (cumulativeExpForLevel != null) ? cumulativeExpForLevel((byte)(curLv + 1)) : (uint)((ulong)curLv * 100UL);
+						if (nextReq == 0u || exp < nextReq) break;
 						curLv++;
 					}
 					if (curLv >= maxLv)
@@ -883,9 +1023,14 @@ namespace Game
 					if (nextSlot > 4) break;
 					byte s = nextSlot++;
 					pet.Slot = s;
+					pet.EnsureArrays();
 					if (pet.Level == 0) pet.Level = 1;
+					if (pet.Level > PetData.MaxLevel) pet.Level = PetData.MaxLevel;
+					pet.ClampAmity();
+					if (pet.TotalExp < 0L) pet.TotalExp = 0L;
 					if (pet.CurHP <= 0) pet.CurHP = Math.Max(1, pet.FullHP / 4);
 					if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
+					if (pet.CurSP < 0) pet.CurSP = 0;
 					if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
 					_pets[s - 1] = pet;
 					if (pet.IsActive && _activePetSlot == 0)
@@ -905,6 +1050,10 @@ namespace Game
 			if (pet == null || pet.NpcID == 0) return false;
 			lock (_petLock)
 			{
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					if (object.ReferenceEquals(_pets[i], pet)) return false;
+				}
 				byte freeSlot = 0;
 				for (int i = 0; i < _pets.Length; i++)
 				{
@@ -916,9 +1065,15 @@ namespace Game
 				}
 				if (freeSlot == 0) return false;
 				pet.Slot = freeSlot;
+				pet.EnsureArrays();
 				if (pet.Level == 0) pet.Level = 1;
+				if (pet.Level > PetData.MaxLevel) pet.Level = PetData.MaxLevel;
+				pet.ClampAmity();
+				if (pet.TotalExp < 0L) pet.TotalExp = 0L;
 				if (pet.CurHP <= 0) pet.CurHP = pet.FullHP;
+				if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
 				if (pet.CurSP < 0) pet.CurSP = pet.FullSP;
+				if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
 				_pets[freeSlot - 1] = pet;
 			}
 			SavePetsNow();
@@ -936,7 +1091,10 @@ namespace Game
 			bool wasMounted = false;
 			lock (_petLock)
 			{
-				if (_pets[slot - 1] == null) return false;
+				PetData removed = _pets[slot - 1];
+				if (removed == null) return false;
+				removed.Slot = 0;
+				removed.IsActive = false;
 				for (int i = slot - 1; i < _pets.Length - 1; i++)
 				{
 					_pets[i] = _pets[i + 1];
@@ -1054,11 +1212,7 @@ namespace Game
 				{
 					if (_pets[i] != null && _pets[i].NpcID == npcId)
 					{
-						int val = _pets[i].Amity + delta;
-						if (val < 0) val = 0;
-						if (val > 100) val = 100;
-						_pets[i].Amity = (byte)val;
-						updatedAmity = _pets[i].Amity;
+						updatedAmity = _pets[i].AdjustAmity(delta);
 						found = true;
 						break;
 					}
@@ -1073,12 +1227,14 @@ namespace Game
 		{
 			if (slot < 1 || slot > 4) return false;
 			PetData pet = null;
+			byte petSlot = slot;
 			bool wasMounted = false;
 			lock (_petLock)
 			{
 				pet = _pets[slot - 1];
 				if (pet == null) return false;
 				pet.ApplyDeathPenalty(amityLoss);
+				petSlot = (pet.Slot >= 1 && pet.Slot <= 4) ? pet.Slot : slot;
 				wasMounted = (_mountedPetSlot == slot);
 			}
 			if (wasMounted)
@@ -1088,7 +1244,7 @@ namespace Game
 			SavePetsNow();
 			if (notifyClient && m_socket != null)
 			{
-				SendPetStat(pet.Slot, 25, 0, 0);
+				SendPetStat(petSlot, 25, 0, 0);
 				SendPetAllStats(pet);
 			}
 			return true;
@@ -1098,10 +1254,12 @@ namespace Game
 		{
 			if (slot < 1 || slot > 4) return false;
 			PetData pet = null;
+			byte petSlot = slot;
 			lock (_petLock)
 			{
 				pet = _pets[slot - 1];
 				if (pet == null) return false;
+				petSlot = (pet.Slot >= 1 && pet.Slot <= 4) ? pet.Slot : slot;
 				if (fullRestore)
 				{
 					pet.FullRestore();
@@ -1114,8 +1272,8 @@ namespace Game
 			SavePetsNow();
 			if (notifyClient && m_socket != null)
 			{
-				SendPetStat(pet.Slot, 25, Math.Max(0, pet.CurHP), 0);
-				SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
+				SendPetStat(petSlot, 25, Math.Max(0, pet.CurHP), 0);
+				SendPetStat(petSlot, 26, Math.Max(0, pet.CurSP), 0);
 			}
 			return true;
 		}
@@ -1183,8 +1341,9 @@ namespace Game
 			Func<ushort, byte> maxLevelResolver,
 			bool notifyClient = true)
 		{
-			if (slot < 1 || slot > 4) return false;
+			if (slot < 1 || slot > 4 || skillId == 0 || gain == 0u) return false;
 			PetData pet = null;
+			byte petSlot = slot;
 			byte newLv = 0;
 			uint newExp = 0u;
 			bool leveledUp = false;
@@ -1192,6 +1351,7 @@ namespace Game
 			{
 				pet = _pets[slot - 1];
 				if (pet == null) return false;
+				petSlot = (pet.Slot >= 1 && pet.Slot <= 4) ? pet.Slot : slot;
 				if (!pet.AddSkillExp(skillId, gain, cumulativeExpForLevel, maxLevelResolver, out newLv, out newExp, out leveledUp))
 				{
 					return false;
@@ -1202,9 +1362,9 @@ namespace Game
 			{
 				if (leveledUp)
 				{
-					SendPetStat(pet.Slot, 110, (int)newLv, (int)skillId);
+					SendPetStat(petSlot, 110, (int)newLv, (int)skillId);
 				}
-				SendPetStat(pet.Slot, 111, (int)newExp, (int)skillId);
+				SendPetStat(petSlot, 111, (int)newExp, (int)skillId);
 			}
 			return true;
 		}
@@ -1226,18 +1386,21 @@ namespace Game
 
 		public SendPacket BuildPetAddPacket(PetData pet)
 		{
+			if (pet == null) return null;
 			return PetPackets.Add(CharID, pet);
 		}
 
 		public void SendPetAdd(PetData pet)
 		{
 			if (pet == null) return;
+			pet.EnsureArrays();
 			pet.SyncExpFloor();
 			Send(BuildPetAddPacket(pet));
 			bool hasEquips = false;
 			if (pet.EquipIds != null)
 			{
-				for (int eq = 0; eq < pet.EquipIds.Length; eq++)
+				int eqLen = Math.Min(PetData.EquipSlotCount, pet.EquipIds.Length);
+				for (int eq = 0; eq < eqLen; eq++)
 				{
 					if (pet.EquipIds[eq] > 0)
 					{
@@ -1262,11 +1425,11 @@ namespace Game
 				if (pet.SkillPoints > 0) SendPetStat(pet.Slot, 38, pet.SkillPoints, 0);
 				if (pet.CurHP != pet.FullHP)
 				{
-					SendPetStat(pet.Slot, 25, pet.CurHP, 0);
+					SendPetStat(pet.Slot, 25, Math.Max(0, pet.CurHP), 0);
 				}
 				if (pet.CurSP != pet.FullSP)
 				{
-					SendPetStat(pet.Slot, 26, pet.CurSP, 0);
+					SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
 				}
 			}
 		}
@@ -1278,11 +1441,13 @@ namespace Game
 
 		public void SendPetRemove(byte slot)
 		{
+			if (slot < 1 || slot > 4) return;
 			Send(BuildPetRemovePacket(slot));
 		}
 
 		public void SendPetStat(byte slot, byte statId, int val, int param4 = 0)
 		{
+			if (slot < 1 || slot > 4) return;
 			Send(PetPackets.Stat(slot, statId, val, param4));
 		}
 
@@ -1344,15 +1509,17 @@ namespace Game
 		public void SendRestPet()
 		{
 			Send(Tools.FromFormat("bb", 19, 2));
-			if (CurMap != null)
+			IMap map = CurMap;
+			if (map != null)
 			{
 				// Client RECV AC=19 sub=7 (FUN_007fdcd0): broadcast pet recall to map
-				CurMap.Broadcast(Tools.FromFormat("bbd", 19, 7, CharID), "Ex", CharID);
+				map.Broadcast(Tools.FromFormat("bbd", 19, 7, CharID), "Ex", CharID);
 			}
 		}
 
 		public void SendMountPet(byte slot, uint npcId)
 		{
+			if (slot < 1 || slot > 4) return;
 			PetData pet = GetPet(slot);
 			SendPacket sp = new SendPacket(17652);
 			sp.Pack8(15);
@@ -1368,9 +1535,10 @@ namespace Game
 				sp.Pack16(0);
 			}
 			Send(sp);
-			if (CurMap != null)
+			IMap map = CurMap;
+			if (map != null)
 			{
-				CurMap.Broadcast(sp, "Ex", CharID);
+				map.Broadcast(sp, "Ex", CharID);
 			}
 		}
 
@@ -1378,7 +1546,8 @@ namespace Game
 		{
 			int hp = 0, atk = 0, def = 0, matk = 0, mdef = 0, spd = 0;
 			bool comfort = false;
-			PetData pet = (_mountedPetSlot >= 1 && _mountedPetSlot <= 4) ? GetPet(_mountedPetSlot) : null;
+			byte mountedSlot = MountedPetSlot;
+			PetData pet = (mountedSlot >= 1 && mountedSlot <= 4) ? GetPet(mountedSlot) : null;
 			ushort saddleId = (pet != null && pet.EquipIds != null && pet.EquipIds.Length >= 6) ? pet.EquipIds[5] : (ushort)0;
 			if (pet != null && saddleId > 0)
 			{
@@ -1403,9 +1572,10 @@ namespace Game
 		{
 			SendPacket sp = Tools.FromFormat("bbd", 15, 17, CharID);
 			Send(sp);
-			if (CurMap != null)
+			IMap map = CurMap;
+			if (map != null)
 			{
-				CurMap.Broadcast(sp, "Ex", CharID);
+				map.Broadcast(sp, "Ex", CharID);
 			}
 		}
 
@@ -1460,25 +1630,26 @@ namespace Game
 
 		public bool isDisconnected()
 		{
-			return m_socket.isDisconnected();
+			return m_socket == null || m_socket.isDisconnected();
 		}
 
 		public string SockAddress()
 		{
-			return m_socket.SockAddress();
+			return (m_socket != null) ? m_socket.SockAddress() : "";
 		}
 
 		public string LocalPort()
 		{
-			return m_socket.LocalPort();
+			return (m_socket != null) ? m_socket.LocalPort() : "";
 		}
 
 		public void Send(SendPacket src)
 		{
+			if (src == null) return;
 			if (src.Flags == PacketFlags.Queued || src.Flags == PacketFlags.Queue_Dc)
 			{
 				src.Flags -= 3;
-				QueueData.Enqueue(src);
+				if (QueueData != null) QueueData.Enqueue(src);
 			}
 			else
 			{
@@ -1488,6 +1659,7 @@ namespace Game
 
 		private void RawSend(SendPacket p)
 		{
+			if (p == null || m_socket == null) return;
 			PacketTrace.OnSend(this, p.Buffer);
 			m_socket.SendPacket(p);
 		}
@@ -1499,16 +1671,18 @@ namespace Game
 
 		public void Send(byte[] src, PacketFlags pFlags)
 		{
+			if (src == null) return;
 			SendPacket p = new SendPacket(src);
 			Send(p, pFlags);
 		}
 
 		public void Send(SendPacket p, PacketFlags pFlags)
 		{
+			if (p == null) return;
 			if (pFlags == PacketFlags.Queued || pFlags == PacketFlags.Queue_Dc)
 			{
 				p.Flags -= 3;
-				QueueData.Enqueue(p);
+				if (QueueData != null) QueueData.Enqueue(p);
 			}
 			else
 			{
@@ -1519,6 +1693,7 @@ namespace Game
 
 		public void ProcessSocket(IPacket g)
 		{
+			if (g == null || g.Buffer == null || m_socket == null) return;
 			try
 			{
 				RecievePacket recievePacket = new RecievePacket(g.Buffer);
@@ -1541,7 +1716,10 @@ namespace Game
 						action.ProcessPkt(this, recievePacket);
 					}
 					ProcessSocket(this, recievePacket);
-					m_inv.ProcessSocket(recievePacket);
+					if (m_inv != null)
+					{
+						m_inv.ProcessSocket(recievePacket);
+					}
 					if (m_settings != null)
 					{
 						m_settings.ProcessSocket(recievePacket);
@@ -1566,13 +1744,13 @@ namespace Game
 				{
 				}
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "ProcessSocket", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\Game\\Player.cs", 432));
-				m_socket.Disconnect();
+				if (m_socket != null) m_socket.Disconnect();
 			}
 		}
 
 		public void Disconnect()
 		{
-			if (!isDisconnected())
+			if (m_socket != null && !isDisconnected())
 			{
 				m_socket.Disconnect();
 			}
@@ -1605,26 +1783,38 @@ namespace Game
 			base.SkinColor = data.SkinColor;
 			base.ClothingColor = data.ClothingColor;
 			base.EyeColor = data.EyeColor;
-			SetGold((int)data.Gold);
+			SetGold((data.Gold > MaxGold) ? (int)MaxGold : (int)data.Gold);
 			base.Element = data.Element;
 			base.Job = data.Job;
 			base.Potential = data.Potential;
-			foreach (object[] item in data.GetStatArray())
+			IEnumerable<object[]> statArr = data.GetStatArray();
+			if (statArr != null)
 			{
-				SetBaseStat(item[0], item[1]);
+				foreach (object[] item in statArr)
+				{
+					if (item != null && item.Length >= 2)
+					{
+						SetBaseStat(item[0], item[1]);
+					}
+				}
 			}
 			for (byte b = 1; b < 7; b++)
 			{
-				base[b].CopyFrom(data[b]);
+				if (base[b] != null && data[b] != null)
+				{
+					base[b].CopyFrom(data[b]);
+				}
 			}
 			if (CurHP <= 0) CurHP = Math.Max(1, FullHP);
 			if (CurHP > FullHP) CurHP = FullHP;
+			if (CurSP < 0) CurSP = 0;
 			if (CurSP > FullSP) CurSP = FullSP;
 			return true;
 		}
 
 		public bool ContinueInteraction()
 		{
+			if (QueueData == null) return false;
 			SendPacket pkt;
 			if (QueueData.TryDequeue(out pkt))
 			{
@@ -1690,7 +1880,7 @@ namespace Game
 		public bool MountVehicle(ushort itemId, bool broadcast, byte invSlot)
 		{
 			if (itemId == 0) return false;
-			if (_mountedPetSlot != 0)
+			if (MountedPetSlot != 0)
 			{
 				DismountPet(broadcast);
 			}
@@ -1734,8 +1924,10 @@ namespace Game
 			{
 				DismountVehicle(broadcast, ActiveVehicleSlot);
 			}
+			InvItem mountedItem = (Inv != null) ? Inv[slotToSend] : null;
+			if (mountedItem == null || mountedItem.ItemID == 0) return false;
 			ActiveVehicleId = itemId;
-			ActiveVehicleItemId = Inv[slotToSend].ItemID;
+			ActiveVehicleItemId = mountedItem.ItemID;
 			ActiveVehicleSlot = slotToSend;
 			_vehicleMoveAccum = 0;
 			uint maxFuel = GetVehicleMaxFuelTicks(itemId);
@@ -1750,9 +1942,10 @@ namespace Game
 				pkt.Pack32(CharID);
 				pkt.Pack16(itemId);
 				Send(pkt);
-				if (CurMap != null)
+				IMap map = CurMap;
+				if (map != null)
 				{
-					CurMap.Broadcast(pkt, "Ex", CharID);
+					map.Broadcast(pkt, "Ex", CharID);
 				}
 				SendVehicleDurabilityUpdate(slotToSend, VehicleFuelTicks, curDamage);
 			}
@@ -1854,9 +2047,10 @@ namespace Game
 				pkt.Pack8(slotToSend);
 				pkt.Pack32(CharID);
 				Send(pkt);
-				if (CurMap != null)
+				IMap map = CurMap;
+				if (map != null)
 				{
-					CurMap.Broadcast(pkt, "Ex", CharID);
+					map.Broadcast(pkt, "Ex", CharID);
 				}
 			}
 		}
@@ -1905,6 +2099,7 @@ namespace Game
 
 		public bool HasFriend(uint charId)
 		{
+			if (charId == 0) return false;
 			lock (_friendLock)
 			{
 				return _friends.Contains(charId);
@@ -1932,6 +2127,7 @@ namespace Game
 
 		public bool RemoveFriend(uint charId)
 		{
+			if (charId == 0) return false;
 			bool removed = false;
 			lock (_friendLock)
 			{
@@ -1948,7 +2144,7 @@ namespace Game
 
 		public bool PerformReborn(RebornJob targetJob)
 		{
-			if (targetJob == RebornJob.none || Reborn)
+			if (targetJob == RebornJob.none || !Enum.IsDefined(typeof(RebornJob), targetJob) || Reborn)
 			{
 				return false;
 			}
@@ -1956,8 +2152,8 @@ namespace Game
 			Reborn = true;
 			TotalExp = 0L;
 			SyncCurExpFromTotalExp();
-			int nextSp = (int)SkillPoints + 50;
-			SkillPoints = (nextSp > ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
+			long nextSp = (long)SkillPoints + 50L;
+			SkillPoints = (nextSp > (long)ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
 			CurHP = FullHP;
 			CurSP = FullSP;
 			if (m_socket != null)

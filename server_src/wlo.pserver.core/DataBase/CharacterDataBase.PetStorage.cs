@@ -67,12 +67,12 @@ namespace DataBase
 								new DbParam("@agi", pet.Agi),
 								new DbParam("@elem", (byte)pet.Element),
 								new DbParam("@am", pet.Amity),
-								new DbParam("@eq", pet.SerializeEquips()),
+								new DbParam("@eq", pet.SerializeEquips() ?? ""),
 								new DbParam("@pot", pet.Potential),
 								new DbParam("@sp2", pet.SkillPoints),
 								new DbParam("@reb", pet.Reborn ? 1 : 0),
 								new DbParam("@job", pet.Job),
-								new DbParam("@sk", pet.SerializeSkills()));
+								new DbParam("@sk", pet.SerializeSkills() ?? ""));
 						}
 					}
 				});
@@ -96,58 +96,102 @@ namespace DataBase
 				{
 					for (int i = 0; i < pdt.Rows.Count; i++)
 					{
-						DataRow row = pdt.Rows[i];
-						byte slot = 0;
-						byte.TryParse(row["slot"].ToString(), out slot);
-						if (slot < 1 || slot > PetStorageMaxSlots) continue;
+						try
+						{
+							DataRow row = pdt.Rows[i];
+							byte slot;
+							ushort npcId;
+							if (!TryGetByte(pdt, row, "slot", out slot) || slot < 1 || slot > PetStorageMaxSlots) continue;
+							if (!TryGetUShort(pdt, row, "npcID", out npcId) || npcId == 0) continue;
 
-						PetData pet = new PetData();
-						pet.Slot = slot;
-						pet.IsActive = false;
-						ushort.TryParse(row["npcID"].ToString(), out pet.NpcID);
-						pet.Name = row["name"] != DBNull.Value ? row["name"].ToString() : "";
-						byte.TryParse(row["level"].ToString(), out pet.Level);
-						long.TryParse(row["totalExp"].ToString(), out pet.TotalExp);
-						int.TryParse(row["curHP"].ToString(), out pet.CurHP);
-						int.TryParse(row["curSP"].ToString(), out pet.CurSP);
-						ushort.TryParse(row["str"].ToString(), out pet.Str);
-						ushort.TryParse(row["con"].ToString(), out pet.Con);
-						ushort.TryParse(row["intel"].ToString(), out pet.Int);
-						ushort.TryParse(row["wis"].ToString(), out pet.Wis);
-						ushort.TryParse(row["agi"].ToString(), out pet.Agi);
-						byte elemByte = 0;
-						byte.TryParse(row["element"].ToString(), out elemByte);
-						pet.Element = (elemByte >= 1 && elemByte <= 4) ? (Affinity)elemByte : Affinity.Normal;
-						byte.TryParse(row["amity"].ToString(), out pet.Amity);
-						if (pdt.Columns.Contains("equips") && row["equips"] != DBNull.Value)
-						{
-							pet.DeserializeEquips(row["equips"].ToString());
-						}
-						if (pdt.Columns.Contains("potential") && row["potential"] != DBNull.Value)
-						{
-							byte.TryParse(row["potential"].ToString(), out pet.Potential);
-						}
-						if (pdt.Columns.Contains("skillPoints") && row["skillPoints"] != DBNull.Value)
-						{
-							ushort.TryParse(row["skillPoints"].ToString(), out pet.SkillPoints);
-						}
-						if (pdt.Columns.Contains("reborn") && row["reborn"] != DBNull.Value)
-						{
-							byte rebByte = 0;
-							byte.TryParse(row["reborn"].ToString(), out rebByte);
-							pet.Reborn = (rebByte != 0);
-						}
-						if (pdt.Columns.Contains("job") && row["job"] != DBNull.Value)
-						{
-							byte.TryParse(row["job"].ToString(), out pet.Job);
-						}
-						if (pdt.Columns.Contains("skills") && row["skills"] != DBNull.Value)
-						{
-							pet.DeserializeSkills(row["skills"].ToString());
-						}
-						if (pet.NpcID > 0)
-						{
+							PetData pet = new PetData();
+							pet.Slot = slot;
+							pet.IsActive = false;
+							pet.NpcID = npcId;
+
+							string nameVal;
+							pet.Name = TryGetColumnString(pdt, row, "name", out nameVal) ? nameVal : "";
+
+							byte lvVal;
+							if (TryGetByte(pdt, row, "level", out lvVal) && lvVal > 0)
+							{
+								pet.Level = lvVal;
+							}
+
+							long expVal;
+							if (TryGetLong(pdt, row, "totalExp", out expVal))
+							{
+								pet.TotalExp = Math.Max(0L, expVal);
+							}
+
+							int hpVal;
+							if (TryGetInt(pdt, row, "curHP", out hpVal))
+							{
+								pet.CurHP = Math.Max(0, hpVal);
+							}
+
+							int spVal;
+							if (TryGetInt(pdt, row, "curSP", out spVal))
+							{
+								pet.CurSP = Math.Max(0, spVal);
+							}
+
+							TryGetUShort(pdt, row, "str", out pet.Str);
+							TryGetUShort(pdt, row, "con", out pet.Con);
+							TryGetUShort(pdt, row, "intel", out pet.Int);
+							TryGetUShort(pdt, row, "wis", out pet.Wis);
+							TryGetUShort(pdt, row, "agi", out pet.Agi);
+
+							byte elemByte;
+							TryGetByte(pdt, row, "element", out elemByte);
+							pet.Element = (elemByte >= 1 && elemByte <= 4) ? (Affinity)elemByte : Affinity.Normal;
+
+							byte amityVal;
+							if (TryGetByte(pdt, row, "amity", out amityVal))
+							{
+								pet.Amity = amityVal;
+							}
+
+							string eqStr;
+							if (TryGetColumnString(pdt, row, "equips", out eqStr))
+							{
+								pet.DeserializeEquips(eqStr);
+							}
+
+							byte potVal;
+							if (TryGetByte(pdt, row, "potential", out potVal))
+							{
+								pet.Potential = potVal;
+							}
+
+							ushort spPtsVal;
+							if (TryGetUShort(pdt, row, "skillPoints", out spPtsVal))
+							{
+								pet.SkillPoints = spPtsVal;
+							}
+
+							byte rebByte;
+							if (TryGetByte(pdt, row, "reborn", out rebByte))
+							{
+								pet.Reborn = (rebByte != 0);
+							}
+
+							byte jobVal;
+							if (TryGetByte(pdt, row, "job", out jobVal))
+							{
+								pet.Job = jobVal;
+							}
+
+							string skStr;
+							if (TryGetColumnString(pdt, row, "skills", out skStr))
+							{
+								pet.DeserializeSkills(skStr);
+							}
+
 							result[slot - 1] = pet;
+						}
+						catch
+						{
 						}
 					}
 				}

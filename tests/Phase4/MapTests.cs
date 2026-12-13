@@ -2,12 +2,13 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using DataFiles;
 using Game;
 using Game.Maps;
 using Network;
 using Server;
 
-// Domain: Map & Eve loaders (use dev.ps1 -TestFilter Map or T78)
+// Domain: Map & Eve loaders (use dev.ps1 -TestFilter Map or T78/T81)
 public static partial class Phase4Tests
 {
 	public static void T78_Map_GenericMapBroadcastAndEveLoaderBoundsSafety(Phase4Ctx c)
@@ -142,5 +143,129 @@ public static partial class Phase4Tests
 		Assert(w12000 != null && w12000.DstMap == 60001, "Preserved authentic 12000 wid #2 -> 60001");
 		Assert(w60000 != null && w60000.DstMap == 12000, "Preserved authentic 60000 wid #4 -> 12000");
 		Assert(d12052 != null, "Preserved authentic 12052 door #1");
+	}
+
+	public static void T81_Map_DatLoadersBoundsAndNullSafety(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 81] All 7 DataFiles Loaders Atomic Load, Bounds & Null Safety");
+
+		// 1. Snapshot pre-loaded counts from ServerBootstrap
+		Assert(ItemDatLoader.Loaded && ItemDatLoader.Count > 0, "ItemDatLoader preloaded (" + ItemDatLoader.Count + ")");
+		Assert(NpcDatLoader.Loaded && NpcDatLoader.Count > 0, "NpcDatLoader preloaded (" + NpcDatLoader.Count + ")");
+		Assert(SkillDatLoader.Loaded && SkillDatLoader.Count > 0, "SkillDatLoader preloaded (" + SkillDatLoader.Count + ")");
+		Assert(CompoundDatLoader.Loaded && CompoundDatLoader.Count > 0, "CompoundDatLoader preloaded (" + CompoundDatLoader.Count + ")");
+		Assert(Compound2DatLoader.Loaded && Compound2DatLoader.Count > 0, "Compound2DatLoader preloaded (" + Compound2DatLoader.Count + ")");
+		Assert(TrafficDatLoader.Loaded && TrafficDatLoader.Count > 0, "TrafficDatLoader preloaded (" + TrafficDatLoader.Count + ")");
+		Assert(MarkDatLoader.Loaded && MarkDatLoader.Count > 0, "MarkDatLoader preloaded (" + MarkDatLoader.Count + ")");
+
+		int origItemCount = ItemDatLoader.Count;
+		int origNpcCount = NpcDatLoader.Count;
+		int origSkillCount = SkillDatLoader.Count;
+		int origCompoundCount = CompoundDatLoader.Count;
+		int origCompound2Count = Compound2DatLoader.Count;
+		int origTrafficCount = TrafficDatLoader.Count;
+		int origMarkCount = MarkDatLoader.Count;
+
+		// 2. Load(null / "" / missing / 0-byte temp / corrupt temp) must return false without clobbering cache
+		string missingPath = Path.Combine(Path.GetTempPath(), "wlo_t81_nonexistent_" + Guid.NewGuid().ToString("N") + ".dat");
+		string emptyFile = Path.GetTempFileName();
+		string corruptFile = Path.GetTempFileName();
+		try
+		{
+			File.WriteAllBytes(emptyFile, new byte[0]);
+			File.WriteAllBytes(corruptFile, new byte[] { 0xFF, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C });
+
+			string[] badPaths = new string[] { null, "", missingPath, emptyFile, corruptFile };
+			for (int i = 0; i < badPaths.Length; i++)
+			{
+				string p = badPaths[i];
+				Assert(!ItemDatLoader.Load(p), "ItemDatLoader.Load(bad#" + i + ") returns false");
+				Assert(!NpcDatLoader.Load(p), "NpcDatLoader.Load(bad#" + i + ") returns false");
+				Assert(!SkillDatLoader.Load(p), "SkillDatLoader.Load(bad#" + i + ") returns false");
+				Assert(!CompoundDatLoader.Load(p), "CompoundDatLoader.Load(bad#" + i + ") returns false");
+				Assert(!Compound2DatLoader.Load(p), "Compound2DatLoader.Load(bad#" + i + ") returns false");
+				Assert(!TrafficDatLoader.Load(p), "TrafficDatLoader.Load(bad#" + i + ") returns false");
+				Assert(!MarkDatLoader.Load(p), "MarkDatLoader.Load(bad#" + i + ") returns false");
+			}
+		}
+		finally
+		{
+			try { if (File.Exists(emptyFile)) File.Delete(emptyFile); } catch { }
+			try { if (File.Exists(corruptFile)) File.Delete(corruptFile); } catch { }
+		}
+
+		// Verify all 7 cached tables remained completely intact
+		Assert(ItemDatLoader.Loaded && ItemDatLoader.Count == origItemCount, "ItemDatLoader cache preserved (" + ItemDatLoader.Count + ")");
+		Assert(NpcDatLoader.Loaded && NpcDatLoader.Count == origNpcCount, "NpcDatLoader cache preserved (" + NpcDatLoader.Count + ")");
+		Assert(SkillDatLoader.Loaded && SkillDatLoader.Count == origSkillCount, "SkillDatLoader cache preserved (" + SkillDatLoader.Count + ")");
+		Assert(CompoundDatLoader.Loaded && CompoundDatLoader.Count == origCompoundCount, "CompoundDatLoader cache preserved (" + CompoundDatLoader.Count + ")");
+		Assert(Compound2DatLoader.Loaded && Compound2DatLoader.Count == origCompound2Count, "Compound2DatLoader cache preserved (" + Compound2DatLoader.Count + ")");
+		Assert(TrafficDatLoader.Loaded && TrafficDatLoader.Count == origTrafficCount, "TrafficDatLoader cache preserved (" + TrafficDatLoader.Count + ")");
+		Assert(MarkDatLoader.Loaded && MarkDatLoader.Count == origMarkCount, "MarkDatLoader cache preserved (" + MarkDatLoader.Count + ")");
+
+		// 3. Unknown IDs (0, 65535), null inputs, and negative params safe fallback
+		Assert(ItemDatLoader.Get(0) == null && ItemDatLoader.Get(65535) == null, "ItemDatLoader.Get(0/65535) == null");
+		Assert(ItemDatLoader.FindByName(null) == 0 && ItemDatLoader.FindByName("") == 0 && ItemDatLoader.FindByName("   ") == 0,
+			"ItemDatLoader.FindByName(null/empty/whitespace) == 0");
+		Assert(ItemDatLoader.GetByTypeAndRankRange(1, 10, 5).Count == 0 && ItemDatLoader.GetByTypeAndRankRange(1, -10, -1).Count == 0,
+			"ItemDatLoader.GetByTypeAndRankRange invalid/negative range returns empty");
+		Assert(ItemDatLoader.GetAll() != null, "ItemDatLoader.GetAll() != null");
+
+		Assert(NpcDatLoader.Get(0) == null && NpcDatLoader.Get(65535) == null, "NpcDatLoader.Get(0/65535) == null");
+		Assert(!NpcDatLoader.IsCapturable(null), "NpcDatLoader.IsCapturable(null) == false");
+		List<NpcInfo> pickedNullRng = NpcDatLoader.PickWildMobs(0, 0, null);
+		Assert(pickedNullRng != null && pickedNullRng.Count >= 1, "NpcDatLoader.PickWildMobs(0, 0, null) safely returns mobs");
+
+		Assert(SkillDatLoader.Get(0) == null && SkillDatLoader.Get(65535) == null, "SkillDatLoader.Get(0/65535) == null");
+		Assert(SkillDatLoader.GetLearnedSlotIdx(0) == 0 && SkillDatLoader.GetLearnedSlotIdx(65535) == 0, "SkillDatLoader.GetLearnedSlotIdx(0/65535) == 0");
+		Assert(SkillDatLoader.GetMaxLevel(0) == 0 && SkillDatLoader.GetMaxLevel(65535) == 0, "SkillDatLoader.GetMaxLevel(0/65535) == 0");
+		Assert(SkillDatLoader.GetUpgradeSkill(0) == 0 && SkillDatLoader.GetUpgradeSkill(65535) == 0, "SkillDatLoader.GetUpgradeSkill(0/65535) == 0");
+		Assert(SkillDatLoader.ExpDeltaForLevel(0) == 0u && SkillDatLoader.CumulativeExpForLevel(0) == 0u, "SkillDatLoader EXP helpers safe for 0");
+		Assert(SkillDatLoader.GetStarterSkills(Affinity.Normal).Length > 0, "SkillDatLoader.GetStarterSkills(Normal) returns fallback");
+		Assert(SkillDatLoader.GetUnlockableSkillsByStats(Affinity.Fire, -5, -5, -5, -5, -5, null).Count == 0,
+			"SkillDatLoader.GetUnlockableSkillsByStats(null delegate) returns empty");
+		Assert(SkillDatLoader.GetUnlockableSkillsByStats(Affinity.Fire, -5, -5, -5, -5, -5, delegate(ushort sid) { return false; }).Count == 0,
+			"SkillDatLoader.GetUnlockableSkillsByStats(negative stats) returns empty");
+		Assert(SkillDatLoader.GetUnlockableSkillsByStats(Affinity.Normal, 100, 100, 100, 100, 100, delegate(ushort sid) { return false; }).Count == 0,
+			"SkillDatLoader.GetUnlockableSkillsByStats(Affinity.Normal) returns empty");
+
+		ushort compOut = 99;
+		Assert(!CompoundDatLoader.TryCompound(null, null, out compOut) && compOut == 0, "CompoundDatLoader.TryCompound(null) returns false");
+		List<ItemPriceInfo> nullItems = new List<ItemPriceInfo>();
+		nullItems.Add(null);
+		nullItems.Add(null);
+		Assert(!CompoundDatLoader.TryCompound(nullItems, null, out compOut) && compOut == 0, "CompoundDatLoader.TryCompound(null elements) returns false");
+
+		Assert(Compound2DatLoader.GetByOutput(0) == null && Compound2DatLoader.GetByOutput(65535) == null, "Compound2DatLoader.GetByOutput(0/65535) == null");
+		Assert(Compound2DatLoader.GetByIndex(0) == null && Compound2DatLoader.GetByIndex(65535) == null, "Compound2DatLoader.GetByIndex(0/65535) == null");
+		Assert(Compound2DatLoader.GetByTool(0).Count == 0 && Compound2DatLoader.GetByTool(65535).Count == 0, "Compound2DatLoader.GetByTool(0/65535) empty");
+		Assert(Compound2DatLoader.GetAll() != null, "Compound2DatLoader.GetAll() != null");
+		string craftMsg;
+		Assert(!Compound2DatLoader.TryCraft(null, 37001, 1, true, out craftMsg), "Compound2DatLoader.TryCraft(null player) returns false");
+		Assert(!Compound2DatLoader.TryCraft(c.P1, 0, 1, false, out craftMsg), "Compound2DatLoader.TryCraft(id=0) returns false");
+		Assert(!Compound2DatLoader.TryCraft(c.P1, 65535, 1, false, out craftMsg), "Compound2DatLoader.TryCraft(id=65535) returns false");
+		Assert(!Compound2DatLoader.TryCraft(c.P1, 37001, -1, false, out craftMsg), "Compound2DatLoader.TryCraft(qty=-1) returns false");
+
+		Assert(TrafficDatLoader.ResolveVehicleId(0) == 0 && TrafficDatLoader.ResolveVehicleId(65535) == 0, "TrafficDatLoader.ResolveVehicleId(0/65535) == 0");
+		Assert(!TrafficDatLoader.IsVehicleOrCapsule(0) && !TrafficDatLoader.IsVehicleOrCapsule(65535), "TrafficDatLoader.IsVehicleOrCapsule(0/65535) == false");
+		Assert(TrafficDatLoader.GetAllVehicleIds() != null && TrafficDatLoader.GetAllVehicleIds().Count == origTrafficCount, "TrafficDatLoader.GetAllVehicleIds() intact");
+
+		Assert(MarkDatLoader.Get(0) == null && MarkDatLoader.Get(65535) == null, "MarkDatLoader.Get(0/65535) == null");
+
+		// 4. Representative authentic entries remain intact
+		Assert(TrafficDatLoader.ResolveVehicleId(48061) == 48044, "TrafficDatLoader preserves 48061 -> 48044");
+		Assert(TrafficDatLoader.ResolveVehicleId(48003) == 48003, "TrafficDatLoader preserves 48003 -> 48003");
+		ItemPriceInfo it10002 = ItemDatLoader.Get(10002);
+		Assert(it10002 != null && it10002.ItemID == 10002 && it10002.Type == 1, "ItemDatLoader preserves 10002");
+		ItemPriceInfo it10063 = ItemDatLoader.Get(10063);
+		Assert(it10063 != null && it10063.ExclusiveNpcID == 14162, "ItemDatLoader preserves 10063 (ExclusiveNpcID=14162)");
+		NpcInfo npc14162 = NpcDatLoader.Get(14162);
+		Assert(npc14162 != null && npc14162.NpcID == 14162, "NpcDatLoader preserves 14162");
+		SkillInfo sk15085 = SkillDatLoader.Get(15085);
+		Assert(sk15085 != null && sk15085.LearnedSlotIdx == 1, "SkillDatLoader preserves 15085 (slot=1)");
+		Compound2Recipe r37001 = Compound2DatLoader.GetByOutput(37001);
+		Assert(r37001 != null && r37001.ToolItemID == 38036, "Compound2DatLoader preserves 37001");
+		MarkInfo m13044 = MarkDatLoader.Get(13044);
+		Assert(m13044 != null && m13044.MarkID == 13044, "MarkDatLoader preserves 13044");
 	}
 }

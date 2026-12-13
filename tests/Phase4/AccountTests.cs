@@ -453,11 +453,12 @@ static partial class Phase4Tests
 				"Cap-rejected deposit unlocked UI with 29,7 + 29,8");
 
 			p1.BankGold = uint.MaxValue - 10u;
+			uint bankBeforeOvf = p1.BankGold; // Clamped to MaxBankGold by Player.BankGold setter
 			dirtyCalled = false;
 			DrainOutgoingPackets(p1);
 			ac29.ProcessPkt(p1, makeBankPkt(1, 100u));
 			List<byte[]> depOvfPkts = DrainOutgoingPackets(p1);
-			Assert(p1.Gold == 1000u && p1.BankGold == uint.MaxValue - 10u && !dirtyCalled,
+			Assert(p1.Gold == 1000u && p1.BankGold == bankBeforeOvf && bankBeforeOvf <= Player.MaxBankGold && !dirtyCalled,
 				"Deposit prevented BankGold uint wrap-around overflow");
 			Assert(depOvfPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
 				&& depOvfPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
@@ -1617,6 +1618,285 @@ static partial class Phase4Tests
 			}
 			p1.Inv.RemoveAll(true);
 			CleanupAll(cdb, c.Cid1);
+		}
+	}
+
+	public static void T83_Account_CharacterDataBasePersistenceEdgeCases(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 83] CharacterDataBase Submodules Edge Cases, Corrupt Data Tolerance & Full Round-Trip");
+
+		try
+		{
+			// 1. Null and charID == 0 call safety across all CharacterDataBase persistence APIs
+			Assert(!cdb.WritePlayer(0u, p1), "WritePlayer(0, p1) returned false");
+			Assert(!cdb.WritePlayer(cid1, null), "WritePlayer(cid1, null) returned false");
+			Assert(!cdb.WriteNewPlayer(0u, p1), "WriteNewPlayer(0, p1) returned false");
+			Assert(cdb.GetCharacterData(0u) == null, "GetCharacterData(0) returned null");
+			Player nullTarget = null;
+			Assert(!cdb.GetCharacterData(0u, ref nullTarget), "GetCharacterData(0, ref null) returned false");
+			Assert(!cdb.GetCharacterData(cid1, ref nullTarget), "GetCharacterData(cid1, ref null) returned false");
+
+			Assert(!cdb.SavePets(0u, new List<PetData>()), "SavePets(0, ...) returned false");
+			List<PetData> zeroPets = cdb.LoadPets(0u);
+			Assert(zeroPets != null && zeroPets.Count == 0, "LoadPets(0) returned empty list");
+
+			Assert(!cdb.SavePetStorage(0u, new PetData[CharacterDataBase.PetStorageMaxSlots]), "SavePetStorage(0, ...) returned false");
+			PetData[] zeroPetStor = cdb.LoadPetStorage(0u);
+			Assert(zeroPetStor != null && zeroPetStor.Length == CharacterDataBase.PetStorageMaxSlots, "LoadPetStorage(0) returned empty 10-slot array");
+
+			Assert(!cdb.SaveSkill(0u, 11015, 3, 50u), "SaveSkill(0, ...) returned false");
+			Assert(!cdb.SaveSkill(cid1, 0, 3, 50u), "SaveSkill(cid1, 0, ...) returned false");
+			Assert(!cdb.DeleteCharacterSkills(0u), "DeleteCharacterSkills(0) returned false");
+			Dictionary<ushort, byte> zeroSkills = cdb.LoadSkills(0u);
+			Dictionary<ushort, uint> zeroSkillExps = cdb.LoadSkillExps(0u);
+			Assert(zeroSkills != null && zeroSkills.Count == 0 && zeroSkillExps != null && zeroSkillExps.Count == 0,
+				"LoadSkills(0) and LoadSkillExps(0) returned empty dictionaries");
+
+			Assert(!cdb.SaveTent(0u, p1.Tent), "SaveTent(0, tent) returned false");
+			Assert(!cdb.SaveTent(cid1, null), "SaveTent(cid1, null) returned false");
+
+			cdb.SaveQuestFlag(0u, 13044, 1);
+			cdb.SaveQuestFlag(cid1, 0, 1);
+			cdb.SaveUnlock(0u, 12001, 1);
+			cdb.SaveUnlock(cid1, 0, 1);
+			cdb.UpdateRecordPoint(0u, 12001, 100, 100);
+			cdb.UpdateBankGold(0u, 500u);
+			gdb.LoadFinalData(null);
+			Assert(true, "Void persistence helpers and LoadFinalData(null) handled zero/null safely");
+
+			// 2. Bounds and duplicate-slot filtering on SavePets, SavePetStorage, and SaveTent
+			List<PetData> mixedPets = new List<PetData>();
+			mixedPets.Add(null);
+			PetData badSlot0 = new PetData(); badSlot0.Slot = 0; badSlot0.NpcID = 14162; badSlot0.Name = "BadSlot0";
+			PetData badSlot5 = new PetData(); badSlot5.Slot = 5; badSlot5.NpcID = 14162; badSlot5.Name = "BadSlot5";
+			PetData badNpc0 = new PetData(); badNpc0.Slot = 2; badNpc0.NpcID = 0; badNpc0.Name = "BadNpc0";
+			PetData okPet1 = new PetData(); okPet1.Slot = 1; okPet1.NpcID = 14162; okPet1.Name = "OkPet1"; okPet1.Level = 10;
+			PetData dupPet1 = new PetData(); dupPet1.Slot = 1; dupPet1.NpcID = 14163; dupPet1.Name = "DupPet1";
+			PetData okPet4 = new PetData(); okPet4.Slot = 4; okPet4.NpcID = 14163; okPet4.Name = "OkPet4"; okPet4.Level = 8;
+			mixedPets.Add(badSlot0);
+			mixedPets.Add(badSlot5);
+			mixedPets.Add(badNpc0);
+			mixedPets.Add(okPet1);
+			mixedPets.Add(dupPet1);
+			mixedPets.Add(okPet4);
+
+			Assert(cdb.SavePets(cid1, mixedPets), "SavePets filtered invalid/duplicate slots without failing transaction");
+			List<PetData> filteredPets = cdb.LoadPets(cid1);
+			Assert(filteredPets != null && filteredPets.Count == 2
+				&& filteredPets[0].Slot == 1 && filteredPets[0].NpcID == 14162
+				&& filteredPets[1].Slot == 4 && filteredPets[1].NpcID == 14163,
+				"LoadPets returned only unique in-range slots 1 and 4");
+
+			PetData[] oversizedStor = new PetData[12];
+			oversizedStor[0] = okPet1;
+			oversizedStor[9] = okPet4;
+			PetData extraStor = new PetData(); extraStor.Slot = 11; extraStor.NpcID = 14162; extraStor.Name = "Extra11";
+			oversizedStor[10] = extraStor;
+			Assert(cdb.SavePetStorage(cid1, oversizedStor), "SavePetStorage clamped array beyond 10 slots safely");
+			PetData[] loadedStor = cdb.LoadPetStorage(cid1);
+			Assert(loadedStor != null && loadedStor.Length == CharacterDataBase.PetStorageMaxSlots
+				&& loadedStor[0] != null && loadedStor[0].NpcID == 14162
+				&& loadedStor[9] != null && loadedStor[9].NpcID == 14163
+				&& loadedStor[1] == null,
+				"LoadPetStorage restored valid slots 1 and 10 cleanly");
+
+			// Tent floor bounds (0..1): floor == 2 item must be ignored by SaveTent
+			List<TentItem> tentBoundsItems = new List<TentItem>();
+			TentItem ti1F = new TentItem(); ti1F.CopyFrom(new PhxItemInfo { ItemID = 38007 }); ti1F.index = 1; ti1F.tentX = 32; ti1F.tentY = 40; ti1F.tentZ = 1; ti1F.floor = 0;
+			TentItem ti2F = new TentItem(); ti2F.CopyFrom(new PhxItemInfo { ItemID = 38058 }); ti2F.index = 2; ti2F.tentX = 34; ti2F.tentY = 40; ti2F.tentZ = 1; ti2F.floor = 1;
+			TentItem tiBadFloor = new TentItem(); tiBadFloor.CopyFrom(new PhxItemInfo { ItemID = 39019 }); tiBadFloor.index = 3; tiBadFloor.tentX = 36; tiBadFloor.tentY = 40; tiBadFloor.tentZ = 1; tiBadFloor.floor = 2;
+			tentBoundsItems.Add(ti1F);
+			tentBoundsItems.Add(ti2F);
+			tentBoundsItems.Add(tiBadFloor);
+			p1.Tent.Enlarged = true;
+			p1.Tent.LoadItems(tentBoundsItems);
+			Assert(cdb.SaveTent(cid1, p1.Tent), "SaveTent persisted tent with valid 1F/2F items and ignored floor=2");
+			DataTable badFloorDt = cdb.GetDataTable("SELECT itemID, floor FROM chartentitems WHERE charID = @cid;",
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			Assert(badFloorDt != null && badFloorDt.Rows.Count == 2,
+				"chartentitems stored only 2 in-range floor items (floor=2 skipped)");
+
+			// 3. Corrupt serialized tokens and out-of-range DB rows fault tolerance
+			cdb.ExecuteNonQuery(
+				"UPDATE charpets SET equips = @eq, skills = @sk WHERE charID = @cid AND slot = 1;",
+				new RCLibrary.Core.DbParam("@eq", "badtoken,9:99999:x,1:10002:7,abc:def"),
+				new RCLibrary.Core.DbParam("@sk", "bad,9:11015:3:10,0:11015:5:120,1:notnum:2:0"),
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			cdb.ExecuteNonQuery(
+				"INSERT INTO charpets (charID, slot, npcID, name, level) VALUES(@cid, 99, 14162, 'OutOfBoundsSlot', 5);",
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			List<PetData> corruptLoadedPets = cdb.LoadPets(cid1);
+			Assert(corruptLoadedPets != null && corruptLoadedPets.Count == 2,
+				"LoadPets skipped out-of-range slot 99 without aborting valid pets");
+			PetData cPet1 = corruptLoadedPets[0];
+			Assert(cPet1.Slot == 1 && cPet1.EquipIds[0] == 10002 && cPet1.EquipDamages[0] == 7
+				&& cPet1.SkillIDs[0] == 11015 && cPet1.SkillLvs[0] == 5 && cPet1.SkillExps[0] == 120u,
+				"LoadPets preserved valid equip/skill tokens despite adjacent corrupt tokens");
+
+			cdb.ExecuteNonQuery(
+				"UPDATE charpetstorage SET equips = @eq, skills = @sk WHERE charID = @cid AND slot = 1;",
+				new RCLibrary.Core.DbParam("@eq", "corrupt,2:10002:9,7:10002:1"),
+				new RCLibrary.Core.DbParam("@sk", "corrupt,2:11042:4:88,5:11042:1:0"),
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			cdb.ExecuteNonQuery(
+				"INSERT INTO charpetstorage (charID, slot, npcID, name, level) VALUES(@cid, 15, 14162, 'BadStorSlot', 3);",
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			PetData[] corruptStor = cdb.LoadPetStorage(cid1);
+			Assert(corruptStor != null && corruptStor[0] != null
+				&& corruptStor[0].EquipIds[1] == 10002 && corruptStor[0].EquipDamages[1] == 9
+				&& corruptStor[0].SkillIDs[2] == 11042 && corruptStor[0].SkillLvs[2] == 4 && corruptStor[0].SkillExps[2] == 88u,
+				"LoadPetStorage tolerated corrupt equips/skills tokens and skipped slot 15");
+
+			// 4. Full WritePlayer -> GetCharacterData + LoadFinalData round-trip (BankGold, Bag, Storage, Equip, Pets, Skills, Quest/Unlocks, Friends, Tent)
+			CleanupAll(cdb, cid1);
+			cdb.SavePetStorage(cid1, null);
+
+			p1.Inv.RemoveAll(true);
+			p1.Storage.RemoveAll(true);
+			p1.SetGold(12345);
+			p1.BankGold = 654321u;
+			p1.SetRecordPoint(12062, 310, 420);
+			p1.Potential = 7;
+			p1.SkillPoints = 25;
+			p1.TotalExp = 123456L;
+
+			PhxItemInfo appleInfo = itemDat.GetItemByID(41001);
+			PhxItemInfo eqInfo = itemDat.GetItemByID(10002);
+			Assert(appleInfo != null && appleInfo.ItemID == 41001 && eqInfo != null && eqInfo.ItemID == 10002,
+				"Item.dat has items 41001 and 10002");
+
+			InvItem bagApples = new InvItem();
+			bagApples.CopyFrom(appleInfo);
+			bagApples.Ammt = 12;
+			Assert(p1.Inv.AddItem(bagApples, 1, false) == 12, "Placed 41001 x12 in bag slot 1");
+
+			InvItem bagEq = new InvItem();
+			bagEq.CopyFrom(eqInfo);
+			bagEq.Ammt = 1;
+			bagEq.Damage = 5;
+			bagEq.Forge = 4;
+			bagEq.BombID = 2;
+			bagEq.SocketID = 61044;
+			bagEq.SewID = 22166;
+			Assert(p1.Inv.AddItem(bagEq, 2, false) == 1, "Placed forged equip 10002 in bag slot 2");
+
+			InvItem storApples = new InvItem();
+			storApples.CopyFrom(appleInfo);
+			storApples.Ammt = 25;
+			p1.Storage[3].CopyFrom(storApples);
+
+			byte wearSlot = (byte)bagEq.Wear_At;
+			if (wearSlot >= 1 && wearSlot <= 6)
+			{
+				p1[wearSlot].CopyFrom(eqInfo);
+				p1[wearSlot].Ammt = 1;
+				p1[wearSlot].Forge = 3;
+			}
+
+			PetData rtPet = new PetData();
+			rtPet.Slot = 1;
+			rtPet.NpcID = 14162;
+			rtPet.Name = "T83Pet";
+			rtPet.Level = 12;
+			rtPet.Amity = 88;
+			rtPet.Reborn = true;
+			rtPet.Job = 3;
+			rtPet.IsActive = true;
+			rtPet.EquipIds[0] = 10002;
+			rtPet.EquipDamages[0] = 4;
+			rtPet.SkillIDs = new ushort[] { 11015, 0, 0 };
+			rtPet.SkillLvs = new byte[] { 6, 1, 1 };
+			rtPet.SkillExps = new uint[] { 333u, 0u, 0u };
+			p1.LoadPets(new PetData[] { rtPet });
+
+			Dictionary<ushort, byte> rtSkills = new Dictionary<ushort, byte>();
+			rtSkills[11015] = 5;
+			Dictionary<ushort, uint> rtSkillExps = new Dictionary<ushort, uint>();
+			rtSkillExps[11015] = 200u;
+			p1.LoadSkills(rtSkills);
+			p1.LoadSkillExps(rtSkillExps);
+			p1.SetQuestFlag(13044, 2);
+			p1.AddUnlock(12001, 7);
+			p1.AddFriend(cid2);
+
+			p1.Tent.Locked = true;
+			p1.Tent.Enlarged = true;
+			p1.Tent.FloorColor = 39063;
+			p1.Tent.WallColor = 39065;
+			List<TentItem> rtTentItems = new List<TentItem>();
+			rtTentItems.Add(ti1F);
+			rtTentItems.Add(ti2F);
+			p1.Tent.LoadItems(rtTentItems);
+
+			Assert(cdb.WriteNewPlayer(cid1, p1), "WriteNewPlayer created base rows for T83 round-trip");
+			Assert(cdb.WritePlayer(cid1, p1, true), "WritePlayer persisted full character snapshot");
+
+			// Inject corrupt non-fatal rows into stats, inventory, and Friends before reload
+			cdb.ExecuteNonQuery(
+				"INSERT INTO stats (statIdx, charID, statID, StatusUp, potential) VALUES(0, @cid, 999, 123, 0);",
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			cdb.ExecuteNonQuery(
+				"INSERT INTO inventory (invIdx, charID, storID, itemID, dmg, qty, pos, socketID, bombID, sewID, forge) VALUES(99, @cid, 0, 41001, 0, 1, 99, 0, 0, 0, 0);",
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			cdb.ExecuteNonQuery(
+				"INSERT INTO inventory (invIdx, charID, storID, itemID, dmg, qty, pos, socketID, bombID, sewID, forge) VALUES(9, @cid, 1, 10002, 0, 1, 9, 0, 0, 0, 0);",
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			cdb.ExecuteNonQuery(
+				"UPDATE charactersextdata SET Friends = @fr WHERE charID = @cid;",
+				new RCLibrary.Core.DbParam("@fr", "bad_id,0," + cid2 + ",xyz"),
+				new RCLibrary.Core.DbParam("@cid", cid1));
+
+			Player pReload = CreateTestPlayer(cid1, "T83Reload", itemDat);
+			Assert(cdb.GetCharacterData(cid1, ref pReload), "GetCharacterData succeeded despite corrupt stats/equip rows");
+			gdb.LoadFinalData(pReload);
+
+			Assert(pReload.Gold == 12345u && pReload.BankGold == 654321u,
+				"Round-trip restored Gold=12345 and BankGold=654321");
+			Assert(pReload.RecordMap != null && pReload.RecordMap.DstMap == 12062 && pReload.RecordMap.DstX_Axis == 310 && pReload.RecordMap.DstY_Axis == 420,
+				"Round-trip restored RecordPoint (12062, 310, 420)");
+			Assert(pReload.Potential == 7 && pReload.SkillPoints == 25 && pReload.TotalExp == 123456L,
+				"Round-trip restored Potential=7, SkillPoints=25, TotalExp=123456");
+			Assert(pReload.Inv[1].ItemID == 41001 && pReload.Inv[1].Ammt == 12,
+				"Round-trip restored bag slot 1 (41001 x12)");
+			Assert(pReload.Inv[2].ItemID == 10002 && pReload.Inv[2].Damage == 5 && pReload.Inv[2].Forge == 4
+				&& pReload.Inv[2].BombID == 2 && pReload.Inv[2].SocketID == 61044 && pReload.Inv[2].SewID == 22166,
+				"Round-trip restored bag slot 2 equip metadata");
+			Assert(pReload.Storage[3].ItemID == 41001 && pReload.Storage[3].Ammt == 25,
+				"Round-trip restored storage slot 3 (41001 x25)");
+			if (wearSlot >= 1 && wearSlot <= 6)
+			{
+				Assert(pReload[wearSlot].ItemID == 10002 && pReload[wearSlot].Forge == 3,
+					"Round-trip restored worn equipment slot " + wearSlot + " with Forge=3");
+			}
+
+			PetData relPet = pReload.GetPet(1);
+			Assert(relPet != null && relPet.NpcID == 14162 && relPet.Name == "T83Pet" && relPet.Level == 12
+				&& relPet.Amity == 88 && relPet.Reborn && relPet.Job == 3
+				&& relPet.EquipIds[0] == 10002 && relPet.EquipDamages[0] == 4
+				&& relPet.SkillIDs[0] == 11015 && relPet.SkillLvs[0] == 6 && relPet.SkillExps[0] == 333u,
+				"Round-trip restored full pet stats, equips, and skills");
+
+			Assert(pReload.GetSkillLevel(11015) == 5 && pReload.GetSkillExp(11015) == 200u,
+				"Round-trip restored player skill 11015 (lv=5, exp=200)");
+			Assert(pReload.GetQuestFlag(13044) == 2 && pReload.HasUnlock(12001, 7),
+				"Round-trip restored quest flag 13044=2 and unlock (12001,7)");
+			Assert(pReload.HasFriend(cid2), "Round-trip restored valid friend despite corrupt Friends tokens");
+			Assert(pReload.Tent.Locked && pReload.Tent.Enlarged && pReload.Tent.FloorColor == 39063 && pReload.Tent.WallColor == 39065
+				&& pReload.Tent.HasItemOnFloor(38007, 0) && pReload.Tent.HasItemOnFloor(38058, 1),
+				"Round-trip restored Tent flags, colors, and 1F/2F furniture");
+		}
+		finally
+		{
+			p1.Inv.RemoveAll(true);
+			p1.Storage.RemoveAll(true);
+			cdb.SavePetStorage(cid1, null);
+			CleanupAll(cdb, cid1);
 		}
 	}
 }

@@ -11,77 +11,81 @@ namespace Server
 	{
 		public static void OnQuestFlagChanged(Player p, ushort flagId, int oldVal, int newVal)
 		{
-			if (p == null || !MarkDatLoader.Loaded) return;
+			if (p == null || flagId == 0 || oldVal == newVal || !MarkDatLoader.Loaded) return;
 			MarkInfo info = MarkDatLoader.Get(flagId);
 			if (info == null) return;
 
 			if (info.BitIndex == 0)
 			{
-				if (newVal <= 0)
+				int clampedOld = ClampProgress(oldVal);
+				int clampedNew = ClampProgress(newVal);
+				if (clampedOld == clampedNew) return;
+
+				if (clampedNew == 0)
 				{
-					if (oldVal > 0)
-					{
-						p.Send(MissionPackets.Clear(flagId));
-					}
+					SafeSend(p, MissionPackets.Clear(flagId));
 				}
-				else if (newVal > oldVal)
+				else if (clampedNew > clampedOld)
 				{
-					int baseVal = Math.Max(0, oldVal);
-					byte delta = (byte)Math.Min(255, newVal - baseVal);
-					if (delta > 0)
-					{
-						p.Send(MissionPackets.ProgressAdd(flagId, delta));
-					}
+					byte delta = (byte)(clampedNew - clampedOld);
+					SafeSend(p, MissionPackets.ProgressAdd(flagId, delta));
 				}
-				else if (newVal < oldVal)
+				else
 				{
-					byte delta = (byte)Math.Min(255, oldVal - newVal);
-					if (delta > 0)
-					{
-						p.Send(MissionPackets.ProgressSub(flagId, delta));
-					}
+					byte delta = (byte)(clampedOld - clampedNew);
+					SafeSend(p, MissionPackets.ProgressSub(flagId, delta));
 				}
 			}
 			else
 			{
-				byte bitVal = (byte)(newVal > 0 ? 1 : 0);
-				p.Send(MissionPackets.SetBit(info.BitIndex, bitVal));
+				bool oldSet = oldVal > 0;
+				bool newSet = newVal > 0;
+				if (oldSet == newSet) return;
+
+				byte bitVal = (byte)(newSet ? 1 : 0);
+				SafeSend(p, MissionPackets.SetBit(info.BitIndex, bitVal));
 			}
 		}
 
 		public static void SendAllMissionsOnLogin(Player p)
 		{
 			if (p == null || !MarkDatLoader.Loaded) return;
-			List<KeyValuePair<ushort, int>> flags = p.GetQuestFlagsSnapshot();
+			List<KeyValuePair<ushort, int>> flags = GetQuestFlagsSafe(p);
 			if (flags == null || flags.Count == 0) return;
 
+			flags.Sort(delegate(KeyValuePair<ushort, int> a, KeyValuePair<ushort, int> b)
+			{
+				return a.Key.CompareTo(b.Key);
+			});
+
 			List<KeyValuePair<ushort, byte>> ongoing = new List<KeyValuePair<ushort, byte>>();
-			byte[] bitBytes = new byte[256];
+			HashSet<ushort> seenOngoing = new HashSet<ushort>();
+			byte[] bitBytes = new byte[MissionPackets.MaxCompletedBitBytes + 1];
 			bool hasBits = false;
 
 			for (int i = 0; i < flags.Count; i++)
 			{
 				ushort flagId = flags[i].Key;
 				int val = flags[i].Value;
-				if (val <= 0) continue;
+				if (flagId == 0 || val <= 0) continue;
 
 				MarkInfo info = MarkDatLoader.Get(flagId);
 				if (info == null) continue;
 
 				if (info.BitIndex == 0)
 				{
-					if (ongoing.Count < 200)
+					if (ongoing.Count < MissionPackets.MaxOngoingSlots && seenOngoing.Add(flagId))
 					{
-						ongoing.Add(new KeyValuePair<ushort, byte>(flagId, (byte)Math.Min(255, val)));
+						ongoing.Add(new KeyValuePair<ushort, byte>(flagId, (byte)ClampProgress(val)));
 					}
 				}
 				else
 				{
-					int byteIdx = (info.BitIndex + 7) / 8;
-					int bitPos = (info.BitIndex - 1) % 8;
-					if (byteIdx >= 1 && byteIdx <= 255)
+					int byteIdx;
+					byte bitMask;
+					if (MissionPackets.TryGetBitPosition(info.BitIndex, out byteIdx, out bitMask))
 					{
-						bitBytes[byteIdx] |= (byte)(1 << bitPos);
+						bitBytes[byteIdx] |= bitMask;
 						hasBits = true;
 					}
 				}
@@ -89,12 +93,52 @@ namespace Server
 
 			if (ongoing.Count > 0)
 			{
-				p.Send(MissionPackets.SyncOngoing(ongoing));
+				SendPacket ongoingPkt = MissionPackets.SyncOngoing(ongoing);
+				if (ongoingPkt != null && ongoingPkt.Buffer != null && ongoingPkt.Buffer.Length > 6)
+				{
+					SafeSend(p, ongoingPkt);
+				}
 			}
 
 			if (hasBits)
 			{
-				p.Send(MissionPackets.SyncCompletedBits(bitBytes));
+				SendPacket bitsPkt = MissionPackets.SyncCompletedBits(bitBytes);
+				if (bitsPkt != null && bitsPkt.Buffer != null && bitsPkt.Buffer.Length > 6)
+				{
+					SafeSend(p, bitsPkt);
+				}
+			}
+		}
+
+		private static int ClampProgress(int val)
+		{
+			if (val <= 0) return 0;
+			if (val >= 255) return 255;
+			return val;
+		}
+
+		private static List<KeyValuePair<ushort, int>> GetQuestFlagsSafe(Player p)
+		{
+			if (p == null) return null;
+			try
+			{
+				return p.GetQuestFlagsSnapshot();
+			}
+			catch
+			{
+				return null;
+			}
+		}
+
+		private static void SafeSend(Player p, SendPacket pkt)
+		{
+			if (p == null || pkt == null) return;
+			try
+			{
+				p.Send(pkt);
+			}
+			catch
+			{
 			}
 		}
 	}

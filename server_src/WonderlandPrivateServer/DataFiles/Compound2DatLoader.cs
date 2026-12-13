@@ -35,11 +35,16 @@ namespace DataFiles
 
 		public static int Count
 		{
-			get { return _all.Count; }
+			get
+			{
+				List<Compound2Recipe> all = _all;
+				return (all != null) ? all.Count : 0;
+			}
 		}
 
 		private static ushort DecodeWord(byte[] data, int off)
 		{
+			if (data == null || off < 0 || off + 2 > data.Length) return 0;
 			ushort raw = (ushort)(data[off] | (data[off + 1] << 8));
 			return (ushort)(((raw ^ 0xFBBC) - 3) & 0xFFFF);
 		}
@@ -58,7 +63,7 @@ namespace DataFiles
 			try
 			{
 				byte[] data = File.ReadAllBytes(filename);
-				if (data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
+				if (data == null || data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
 				{
 					return false;
 				}
@@ -100,6 +105,10 @@ namespace DataFiles
 						byOut[outId] = rec;
 					}
 				}
+				if (all.Count == 0)
+				{
+					return false;
+				}
 				_byOutput = byOut;
 				_byIndex = byIdx;
 				_all = all;
@@ -114,24 +123,33 @@ namespace DataFiles
 
 		public static Compound2Recipe GetByOutput(ushort outputItemId)
 		{
+			if (outputItemId == 0) return null;
+			Dictionary<ushort, Compound2Recipe> byOutput = _byOutput;
+			if (byOutput == null) return null;
 			Compound2Recipe rec;
-			return _byOutput.TryGetValue(outputItemId, out rec) ? rec : null;
+			return byOutput.TryGetValue(outputItemId, out rec) ? rec : null;
 		}
 
 		public static Compound2Recipe GetByIndex(ushort recordIndex)
 		{
+			if (recordIndex == 0) return null;
+			Dictionary<ushort, Compound2Recipe> byIndex = _byIndex;
+			if (byIndex == null) return null;
 			Compound2Recipe rec;
-			return _byIndex.TryGetValue(recordIndex, out rec) ? rec : null;
+			return byIndex.TryGetValue(recordIndex, out rec) ? rec : null;
 		}
 
 		public static List<Compound2Recipe> GetByTool(ushort toolItemId)
 		{
 			List<Compound2Recipe> list = new List<Compound2Recipe>();
-			for (int i = 0; i < _all.Count; i++)
+			if (toolItemId == 0) return list;
+			List<Compound2Recipe> all = _all;
+			if (all == null) return list;
+			for (int i = 0; i < all.Count; i++)
 			{
-				if (_all[i].ToolItemID == toolItemId)
+				if (all[i] != null && all[i].ToolItemID == toolItemId)
 				{
-					list.Add(_all[i]);
+					list.Add(all[i]);
 				}
 			}
 			return list;
@@ -139,7 +157,8 @@ namespace DataFiles
 
 		public static List<Compound2Recipe> GetAll()
 		{
-			return new List<Compound2Recipe>(_all);
+			List<Compound2Recipe> all = _all;
+			return (all != null) ? new List<Compound2Recipe>(all) : new List<Compound2Recipe>();
 		}
 
 		private static int CountItem(Player p, ushort itemId)
@@ -198,7 +217,7 @@ namespace DataFiles
 				return false;
 			}
 			Compound2Recipe rec = GetByOutput(outputItemId);
-			if (rec == null)
+			if (rec == null || rec.Materials == null || rec.Materials.Count == 0)
 			{
 				message = "找不到該物品的製作配方 (" + outputItemId + ")";
 				return false;
@@ -228,6 +247,10 @@ namespace DataFiles
 			for (int i = 0; i < rec.Materials.Count; i++)
 			{
 				CraftMaterialReq req = rec.Materials[i];
+				if (req == null || req.ItemID == 0 || req.Qty == 0)
+				{
+					continue;
+				}
 				long addNeed = (long)req.Qty * (long)batchQty;
 				int curNeed;
 				aggregatedMaterials.TryGetValue(req.ItemID, out curNeed);
@@ -238,6 +261,11 @@ namespace DataFiles
 					return false;
 				}
 				aggregatedMaterials[req.ItemID] = (int)totalNeed;
+			}
+			if (aggregatedMaterials.Count == 0)
+			{
+				message = "找不到該物品的製作配方 (" + outputItemId + ")";
+				return false;
 			}
 			foreach (KeyValuePair<ushort, int> kv in aggregatedMaterials)
 			{

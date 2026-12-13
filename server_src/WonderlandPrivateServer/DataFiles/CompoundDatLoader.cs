@@ -30,11 +30,11 @@ namespace DataFiles
 			try
 			{
 				byte[] data = File.ReadAllBytes(filePath);
-				if (data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
+				if (data == null || data.Length < RecordBytes * 2 || data.Length % RecordBytes != 0)
 				{
 					return false;
 				}
-				for (int off = RecordBytes; off < data.Length; off += RecordBytes)
+				for (int off = RecordBytes; off + RecordBytes <= data.Length; off += RecordBytes)
 				{
 					ushort outTypeRaw = (ushort)((((data[off] | (data[off + 1] << 8)) ^ 0xFBBC) - 3) & 0xFFFF);
 					if (outTypeRaw == 0 || outTypeRaw > 255)
@@ -74,6 +74,10 @@ namespace DataFiles
 						count++;
 					}
 				}
+				if (count == 0)
+				{
+					return false;
+				}
 			}
 			catch
 			{
@@ -94,21 +98,35 @@ namespace DataFiles
 			{
 				return false;
 			}
+			List<ItemPriceInfo> validInputs = new List<ItemPriceInfo>(inputs.Count);
+			for (int i = 0; i < inputs.Count; i++)
+			{
+				if (inputs[i] != null && inputs[i].Type != 0)
+				{
+					validInputs.Add(inputs[i]);
+				}
+			}
+			if (validInputs.Count < 2)
+			{
+				return false;
+			}
 			if (rng == null)
 			{
 				rng = new Random();
 			}
 
+			Dictionary<int, List<byte>> threeRules = _threeItemRules;
+			Dictionary<int, List<byte>> twoRules = _twoItemRules;
 			List<byte> outTypes = null;
-			if (inputs.Count >= 3)
+			if (validInputs.Count >= 3 && threeRules != null)
 			{
-				int k3 = Key3(inputs[0].Type, inputs[1].Type, inputs[2].Type);
-				_threeItemRules.TryGetValue(k3, out outTypes);
+				int k3 = Key3(validInputs[0].Type, validInputs[1].Type, validInputs[2].Type);
+				threeRules.TryGetValue(k3, out outTypes);
 			}
-			if (outTypes == null || outTypes.Count == 0)
+			if ((outTypes == null || outTypes.Count == 0) && twoRules != null)
 			{
-				int k2 = Key2(inputs[0].Type, inputs[1].Type);
-				_twoItemRules.TryGetValue(k2, out outTypes);
+				int k2 = Key2(validInputs[0].Type, validInputs[1].Type);
+				twoRules.TryGetValue(k2, out outTypes);
 			}
 			if (outTypes == null || outTypes.Count == 0)
 			{
@@ -118,26 +136,26 @@ namespace DataFiles
 			byte chosenType = outTypes[rng.Next(outTypes.Count)];
 			int rankSum = 0;
 			HashSet<ushort> inputIds = new HashSet<ushort>();
-			for (int i = 0; i < inputs.Count; i++)
+			for (int i = 0; i < validInputs.Count; i++)
 			{
-				rankSum += Math.Max(1, (int)inputs[i].Rank);
-				inputIds.Add(inputs[i].ItemID);
+				rankSum += Math.Max(1, (int)validInputs[i].Rank);
+				inputIds.Add(validInputs[i].ItemID);
 			}
-			int avgRank = rankSum / inputs.Count;
+			int avgRank = rankSum / validInputs.Count;
 			int targetRank = avgRank + rng.Next(-1, 3);
 			if (targetRank < 1) targetRank = 1;
 			if (targetRank > 40) targetRank = 40;
 
 			List<ItemPriceInfo> candidates = ItemDatLoader.GetByTypeAndRankRange(chosenType, targetRank - 2, targetRank + 2);
-			if (candidates.Count == 0)
+			if (candidates == null || candidates.Count == 0)
 			{
 				candidates = ItemDatLoader.GetByTypeAndRankRange(chosenType, targetRank - 5, targetRank + 5);
 			}
-			if (candidates.Count == 0)
+			if (candidates == null || candidates.Count == 0)
 			{
 				candidates = ItemDatLoader.GetByTypeAndRankRange(chosenType, 0, 255);
 			}
-			if (candidates.Count == 0)
+			if (candidates == null || candidates.Count == 0)
 			{
 				return false;
 			}
@@ -145,13 +163,14 @@ namespace DataFiles
 			List<ItemPriceInfo> distinct = new List<ItemPriceInfo>();
 			for (int i = 0; i < candidates.Count; i++)
 			{
-				if (!inputIds.Contains(candidates[i].ItemID))
+				if (candidates[i] != null && !inputIds.Contains(candidates[i].ItemID))
 				{
 					distinct.Add(candidates[i]);
 				}
 			}
 			List<ItemPriceInfo> pool = (distinct.Count > 0) ? distinct : candidates;
-			resultItemId = pool[rng.Next(pool.Count)].ItemID;
+			ItemPriceInfo picked = pool[rng.Next(pool.Count)];
+			resultItemId = (picked != null) ? picked.ItemID : (ushort)0;
 			return resultItemId > 0;
 		}
 

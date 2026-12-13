@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
@@ -60,13 +61,17 @@ namespace DataBase
 				{
 					for (int i = 0; i < sdt.Rows.Count; i++)
 					{
-						ushort sid = 0;
-						uint exp = 0u;
-						ushort.TryParse(sdt.Rows[i]["skillID"].ToString(), out sid);
-						uint.TryParse(sdt.Rows[i]["exp"].ToString(), out exp);
-						if (sid > 0)
+						try
 						{
+							DataRow row = sdt.Rows[i];
+							ushort sid;
+							if (!TryGetUShort(sdt, row, "skillID", out sid) || sid == 0) continue;
+							uint exp;
+							TryGetUInt(sdt, row, "exp", out exp);
 							result[sid] = exp;
+						}
+						catch
+						{
 						}
 					}
 				}
@@ -88,13 +93,17 @@ namespace DataBase
 				{
 					for (int i = 0; i < sdt.Rows.Count; i++)
 					{
-						ushort sid = 0;
-						byte lv = 1;
-						ushort.TryParse(sdt.Rows[i]["skillID"].ToString(), out sid);
-						byte.TryParse(sdt.Rows[i]["level"].ToString(), out lv);
-						if (sid > 0 && lv > 0)
+						try
 						{
+							DataRow row = sdt.Rows[i];
+							ushort sid;
+							byte lv;
+							if (!TryGetUShort(sdt, row, "skillID", out sid) || sid == 0) continue;
+							if (!TryGetByte(sdt, row, "level", out lv) || lv == 0) continue;
 							result[sid] = lv;
+						}
+						catch
+						{
 						}
 					}
 				}

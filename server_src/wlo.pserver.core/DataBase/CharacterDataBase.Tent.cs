@@ -9,6 +9,8 @@ namespace DataBase
 {
 	public sealed partial class CharacterDataBase : RCLibrary.Core.DataBase
 	{
+		private const byte MaxTentFloor = 1;
+
 		private bool _tentSchemaReady;
 		private string _tentWall2Col = "floor2wallpaperr";
 		private readonly object _tentSchemaLock = new object();
@@ -20,14 +22,23 @@ namespace DataBase
 			{
 				if (_tentSchemaReady) return _tentWall2Col;
 				string wall2Col = "floor2wallpaperr";
-				DataTable schema = GetDataTable("SELECT * FROM chartent WHERE 1=0");
-				if (schema != null && schema.Columns.Contains("floor2wallpaper") && !schema.Columns.Contains("floor2wallpaperr"))
+				try
 				{
-					wall2Col = "floor2wallpaper";
+					DataTable schema = GetDataTable("SELECT * FROM chartent WHERE 1=0");
+					if (schema != null)
+					{
+						if (schema.Columns.Contains("floor2wallpaper") && !schema.Columns.Contains("floor2wallpaperr"))
+						{
+							wall2Col = "floor2wallpaper";
+						}
+						EnsureTentItemsTable();
+						_tentWall2Col = wall2Col;
+						_tentSchemaReady = true;
+					}
 				}
-				EnsureTentItemsTable();
-				_tentWall2Col = wall2Col;
-				_tentSchemaReady = true;
+				catch
+				{
+				}
 				return _tentWall2Col;
 			}
 		}
@@ -65,21 +76,24 @@ namespace DataBase
 							new DbParam("@wc2", (int)tent.Wall2Color));
 					}
 					ExecuteNonQueryInTx(conn, tx, "DELETE FROM chartentitems WHERE charID = @cid;", new DbParam("@cid", charID));
-					for (int i = 0; i < items.Count; i++)
+					if (items != null)
 					{
-						TentItem ti = items[i];
-						if (ti == null || ti.ItemID == 0) continue;
-						ExecuteNonQueryInTx(conn, tx,
-							"INSERT INTO chartentitems (charID, slotIdx, itemID, x, y, z, rotate, floor, parentSlot) VALUES(@cid, @idx, @iid, @x, @y, @z, @rot, @fl, @ps);",
-							new DbParam("@cid", charID),
-							new DbParam("@idx", ti.index),
-							new DbParam("@iid", ti.ItemID),
-							new DbParam("@x", ti.tentX),
-							new DbParam("@y", ti.tentY),
-							new DbParam("@z", ti.tentZ),
-							new DbParam("@rot", ti.rotate),
-							new DbParam("@fl", ti.floor),
-							new DbParam("@ps", ti.parentSlot));
+						for (int i = 0; i < items.Count; i++)
+						{
+							TentItem ti = items[i];
+							if (ti == null || ti.ItemID == 0 || ti.floor > MaxTentFloor) continue;
+							ExecuteNonQueryInTx(conn, tx,
+								"INSERT INTO chartentitems (charID, slotIdx, itemID, x, y, z, rotate, floor, parentSlot) VALUES(@cid, @idx, @iid, @x, @y, @z, @rot, @fl, @ps);",
+								new DbParam("@cid", charID),
+								new DbParam("@idx", ti.index),
+								new DbParam("@iid", ti.ItemID),
+								new DbParam("@x", ti.tentX),
+								new DbParam("@y", ti.tentY),
+								new DbParam("@z", ti.tentZ),
+								new DbParam("@rot", ti.rotate),
+								new DbParam("@fl", ti.floor),
+								new DbParam("@ps", ti.parentSlot));
+						}
 					}
 				});
 				return true;

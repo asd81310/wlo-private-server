@@ -12,10 +12,13 @@ namespace DataBase
 {
 	public sealed partial class CharacterDataBase : RCLibrary.Core.DataBase
 	{
+		private const byte MaxInventorySlot = 50;
+		private const byte MaxEquipmentSlot = 6;
+
 		private void ClearCharacterEquipment(Character character)
 		{
 			if (character == null) return;
-			for (byte b = 1; b <= 6; b++)
+			for (byte b = 1; b <= MaxEquipmentSlot; b++)
 			{
 				if (character[b] != null)
 				{
@@ -26,76 +29,102 @@ namespace DataBase
 
 		private void LoadCharacterEquipment(uint charID, Character character)
 		{
-			if (charID == 0 || character == null) return;
+			if (charID == 0 || character == null || ItemDat == null) return;
 			DataTable dataTable = GetDataTable("SELECT * FROM inventory where charID = @cid AND storID = 1", new DbParam("@cid", charID));
-			if (dataTable != null && dataTable.Rows.Count > 0)
+			if (dataTable == null || dataTable.Rows.Count == 0) return;
+
+			foreach (DataRow erow in dataTable.Rows)
 			{
-				foreach (DataRow erow in dataTable.Rows)
+				try
 				{
-					ushort num2 = 0; ushort.TryParse(erow["itemID"].ToString(), out num2);
-					byte pos = 0; byte.TryParse(erow["pos"].ToString(), out pos);
-					if (num2 != 0 && pos >= 1 && pos <= 6)
-					{
-						PhxItemInfo eqInfo = ItemDat.GetItemByID(num2);
-						if (eqInfo != null && eqInfo.ItemID != 0)
-						{
-							byte dmgVal = 0; byte.TryParse(erow["dmg"].ToString(), out dmgVal);
-							ushort sockVal = 0; ushort.TryParse(erow["socketID"].ToString(), out sockVal);
-							byte bombVal = 0; byte.TryParse(erow["bombID"].ToString(), out bombVal);
-							ushort sewVal = 0; ushort.TryParse(erow["sewID"].ToString(), out sewVal);
-							byte forgeVal = 0; byte.TryParse(erow["forge"].ToString(), out forgeVal);
-							character[pos].CopyFrom(eqInfo);
-							character[pos].Ammt = 1;
-							character[pos].Damage = dmgVal;
-							character[pos].SocketID = sockVal;
-							character[pos].BombID = bombVal;
-							character[pos].SewID = sewVal;
-							character[pos].Forge = forgeVal;
-						}
-					}
+					ushort itemId;
+					byte pos;
+					if (!TryGetUShort(dataTable, erow, "itemID", out itemId) || itemId == 0) continue;
+					if (!TryGetByte(dataTable, erow, "pos", out pos) || pos < 1 || pos > MaxEquipmentSlot) continue;
+					if (character[pos] == null) continue;
+
+					PhxItemInfo eqInfo = ItemDat.GetItemByID(itemId);
+					if (eqInfo == null || eqInfo.ItemID == 0) continue;
+
+					byte dmgVal;
+					ushort sockVal;
+					byte bombVal;
+					ushort sewVal;
+					byte forgeVal;
+					TryGetByte(dataTable, erow, "dmg", out dmgVal);
+					TryGetUShort(dataTable, erow, "socketID", out sockVal);
+					TryGetByte(dataTable, erow, "bombID", out bombVal);
+					TryGetUShort(dataTable, erow, "sewID", out sewVal);
+					TryGetByte(dataTable, erow, "forge", out forgeVal);
+
+					character[pos].CopyFrom(eqInfo);
+					character[pos].Ammt = 1;
+					character[pos].Damage = dmgVal;
+					character[pos].SocketID = sockVal;
+					character[pos].BombID = bombVal;
+					character[pos].SewID = sewVal;
+					character[pos].Forge = forgeVal;
+				}
+				catch
+				{
 				}
 			}
 		}
 
-		private static string BuildInventoryValuesClause(uint charID, byte storID, Dictionary<byte, uint[]> items)
+		private void InsertInventoryItemsInTx(DbConnection conn, DbTransaction tx, uint charID, byte storID, Dictionary<byte, uint[]> items)
 		{
-			if (items == null) return "";
-			string text = "";
+			if (charID == 0 || items == null || items.Count == 0) return;
+			byte maxSlot;
+			if (storID == 1)
+			{
+				maxSlot = MaxEquipmentSlot;
+			}
+			else if (storID == 0 || storID == 2)
+			{
+				maxSlot = MaxInventorySlot;
+			}
+			else
+			{
+				return;
+			}
+
+			const string insertSql = "INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,@stor,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);";
 			foreach (KeyValuePair<byte, uint[]> entry in items)
 			{
-				text += string.Format("('{0}','{1}','{2}','{3}','{4}','{5}','{6}','{7}','{8}','{9}','{10}'),",
-					entry.Key, charID, storID, entry.Value[0], entry.Value[1], entry.Value[2], entry.Value[3], entry.Value[4], entry.Value[5], entry.Value[6], entry.Value[7]);
+				if (entry.Key < 1 || entry.Key > maxSlot) continue;
+				uint[] vals = entry.Value;
+				if (vals == null || vals.Length < 8 || vals[0] == 0u) continue;
+				if (vals[3] < 1u || vals[3] > (uint)maxSlot) continue;
+
+				ExecuteNonQueryInTx(conn, tx,
+					insertSql,
+					new DbParam("@idx", entry.Key),
+					new DbParam("@cid", charID),
+					new DbParam("@stor", storID),
+					new DbParam("@iid", vals[0]),
+					new DbParam("@dmg", vals[1]),
+					new DbParam("@qty", vals[2]),
+					new DbParam("@pos", vals[3]),
+					new DbParam("@sock", vals[4]),
+					new DbParam("@bomb", vals[5]),
+					new DbParam("@sew", vals[6]),
+					new DbParam("@forge", vals[7]));
 			}
-			if (text.Length > 0)
-			{
-				text = text.Substring(0, text.Length - 1) + ";";
-			}
-			return text;
 		}
 
 		private void SaveNewPlayerInventoryAndEquipment(uint charID, Player player)
 		{
+			if (charID == 0 || player == null) return;
 			try
 			{
 				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
 					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid;", new DbParam("@cid", charID));
-					if (player.Inv != null && player.Inv.InventoryDBData != null)
+					if (player.Inv != null)
 					{
-						string text = BuildInventoryValuesClause(charID, 0, player.Inv.InventoryDBData);
-						if (text.Length > 0)
-						{
-							ExecuteNonQueryInTx(conn, tx, string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
-						}
+						InsertInventoryItemsInTx(conn, tx, charID, 0, player.Inv.InventoryDBData);
 					}
-					if (player.EqData != null)
-					{
-						string text = BuildInventoryValuesClause(charID, 1, player.EqData);
-						if (text.Length > 0)
-						{
-							ExecuteNonQueryInTx(conn, tx, string.Format("INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES {0}", text));
-						}
-					}
+					InsertInventoryItemsInTx(conn, tx, charID, 1, player.EqData);
 				});
 			}
 			catch (MySqlException ex)
@@ -107,33 +136,15 @@ namespace DataBase
 
 		private void SaveInventoryPartition(uint charID, byte storID, Dictionary<byte, uint[]> items, string logTag)
 		{
+			if (charID == 0) return;
 			try
 			{
 				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
-					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid AND storID = " + storID + ";", new DbParam("@cid", charID));
-					if (items != null)
-					{
-						string insertSql = "INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid," + storID + ",@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);";
-						foreach (KeyValuePair<byte, uint[]> entry in items)
-						{
-							if (entry.Value[0] != 0)
-							{
-								ExecuteNonQueryInTx(conn, tx,
-									insertSql,
-									new DbParam("@idx", entry.Key),
-									new DbParam("@cid", charID),
-									new DbParam("@iid", entry.Value[0]),
-									new DbParam("@dmg", entry.Value[1]),
-									new DbParam("@qty", entry.Value[2]),
-									new DbParam("@pos", entry.Value[3]),
-									new DbParam("@sock", entry.Value[4]),
-									new DbParam("@bomb", entry.Value[5]),
-									new DbParam("@sew", entry.Value[6]),
-									new DbParam("@forge", entry.Value[7]));
-							}
-						}
-					}
+					ExecuteNonQueryInTx(conn, tx, "DELETE FROM inventory WHERE charID = @cid AND storID = @stor;",
+						new DbParam("@cid", charID),
+						new DbParam("@stor", storID));
+					InsertInventoryItemsInTx(conn, tx, charID, storID, items);
 				});
 			}
 			catch (Exception ex)
@@ -150,17 +161,20 @@ namespace DataBase
 
 		private void SavePlayerInventory(uint charID, Player player)
 		{
+			if (charID == 0 || player == null) return;
 			Dictionary<byte, uint[]> invData = (player.Inv != null) ? player.Inv.InventoryDBData : null;
 			SaveInventoryPartition(charID, 0, invData, "[INV]");
 		}
 
 		private void SavePlayerEquipment(uint charID, Player player)
 		{
+			if (charID == 0 || player == null) return;
 			SaveInventoryPartition(charID, 1, player.EqData, "[EQ]");
 		}
 
 		private void SavePlayerStorage(uint charID, Player player)
 		{
+			if (charID == 0 || player == null) return;
 			Dictionary<byte, uint[]> storData = (player.Storage != null) ? player.Storage.InventoryDBData : null;
 			SaveInventoryPartition(charID, 2, storData, "[STOR]");
 		}

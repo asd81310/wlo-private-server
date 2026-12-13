@@ -5,7 +5,10 @@ using System.Data;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.Serialization;
+using System.Threading;
 using DataBase;
 using DataFiles;
 using Game;
@@ -352,6 +355,195 @@ static partial class Phase4Tests
 			CleanupAll(cdb, cid4);
 			CleanupAll(cdb, cid5);
 		}
+	}
+
+
+	public static void T84_Party_MapSystemAndSocketClientSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1, cid2 = c.Cid2;
+		Console.WriteLine("[Test 84] MapSystem Cache/Tick, WorldServer Null/Broadcast & SocketClient Safety");
+
+		// 1. MapSystem: mapID==0 returns null, same mapID returns cached instance, concurrent GetMap consistency & TickMobWandering
+		MapSystem ms = (MapSystem)FormatterServices.GetUninitializedObject(typeof(MapSystem));
+		Assert(ms.GetMap(0) == null, "MapSystem.GetMap(0) returns null");
+		GameMap mapA1 = ms.GetMap(12000);
+		GameMap mapA2 = ms.GetMap(12000);
+		Assert(mapA1 != null && mapA1.MapID == 12000u && object.ReferenceEquals(mapA1, mapA2),
+			"MapSystem.GetMap(12000) returns cached same instance with MapID == 12000u");
+
+		const int threadCount = 4;
+		GameMap[] concMaps = new GameMap[threadCount];
+		Exception[] concErrors = new Exception[threadCount];
+		ManualResetEvent startGate = new ManualResetEvent(false);
+		Thread[] workers = new Thread[threadCount];
+		for (int t = 0; t < threadCount; t++)
+		{
+			int idx = t;
+			workers[idx] = new Thread(delegate()
+			{
+				try
+				{
+					startGate.WaitOne(2000);
+					concMaps[idx] = ms.GetMap(11016);
+				}
+				catch (Exception ex)
+				{
+					concErrors[idx] = ex;
+				}
+			});
+			workers[idx].IsBackground = true;
+			workers[idx].Start();
+		}
+		startGate.Set();
+		for (int t = 0; t < threadCount; t++)
+		{
+			workers[t].Join(5000);
+		}
+		startGate.Close();
+
+		bool allConcSame = (concMaps[0] != null && concMaps[0].MapID == 11016u);
+		for (int t = 0; t < threadCount; t++)
+		{
+			if (concErrors[t] != null || concMaps[t] == null || !object.ReferenceEquals(concMaps[0], concMaps[t]))
+			{
+				allConcSame = false;
+			}
+		}
+		Assert(allConcSame, "Concurrent MapSystem.GetMap(11016) across 4 threads returned identical cached instance without error");
+
+		GameMap[] msSnap = ms.GetMapsSnapshot();
+		Assert(msSnap != null && msSnap.Length == 2, "MapSystem.GetMapsSnapshot returned 2 cached maps");
+		ms.TickMobWandering();
+		Assert(true, "MapSystem.TickMobWandering completed safely over map snapshot");
+
+		// 2. WorldServer: null guards, mapID==0, cache consistency, online checks & Broadcast delivery/exclude without throwing
+		WorldServer ws = (WorldServer)FormatterServices.GetUninitializedObject(typeof(WorldServer));
+		Assert(ws.GetMap(0) == null, "WorldServer.GetMap(0) returns null");
+		GameMap wsMap1 = ws.GetMap(12000);
+		GameMap wsMap2 = ws.GetMap(12000);
+		Assert(wsMap1 != null && wsMap1.MapID == 12000u && object.ReferenceEquals(wsMap1, wsMap2),
+			"WorldServer.GetMap(12000) returns cached same instance with MapID == 12000u");
+
+		ws.OnLogin(null);
+		ws.CommenceLogin(null);
+		WorldServer.CleanupDisconnectedPlayer(null);
+		ws.DisconnectPlayer(0u);
+		ws.DisconnectPlayer(8888888u);
+		Assert(!ws.isOnline(0u) && !ws.isOnline(8888888u), "WorldServer.isOnline returns false for 0 and offline CharID");
+		Assert(ws.isOnline(cid1) && ws.isOnline(cid2), "WorldServer.isOnline returns true for online test players");
+
+		ws.Broadcast(null);
+		ws.Broadcast(new SendPacket(new byte[0]));
+		ws.Broadcast(null, cid1, false);
+
+		DrainOutgoingPackets(p1);
+		DrainOutgoingPackets(p2);
+		SendPacket noticePkt = Tools.FromFormat("bbb", 20, 60, 1);
+		ws.Broadcast(noticePkt, cid1, true);
+		List<byte[]> p1Excl = DrainOutgoingPackets(p1);
+		List<byte[]> p2Excl = DrainOutgoingPackets(p2);
+		bool p2GotNotice = p2Excl.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 20 && b[5] == 60 && b[6] == 1; });
+		Assert(p1Excl.Count == 0 && p2GotNotice, "WorldServer.Broadcast(pkt, cid1, exclude=true) delivered to p2 and excluded p1");
+
+		ws.Broadcast(noticePkt, cid1, false);
+		List<byte[]> p1Direct = DrainOutgoingPackets(p1);
+		List<byte[]> p2Direct = DrainOutgoingPackets(p2);
+		bool p1GotNotice = p1Direct.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 20 && b[5] == 60 && b[6] == 1; });
+		Assert(p1GotNotice && p2Direct.Count == 0, "WorldServer.Broadcast(pkt, cid1, exclude=false) delivered directly to p1 only");
+
+		ws.TickMobWandering();
+		ws.Kill();
+		Assert(true, "WorldServer.TickMobWandering and WorldServer.Kill executed safely on uninitialized instance");
+
+		// 3. SocketClient: null/empty SendPacket guard, idempotent Disconnect/Dispose & receive buffer framing bounds
+		SocketClient uninitSock = (SocketClient)FormatterServices.GetUninitializedObject(typeof(SocketClient));
+		uninitSock.SendPacket(null);
+		uninitSock.SendPacket(null, RCLibrary.Core.Networking.PacketFlags.None);
+		uninitSock.SendPacket(new SendPacket(new byte[0]));
+		uninitSock.Disconnect();
+		uninitSock.Disconnect();
+		uninitSock.Dispose();
+		uninitSock.Dispose();
+		Assert(uninitSock.isDisconnected(), "SocketClient uninitialized Disconnect/Dispose is idempotent and reports disconnected");
+
+		SocketClient liveSock = new SocketClient(null);
+		liveSock.SendPacket(null);
+		liveSock.SendPacket(new SendPacket(new byte[0]));
+		liveSock.Disconnect();
+		liveSock.Disconnect();
+		liveSock.Dispose();
+		liveSock.Dispose();
+		liveSock.SendPacket(Tools.FromFormat("bb", 20, 8));
+		Assert(liveSock.isDisconnected(), "SocketClient live instance handles null packets, repeated Disconnect/Dispose, and post-close Send safely");
+
+		// 4. SocketClient framing parser: magic, max length / OOM guard, zero length, incomplete frame, and residual byte shift
+		int parsedPayload, parsedFrame;
+		byte[] validHdr = new byte[] { 244, 68, 2, 0, 20, 8 };
+		Assert(SocketClient.TryValidateFrameHeader(validHdr, 0, validHdr.Length, out parsedPayload, out parsedFrame)
+			&& parsedPayload == 2 && parsedFrame == 6,
+			"TryValidateFrameHeader accepts valid 244,68 header");
+		Assert(!SocketClient.TryValidateFrameHeader(new byte[] { 0, 68, 2, 0 }, 0, 4, out parsedPayload, out parsedFrame),
+			"TryValidateFrameHeader rejects invalid magic");
+		Assert(!SocketClient.TryValidateFrameHeader(new byte[] { 244, 68, 0xFF, 0xFF }, 0, 4, out parsedPayload, out parsedFrame),
+			"TryValidateFrameHeader rejects oversized 65535 payload length");
+
+		byte[] extracted;
+		bool protoErr;
+
+		// Bad magic -> protocolError = true
+		byte[] badMagicBuf = new byte[] { 1, 2, 2, 0, 20, 8 };
+		int badMagicCount = badMagicBuf.Length;
+		Assert(!SocketClient.TryExtractPacket(badMagicBuf, ref badMagicCount, out extracted, out protoErr)
+			&& protoErr && extracted == null && badMagicCount == 0,
+			"TryExtractPacket rejects bad magic with protocolError=true");
+
+		// Oversized length (65000 > MaxPacketPayloadLength) -> protocolError = true (OOM guard)
+		byte[] hugeLenBuf = new byte[] { 244, 68, 0xE8, 0xFD, 20, 8 };
+		int hugeLenCount = hugeLenBuf.Length;
+		Assert(!SocketClient.TryExtractPacket(hugeLenBuf, ref hugeLenCount, out extracted, out protoErr)
+			&& protoErr && extracted == null && hugeLenCount == 0,
+			"TryExtractPacket rejects oversized payload length with protocolError=true");
+
+		// Zero payload length -> protocolError = true
+		byte[] zeroLenBuf = new byte[] { 244, 68, 0, 0 };
+		int zeroLenCount = zeroLenBuf.Length;
+		Assert(!SocketClient.TryExtractPacket(zeroLenBuf, ref zeroLenCount, out extracted, out protoErr)
+			&& protoErr && extracted == null && zeroLenCount == 0,
+			"TryExtractPacket rejects zero payload length with protocolError=true");
+
+		// Negative / out-of-bounds bufferedBytes -> protocolError = true
+		int negCount = -5;
+		Assert(!SocketClient.TryExtractPacket(validHdr, ref negCount, out extracted, out protoErr)
+			&& protoErr && negCount == 0,
+			"TryExtractPacket rejects negative bufferedBytes");
+		int overCount = validHdr.Length + 10;
+		Assert(!SocketClient.TryExtractPacket(validHdr, ref overCount, out extracted, out protoErr)
+			&& protoErr && overCount == 0,
+			"TryExtractPacket rejects out-of-bounds bufferedBytes");
+
+		// Incomplete body -> waits without error and preserves bufferedBytes
+		byte[] partialBuf = new byte[] { 244, 68, 5, 0, 20, 8 };
+		int partialCount = partialBuf.Length;
+		Assert(!SocketClient.TryExtractPacket(partialBuf, ref partialCount, out extracted, out protoErr)
+			&& !protoErr && extracted == null && partialCount == 6,
+			"TryExtractPacket preserves partial frame without protocolError");
+
+		// Concatenated two packets -> extracts first, shifts residual bytes cleanly, then extracts second
+		byte[] streamBuf = new byte[32];
+		byte[] twoPkts = new byte[] { 244, 68, 2, 0, 20, 8, 244, 68, 3, 0, 24, 5, 1 };
+		Buffer.BlockCopy(twoPkts, 0, streamBuf, 0, twoPkts.Length);
+		int streamCount = twoPkts.Length;
+
+		Assert(SocketClient.TryExtractPacket(streamBuf, ref streamCount, out extracted, out protoErr)
+			&& !protoErr && extracted != null && extracted.Length == 6 && extracted[4] == 20 && extracted[5] == 8
+			&& streamCount == 7 && streamBuf[0] == 244 && streamBuf[1] == 68,
+			"TryExtractPacket extracted first frame and shifted 7 residual bytes to index 0");
+
+		Assert(SocketClient.TryExtractPacket(streamBuf, ref streamCount, out extracted, out protoErr)
+			&& !protoErr && extracted != null && extracted.Length == 7 && extracted[4] == 24 && extracted[5] == 5 && extracted[6] == 1
+			&& streamCount == 0,
+			"TryExtractPacket extracted second frame and drained residual count to 0");
 	}
 
 }
