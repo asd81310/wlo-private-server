@@ -166,4 +166,205 @@ static partial class Phase4Tests
 		long unhandledLenAfter = File.Exists(unhandledPath) ? new FileInfo(unhandledPath).Length : 0L;
 		Assert(unhandledLenAfter == unhandledLenBefore, "Valid AC89/AC92 login packets produced zero _unhandled.log noise");
 	}
+
+	public static void T53_Account_RebornJobFormulasAndPassives(Phase4Ctx c)
+	{
+		Player p = c.P1;
+		Console.WriteLine("[Test 53] 6 RebornJob Stat Formulas (EquipManager) & Battle Passives (BattleManager)");
+
+		// 1. Baseline stats at deterministic level & attributes (no job)
+		p.Job = RebornJob.none;
+		p.Reborn = true;
+		p.Element = Affinity.Normal;
+		p.TotalExp = 500000L;
+		p.Str = 400;
+		p.Int = 400;
+		p.Wis = 400;
+		p.Con = 400;
+		p.Agi = 400;
+
+		byte lv = p.Level;
+		Assert(lv > 1 && lv <= 199, "Baseline player level in valid range (" + lv + ")");
+
+		int baseAtk = p.FullAtk;
+		int baseDef = p.FullDef;
+		int baseMatk = p.FullMatk;
+		int baseMdef = p.FullMdef;
+		int baseSpd = p.FullSpd;
+		int baseHp = p.FullHP;
+		int baseSp = p.FullSP;
+		Assert(baseAtk > 0 && baseDef > 0 && baseMatk > 0 && baseMdef > 0 && baseSpd > 0 && baseHp > 0 && baseSp > 0,
+			"Baseline derived stats are all positive");
+
+		// 2. Verify all 6 RebornJob stat formulas in EquipManager
+		p.Job = RebornJob.Killer;
+		int killerAtk = p.FullAtk;
+		Assert(killerAtk > baseAtk && Math.Abs(killerAtk - (int)Math.Round(baseAtk * 1.10)) <= 2,
+			"Killer Atk +10% (" + baseAtk + " -> " + killerAtk + ")");
+		Assert(p.FullDef == baseDef && p.FullMatk == baseMatk && p.FullMdef == baseMdef && p.FullSpd == baseSpd,
+			"Killer keeps non-Atk stats at 1.0x");
+
+		p.Job = RebornJob.Warrior;
+		int warriorAtk = p.FullAtk;
+		int warriorDef = p.FullDef;
+		int warriorHp = p.FullHP;
+		Assert(warriorDef > baseDef && Math.Abs(warriorDef - (int)Math.Round(baseDef * 1.10)) <= 2,
+			"Warrior Def +10% (" + baseDef + " -> " + warriorDef + ")");
+		Assert(warriorAtk > baseAtk && warriorAtk < killerAtk,
+			"Warrior Atk +5% (" + warriorAtk + ") between base (" + baseAtk + ") and Killer (" + killerAtk + ")");
+		Assert(warriorHp > baseHp, "Warrior MaxHP +5% (" + baseHp + " -> " + warriorHp + ")");
+
+		p.Job = RebornJob.Knight;
+		int knightSpd = p.FullSpd;
+		int knightDef = p.FullDef;
+		int knightHp = p.FullHP;
+		Assert(knightSpd > baseSpd && Math.Abs(knightSpd - (int)Math.Round(baseSpd * 1.10)) <= 2,
+			"Knight Spd +10% (" + baseSpd + " -> " + knightSpd + ")");
+		Assert(knightDef > baseDef && knightDef < warriorDef,
+			"Knight Def +5% (" + knightDef + ") between base (" + baseDef + ") and Warrior (" + warriorDef + ")");
+		Assert(knightHp > warriorHp, "Knight MaxHP +8% (" + knightHp + ") > Warrior (" + warriorHp + ")");
+
+		p.Job = RebornJob.Wit;
+		int witMatk = p.FullMatk;
+		int witSp = p.FullSP;
+		Assert(witMatk > baseMatk && Math.Abs(witMatk - (int)Math.Round(baseMatk * 1.10)) <= 2,
+			"Wit Matk +10% (" + baseMatk + " -> " + witMatk + ")");
+		Assert(witSp > baseSp, "Wit MaxSP +5% (" + baseSp + " -> " + witSp + ")");
+
+		p.Job = RebornJob.Priest;
+		int priestMdef = p.FullMdef;
+		int priestSp = p.FullSP;
+		Assert(priestMdef > baseMdef && Math.Abs(priestMdef - (int)Math.Round(baseMdef * 1.10)) <= 2,
+			"Priest Mdef +10% (" + baseMdef + " -> " + priestMdef + ")");
+		Assert(priestSp > witSp, "Priest MaxSP +10% (" + priestSp + ") > Wit (" + witSp + ")");
+
+		p.Job = RebornJob.Seer;
+		int seerSpd = p.FullSpd;
+		int seerMdef = p.FullMdef;
+		int seerSp = p.FullSP;
+		Assert(seerSpd == knightSpd && seerSpd > baseSpd, "Seer Spd +10% (" + seerSpd + ")");
+		Assert(seerMdef > baseMdef && seerMdef < priestMdef,
+			"Seer Mdef +5% (" + seerMdef + ") between base (" + baseMdef + ") and Priest (" + priestMdef + ")");
+		Assert(seerSp == witSp && seerSp > baseSp, "Seer MaxSP +5% (" + seerSp + ")");
+
+		// 3. Verify Affinity.Water Mdef bonus is preserved
+		p.Job = RebornJob.Priest;
+		p.Element = Affinity.Normal;
+		int priestNormalMdef = p.FullMdef;
+		p.Element = Affinity.Water;
+		int priestWaterMdef = p.FullMdef;
+		Assert(priestWaterMdef > priestNormalMdef,
+			"Water affinity Mdef bonus preserved (" + priestNormalMdef + " -> " + priestWaterMdef + ")");
+
+		// 4. Verify Lv 199 cap and stat overflow safety under extreme values
+		p.TotalExp = long.MaxValue / 4L;
+		Assert(p.Level == 199, "Level capped at 199 under extreme TotalExp (got " + p.Level + ")");
+		p.Str = 40000;
+		p.Int = 40000;
+		p.Wis = 40000;
+		p.Con = 40000;
+		p.Agi = 40000;
+		RebornJob[] allSix = new RebornJob[]
+		{
+			RebornJob.Killer, RebornJob.Warrior, RebornJob.Knight,
+			RebornJob.Wit, RebornJob.Priest, RebornJob.Seer
+		};
+		for (int i = 0; i < allSix.Length; i++)
+		{
+			p.Job = allSix[i];
+			Assert(p.FullHP > 0 && p.FullSP > 0 && p.FullAtk > 0 && p.FullDef > 0 &&
+				p.FullMatk > 0 && p.FullMdef > 0 && p.FullSpd > 0,
+				"No ushort/int wrap-around at extreme stats for " + allSix[i]);
+		}
+
+		// 5. Verify BattleManager passive multiplier hierarchy across all 6 jobs
+		Assert(BattleManager.GetJobPhysicalDamageMultiplier(RebornJob.Killer) > BattleManager.GetJobPhysicalDamageMultiplier(RebornJob.Warrior) &&
+			BattleManager.GetJobPhysicalDamageMultiplier(RebornJob.Warrior) > BattleManager.GetJobPhysicalDamageMultiplier(RebornJob.Knight) &&
+			BattleManager.GetJobPhysicalDamageMultiplier(RebornJob.Knight) > BattleManager.GetJobPhysicalDamageMultiplier(RebornJob.none),
+			"Physical damage passive order: Killer > Warrior > Knight > none");
+
+		Assert(BattleManager.GetJobCritChance(RebornJob.Killer) > BattleManager.GetJobCritChance(RebornJob.Warrior) &&
+			BattleManager.GetJobCritChance(RebornJob.Warrior) > BattleManager.GetJobCritChance(RebornJob.Knight) &&
+			BattleManager.GetJobCritChance(RebornJob.Knight) > BattleManager.GetJobCritChance(RebornJob.none) &&
+			BattleManager.GetJobCritDamageMultiplier(RebornJob.Killer) > BattleManager.GetJobCritDamageMultiplier(RebornJob.Warrior),
+			"Physical crit passive order: Killer > Warrior > Knight > none");
+
+		Assert(BattleManager.GetJobMagicDamageMultiplier(RebornJob.Wit) > BattleManager.GetJobMagicDamageMultiplier(RebornJob.Seer) &&
+			BattleManager.GetJobMagicDamageMultiplier(RebornJob.Seer) > BattleManager.GetJobMagicDamageMultiplier(RebornJob.Priest) &&
+			BattleManager.GetJobMagicDamageMultiplier(RebornJob.Priest) > BattleManager.GetJobMagicDamageMultiplier(RebornJob.none),
+			"Magic damage passive order: Wit > Seer > Priest > none");
+
+		Assert(BattleManager.GetJobHealMultiplier(RebornJob.Priest) > BattleManager.GetJobHealMultiplier(RebornJob.Seer) &&
+			BattleManager.GetJobHealMultiplier(RebornJob.Seer) > BattleManager.GetJobHealMultiplier(RebornJob.Wit) &&
+			BattleManager.GetJobHealMultiplier(RebornJob.Wit) > BattleManager.GetJobHealMultiplier(RebornJob.none),
+			"Heal passive order: Priest > Seer > Wit > none");
+
+		Assert(BattleManager.GetJobDamageTakenMultiplier(RebornJob.Knight, false) < BattleManager.GetJobDamageTakenMultiplier(RebornJob.Warrior, false) &&
+			BattleManager.GetJobDamageTakenMultiplier(RebornJob.Warrior, false) < BattleManager.GetJobDamageTakenMultiplier(RebornJob.Priest, false) &&
+			BattleManager.GetJobDamageTakenMultiplier(RebornJob.Priest, false) < BattleManager.GetJobDamageTakenMultiplier(RebornJob.none, false),
+			"Physical damage reduction order: Knight < Warrior < Priest < none");
+
+		Assert(BattleManager.GetJobDamageTakenMultiplier(RebornJob.Priest, true) < BattleManager.GetJobDamageTakenMultiplier(RebornJob.Knight, true) &&
+			BattleManager.GetJobDamageTakenMultiplier(RebornJob.Knight, true) < BattleManager.GetJobDamageTakenMultiplier(RebornJob.Seer, true) &&
+			BattleManager.GetJobDamageTakenMultiplier(RebornJob.Seer, true) < BattleManager.GetJobDamageTakenMultiplier(RebornJob.none, true),
+			"Magic damage reduction order: Priest < Knight < Seer < none");
+
+		// 6. Verify deterministic CalcHealAmount and CalcStatusSuccessChance
+		int healNone = BattleManager.CalcHealAmount(300, 4.0, 5, RebornJob.none);
+		int healWit = BattleManager.CalcHealAmount(300, 4.0, 5, RebornJob.Wit);
+		int healSeer = BattleManager.CalcHealAmount(300, 4.0, 5, RebornJob.Seer);
+		int healPriest = BattleManager.CalcHealAmount(300, 4.0, 5, RebornJob.Priest);
+		Assert(healPriest > healSeer && healSeer > healWit && healWit > healNone,
+			"CalcHealAmount order: Priest(" + healPriest + ") > Seer(" + healSeer + ") > Wit(" + healWit + ") > none(" + healNone + ")");
+		Assert(BattleManager.CalcHealAmount(0, -5.0, 0, RebornJob.Priest) >= 20, "CalcHealAmount safe floor >= 20");
+		Assert(BattleManager.CalcHealAmount(int.MaxValue, 100.0, 10, RebornJob.Priest) > 0, "CalcHealAmount overflow guard");
+
+		SkillInfo sealSkill = new SkillInfo();
+		sealSkill.SkillID = 65053;
+		sealSkill.StatusType = BattleStatusType.Seal;
+		sealSkill.StatusChance = 60;
+		int sealBase = BattleManager.CalcStatusSuccessChance(sealSkill, 100, 100, RebornJob.none, RebornJob.none);
+		int sealSeerCast = BattleManager.CalcStatusSuccessChance(sealSkill, 100, 100, RebornJob.Seer, RebornJob.none);
+		int sealWitCast = BattleManager.CalcStatusSuccessChance(sealSkill, 100, 100, RebornJob.Wit, RebornJob.none);
+		int sealPriestCast = BattleManager.CalcStatusSuccessChance(sealSkill, 100, 100, RebornJob.Priest, RebornJob.none);
+		Assert(sealSeerCast > sealWitCast && sealWitCast > sealPriestCast && sealPriestCast > sealBase,
+			"Seal infliction rate: Seer(" + sealSeerCast + ") > Wit(" + sealWitCast + ") > Priest(" + sealPriestCast + ") > none(" + sealBase + ")");
+
+		int sealVsSeer = BattleManager.CalcStatusSuccessChance(sealSkill, 100, 100, RebornJob.none, RebornJob.Seer);
+		int sealVsPriest = BattleManager.CalcStatusSuccessChance(sealSkill, 100, 100, RebornJob.none, RebornJob.Priest);
+		int sealVsKnight = BattleManager.CalcStatusSuccessChance(sealSkill, 100, 100, RebornJob.none, RebornJob.Knight);
+		int sealVsWarrior = BattleManager.CalcStatusSuccessChance(sealSkill, 100, 100, RebornJob.none, RebornJob.Warrior);
+		Assert(sealVsSeer < sealVsPriest && sealVsPriest < sealVsKnight && sealVsKnight < sealVsWarrior && sealVsWarrior < sealBase,
+			"Seal resist order: Seer(" + sealVsSeer + ") < Priest(" + sealVsPriest + ") < Knight(" + sealVsKnight + ") < Warrior(" + sealVsWarrior + ") < none(" + sealBase + ")");
+
+		// 7. Verify CalcSkillDamage with job passives (averaged over samples to smooth RNG roll) and edge guards
+		const int samples = 80;
+		long sumNonePhys = 0L, sumKillerPhys = 0L, sumWarriorPhys = 0L;
+		long sumNoneMag = 0L, sumWitMag = 0L, sumSeerMag = 0L;
+		long sumTakenNonePhys = 0L, sumTakenKnightPhys = 0L;
+		long sumTakenNoneMag = 0L, sumTakenPriestMag = 0L;
+		for (int i = 0; i < samples; i++)
+		{
+			sumNonePhys += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.none, false);
+			sumKillerPhys += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.Killer, RebornJob.none, false);
+			sumWarriorPhys += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.Warrior, RebornJob.none, false);
+			sumNoneMag += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.none, true);
+			sumWitMag += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.Wit, RebornJob.none, true);
+			sumSeerMag += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.Seer, RebornJob.none, true);
+			sumTakenNonePhys += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.none, false);
+			sumTakenKnightPhys += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.Knight, false);
+			sumTakenNoneMag += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.none, true);
+			sumTakenPriestMag += BattleManager.CalcSkillDamage(1000, 100, Affinity.Normal, Affinity.Normal, false, 1.0, false, RebornJob.none, RebornJob.Priest, true);
+		}
+		Assert(sumKillerPhys > sumNonePhys && sumWarriorPhys > sumNonePhys,
+			"Killer/Warrior physical damage passive increases average damage");
+		Assert(sumWitMag > sumSeerMag && sumSeerMag > sumNoneMag,
+			"Wit/Seer magic damage passive increases average damage");
+		Assert(sumTakenKnightPhys < sumTakenNonePhys, "Knight physical damage reduction lowers incoming physical damage");
+		Assert(sumTakenPriestMag < sumTakenNoneMag, "Priest magic damage reduction lowers incoming magic damage");
+
+		int zeroDmg = BattleManager.CalcSkillDamage(0, 0, Affinity.Normal, Affinity.Normal, false, 0.0, false, RebornJob.Killer, RebornJob.Knight, false);
+		int hugeDmg = BattleManager.CalcSkillDamage(int.MaxValue, 0, Affinity.Fire, Affinity.Wind, false, 10.0, false, RebornJob.Killer, RebornJob.none, false);
+		Assert(zeroDmg >= 1 && hugeDmg > 0, "CalcSkillDamage boundary/overflow guards hold (zero=" + zeroDmg + ", huge=" + hugeDmg + ")");
+	}
 }

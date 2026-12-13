@@ -662,4 +662,191 @@ static partial class Phase4Tests
 		Assert(clearedTarget.DstMap == 12000 && clearedTarget.DstX_Axis == 892 && clearedTarget.DstY_Axis == 734,
 			"Cleared record point falls back to Kelan Village 12000 (892, 734)");
 	}
+
+	public static void T55_World_CapsuleVehicleDropAndRemoveGuard(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1; PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 55] Capsule Vehicle Drop & Remove Guard (Inventory.MatchesVehicleItem)");
+		TrafficDatLoader.Load(@"D:\Game\WLO\server\Data\TrafficSetting.txt");
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+		// Place capsule 48061 (-> vehicle 48044) in slot 1, spare capsule in slot 26, unrelated item in slot 20
+		PhxItemInfo capInfo = itemDat.GetItemByID(48061);
+		if (capInfo == null) { capInfo = new PhxItemInfo(); capInfo.ItemID = 48061; }
+		InvItem cap1 = new InvItem();
+		cap1.CopyFrom(capInfo);
+		cap1.Ammt = 1;
+		p1.Inv.AddItem(cap1, 1, false);
+
+		InvItem capSpare = new InvItem();
+		capSpare.CopyFrom(capInfo);
+		capSpare.Ammt = 1;
+		p1.Inv.AddItem(capSpare, 26, false);
+
+		PhxItemInfo appleInfo = itemDat.GetItemByID(41001);
+		if (appleInfo == null) { appleInfo = new PhxItemInfo(); appleInfo.ItemID = 41001; }
+		InvItem apple = new InvItem();
+		apple.CopyFrom(appleInfo);
+		apple.Ammt = 1;
+		p1.Inv.AddItem(apple, 20, false);
+
+		// Mount capsule 48061 at slot 1 as vehicle 48044 via AC 15,9
+		Wonderland_Private_Server.ActionCodes.AC15 ac15 = new Wonderland_Private_Server.ActionCodes.AC15();
+		byte[] veh48044 = BitConverter.GetBytes((ushort)48044);
+		RecievePacket mountCap = new RecievePacket(new byte[] { 244, 68, 5, 0, 15, 9, 1, veh48044[0], veh48044[1] });
+		mountCap.Unpack8();
+		ac15.ProcessPkt(p1, mountCap);
+		Assert(p1.ActiveVehicleId == 48044 && p1.ActiveVehicleItemId == 48061 && p1.ActiveVehicleSlot == 1,
+			"Mounted capsule 48061 at slot 1 as vehicle 48044");
+
+		// 55a. Dropping unrelated item (slot 20) or spare duplicate capsule (slot 26) must NOT dismount slot 1
+		DrainOutgoingPackets(p1);
+		p1.Inv.ProcessSocket(new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 3, 20, 1, 1 }));
+		Assert(p1.Inv[20].ItemID == 0 && p1.ActiveVehicleId == 48044 && p1.ActiveVehicleSlot == 1,
+			"Dropping unrelated item in slot 20 kept capsule vehicle mounted");
+
+		DrainOutgoingPackets(p1);
+		p1.Inv.ProcessSocket(new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 3, 26, 1, 1 }));
+		Assert(p1.Inv[26].ItemID == 0 && p1.ActiveVehicleId == 48044 && p1.ActiveVehicleSlot == 1,
+			"Dropping unmounted spare capsule in slot 26 kept slot 1 vehicle mounted");
+
+		// 55b. Move mounted capsule from slot 1 to slot 36 (ActiveVehicleSlot becomes stale 1, ItemID 48061 != ActiveVehicleId 48044)
+		p1.Inv.MoveItem(1, 36, 1);
+		Assert(p1.Inv[1].ItemID == 0 && p1.Inv[36].ItemID == 48061 && p1.ActiveVehicleId == 48044,
+			"Moved mounted capsule to slot 36 while still mounted");
+
+		// Dropping unrelated item placed in stale slot 1 must NOT falsely dismount
+		InvItem filler = new InvItem();
+		filler.CopyFrom(appleInfo);
+		filler.Ammt = 1;
+		p1.Inv.AddItem(filler, 1, false);
+		DrainOutgoingPackets(p1);
+		p1.Inv.ProcessSocket(new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 3, 1, 1, 1 }));
+		Assert(p1.Inv[1].ItemID == 0 && p1.ActiveVehicleId == 48044,
+			"Dropping unrelated item in stale slot 1 did NOT falsely dismount capsule in slot 36");
+
+		// Dropping moved capsule in slot 36 MUST match via MatchesVehicleItem and auto-dismount with AC 15,11
+		DrainOutgoingPackets(p1);
+		p1.Inv.ProcessSocket(new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 3, 36, 1, 1 }));
+		Assert(p1.ActiveVehicleId == 0 && p1.ActiveVehicleSlot == 0 && p1.Inv[36].ItemID == 0,
+			"Dropping moved capsule in slot 36 auto-dismounted via MatchesVehicleItem & cleared slot 36");
+		List<byte[]> dropCapOut = DrainOutgoingPackets(p1);
+		bool sawCapDismount = false;
+		for (int i = 0; i < dropCapOut.Count; i++)
+		{
+			byte[] b = dropCapOut[i];
+			if (b.Length >= 11 && b[4] == 15 && b[5] == 11 && BitConverter.ToUInt32(b, 7) == cid1)
+			{
+				sawCapDismount = true;
+			}
+		}
+		Assert(sawCapDismount, "Dropping moved capsule emitted RECV AC 15,11 dismount packet");
+
+		// 55c. Direct RemoveItem / onItemDropped_fromMap path on mounted capsule also auto-dismounts
+		InvItem cap3 = new InvItem();
+		cap3.CopyFrom(capInfo);
+		cap3.Ammt = 1;
+		p1.Inv.AddItem(cap3, 3, false);
+		Assert(p1.MountVehicle(48044, true, 3), "Mounted capsule 48061 at slot 3");
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemDropped_fromMap(3, 1);
+		Assert(p1.ActiveVehicleId == 0 && p1.ActiveVehicleSlot == 0 && p1.Inv[3].ItemID == 0,
+			"onItemDropped_fromMap on mounted capsule auto-dismounted & cleared slot 3");
+		List<byte[]> remCapOut = DrainOutgoingPackets(p1);
+		bool sawRemDismount = false;
+		for (int i = 0; i < remCapOut.Count; i++)
+		{
+			byte[] b = remCapOut[i];
+			if (b.Length >= 11 && b[4] == 15 && b[5] == 11 && BitConverter.ToUInt32(b, 7) == cid1)
+			{
+				sawRemDismount = true;
+			}
+		}
+		Assert(sawRemDismount, "RemoveItem path emitted RECV AC 15,11 dismount packet");
+	}
+
+	public static void T56_World_QuestRecordPointAndSafeSkipActions(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1; CharacterDataBase cdb = c.Cdb; PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 56] QuestEventEngine dp=1,d1=5 Record Point & dp=1,d1=6/dp=11..16 Safe Skip + AC 5,17");
+
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		Action<uint, Player> prevDirty = Player.OnPlayerDirty;
+		bool dirtyCalled = false;
+
+		try
+		{
+			Player.OnPlayerDirty = delegate(uint cid, Player pl)
+			{
+				if (cid == cid1) dirtyCalled = true;
+				if (prevDirty != null) prevDirty(cid, pl);
+			};
+
+			// Ensure character row exists in DB before triggering record point event
+			p1.RecordMap = null;
+			Assert(cdb.WriteNewPlayer(cid1, p1), "WriteNewPlayer succeeded for T56");
+
+			GenericMap gm11072 = new GenericMap(11072);
+			p1.CurMap = gm11072;
+			p1.CurX = 777;
+			p1.CurY = 555;
+
+			// Build synthetic event with dp=1,d1=6 + dp=11/12/15/16 safe skips followed by dp=1,d1=5 record point
+			EvMap synMap = new EvMap();
+			EvEvent synEv = new EvEvent();
+			synEv.clickID = 1;
+			EvSub synSub = new EvSub();
+			synSub.subIndex = 1;
+			synSub.words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) };
+			synSub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 6, d2 = 1, d3 = 4 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 11, d1 = 1, d2 = 0, d3 = 0 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 12, d1 = 1, d2 = 0, d3 = 0 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 15, d1 = 1, d2 = 0, d3 = 0 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 16, d1 = 1, d2 = 0, d3 = 0 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 6, dialogPtr = 1, d1 = 5, d2 = 0, d3 = 0 });
+			synEv.subs.Add(synSub);
+			synMap.events[1] = synEv;
+			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 9997 };
+			synNpc.ev.Add(1);
+			mapsDict[65502] = synMap;
+
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65502, 1, synNpc), "Triggered synthetic record-point event");
+			Assert(dirtyCalled, "dp=1,d1=5 invoked Player.OnPlayerDirty");
+			Assert(p1.RecordMap != null && p1.RecordMap.DstMap == 11072
+				&& p1.RecordMap.DstX_Axis == 777 && p1.RecordMap.DstY_Axis == 555,
+				"dp=1,d1=5 saved current map 11072 (777, 555) to p1.RecordMap");
+
+			List<byte[]> evOut = DrainOutgoingPackets(p1);
+			Assert(evOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"Event with dp=1,d1=6/dp=11..16/dp=1,d1=5 finished cleanly with AC 20,8 unlock");
+
+			// AC 5,17 choice=2 resolves immediately to saved record point
+			Game.Maps.WarpData liveTarget = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(p1, 2);
+			Assert(liveTarget.DstMap == 11072 && liveTarget.DstX_Axis == 777 && liveTarget.DstY_Axis == 555,
+				"AC 5,17 choice=2 resolves to 11072 (777, 555) after dp=1,d1=5");
+
+			// Reload from MariaDB and verify persistence across relog + AC 5,17 choice=2
+			Player reloaded = CreateTestPlayer(cid1, "RecReload56", itemDat);
+			Assert(cdb.GetCharacterData(cid1, ref reloaded), "GetCharacterData reloaded character after dp=1,d1=5");
+			Game.Maps.WarpData reloadedTarget = Wonderland_Private_Server.ActionCodes.AC05.ResolveRespawnTarget(reloaded, 2);
+			Assert(reloadedTarget.DstMap == 11072 && reloadedTarget.DstX_Axis == 777 && reloadedTarget.DstY_Axis == 555,
+				"Reloaded character AC 5,17 choice=2 resolves persisted 11072 (777, 555)");
+
+			// Regression guard: (w0 < 1000 && w1 == 3) prop state still intact for w0==1 and w0==2
+			EvSub prop1 = new EvSub { words = new ushort[6] { 1, 3, 0, 5, 0, 256 } };
+			EvSub prop2 = new EvSub { words = new ushort[6] { 2, 3, 0, 5, 0, 256 } };
+			QuestEventEngine.SetPropState(p1, 65502, 1, 0);
+			QuestEventEngine.SetPropState(p1, 65502, 2, 1);
+			Assert(QuestEventEngine.EvaluateCondition(p1, prop1, 65502, true), "(w0=1,w1=3) prop intact == 0");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, prop2, 65502, true), "(w0=2,w1=3) prop broken != 0");
+		}
+		finally
+		{
+			Player.OnPlayerDirty = prevDirty;
+			mapsDict.Remove(65502);
+			QuestEventEngine.ClearPlayerState(cid1);
+		}
+	}
 }

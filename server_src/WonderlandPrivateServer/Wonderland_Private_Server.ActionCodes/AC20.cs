@@ -387,21 +387,23 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 10:
 			case 27:
 			{
-				// Exact S->C UI-open packets are not yet verified in client_re/ac_handlers/;
-				// safely unlock with AC 20,8 instead of guessing packets.
+				// AC 29,5 (Gold Bank) and AC 31,7 (Pet Storage) S->C open packets are verified,
+				// while AC 15 sub 19/20 and AC 19 sub 7 are ruled out; however, eve.Emg d1->window
+				// mapping and C->S SEND AC29/AC31 bodies are still pending local RE.
+				// Safely unlock with AC 20,8 instead of guessing window assignments.
 				string pendingDesc;
 				switch (ss.d1)
 				{
-				case 5: pendingDesc = "inn/utility paired window"; break;
-				case 6: pendingDesc = "pet/gold storage window"; break;
-				case 9: pendingDesc = "town utility window"; break;
-				case 10: pendingDesc = "job rebirth window"; break;
-				case 27: pendingDesc = "pet rebirth window"; break;
+				case 5: pendingDesc = "inn/utility paired window (AC29/31 C->S & eve text pending)"; break;
+				case 6: pendingDesc = "bank/pet-storage candidate (AC29,5/AC31,7 verified; C->S & eve mapping pending)"; break;
+				case 9: pendingDesc = "town utility window (AC20 RECV & eve text pending)"; break;
+				case 10: pendingDesc = "job rebirth window (AC31 ruled out; AC20 RECV / AC43..45 pending)"; break;
+				case 27: pendingDesc = "pet rebirth window (AC19,7 ruled out; AC15 sub 25..28 pending)"; break;
 				default: pendingDesc = "unknown"; break;
 				}
 				try
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1={1} ({2}, pending local RE) -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), ss.d1, pendingDesc));
+					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1={1} ({2}) -> 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), ss.d1, pendingDesc));
 				}
 				catch
 				{

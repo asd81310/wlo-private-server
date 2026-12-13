@@ -32,13 +32,14 @@ namespace Wonderland_Private_Server.ActionCodes
 
 				if (sub == 1)
 				{
+					if (r.GetPtr() + 4 > r.Count) return;
 					uint npcId = r.Unpack32();
 					PetData pet = p.GetPetByNpcId((ushort)npcId);
 					if (pet != null)
 					{
 						if (BattleManager.IsInBattle(p.CharID))
 						{
-							if (pet.CurHP > 0 && BattleManager.OnPlayerPetSwitch(p, pet))
+							if (!pet.IsDead && BattleManager.OnPlayerPetSwitch(p, pet))
 							{
 								p.SetActivePet(pet.Slot, true);
 							}
@@ -46,6 +47,10 @@ namespace Wonderland_Private_Server.ActionCodes
 						else
 						{
 							p.SetActivePet(pet.Slot, true);
+							if (pet.IsDead)
+							{
+								p.SendPetStat(pet.Slot, 25, 0, 0);
+							}
 						}
 					}
 				}
@@ -65,20 +70,25 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				else if (sub == 4)
 				{
+					if (r.GetPtr() >= r.Count) return;
 					byte slot = r.Unpack8();
 					if (slot >= 1 && slot <= 4)
 					{
 						PetData pet = p.GetPet(slot);
 						if (BattleManager.IsInBattle(p.CharID))
 						{
-							if (pet != null && pet.CurHP > 0 && BattleManager.OnPlayerPetSwitch(p, pet))
+							if (pet != null && !pet.IsDead && BattleManager.OnPlayerPetSwitch(p, pet))
 							{
 								p.SetActivePet(slot, true);
 							}
 						}
-						else
+						else if (pet != null)
 						{
 							p.SetActivePet(slot, true);
+							if (pet.IsDead)
+							{
+								p.SendPetStat(pet.Slot, 25, 0, 0);
+							}
 						}
 					}
 				}

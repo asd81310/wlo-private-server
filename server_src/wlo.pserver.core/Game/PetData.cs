@@ -4,6 +4,13 @@ namespace Game
 {
 	public sealed class PetData
 	{
+		public const byte DefaultDeathAmityPenalty = 1;
+		public const byte RebornMinLevel = 100;
+		public const ushort RebornBonusSkillPoints = 50;
+		public const ushort RebornBaseStatBonus = 5;
+		public const byte DefaultMaxSkillLevel = 10;
+		public const byte MaxRebornJob = 7;
+
 		public byte Slot;
 		public ushort NpcID;
 		public string Name;
@@ -43,39 +50,57 @@ namespace Game
 			Name = "";
 		}
 
+		public bool IsDead
+		{
+			get { return CurHP <= 0; }
+		}
+
+		private int ApplyRebornBonus(int baseVal)
+		{
+			if (!Reborn) return baseVal;
+			return baseVal + (baseVal / 5);
+		}
+
+		private static void AddStatClamped(ref ushort stat, int delta)
+		{
+			if (delta <= 0) return;
+			int next = (int)stat + delta;
+			stat = (next > ushort.MaxValue) ? ushort.MaxValue : (ushort)next;
+		}
+
 		public int RawHP
 		{
-			get { return Math.Max(20, Con * 12 + Level * 18 + 30); }
+			get { return ApplyRebornBonus(Math.Max(20, Con * 12 + Level * 18 + 30)); }
 		}
 
 		public int RawSP
 		{
-			get { return Math.Max(10, Wis * 6 + Level * 8 + 20); }
+			get { return ApplyRebornBonus(Math.Max(10, Wis * 6 + Level * 8 + 20)); }
 		}
 
 		public int RawAtk
 		{
-			get { return Math.Max(5, Str * 2 + Level * 2 + 5); }
+			get { return ApplyRebornBonus(Math.Max(5, Str * 2 + Level * 2 + 5)); }
 		}
 
 		public int RawDef
 		{
-			get { return Math.Max(3, Con * 2 + Level + 3); }
+			get { return ApplyRebornBonus(Math.Max(3, Con * 2 + Level + 3)); }
 		}
 
 		public int RawMatk
 		{
-			get { return Math.Max(5, Int * 2 + Level * 2 + 5); }
+			get { return ApplyRebornBonus(Math.Max(5, Int * 2 + Level * 2 + 5)); }
 		}
 
 		public int RawMdef
 		{
-			get { return Math.Max(3, Wis * 2 + Level + 3); }
+			get { return ApplyRebornBonus(Math.Max(3, Wis * 2 + Level + 3)); }
 		}
 
 		public int RawSpd
 		{
-			get { return Math.Max(2, Agi * 2 + Level + 2); }
+			get { return ApplyRebornBonus(Math.Max(2, Agi * 2 + Level + 2)); }
 		}
 
 		public int FullHP
@@ -111,6 +136,192 @@ namespace Game
 		public int FullSpd
 		{
 			get { return Math.Max(2, RawSpd + EquipSpd); }
+		}
+
+		public byte ApplyDeathPenalty(byte amityLoss = DefaultDeathAmityPenalty)
+		{
+			CurHP = 0;
+			byte before = Amity;
+			int next = (int)Amity - (int)amityLoss;
+			Amity = (next < 0) ? (byte)0 : (byte)next;
+			return (byte)(before - Amity);
+		}
+
+		public bool Revive(int hpRestore = 0, int spRestore = 0)
+		{
+			int addHp = (hpRestore > 0) ? hpRestore : Math.Max(1, FullHP / 4);
+			int baseHp = (CurHP < 0) ? 0 : CurHP;
+			long sumHp = (long)baseHp + (long)addHp;
+			CurHP = (sumHp > FullHP) ? FullHP : (int)sumHp;
+			if (CurHP <= 0) CurHP = 1;
+
+			if (spRestore > 0)
+			{
+				int baseSp = (CurSP < 0) ? 0 : CurSP;
+				long sumSp = (long)baseSp + (long)spRestore;
+				CurSP = (sumSp > FullSP) ? FullSP : (int)sumSp;
+			}
+			else
+			{
+				if (CurSP < 0) CurSP = 0;
+				if (CurSP > FullSP) CurSP = FullSP;
+			}
+			return CurHP > 0;
+		}
+
+		public void FullRestore()
+		{
+			CurHP = FullHP;
+			CurSP = FullSP;
+		}
+
+		public bool CanReborn()
+		{
+			return !Reborn && Level >= RebornMinLevel;
+		}
+
+		public bool PerformReborn(byte targetJob)
+		{
+			if (Reborn || Level < RebornMinLevel || targetJob > MaxRebornJob)
+			{
+				return false;
+			}
+
+			int extraLv = (int)Level - (int)RebornMinLevel;
+			int bonusSp = (int)RebornBonusSkillPoints + (extraLv / 2);
+			int nextSp = (int)SkillPoints + bonusSp;
+			SkillPoints = (nextSp > ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
+
+			AddStatClamped(ref Str, RebornBaseStatBonus);
+			AddStatClamped(ref Con, RebornBaseStatBonus);
+			AddStatClamped(ref Int, RebornBaseStatBonus);
+			AddStatClamped(ref Wis, RebornBaseStatBonus);
+			AddStatClamped(ref Agi, RebornBaseStatBonus);
+
+			Reborn = true;
+			Job = targetJob;
+			Level = 1;
+			TotalExp = 0L;
+			CurHP = FullHP;
+			CurSP = FullSP;
+			return true;
+		}
+
+		public bool AddSkillExp(
+			ushort skillId,
+			uint gain,
+			Func<byte, uint> cumulativeExpForLevel,
+			Func<ushort, byte> maxLevelResolver,
+			out byte newLevel,
+			out uint newExp,
+			out bool leveledUp)
+		{
+			newLevel = 0;
+			newExp = 0u;
+			leveledUp = false;
+
+			if (skillId == 0 || gain == 0u || SkillIDs == null)
+			{
+				return false;
+			}
+
+			int idx = -1;
+			for (int i = 0; i < SkillIDs.Length; i++)
+			{
+				if (SkillIDs[i] == skillId)
+				{
+					idx = i;
+					break;
+				}
+			}
+			if (idx < 0)
+			{
+				return false;
+			}
+
+			if (SkillLvs == null || SkillLvs.Length <= idx)
+			{
+				byte[] nextLvs = new byte[Math.Max(3, idx + 1)];
+				for (int i = 0; i < nextLvs.Length; i++)
+				{
+					nextLvs[i] = (SkillLvs != null && i < SkillLvs.Length && SkillLvs[i] > 0) ? SkillLvs[i] : (byte)1;
+				}
+				SkillLvs = nextLvs;
+			}
+			if (SkillExps == null || SkillExps.Length <= idx)
+			{
+				uint[] nextExps = new uint[Math.Max(3, idx + 1)];
+				if (SkillExps != null)
+				{
+					for (int i = 0; i < SkillExps.Length && i < nextExps.Length; i++)
+					{
+						nextExps[i] = SkillExps[i];
+					}
+				}
+				SkillExps = nextExps;
+			}
+
+			byte maxLv = (maxLevelResolver != null) ? maxLevelResolver(skillId) : DefaultMaxSkillLevel;
+			if (maxLv == 0)
+			{
+				maxLv = DefaultMaxSkillLevel;
+			}
+
+			byte oldLv = (SkillLvs[idx] == 0) ? (byte)1 : SkillLvs[idx];
+			uint exp = SkillExps[idx];
+
+			if (oldLv >= maxLv)
+			{
+				SkillLvs[idx] = maxLv;
+				if (cumulativeExpForLevel != null)
+				{
+					uint capAtMax = cumulativeExpForLevel(maxLv);
+					if (exp > capAtMax) exp = capAtMax;
+					SkillExps[idx] = exp;
+				}
+				newLevel = maxLv;
+				newExp = exp;
+				return false;
+			}
+
+			byte curLv = oldLv;
+			uint baseFloor = (cumulativeExpForLevel != null) ? cumulativeExpForLevel(curLv) : 0u;
+			if (exp < baseFloor)
+			{
+				exp = baseFloor;
+			}
+
+			ulong sumExp = (ulong)exp + (ulong)gain;
+			exp = (sumExp > (ulong)uint.MaxValue) ? uint.MaxValue : (uint)sumExp;
+
+			while (curLv < maxLv)
+			{
+				uint nextReq = (cumulativeExpForLevel != null)
+					? cumulativeExpForLevel((byte)(curLv + 1))
+					: (uint)((ulong)curLv * 100UL);
+				if (nextReq == 0u || exp < nextReq)
+				{
+					break;
+				}
+				curLv++;
+			}
+
+			if (curLv >= maxLv)
+			{
+				curLv = maxLv;
+				if (cumulativeExpForLevel != null)
+				{
+					uint capExp = cumulativeExpForLevel(maxLv);
+					if (exp > capExp) exp = capExp;
+				}
+			}
+
+			SkillLvs[idx] = curLv;
+			SkillExps[idx] = exp;
+			newLevel = curLv;
+			newExp = exp;
+			leveledUp = (curLv > oldLv);
+			return true;
 		}
 
 		public string SerializeEquips()
@@ -206,28 +417,30 @@ namespace Game
 				TotalExp += amount;
 			}
 			bool leveled = false;
+			int conStep = Reborn ? 2 : 1;
+			int primaryStep = Reborn ? 3 : 2;
 			while (Level < 199 && TotalExp >= ExpForLevel(Level + 1))
 			{
 				Level++;
 				leveled = true;
-				Con++;
+				AddStatClamped(ref Con, conStep);
 				switch (Level % 4)
 				{
 					case 0:
-						Str += 2;
-						Agi++;
+						AddStatClamped(ref Str, primaryStep);
+						AddStatClamped(ref Agi, 1);
 						break;
 					case 1:
-						Int += 2;
-						Wis++;
+						AddStatClamped(ref Int, primaryStep);
+						AddStatClamped(ref Wis, 1);
 						break;
 					case 2:
-						Str++;
-						Agi += 2;
+						AddStatClamped(ref Str, 1);
+						AddStatClamped(ref Agi, primaryStep);
 						break;
 					default:
-						Int++;
-						Wis += 2;
+						AddStatClamped(ref Int, 1);
+						AddStatClamped(ref Wis, primaryStep);
 						break;
 				}
 				CurHP = FullHP;

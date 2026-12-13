@@ -213,13 +213,126 @@ namespace Game.Code
 			}
 		}
 
+		private static ushort ClampToUShort(double value)
+		{
+			if (double.IsNaN(value) || double.IsInfinity(value) || value <= 0.0)
+			{
+				return 0;
+			}
+			if (value >= (double)ushort.MaxValue)
+			{
+				return ushort.MaxValue;
+			}
+			return (ushort)Math.Round(value);
+		}
+
+		private static uint ClampToUInt(double value, uint minVal, uint maxVal)
+		{
+			if (double.IsNaN(value) || double.IsInfinity(value) || value <= (double)minVal)
+			{
+				return minVal;
+			}
+			if (value >= (double)maxVal)
+			{
+				return maxVal;
+			}
+			return (uint)Math.Round(value);
+		}
+
+		private static int ClampSum(long sum, int minVal)
+		{
+			if (sum < (long)minVal)
+			{
+				return minVal;
+			}
+			if (sum > (long)int.MaxValue)
+			{
+				return int.MaxValue;
+			}
+			return (int)sum;
+		}
+
+		public static double GetJobAtkMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Killer: return 1.10;
+				case RebornJob.Warrior: return 1.05;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobDefMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Warrior: return 1.10;
+				case RebornJob.Knight: return 1.05;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobMatkMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Wit: return 1.10;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobMdefMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Priest: return 1.10;
+				case RebornJob.Seer: return 1.05;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobSpdMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Knight:
+				case RebornJob.Seer:
+					return 1.10;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobMaxHpMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Knight: return 1.08;
+				case RebornJob.Warrior: return 1.05;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobMaxSpMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Priest: return 1.10;
+				case RebornJob.Wit:
+				case RebornJob.Seer:
+					return 1.05;
+				default: return 1.0;
+			}
+		}
+
 		private uint MaxHp
 		{
 			get
 			{
 				lock (m_Lock)
 				{
-					return (uint)Math.Round(Math.Pow((int)Level, 0.35) * (double)(int)Con * 2.0 + (double)(int)Level + (double)(Con * 2) + 180.0 + 0.0);
+					double raw = Math.Pow((int)Level, 0.35) * (double)(int)Con * 2.0 + (double)(int)Level + (double)(Con * 2) + 180.0;
+					raw *= GetJobMaxHpMultiplier(Job);
+					return ClampToUInt(raw, 1u, 1000000000u);
 				}
 			}
 		}
@@ -230,7 +343,9 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return (ushort)Math.Round(Math.Pow((int)Level, 0.3) * (double)(int)Wis * 3.2 + (double)(int)Level + (double)(Wis * 2) + 94.0 + 0.0);
+					double raw = Math.Pow((int)Level, 0.3) * (double)(int)Wis * 3.2 + (double)(int)Level + (double)(Wis * 2) + 94.0;
+					raw *= GetJobMaxSpMultiplier(Job);
+					return ClampToUShort(raw);
 				}
 			}
 		}
@@ -764,14 +879,12 @@ namespace Game.Code
 		{
 			get
 			{
-				int num = 0;
 				Affinity affinity = Element;
-				num = ((affinity != Affinity.Fire) ? ((ushort)Math.Round((double)(int)Level * 1.4 + (double)(int)Str * 2.0)) : ((ushort)Math.Round((double)(int)Level * 2.0 + (double)(int)Str * 2.0)));
-				if (Job == RebornJob.Killer)
-				{
-					num = (ushort)Math.Round((double)num * 1.1);
-				}
-				return (ushort)num;
+				double raw = (affinity != Affinity.Fire)
+					? ((double)(int)Level * 1.4 + (double)(int)Str * 2.0)
+					: ((double)(int)Level * 2.0 + (double)(int)Str * 2.0);
+				raw *= GetJobAtkMultiplier(Job);
+				return ClampToUShort(raw);
 			}
 		}
 
@@ -779,14 +892,12 @@ namespace Game.Code
 		{
 			get
 			{
-				int num = 0;
 				Affinity affinity = Element;
-				num = ((affinity != Affinity.Fire) ? ((ushort)Math.Round((double)(int)Level * 1.4 + (double)(int)Int * 2.0)) : ((ushort)Math.Round((double)(int)Level * 1.6 + (double)(int)Int * 2.0)));
-				if (Job == RebornJob.Wit)
-				{
-					num = (ushort)Math.Round((double)num * 1.1);
-				}
-				return (ushort)num;
+				double raw = (affinity != Affinity.Fire)
+					? ((double)(int)Level * 1.4 + (double)(int)Int * 2.0)
+					: ((double)(int)Level * 1.6 + (double)(int)Int * 2.0);
+				raw *= GetJobMatkMultiplier(Job);
+				return ClampToUShort(raw);
 			}
 		}
 
@@ -794,14 +905,12 @@ namespace Game.Code
 		{
 			get
 			{
-				int num = 0;
 				Affinity affinity = Element;
-				num = ((affinity != Affinity.Water) ? ((ushort)Math.Round((double)(int)Level * 2.0 + (double)(int)Wis * 2.2)) : ((ushort)Math.Round((double)(int)Level * 2.2 + (double)(int)Wis * 2.2)));
-				if (Job == RebornJob.Priest)
-				{
-					num = (ushort)Math.Round((double)num * 1.1);
-				}
-				return (ushort)num;
+				double raw = (affinity != Affinity.Water)
+					? ((double)(int)Level * 2.0 + (double)(int)Wis * 2.2)
+					: ((double)(int)Level * 2.2 + (double)(int)Wis * 2.2);
+				raw *= GetJobMdefMultiplier(Job);
+				return ClampToUShort(raw);
 			}
 		}
 
@@ -809,14 +918,12 @@ namespace Game.Code
 		{
 			get
 			{
-				int num = 0;
 				Affinity affinity = Element;
-				num = ((affinity != Affinity.Earth) ? ((ushort)Math.Round((double)(int)Level * 2.0 + (double)(int)Con * 1.75)) : ((ushort)Math.Round((double)(int)Level * 8.0 + (double)(int)Con * 1.75)));
-				if (Job == RebornJob.Warrior)
-				{
-					num = (ushort)Math.Round((double)num * 1.1);
-				}
-				return (ushort)num;
+				double raw = (affinity != Affinity.Earth)
+					? ((double)(int)Level * 2.0 + (double)(int)Con * 1.75)
+					: ((double)(int)Level * 8.0 + (double)(int)Con * 1.75);
+				raw *= GetJobDefMultiplier(Job);
+				return ClampToUShort(raw);
 			}
 		}
 
@@ -824,14 +931,12 @@ namespace Game.Code
 		{
 			get
 			{
-				int num = 0;
 				Affinity affinity = Element;
-				num = ((affinity != Affinity.Wind) ? ((ushort)Math.Round((double)(int)Level * 1.6 + (double)(int)Agi * 2.2)) : ((ushort)Math.Round((double)(int)Level * 2.1 + (double)(int)Agi * 2.2)));
-				if (Job == RebornJob.Knight || Job == RebornJob.Seer)
-				{
-					num = (ushort)Math.Round((double)num * 1.1);
-				}
-				return (ushort)num;
+				double raw = (affinity != Affinity.Wind)
+					? ((double)(int)Level * 1.6 + (double)(int)Agi * 2.2)
+					: ((double)(int)Level * 2.1 + (double)(int)Agi * 2.2);
+				raw *= GetJobSpdMultiplier(Job);
+				return ClampToUShort(raw);
 			}
 		}
 
@@ -841,7 +946,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(1, (int)MaxHp + EquippedMaxHP + SaddleMaxHP);
+					return ClampSum((long)MaxHp + (long)EquippedMaxHP + (long)SaddleMaxHP, 1);
 				}
 			}
 		}
@@ -852,7 +957,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, MaxSp + EquippedMaxSP);
+					return ClampSum((long)MaxSp + (long)EquippedMaxSP, 0);
 				}
 			}
 		}
@@ -863,7 +968,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, Atk + EquippedATK + SaddleAtk);
+					return ClampSum((long)Atk + (long)EquippedATK + (long)SaddleAtk, 0);
 				}
 			}
 		}
@@ -874,7 +979,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, Def + EquippedDEF + SaddleDef);
+					return ClampSum((long)Def + (long)EquippedDEF + (long)SaddleDef, 0);
 				}
 			}
 		}
@@ -885,7 +990,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, Matk + EquippedMAT + SaddleMatk);
+					return ClampSum((long)Matk + (long)EquippedMAT + (long)SaddleMatk, 0);
 				}
 			}
 		}
@@ -896,7 +1001,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(0, Mdef + EquippedMDF + SaddleMdef);
+					return ClampSum((long)Mdef + (long)EquippedMDF + (long)SaddleMdef, 0);
 				}
 			}
 		}
@@ -907,7 +1012,7 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return Math.Max(1, Spd + EquippedSPD + SaddleSpd);
+					return ClampSum((long)Spd + (long)EquippedSPD + (long)SaddleSpd, 1);
 				}
 			}
 		}

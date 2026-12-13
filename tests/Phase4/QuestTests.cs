@@ -600,4 +600,136 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T54_Quest_OpenShopExtendedWindows(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 54] OpenShop Extended Windows (d1=1/2/4/7/5/6/9/10/27) + AC29 Bank & AC31 PetStorage Protocol");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		try
+		{
+			// 1. Existing OpenShop d1=1 (buy), d1=2 (sell), d1=4 (storage via AC 29,6), and pending d1=5,6,9,10,27 safe unlock
+			EvMap synMap = new EvMap();
+			ushort[] d1Cases = new ushort[] { 1, 2, 4, 5, 6, 9, 10, 27 };
+			for (int i = 0; i < d1Cases.Length; i++)
+			{
+				ushort evId = (ushort)(i + 1);
+				EvEvent ev = new EvEvent { clickID = evId };
+				EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+				sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 7, d1 = d1Cases[i] });
+				ev.subs.Add(sub);
+				synMap.events[evId] = ev;
+			}
+			mapsDict[65504] = synMap;
+
+			// d1=1 -> AC 27,4
+			EvNpc npcBuy = new EvNpc { clickId = 1, npcId = 9996 };
+			npcBuy.ev.Add((byte)1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65504, 1, npcBuy), "OpenShop d1=1 started");
+			List<byte[]> buyPkts = DrainOutgoingPackets(p1);
+			Assert(buyPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 27 && b[5] == 4; }),
+				"OpenShop d1=1 emitted AC 27,4 (buy window)");
+
+			// d1=2 -> AC 27,3
+			EvNpc npcSell = new EvNpc { clickId = 2, npcId = 9996 };
+			npcSell.ev.Add((byte)2);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65504, 2, npcSell), "OpenShop d1=2 started");
+			List<byte[]> sellPkts = DrainOutgoingPackets(p1);
+			Assert(sellPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 27 && b[5] == 3; }),
+				"OpenShop d1=2 emitted AC 27,3 (sell window)");
+
+			// d1=4 -> AC 30,8 + AC 30,1 + AC 29,6 + AC 20,8
+			EvNpc npcStor = new EvNpc { clickId = 3, npcId = 9996 };
+			npcStor.ev.Add((byte)3);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65504, 3, npcStor), "OpenShop d1=4 started");
+			List<byte[]> storPkts = DrainOutgoingPackets(p1);
+			Assert(storPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 6; }),
+				"OpenShop d1=4 emitted AC 29,6 (open item storage UI)");
+			Assert(storPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"OpenShop d1=4 emitted AC 20,8 unlock");
+
+			// Pending d1=5,6,9,10,27 -> safe AC 20,8 unlock only
+			for (int i = 3; i < d1Cases.Length; i++)
+			{
+				ushort evId = (ushort)(i + 1);
+				EvNpc npc = new EvNpc { clickId = evId, npcId = 9996 };
+				npc.ev.Add((byte)evId);
+				DrainOutgoingPackets(p1);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 65504, evId, npc), "OpenShop d1=" + d1Cases[i] + " started");
+				List<byte[]> pkts = DrainOutgoingPackets(p1);
+				Assert(pkts.Count == 1 && pkts[0].Length >= 6 && pkts[0][4] == 20 && pkts[0][5] == 8,
+					"OpenShop d1=" + d1Cases[i] + " stayed safely unlocked with only AC 20,8");
+			}
+
+			// 2. AC29 (Gold Bank): verified S->C open (29,5 + 20,8) & safe C->S unlock (29,7 + 29,8)
+			Wonderland_Private_Server.ActionCodes.AC29 ac29 = new Wonderland_Private_Server.ActionCodes.AC29();
+			Assert(ac29.ID == 29, "AC29.ID == 29");
+			DrainOutgoingPackets(p1);
+			Wonderland_Private_Server.ActionCodes.AC29.SendBankOpen(p1);
+			List<byte[]> bankOpen = DrainOutgoingPackets(p1);
+			Assert(bankOpen.Count == 2
+				&& bankOpen[0].Length >= 6 && bankOpen[0][4] == 29 && bankOpen[0][5] == 5
+				&& bankOpen[1].Length >= 6 && bankOpen[1][4] == 20 && bankOpen[1][5] == 8,
+				"AC29.SendBankOpen emitted verified 29,5 + 20,8");
+
+			uint goldBefore = p1.Gold;
+			byte[] raw29 = new byte[10];
+			raw29[0] = 244; raw29[1] = 68; raw29[2] = 6; raw29[3] = 0;
+			raw29[4] = 29; raw29[5] = 1; raw29[6] = 100; raw29[7] = 0; raw29[8] = 0; raw29[9] = 0;
+			RecievePacket rp29 = new RecievePacket(raw29);
+			rp29.Unpack8();
+			ac29.ProcessPkt(p1, rp29);
+			List<byte[]> bankUnlock = DrainOutgoingPackets(p1);
+			Assert(p1.Gold == goldBefore, "AC29.ProcessPkt did not guess-mutate Gold while C->S body RE is pending");
+			Assert(bankUnlock.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& bankUnlock.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"AC29.ProcessPkt emitted verified unlock 29,7 + 29,8");
+
+			// 3. AC31 (Pet Storage): verified S->C open (31,7 + 31,12 + 20,8), ack wire formats, and safe C->S unlock (31,8 + 31,9 + 31,12)
+			Wonderland_Private_Server.ActionCodes.AC31 ac31 = new Wonderland_Private_Server.ActionCodes.AC31();
+			Assert(ac31.ID == 31, "AC31.ID == 31");
+			DrainOutgoingPackets(p1);
+			Wonderland_Private_Server.ActionCodes.AC31.SendPetStorageOpen(p1);
+			List<byte[]> petOpen = DrainOutgoingPackets(p1);
+			Assert(petOpen.Count == 3
+				&& petOpen[0].Length >= 6 && petOpen[0][4] == 31 && petOpen[0][5] == 7
+				&& petOpen[1].Length >= 6 && petOpen[1][4] == 31 && petOpen[1][5] == 12
+				&& petOpen[2].Length >= 6 && petOpen[2][4] == 20 && petOpen[2][5] == 8,
+				"AC31.SendPetStorageOpen emitted verified 31,7 + 31,12 + 20,8");
+
+			DrainOutgoingPackets(p1);
+			Wonderland_Private_Server.ActionCodes.AC31.SendPetDepositAck(p1, 2, 1);
+			Wonderland_Private_Server.ActionCodes.AC31.SendPetClearSlot(p1, 2);
+			Wonderland_Private_Server.ActionCodes.AC31.SendPetWithdrawAck(p1, 2, 1);
+			Wonderland_Private_Server.ActionCodes.AC31.SendPetSwapAck(p1, 1, 2);
+			List<byte[]> petAcks = DrainOutgoingPackets(p1);
+			Assert(petAcks.Count == 4
+				&& petAcks[0].Length >= 8 && petAcks[0][4] == 31 && petAcks[0][5] == 3 && petAcks[0][6] == 2 && petAcks[0][7] == 1
+				&& petAcks[1].Length >= 7 && petAcks[1][4] == 31 && petAcks[1][5] == 4 && petAcks[1][6] == 2
+				&& petAcks[2].Length >= 8 && petAcks[2][4] == 31 && petAcks[2][5] == 5 && petAcks[2][6] == 2 && petAcks[2][7] == 1
+				&& petAcks[3].Length >= 8 && petAcks[3][4] == 31 && petAcks[3][5] == 15 && petAcks[3][6] == 1 && petAcks[3][7] == 2,
+				"AC31 verified S->C 31,3/4/5/15 wire formats match client_re/ac_handlers/AC31.txt");
+
+			byte[] raw31 = new byte[8];
+			raw31[0] = 244; raw31[1] = 68; raw31[2] = 4; raw31[3] = 0;
+			raw31[4] = 31; raw31[5] = 1; raw31[6] = 1; raw31[7] = 1;
+			RecievePacket rp31 = new RecievePacket(raw31);
+			rp31.Unpack8();
+			ac31.ProcessPkt(p1, rp31);
+			List<byte[]> petUnlock = DrainOutgoingPackets(p1);
+			Assert(petUnlock.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 31 && b[5] == 8; })
+				&& petUnlock.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 31 && b[5] == 9; })
+				&& petUnlock.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 31 && b[5] == 12; }),
+				"AC31.ProcessPkt emitted verified unlock 31,8 + 31,9 + 31,12");
+		}
+		finally
+		{
+			mapsDict.Remove(65504);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
+	}
+
 }

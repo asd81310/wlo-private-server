@@ -31,7 +31,9 @@
 | **24** | `0x18` | S→C | **任務記事本（`Mark.dat`）**（`1`進度+、`2`進度-、`4`清除、`5`完成bit、`6`登入批次進行中、`7`登入批次已完成bit） | `0x006dc8c7` | `0x006c350e` | `MissionHelper.cs`、`MarkDatLoader.cs` |
 | **25** | `0x19` | C↔S | 玩家交易（`1`申請、`2`同意、`3`放物、`4`放金幣、`10`確認、`11`取消、`23`完成） | `0x006dce03` | `0x006c3987` | `ActionCodes/AC25.cs`、`TradeManager.cs` |
 | **27** | `0x1b` | C↔S | 商店買賣（`1`買、`2`賣） | `0x006dd6c7` | `0x006c44a6` | `ActionCodes/AC27.cs` |
-| **30** | `0x1e` | C↔S | 倉庫存取（`1..5` 開啟/存入/取出/金幣） | `0x006ddb93` | `0x006c47bc` | `ActionCodes/AC30.cs` |
+| **29** | `0x1d` | C↔S | **錢莊／金幣銀行與倉庫開窗**（S→C：`5`開錢莊、`6`開道具倉庫、`7/8`解鎖、`1/2`存取金幣、`3`提示、`4`餘額；C→S `1..5` 實作體待補，現安全解鎖 `29,7/8`） | `0x006dd99b` | `0x006c45e6` | `ActionCodes/AC29.cs`、`AC30.cs` |
+| **30** | `0x1e` | C↔S | 倉庫存取（`1..5` 開啟/存入/取出/移動） | `0x006ddb93` | `0x006c47bc` | `ActionCodes/AC30.cs` |
+| **31** | `0x1f` | C↔S | **寵物倉庫／寄放（10 格）**（S→C：`3`寄放、`4`清空、`5`領回、`6`整批、`7`開窗、`8/9/12`解鎖刷新、`11`寫入、`15`交換；C→S `1..4` 實作體待補，現安全解鎖 `31,8/9/12`） | `0x006ddd11` | `0x006c4ba1` | `ActionCodes/AC31.cs` |
 | **32** | `0x20` | C↔S | 表情動作（`2`表情、`3`姿勢/坐下） | `0x006de117` | `0x006c4edb` | `ActionCodes/AC32.cs` |
 | **34** | `0x22` | C↔S | 載具/交通工具上下車與移動 | `0x006de3d8` | `0x006c53a6` | `ActionCodes/AC34.cs`、`VehicleHelper.cs` |
 | **35** | `0x23` | C↔S | 創角/選角/登入流程控制（`2`登入完成確認） | `0x006de498` | `0x006c54c1` | `Network.ActionCodes/AC35.cs` |
@@ -61,6 +63,11 @@
 | S→C | `11` | `0x006d6ea7` → `FUN_0083be7c` | `"bbbD", 15, 11, invSlot, charId` | **實際下載具**：解除 `+0x2084` 與 `+0x207d=0`，清背包格 `+0x1c=0`（`invSlot` 須為 `1..50`） |
 | S→C | `14` | `0x006d6ee3` → `FUN_0083eb54` | `"bbbDDW", 15, 14, invSlot, charId, fuelTicks, damage` | **更新載具燃料/耐久**：寫入 `inv[slot]+0x20=fuelTicks`（`0x0083ece8` 上限 `round(Item.dat[Rank]*1.3)*1800`，例如木筏 `48016` Rank=5 上限 `10800`）、`+0x24=damage` |
 | S→C | `15` | `0x006d6ef7` → `FUN_0083b504` | `"bbDW", 15, 15, charId, itemId` | 僅播放膠囊召喚特效，不會進入載具騎乘狀態 |
+| S→C | `19` | `0x006d6f47` → `FUN_00705e38` | `15, 19, count(1), id1(1)...` | 操作 `[0x008b539c]` 載入解鎖資源／旗標表（`id < 0x59` 寫 `obj+6+id=1`，`id < 0x1e` 由 `DAT_008a8c6c` 載入資源；`id >= 0x59` 寫 `obj+0x50c=id-0x58`）；**非寵物倉庫或寵物轉生視窗** |
+| S→C | `20` | `0x006d6f5b` → `FUN_00705548` | `"bbbb", 15, 20, val1, val2` | 寫入 `[0x008b539c]+4 = val1`，非戰鬥（`Player+0x1f16==0`）時呼叫 `FUN_0070595c(obj, val1, val2)`；**非寵物倉庫或寵物轉生視窗** |
+
+### `AC = 19` 寵物出戰／同圖同步（Client SEND `0x006bb8be` / RECV `0x006d76f9`）
+- **S→C `sub = 7`**（`0x006d7876` → `FUN_007fdcd0`）：`"bbD", 19, 7, charId` — 透過 `FUN_00802038(mapMgr, charId)` 查找同地圖玩家，呼叫 `FUN_00818b30(otherPlayer, 0)`，若對方 `otherPlayer+0x21ec` 寵物存在（`NpcID != 0`）再呼叫 `FUN_008158f4(otherPlayer, 1, ...)` 刷新跟隨／外觀狀態；**非寵物轉生視窗**。
 
 ### `AC = 25` 交易系統（Client SEND `0x006c3987` / RECV `0x006dce03`）
 | 方向 | Sub | Client 位址 / 函式 | Wire Format | 行為 |
@@ -163,6 +170,36 @@
 - **`AC = 92`（`0x5c`，SEND `0x006d095e` / RECV `0x006e3167`）**：
   - **C→S**：不判 `sub`，直接將 `Player+0x2164 != 0` 透過 `FUN_00504934` 編成 1B 布林值，固定送出 2B `[92, flag(0|1)]`（登入為 `5c 01`），未設定等待鎖。
   - **S→C**：直接呼叫 `[0x008b45bc]->FUN_008406e4(payload)`（尚未反編譯匯出），單機伺服端安全消費 `flag ∈ {0, 1}` 且不回送未驗證封包。
+
+### `AC = 29` 錢莊／金幣銀行與倉庫開窗（Client SEND `0x006c45e6` / RECV `0x006dd99b`，`client_re/ac_handlers/AC29.txt`）
+| 方向 | Sub | Client 位址 / 函式 | Wire Format | 行為與驗證狀態 |
+| :-: | :-: | :--- | :--- | :--- |
+| S→C | `1` | `0x006dd9d6` → `FUN_00822e9c` | `"bbD", 29, 1, amount` | 呼叫 `Player->FUN_00822e9c(amount)`，成功時串接 `0x6e5a80 + IntToStr(amount) + 0x6e5840`（存取方向待反編譯 `0x00822e9c` 確認） |
+| S→C | `2` | `0x006dda6f` → `FUN_00822ec8` | `"bbD", 29, 2, amount` | 呼叫 `Player->FUN_00822ec8(amount)`（另一方向，待反編譯 `0x00822ec8` 確認） |
+| S→C | `3` | `0x006ddb08` | `"bb", 29, 3` | 顯示 2000ms 系統提示 `0x6e5ad0` |
+| S→C | `4` | `0x006ddb37` → `FUN_00823100` | `29, 4, ...` | 呼叫 `Player->FUN_00823100(payload)`（餘額同步格式待反編譯 `0x00823100` 確認） |
+| S→C | `5` | `0x006ddb4b` | `"bb", 29, 5` | 呼叫 `[0x008b5104]->vtable+0x20` — **開啟錢莊／金幣銀行視窗**（已實作 `AC29.SendBankOpen`） |
+| S→C | `6` | `0x006ddb5c` | `"bb", 29, 6` | 呼叫 `[0x008b4e98]->vtable+0x20` — **開啟道具倉庫視窗**（已由 `AC30.SendStorageOpen` 使用） |
+| S→C | `7` / `8` | `0x006ddb6d` / `0x006ddb80` | `"bb", 29, 7` / `"bb", 29, 8` | 清除 `[0x008b5104]+0x11c = 0` / `+0x11d = 0` 解鎖錢莊 UI 等待旗標（已實作 `AC29.SendBankUnlock`） |
+| C→S | `1..5` | `0x006c45e6` (`0x006c4601` / `0x006c469d` / `0x006c4739`) | *各分支體待匯出* | 僅確認分派頭 `sub = 1,2 / 3,4 / 5`；現 `AC29.ProcessPkt` 記錄並安全回覆 `29, 7` + `29, 8` 解鎖 |
+
+### `AC = 31` 寵物倉庫／寵物寄放（10 格 `1..10`，Client SEND `0x006c4ba1` / RECV `0x006ddd11`，`client_re/ac_handlers/AC31.txt`）
+| 方向 | Sub | Client 位址 / 函式 | Wire Format | 行為與驗證狀態 |
+| :-: | :-: | :--- | :--- | :--- |
+| S→C | `1` | `0x006ddd68` → `FUN_0085695c` | `31, 1, code(0\|1\|2)` | 重設 `[0x008b5634]+0x130` 並依 `code` 轉向提示分支（`0x006ddd91/ad/d5`） |
+| S→C | `2` | `0x006dddff` | `"bbD", 31, 2, val` | 寫入 `[0x008b45cc]+0x148 = val` |
+| S→C | `3` | `0x006ddf7e` → `FUN_007a75c8` | `"bbbb", 31, 3, storageSlot, petSlot` | 將隨身寵物 `petSlot (1..4)` 複製至 `Player+0x2a28 + storageSlot*0x4f`（`1..10`）並刷新 `[0x008b4584]` UI（`AC31.SendPetDepositAck`） |
+| S→C | `4` | `0x006ddf9b` → `FUN_007a7c54` | `"bbb", 31, 4, storageSlot` | 清空寵物倉庫格 `storageSlot`（`NpcID = 0`）並刷新 UI（`AC31.SendPetClearSlot`） |
+| S→C | `5` | `0x006ddfb2` → `FUN_007a78dc` | `"bbbb", 31, 5, storageSlot, petSlot` | 將寵物倉庫 `storageSlot` 複製至隨身寵物 `petSlot (1..4)`、重載外觀並刷新 UI（`AC31.SendPetWithdrawAck`） |
+| S→C | `6` | `0x006ddfcf` → `FUN_007a7cbc` | `31, 6, [entry...]` | 整批載入寵物倉庫列表：每筆 `slot(1), npcId(2), u32(+0x2a46), u8(+0x2a45), u32(+0x2a35), 6*u16, 3*u8, u16, nameLen(1)+name, 3*5B skills, 6*u16 equips, 3*u8, u16` |
+| S→C | `7` | `0x006ddfe3` | `"bb", 31, 7` | 呼叫 `[0x008b4584]->vtable+0x20` — **開啟寵物倉庫／寄放視窗**（`AC31.SendPetStorageOpen`） |
+| S→C | `8` / `9` | `0x006ddff4` / `0x006de012` | `"bb", 31, 8` / `"bb", 31, 9` | 清除 `[0x008b5220]+0x129/0x12a = 0` 與 `[0x008b54a8]+0x4 = 0` UI 鎖（`AC31.SendPetStorageUnlock`） |
+| S→C | `10` | `0x006de025` | `"bb", 31, 10` | 開啟附屬密碼／鎖定輸入對話框（`[0x008b5634]+0x144/+0x145=1`） |
+| S→C | `11` | `0x006de05c` → `FUN_007a81f4` | `"bbbb", 31, 11, storageSlot, petSlot` | 自 `[0x008b54a8] + storageSlot*0x4f + 5` 寫入隨身寵物 `petSlot` 並刷新 UI |
+| S→C | `12` | `0x006de08c` → `FUN_00614204` | `"bb", 31, 12` | 清除 `[0x008b54a8]+0x4 = 0`、`[0x008b4584]+0x174 = 0` 並呼叫 `FUN_00614204` 刷新寵物倉庫列表 |
+| S→C | `13` / `14` | `0x006de0b6` / `0x006de0d8` | `"bb", 31, 13` / `"bb", 31, 14` | 顯示 2000ms 系統提示 `0x6e5bbc` / `0x6e5be8` |
+| S→C | `15` | `0x006de0fa` → `FUN_007a83ac` | `"bbbb", 31, 15, petSlot, storageSlot` | 交換隨身寵物 `petSlot (1..4)` 與倉庫 `storageSlot (1..10)`（注意參數順序與 `sub 3/5` 相反，`AC31.SendPetSwapAck`） |
+| C→S | `1..4` | `0x006c4ba1` (`0x006c4bc1` / `0x006c4c2b` / `0x006c4cd3` / `0x006c4d7b`) | *各分支體待匯出* | 僅確認分派頭 `sub = 1..4`；現 `AC31.ProcessPkt` 記錄並安全回覆 `31, 8` + `31, 9` + `31, 12` 解鎖 |
 
 ---
 

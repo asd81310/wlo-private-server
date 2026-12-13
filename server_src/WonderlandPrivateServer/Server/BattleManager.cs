@@ -496,14 +496,134 @@ namespace Server
 			}
 		}
 
+		public static double GetJobPhysicalDamageMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Killer: return 1.12;
+				case RebornJob.Warrior: return 1.08;
+				case RebornJob.Knight: return 1.03;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobCritChance(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Killer: return 0.15;
+				case RebornJob.Warrior: return 0.08;
+				case RebornJob.Knight: return 0.05;
+				default: return 0.0;
+			}
+		}
+
+		public static double GetJobCritDamageMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Killer: return 1.50;
+				case RebornJob.Warrior: return 1.35;
+				case RebornJob.Knight: return 1.30;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobMagicDamageMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Wit: return 1.15;
+				case RebornJob.Seer: return 1.06;
+				case RebornJob.Priest: return 1.03;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobHealMultiplier(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Priest: return 1.25;
+				case RebornJob.Seer: return 1.10;
+				case RebornJob.Wit: return 1.05;
+				default: return 1.0;
+			}
+		}
+
+		public static double GetJobDamageTakenMultiplier(RebornJob job, bool isMagic)
+		{
+			switch (job)
+			{
+				case RebornJob.Knight: return isMagic ? 0.90 : 0.85;
+				case RebornJob.Warrior: return isMagic ? 0.95 : 0.92;
+				case RebornJob.Priest: return isMagic ? 0.85 : 0.95;
+				case RebornJob.Seer: return isMagic ? 0.92 : 0.97;
+				default: return 1.0;
+			}
+		}
+
+		public static int GetJobStatusInflictBonus(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Seer: return 15;
+				case RebornJob.Wit: return 8;
+				case RebornJob.Priest: return 5;
+				default: return 0;
+			}
+		}
+
+		public static int GetJobStatusResistBonus(RebornJob job)
+		{
+			switch (job)
+			{
+				case RebornJob.Seer: return 15;
+				case RebornJob.Priest: return 12;
+				case RebornJob.Knight: return 8;
+				case RebornJob.Warrior: return 5;
+				default: return 0;
+			}
+		}
+
+		public static int CalcHealAmount(int matk, double skillPower, int skillLv, RebornJob casterJob)
+		{
+			int safeMatk = Math.Max(0, matk);
+			double safePower = (double.IsNaN(skillPower) || double.IsInfinity(skillPower) || skillPower < 0.0) ? 0.0 : skillPower;
+			int safeLv = Math.Max(1, skillLv);
+			double raw = (safeMatk * 0.8 + safePower * 25.0 + safeLv * 15.0) * GetJobHealMultiplier(casterJob);
+			if (double.IsNaN(raw) || double.IsInfinity(raw) || raw >= (double)int.MaxValue)
+			{
+				return int.MaxValue;
+			}
+			return Math.Max(20, (int)Math.Round(raw));
+		}
+
+		public static int CalcStatusSuccessChance(SkillInfo sk, int casterWis, int targetWis, RebornJob casterJob, RebornJob targetJob)
+		{
+			if (sk == null || sk.StatusType == BattleStatusType.None) return 0;
+			int baseChance = (sk.StatusChance > 0) ? (int)sk.StatusChance : 75;
+			int resistBonus = GetJobStatusResistBonus(targetJob);
+			if (baseChance >= 100 && resistBonus <= 0) return 100;
+			int inflictBonus = GetJobStatusInflictBonus(casterJob);
+			long adj = (long)baseChance + ((long)casterWis - (long)targetWis) / 5L + (long)inflictBonus - (long)resistBonus;
+			int minClamp = (resistBonus > 0) ? 10 : 15;
+			if (adj < minClamp) return minClamp;
+			if (adj > 95) return 95;
+			return (int)adj;
+		}
+
 		private static bool RollStatusSuccess(SkillInfo sk, int casterWis, int targetWis)
 		{
-			if (sk == null || sk.StatusType == BattleStatusType.None) return false;
-			int baseChance = (sk.StatusChance > 0) ? (int)sk.StatusChance : 75;
-			if (baseChance >= 100) return true;
-			int adj = baseChance + (casterWis - targetWis) / 5;
-			adj = Math.Max(15, Math.Min(95, adj));
-			return NextRand(0, 100) < adj;
+			return RollStatusSuccess(sk, casterWis, targetWis, RebornJob.none, RebornJob.none);
+		}
+
+		private static bool RollStatusSuccess(SkillInfo sk, int casterWis, int targetWis, RebornJob casterJob, RebornJob targetJob)
+		{
+			int chance = CalcStatusSuccessChance(sk, casterWis, targetWis, casterJob, targetJob);
+			if (chance <= 0) return false;
+			if (chance >= 100) return true;
+			return NextRand(0, 100) < chance;
 		}
 
 		private static void BroadcastStatusSkipAction(BattleSession session, byte gx, byte gy, BattleStatusType status, int remTurns)
@@ -1992,7 +2112,8 @@ namespace Server
 			int skillLv,
 			double extraMult,
 			MobFighter lockedPrimary,
-			string logPrefix)
+			string logPrefix,
+			RebornJob casterJob = RebornJob.none)
 		{
 			MobFighter primary = lockedPrimary;
 			if (primary == null)
@@ -2042,7 +2163,7 @@ namespace Server
 			{
 				MobFighter target = targets[i];
 				int defStat = isMagic ? target.FullMdef : target.FullDef;
-				int dmg = CalcSkillDamage(stat, defStat, atkElem, target.Element, false, mult, false);
+				int dmg = CalcSkillDamage(stat, defStat, atkElem, target.Element, false, mult, false, casterJob, RebornJob.none, isMagic);
 				target.CurHP = Math.Max(0, target.CurHP - dmg);
 				BattleStatusState targetStatus = GetMobStatus(session, target);
 				if (dmg > 0)
@@ -2059,7 +2180,7 @@ namespace Server
 				{
 					targetStatus.Clear();
 				}
-				else if (sk != null && sk.StatusType != BattleStatusType.None && RollStatusSuccess(sk, 0, 0))
+				else if (sk != null && sk.StatusType != BattleStatusType.None && RollStatusSuccess(sk, 0, 0, casterJob, RebornJob.none))
 				{
 					int stTurns = (sk.StatusTurns > 0) ? (int)sk.StatusTurns : 2;
 					targetStatus.Apply(sk.StatusType, stTurns);
@@ -2118,7 +2239,7 @@ namespace Server
 				double extraMult = (part.AtkBuffTurns > 0 ? 1.30 : 1.0) * comboMult;
 				return BuildOffensiveAttackBlock(
 					session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill,
-					p.FullAtk, p.FullMatk, p.Element, sk, skillLv, extraMult, lockedPrimary, "Player");
+					p.FullAtk, p.FullMatk, p.Element, sk, skillLv, extraMult, lockedPrimary, "Player", p.Job);
 			}
 
 			if (turn.ActorIndex == -1 && part.Pet != null && part.Pet.CurHP > 0)
@@ -2644,7 +2765,7 @@ namespace Server
 				if (partTarget != null)
 				{
 					Player tp = partTarget.Player;
-					dmg = CalcSkillDamage(atkStat, tp.FullDef, actorElem, tp.Element, partTarget.Defending, 1.0, partTarget.ShieldTurns > 0);
+					dmg = CalcSkillDamage(atkStat, tp.FullDef, actorElem, tp.Element, partTarget.Defending, 1.0, partTarget.ShieldTurns > 0, RebornJob.none, tp.Job, false);
 					tp.CurHP = Math.Max(0, tp.CurHP - dmg);
 					if (dmg > 0) partTarget.PlayerStatus.Remove(BattleStatusType.Sleep);
 					if (tp.CurHP <= 0) partTarget.PlayerStatus.Clear();
@@ -2692,7 +2813,7 @@ namespace Server
 			Log(string.Format("{0} confused attack ({1},{2})->({3},{4}) dmg={5}", logPrefix, srcX, srcY, dstX, dstY, dmg));
 		}
 
-		private static void ExecuteReviveSkill(BattleSession session, byte srcX, byte srcY, byte dstX, byte dstY, ushort animSkill, SkillInfo sk, int skillLv, string logPrefix)
+		private static void ExecuteReviveSkill(BattleSession session, byte srcX, byte srcY, byte dstX, byte dstY, ushort animSkill, SkillInfo sk, int skillLv, string logPrefix, RebornJob casterJob = RebornJob.none)
 		{
 			int maxTargets = (sk != null && sk.TargetCount > 1) ? (int)sk.TargetCount : 1;
 			List<BattleTargetResult> results = new List<BattleTargetResult>();
@@ -2709,7 +2830,7 @@ namespace Server
 					if (pt.Player.CurHP <= 0 && pt.GridX == dstX && pt.GridY == dstY)
 					{
 						int fullHp = Math.Max(1, pt.Player.FullHP);
-						double ratio = Math.Min(1.0, 0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0));
+						double ratio = Math.Min(1.0, (0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0)) * GetJobHealMultiplier(casterJob));
 						int revHp = Math.Max(1, Math.Min(fullHp, (int)Math.Round(fullHp * ratio)));
 						pt.Player.CurHP = revHp;
 						pt.PlayerStatus.Clear();
@@ -2725,7 +2846,7 @@ namespace Server
 					else if (pt.Pet != null && pt.Pet.CurHP <= 0 && pt.PetGridX == dstX && pt.PetGridY == dstY)
 					{
 						int fullHp = Math.Max(1, pt.Pet.FullHP);
-						double ratio = Math.Min(1.0, 0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0));
+						double ratio = Math.Min(1.0, (0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0)) * GetJobHealMultiplier(casterJob));
 						int revHp = Math.Max(1, Math.Min(fullHp, (int)Math.Round(fullHp * ratio)));
 						pt.Pet.CurHP = revHp;
 						pt.PetStatus.Clear();
@@ -2748,7 +2869,7 @@ namespace Server
 					if (pt.Player.CurHP <= 0 && !revivedPlayers.Contains(pt))
 					{
 						int fullHp = Math.Max(1, pt.Player.FullHP);
-						double ratio = Math.Min(1.0, 0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0));
+						double ratio = Math.Min(1.0, (0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0)) * GetJobHealMultiplier(casterJob));
 						int revHp = Math.Max(1, Math.Min(fullHp, (int)Math.Round(fullHp * ratio)));
 						pt.Player.CurHP = revHp;
 						pt.PlayerStatus.Clear();
@@ -2764,7 +2885,7 @@ namespace Server
 					if (results.Count < maxTargets && pt.Pet != null && pt.Pet.CurHP <= 0 && !revivedPets.Contains(pt))
 					{
 						int fullHp = Math.Max(1, pt.Pet.FullHP);
-						double ratio = Math.Min(1.0, 0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0));
+						double ratio = Math.Min(1.0, (0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0)) * GetJobHealMultiplier(casterJob));
 						int revHp = Math.Max(1, Math.Min(fullHp, (int)Math.Round(fullHp * ratio)));
 						pt.Pet.CurHP = revHp;
 						pt.PetStatus.Clear();
@@ -2812,7 +2933,7 @@ namespace Server
 			}
 		}
 
-		private static void ExecutePureStatusSkillOnMobs(BattleSession session, byte srcX, byte srcY, byte dstX, byte dstY, ushort animSkill, SkillInfo sk, int casterWis, string logPrefix)
+		private static void ExecutePureStatusSkillOnMobs(BattleSession session, byte srcX, byte srcY, byte dstX, byte dstY, ushort animSkill, SkillInfo sk, int casterWis, string logPrefix, RebornJob casterJob = RebornJob.none)
 		{
 			MobFighter primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == dstX && m.GridY == dstY);
 			if (primary == null)
@@ -2839,7 +2960,7 @@ namespace Server
 			for (int i = 0; i < targets.Count; i++)
 			{
 				MobFighter t = targets[i];
-				bool applied = RollStatusSuccess(sk, casterWis, t.FullMdef / 2);
+				bool applied = RollStatusSuccess(sk, casterWis, t.FullMdef / 2, casterJob, RebornJob.none);
 				BattleTargetResult tr = new BattleTargetResult();
 				tr.DstX = t.GridX;
 				tr.DstY = t.GridY;
@@ -2893,7 +3014,7 @@ namespace Server
 			// Revive skills (EffectType == 8 / 11051)
 			if (sk != null && sk.IsReviveSkill())
 			{
-				ExecuteReviveSkill(session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill, sk, skillLv, "Player " + p.CharID);
+				ExecuteReviveSkill(session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill, sk, skillLv, "Player " + p.CharID, p.Job);
 				return;
 			}
 
@@ -2941,14 +3062,14 @@ namespace Server
 			if (sk != null && sk.StatusType != BattleStatusType.None &&
 				(sk.EffectType == 3 || sk.EffectType == 5 || sk.EffectType == 13 || sk.Power <= 1.0))
 			{
-				ExecutePureStatusSkillOnMobs(session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill, sk, p.Wis, "Player " + p.CharID);
+				ExecutePureStatusSkillOnMobs(session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill, sk, p.Wis, "Player " + p.CharID, p.Job);
 				return;
 			}
 
 			// Healing skills (7 = HP heal, 6 = SP restore)
 			if (sk != null && (sk.EffectType == 7 || sk.EffectType == 6))
 			{
-				int amount = Math.Max(20, (int)Math.Round(p.FullMatk * 0.8 + sk.Power * 25.0 + skillLv * 15.0));
+				int amount = CalcHealAmount(p.FullMatk, sk.Power, skillLv, p.Job);
 				byte statType = (sk.EffectType == 6) ? (byte)26 : (byte)25;
 				if (statType == 26)
 				{
@@ -3007,7 +3128,7 @@ namespace Server
 			ComboActionBlock block = BuildOffensiveAttackBlock(
 				session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill,
 				p.FullAtk, p.FullMatk, p.Element, sk, skillLv,
-				(part.AtkBuffTurns > 0 ? 1.30 : 1.0), null, "Player");
+				(part.AtkBuffTurns > 0 ? 1.30 : 1.0), null, "Player", p.Job);
 			if (block != null)
 			{
 				BroadcastMultiAction(session, block.SrcX, block.SrcY, block.SkillId, block.Targets);
@@ -3062,7 +3183,8 @@ namespace Server
 			{
 				int turns = (chosenStatusSkill.StatusTurns > 0) ? (int)chosenStatusSkill.StatusTurns : 2;
 				int targetWis = hitPet ? targetPart.Pet.Wis : targetPart.Player.Wis;
-				bool applied = RollStatusSuccess(chosenStatusSkill, mob.FullMdef / 2, targetWis);
+				RebornJob targetJob = hitPet ? RebornJob.none : targetPart.Player.Job;
+				bool applied = RollStatusSuccess(chosenStatusSkill, mob.FullMdef / 2, targetWis, RebornJob.none, targetJob);
 				byte dstX = hitPet ? targetPart.PetGridX : targetPart.GridX;
 				byte dstY = hitPet ? targetPart.PetGridY : targetPart.GridY;
 				if (applied)
@@ -3095,7 +3217,7 @@ namespace Server
 				Player tp = targetPart.Player;
 				int atkStat = isMagic ? mob.FullMatk : mob.FullAtk;
 				int defStat = isMagic ? tp.FullMdef : tp.FullDef;
-				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, tp.Element, targetPart.Defending, mult, targetPart.ShieldTurns > 0);
+				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, tp.Element, targetPart.Defending, mult, targetPart.ShieldTurns > 0, RebornJob.none, tp.Job, isMagic);
 				tp.CurHP = Math.Max(0, tp.CurHP - dmg);
 				if (dmg > 0) targetPart.PlayerStatus.Remove(BattleStatusType.Sleep);
 				if (tp.CurHP <= 0) targetPart.PlayerStatus.Clear();
@@ -3474,8 +3596,36 @@ namespace Server
 
 		public static int CalcSkillDamage(int atk, int def, Affinity hitter, Affinity target, bool targetDefending, double skillMult, bool shieldActive)
 		{
+			return CalcSkillDamage(atk, def, hitter, target, targetDefending, skillMult, shieldActive, RebornJob.none, RebornJob.none, false);
+		}
+
+		public static int CalcSkillDamage(
+			int atk,
+			int def,
+			Affinity hitter,
+			Affinity target,
+			bool targetDefending,
+			double skillMult,
+			bool shieldActive,
+			RebornJob attackerJob,
+			RebornJob targetJob,
+			bool isMagic)
+		{
+			int safeAtk = Math.Max(0, atk);
+			int safeDef = Math.Max(0, def);
+			double safeSkillMult = (double.IsNaN(skillMult) || double.IsInfinity(skillMult) || skillMult < 0.0) ? 0.0 : skillMult;
+			double jobAtkMult = isMagic ? GetJobMagicDamageMultiplier(attackerJob) : GetJobPhysicalDamageMultiplier(attackerJob);
+			if (!isMagic)
+			{
+				double critChance = GetJobCritChance(attackerJob);
+				if (critChance > 0.0 && NextDouble() < critChance)
+				{
+					jobAtkMult *= GetJobCritDamageMultiplier(attackerJob);
+				}
+			}
+			double jobDefMult = GetJobDamageTakenMultiplier(targetJob, isMagic);
 			double elem = GetElementMultiplier(hitter, target);
-			double raw = (atk * (0.85 + NextDouble() * 0.35) * skillMult - def * 0.65) * elem;
+			double raw = ((double)safeAtk * (0.85 + NextDouble() * 0.35) * safeSkillMult * jobAtkMult - (double)safeDef * 0.65) * elem;
 			if (targetDefending)
 			{
 				raw *= 0.5;
@@ -3483,6 +3633,15 @@ namespace Server
 			if (shieldActive)
 			{
 				raw *= 0.65;
+			}
+			raw *= jobDefMult;
+			if (double.IsNaN(raw) || double.IsInfinity(raw))
+			{
+				return 1;
+			}
+			if (raw >= (double)int.MaxValue)
+			{
+				return int.MaxValue;
 			}
 			int dmg = (int)Math.Round(raw);
 			if (dmg < 1) dmg = NextRand(1, 5);

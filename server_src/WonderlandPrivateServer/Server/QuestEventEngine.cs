@@ -952,6 +952,32 @@ namespace Server
 					continue;
 				}
 
+				if (ss.dialogPtr == 1 && ss.d1 == 5)
+				{
+					ushort recMap = (p.CurMap != null && !(p.CurMap is Tent) && p.CurMap.MapID > 0 && p.CurMap.MapID <= ushort.MaxValue)
+						? (ushort)p.CurMap.MapID
+						: session.MapId;
+					if (recMap > 0)
+					{
+						p.SetRecordPoint(recMap, p.CurX, p.CurY);
+						session.MutatedState = true;
+						if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
+						{
+							cGlobal.gCharacterDataBase.UpdateRecordPoint(p.CharID, recMap, p.CurX, p.CurY);
+						}
+						if (Player.OnPlayerDirty != null && p.CharID > 0)
+						{
+							try { Player.OnPlayerDirty(p.CharID, p); } catch { }
+						}
+						Log(string.Format("SetRecordPoint char={0} map={1} x={2} y={3}", p.CharID, recMap, p.CurX, p.CurY));
+					}
+					else
+					{
+						Log(string.Format("SetRecordPointSkip char={0} map=0", p.CharID));
+					}
+					continue;
+				}
+
 				if (ss.dialogPtr == 1 && ss.d1 == 11 && ss.d2 > 0 && p.Inv != null)
 				{
 					int added = p.Inv.AddItem(ss.d2, 1);
@@ -1150,14 +1176,15 @@ namespace Server
 					continue;
 				}
 
-				if (ss.dialogPtr == 1 && ss.d1 == 7)
+				if (ss.dialogPtr == 1 && (ss.d1 == 6 || ss.d1 == 7))
 				{
-					Log(string.Format("SkipAction dp=1 d1=7 map={0} click={1} d2={2} d3={3} d4={4}",
-						session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4));
+					Log(string.Format("SkipAction dp=1 d1={0} map={1} click={2} d2={3} d3={4} d4={5}",
+						ss.d1, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4));
 					continue;
 				}
 
-				if (ss.dialogPtr == 13 || ss.dialogPtr == 17)
+				if (ss.dialogPtr == 11 || ss.dialogPtr == 12 || ss.dialogPtr == 13
+					|| ss.dialogPtr == 15 || ss.dialogPtr == 16 || ss.dialogPtr == 17)
 				{
 					Log(string.Format("SkipAction dp={0} d1={1} map={2} click={3} d2={4} d3={5} d4={6} dw1={7}",
 						ss.dialogPtr, ss.d1, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4, ss.dw1));

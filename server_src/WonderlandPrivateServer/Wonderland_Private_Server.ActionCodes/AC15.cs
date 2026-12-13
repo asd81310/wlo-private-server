@@ -33,6 +33,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (sub == 2)
 				{
 					// Client release pet (verified send_ac15_subs.asm L2-38: AC=15, sub=2, slot)
+					if (r.GetPtr() >= r.Count) return;
 					byte slot = r.Unpack8();
 					if (!BattleManager.IsInBattle(p.CharID) && slot >= 1 && slot <= 4)
 					{
@@ -126,6 +127,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				else if (sub == 11)
 				{
 					// Client mount pet (send15[11]: AC=15, sub=11, slot, npcId)
+					if (r.GetPtr() >= r.Count) return;
 					byte slot = r.Unpack8();
 					uint npcId = (r.GetPtr() + 4 <= r.Count) ? r.Unpack32() : 0u;
 					if (!BattleManager.IsInBattle(p.CharID))
@@ -145,7 +147,11 @@ namespace Wonderland_Private_Server.ActionCodes
 						}
 						if (slot >= 1 && slot <= 4)
 						{
-							p.MountPet(slot, true);
+							PetData mountTarget = p.GetPet(slot);
+							if (mountTarget != null && !mountTarget.IsDead)
+							{
+								p.MountPet(slot, true);
+							}
 						}
 					}
 				}

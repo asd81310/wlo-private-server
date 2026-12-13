@@ -1048,6 +1048,146 @@ namespace Game
 			return true;
 		}
 
+		public bool OnPetDeath(byte slot, byte amityLoss = PetData.DefaultDeathAmityPenalty, bool notifyClient = true)
+		{
+			if (slot < 1 || slot > 4) return false;
+			PetData pet = null;
+			bool wasMounted = false;
+			lock (_petLock)
+			{
+				pet = _pets[slot - 1];
+				if (pet == null) return false;
+				pet.ApplyDeathPenalty(amityLoss);
+				wasMounted = (_mountedPetSlot == slot);
+			}
+			if (wasMounted)
+			{
+				DismountPet(notifyClient);
+			}
+			SavePetsNow();
+			if (notifyClient && m_socket != null)
+			{
+				SendPetStat(pet.Slot, 25, 0, 0);
+				SendPetAllStats(pet);
+			}
+			return true;
+		}
+
+		public bool RevivePet(byte slot, int hpAmount = 0, int spAmount = 0, bool fullRestore = false, bool notifyClient = true)
+		{
+			if (slot < 1 || slot > 4) return false;
+			PetData pet = null;
+			lock (_petLock)
+			{
+				pet = _pets[slot - 1];
+				if (pet == null) return false;
+				if (fullRestore)
+				{
+					pet.FullRestore();
+				}
+				else
+				{
+					pet.Revive(hpAmount, spAmount);
+				}
+			}
+			SavePetsNow();
+			if (notifyClient && m_socket != null)
+			{
+				SendPetStat(pet.Slot, 25, Math.Max(0, pet.CurHP), 0);
+				SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
+			}
+			return true;
+		}
+
+		public int ReviveAllPets(bool fullRestore = true, bool notifyClient = true)
+		{
+			List<PetData> restored = new List<PetData>(4);
+			lock (_petLock)
+			{
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					PetData pet = _pets[i];
+					if (pet == null) continue;
+					if (fullRestore)
+					{
+						pet.FullRestore();
+					}
+					else if (pet.IsDead)
+					{
+						pet.Revive(0, 0);
+					}
+					restored.Add(pet);
+				}
+			}
+			if (restored.Count == 0) return 0;
+			SavePetsNow();
+			if (notifyClient && m_socket != null)
+			{
+				for (int i = 0; i < restored.Count; i++)
+				{
+					SendPetStat(restored[i].Slot, 25, Math.Max(0, restored[i].CurHP), 0);
+					SendPetStat(restored[i].Slot, 26, Math.Max(0, restored[i].CurSP), 0);
+				}
+			}
+			return restored.Count;
+		}
+
+		public bool PerformPetReborn(byte slot, byte targetJob)
+		{
+			if (slot < 1 || slot > 4) return false;
+			PetData pet = null;
+			lock (_petLock)
+			{
+				pet = _pets[slot - 1];
+				if (pet == null) return false;
+				if (!pet.PerformReborn(targetJob)) return false;
+			}
+			SavePetsNow();
+			if (m_socket != null)
+			{
+				SendPetAllStats(pet);
+			}
+			if (OnPlayerDirty != null && CharID > 0)
+			{
+				try { OnPlayerDirty(CharID, this); } catch { }
+			}
+			return true;
+		}
+
+		public bool AddPetSkillExp(
+			byte slot,
+			ushort skillId,
+			uint gain,
+			Func<byte, uint> cumulativeExpForLevel,
+			Func<ushort, byte> maxLevelResolver,
+			bool notifyClient = true)
+		{
+			if (slot < 1 || slot > 4) return false;
+			PetData pet = null;
+			byte newLv = 0;
+			uint newExp = 0u;
+			bool leveledUp = false;
+			lock (_petLock)
+			{
+				pet = _pets[slot - 1];
+				if (pet == null) return false;
+				if (!pet.AddSkillExp(skillId, gain, cumulativeExpForLevel, maxLevelResolver, out newLv, out newExp, out leveledUp))
+				{
+					return false;
+				}
+			}
+			SavePetsNow();
+			if (notifyClient && m_socket != null)
+			{
+				if (leveledUp)
+				{
+					SendPetStat(pet.Slot, 110, (int)newLv, (int)skillId);
+				}
+				SendPetStat(pet.Slot, 111, (int)newExp, (int)skillId);
+			}
+			return true;
+		}
+
 		public void SavePetsNow()
 		{
 			Action<uint, List<PetData>> cb = OnPetsSaved;
@@ -1177,6 +1317,11 @@ namespace Game
 		public void SendRestPet()
 		{
 			Send(Tools.FromFormat("bb", 19, 2));
+			if (CurMap != null)
+			{
+				// Client RECV AC=19 sub=7 (FUN_007fdcd0): broadcast pet recall to map
+				CurMap.Broadcast(Tools.FromFormat("bbd", 19, 7, CharID), "Ex", CharID);
+			}
 		}
 
 		public void SendMountPet(byte slot, uint npcId)
@@ -1247,7 +1392,7 @@ namespace Game
 			uint npcId = 0;
 			lock (_petLock)
 			{
-				if (_pets[slot - 1] == null) return false;
+				if (_pets[slot - 1] == null || _pets[slot - 1].IsDead) return false;
 				_mountedPetSlot = slot;
 				npcId = _pets[slot - 1].NpcID;
 			}

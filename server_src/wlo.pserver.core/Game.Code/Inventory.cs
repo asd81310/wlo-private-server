@@ -212,8 +212,41 @@ namespace Game.Code
 			}
 		}
 
+		private bool MatchesActiveVehicleSlot(byte slot)
+		{
+			if (owner == null || owner.ActiveVehicleId == 0 || slot < 1 || slot > 50)
+			{
+				return false;
+			}
+			if (owner.MatchesVehicleItem(slot, owner.ActiveVehicleId))
+			{
+				return true;
+			}
+			return owner.ActiveVehicleItemId != 0 && owner.MatchesVehicleItem(slot, owner.ActiveVehicleItemId);
+		}
+
+		private bool IsMountedVehicleSlot(byte slot)
+		{
+			if (!MatchesActiveVehicleSlot(slot))
+			{
+				return false;
+			}
+			if (owner.ActiveVehicleSlot == slot)
+			{
+				return true;
+			}
+			if (owner.ActiveVehicleSlot >= 1 && owner.ActiveVehicleSlot <= 50 && MatchesActiveVehicleSlot(owner.ActiveVehicleSlot))
+			{
+				return false;
+			}
+			return true;
+		}
+
 		public InvItem RemoveItem(byte at, byte ammt, bool senddata = true)
 		{
+			InvItem invItem = null;
+			bool dismountAfter = false;
+			byte dismountSlot = 0;
 			lock (mylock)
 			{
 				if (at < 1 || at > 50 || ammt == 0)
@@ -225,7 +258,7 @@ namespace Game.Code
 					return null;
 				}
 				byte actual = Math.Min(ammt, this[at].Ammt);
-				InvItem invItem = new InvItem();
+				invItem = new InvItem();
 				invItem.CopyFrom(this[at]);
 				invItem.Ammt = actual;
 				try
@@ -233,6 +266,11 @@ namespace Game.Code
 					int remaining = this[at].Ammt - actual;
 					if (remaining <= 0)
 					{
+						if (senddata && IsMountedVehicleSlot(at))
+						{
+							dismountAfter = true;
+							dismountSlot = at;
+						}
 						int h = Math.Max(1, invItem.Height);
 						int w = Math.Max(1, invItem.Width);
 						byte[] array = NumbertoMatrix(at);
@@ -269,14 +307,18 @@ namespace Game.Code
 					{
 						owner.Send(Tools.FromFormat("bbbb", 23, 9, at, actual));
 					}
-					return invItem;
 				}
 				catch (Exception ex)
 				{
 					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "RemoveItem", "d:\\Wonderland-Private-Server-Develop\\wlo.pserver.core\\Game\\Inventory.cs", 169));
+					return null;
 				}
-				return null;
 			}
+			if (dismountAfter && owner != null)
+			{
+				owner.DismountVehicle(true, dismountSlot);
+			}
+			return invItem;
 		}
 
 		private PhxItemInfo ResolveItemInfo(ushort ID)
@@ -640,7 +682,7 @@ namespace Game.Code
 				{
 					byte actual = Math.Min(b4, this[b3].Ammt);
 					ushort iid = this[b3].ItemID;
-					if (owner != null && owner.ActiveVehicleId != 0 && (owner.ActiveVehicleSlot == b3 || owner.ActiveVehicleId == iid))
+					if (IsMountedVehicleSlot(b3))
 					{
 						owner.DismountVehicle(true, b3);
 					}
