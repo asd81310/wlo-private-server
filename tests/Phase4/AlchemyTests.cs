@@ -806,4 +806,56 @@ static partial class Phase4Tests
 			p1.Inv[3].ItemID == 10002 && p1.Inv[3].Ammt == 2,
 			"Full-bag rejection preserved catalyst book 34009 and all materials intact");
 	}
+
+	public static void T110_Pet_EquipForgeAndSocketPreservedAndApplied(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 110] Pet Equipment Forge & Socket Bonus Calculation, Unequip Preservation & DB Serialization");
+		Player p1 = c.P1;
+		p1.Inv.RemoveAll(true);
+		for (byte s = 1; s <= 4; s++)
+		{
+			PetData oldPet = p1.GetPet(s);
+			if (oldPet != null) p1.RemovePetByNpcId(oldPet.NpcID, false);
+		}
+
+		PetData pet = PetHelper.CreateByNpcId(14081); // Niss (no starter equip)
+		Assert(pet != null && p1.AddPet(pet, false), "110a Created Niss with no starter equip");
+		int baseAtk = pet.FullAtk;
+		int baseSpd = pet.FullSpd;
+
+		// 1. Place 22166 雪白貓耳 (ATK+30, SPD+20) forged +10 and socketed with 61044 in bag slot 1
+		p1.Inv.AddItem((ushort)22166, 1);
+		p1.Inv[1].Forge = 10;
+		p1.Inv[1].SocketID = 61044;
+
+		Assert(AC23.ProcessPetEquip(p1, pet.Slot, 1), "110b Equipped forged 22166 (+10) onto pet");
+		Assert(pet.EquipIds[0] == 22166 && pet.EquipForges[0] == 10 && pet.EquipSockets[0] == 61044,
+			"110b PetData stored EquipIds=22166, EquipForges=10, EquipSockets=61044");
+		// 22166 has 2 positive stats (ATK+30, SPD+20) -> Forge +10 adds +10 to each (plus gem bonus)
+		Assert(pet.FullAtk >= baseAtk + 40 && pet.FullSpd >= baseSpd + 30,
+			"110b Pet FullAtk (" + pet.FullAtk + " vs base " + baseAtk + ") & FullSpd (" + pet.FullSpd + " vs base " + baseSpd + ") include +10 Forge bonus");
+
+		// 2. SerializeEquips / DeserializeEquips round-trip preserves Forge & Socket
+		string ser = pet.SerializeEquips();
+		PetData loaded = new PetData();
+		loaded.DeserializeEquips(ser);
+		Assert(loaded.EquipIds[0] == 22166 && loaded.EquipForges[0] == 10 && loaded.EquipSockets[0] == 61044,
+			"110c SerializeEquips/DeserializeEquips preserved Forge=10 & Socket=61044 (" + ser + ")");
+
+		// 3. EquipLogin packet carries Forge=10 and SocketID=61044
+		DrainOutgoingPackets(p1);
+		p1.SendPetEquipLogin(pet.Slot, 22166, 0, 10, 0, 61044, 0);
+		List<byte[]> eqPkts = DrainOutgoingPackets(p1);
+		byte[] rawEq = (eqPkts.Count > 0) ? eqPkts[0] : null;
+		Assert(rawEq != null && rawEq.Length >= 14 && rawEq[4] == 23 && rawEq[5] == 24 && rawEq[10] == 10 &&
+			(ushort)(rawEq[12] | (rawEq[13] << 8)) == 61044,
+			"110c AC 23,24 EquipLogin packet encodes Forge=10 and SocketID=61044");
+
+		// 4. Unequipping back to bag preserves Forge=10 & SocketID=61044 and removes bonus from pet
+		Assert(AC23.ProcessPetUnequip(p1, pet.Slot, 1, 1), "110d Unequipped 22166 back to bag slot 1");
+		Assert(p1.Inv[1].ItemID == 22166 && p1.Inv[1].Forge == 10 && p1.Inv[1].SocketID == 61044,
+			"110d Unequipped bag item preserved Forge=10 & SocketID=61044");
+		Assert(pet.FullAtk == baseAtk && pet.FullSpd == baseSpd,
+			"110d Pet stats returned to exact base values after unequip");
+	}
 }

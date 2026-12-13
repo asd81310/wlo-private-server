@@ -65,19 +65,24 @@ namespace Network.Packets
 
 		public static SendPacket EquipLogin(byte petSlot, ushort itemId, byte damage)
 		{
+			return EquipLogin(petSlot, itemId, damage, 0, 0, 0, 0);
+		}
+
+		public static SendPacket EquipLogin(byte petSlot, ushort itemId, byte damage, byte forge, byte bombId, ushort socketId, ushort sewId)
+		{
 			SendPacket pkt = new SendPacket(17652);
 			pkt.Pack8(23);
 			pkt.Pack8(24);
 			pkt.Pack8(petSlot);
 			pkt.Pack16(itemId);
 			pkt.Pack8(damage);
-			pkt.Pack8(0);
-			pkt.Pack8(0);
-			pkt.Pack16(0);
+			pkt.Pack8(forge);
+			pkt.Pack8(bombId);
+			pkt.Pack16(socketId);
 			pkt.PackArray(new byte[8]);
 			pkt.Pack8(0);
 			pkt.Pack8(0);
-			pkt.Pack16(0);
+			pkt.Pack16(sewId);
 			pkt.Pack8(0);
 			pkt.Pack8(0);
 			return pkt;

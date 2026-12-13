@@ -909,14 +909,23 @@ namespace Wonderland_Private_Server.ActionCodes
 
 			ushort newId = bagItem.ItemID;
 			byte newDmg = bagItem.Damage;
+			byte newForge = bagItem.Forge;
+			byte newBombId = bagItem.BombID;
+			ushort newSocketId = bagItem.SocketID;
+			ushort newSewId = bagItem.SewID;
 			InvItem removed = p.Inv.RemoveItem(bagSlot, 1, false);
 			if (removed == null || removed.ItemID == 0) return false;
 
-			ushort oldId = (pet.EquipIds != null) ? pet.EquipIds[wearAt - 1] : (ushort)0;
-			byte oldDmg = (pet.EquipDamages != null) ? pet.EquipDamages[wearAt - 1] : (byte)0;
+			pet.EnsureArrays();
+			ushort oldId = pet.EquipIds[wearAt - 1];
+			byte oldDmg = pet.EquipDamages[wearAt - 1];
+			byte oldForge = pet.EquipForges[wearAt - 1];
+			byte oldBombId = pet.EquipBombIds[wearAt - 1];
+			ushort oldSocketId = pet.EquipSockets[wearAt - 1];
+			ushort oldSewId = pet.EquipSewIds[wearAt - 1];
 			if (oldId > 0)
 			{
-				InvItem oldInv = CreateInvItem(oldId, oldDmg);
+				InvItem oldInv = CreateInvItem(oldId, oldDmg, oldForge, oldBombId, oldSocketId, oldSewId);
 				if (p.Inv.AddItem(oldInv, bagSlot, false) <= 0)
 				{
 					p.Inv.AddItem(removed, bagSlot, false);
@@ -924,10 +933,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 			}
 
-			if (pet.EquipIds == null || pet.EquipIds.Length < 6) pet.EquipIds = new ushort[6];
-			if (pet.EquipDamages == null || pet.EquipDamages.Length < 6) pet.EquipDamages = new byte[6];
-			pet.EquipIds[wearAt - 1] = newId;
-			pet.EquipDamages[wearAt - 1] = newDmg;
+			pet.SetEquip(wearAt, newId, newDmg, newForge, newBombId, newSocketId, newSewId);
 
 			PetHelper.RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
 			p.SavePetsNow();
@@ -985,8 +991,13 @@ namespace Wonderland_Private_Server.ActionCodes
 					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot));
 				return false;
 			}
+			pet.EnsureArrays();
 			ushort eqId = pet.EquipIds[eqSlot - 1];
-			byte eqDmg = (pet.EquipDamages != null) ? pet.EquipDamages[eqSlot - 1] : (byte)0;
+			byte eqDmg = pet.EquipDamages[eqSlot - 1];
+			byte eqForge = pet.EquipForges[eqSlot - 1];
+			byte eqBombId = pet.EquipBombIds[eqSlot - 1];
+			ushort eqSocketId = pet.EquipSockets[eqSlot - 1];
+			ushort eqSewId = pet.EquipSewIds[eqSlot - 1];
 			if (eqId == 0)
 			{
 				Log(string.Format("[{0}] PetUnequip FAIL eqId=0 char={1} petSlot={2} eqSlot={3}",
@@ -994,7 +1005,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				return false;
 			}
 
-			InvItem eqInv = CreateInvItem(eqId, eqDmg);
+			InvItem eqInv = CreateInvItem(eqId, eqDmg, eqForge, eqBombId, eqSocketId, eqSewId);
 			byte dstSlot = 0;
 			if (p.Inv[bagSlot].ItemID == 0 && p.Inv[bagSlot].Parent == 0 && p.Inv.CanPlace(bagSlot, eqInv))
 			{
@@ -1027,8 +1038,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				return false;
 			}
 
-			pet.EquipIds[eqSlot - 1] = 0;
-			if (pet.EquipDamages != null) pet.EquipDamages[eqSlot - 1] = 0;
+			pet.SetEquip(eqSlot, 0, 0, 0, 0, 0, 0);
 
 			PetHelper.RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
 			p.SavePetsNow();
@@ -1046,6 +1056,11 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private static InvItem CreateInvItem(ushort itemId, byte damage)
 		{
+			return CreateInvItem(itemId, damage, 0, 0, 0, 0);
+		}
+
+		private static InvItem CreateInvItem(ushort itemId, byte damage, byte forge, byte bombId, ushort socketId, ushort sewId)
+		{
 			InvItem inv = new InvItem();
 			PhxItemInfo info = (global::System.cGlobal.ItemDatManager != null) ? global::System.cGlobal.ItemDatManager.GetItemByID(itemId) : null;
 			if (info == null)
@@ -1056,6 +1071,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			inv.CopyFrom(info);
 			inv.Ammt = 1;
 			inv.Damage = damage;
+			inv.Forge = forge;
+			inv.BombID = bombId;
+			inv.SocketID = socketId;
+			inv.SewID = sewId;
 			return inv;
 		}
 

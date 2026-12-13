@@ -40,6 +40,10 @@ namespace Game
 		public bool IsActive;
 		public ushort[] EquipIds = new ushort[6];
 		public byte[] EquipDamages = new byte[6];
+		public byte[] EquipForges = new byte[6];
+		public byte[] EquipBombIds = new byte[6];
+		public ushort[] EquipSockets = new ushort[6];
+		public ushort[] EquipSewIds = new ushort[6];
 		public int EquipMaxHP;
 		public int EquipMaxSP;
 		public int EquipAtk;
@@ -125,6 +129,46 @@ namespace Game
 				}
 				EquipDamages = next;
 			}
+			if (EquipForges == null || EquipForges.Length < EquipSlotCount)
+			{
+				byte[] next = new byte[EquipSlotCount];
+				if (EquipForges != null)
+				{
+					int n = Math.Min(EquipForges.Length, EquipSlotCount);
+					for (int i = 0; i < n; i++) next[i] = EquipForges[i];
+				}
+				EquipForges = next;
+			}
+			if (EquipBombIds == null || EquipBombIds.Length < EquipSlotCount)
+			{
+				byte[] next = new byte[EquipSlotCount];
+				if (EquipBombIds != null)
+				{
+					int n = Math.Min(EquipBombIds.Length, EquipSlotCount);
+					for (int i = 0; i < n; i++) next[i] = EquipBombIds[i];
+				}
+				EquipBombIds = next;
+			}
+			if (EquipSockets == null || EquipSockets.Length < EquipSlotCount)
+			{
+				ushort[] next = new ushort[EquipSlotCount];
+				if (EquipSockets != null)
+				{
+					int n = Math.Min(EquipSockets.Length, EquipSlotCount);
+					for (int i = 0; i < n; i++) next[i] = EquipSockets[i];
+				}
+				EquipSockets = next;
+			}
+			if (EquipSewIds == null || EquipSewIds.Length < EquipSlotCount)
+			{
+				ushort[] next = new ushort[EquipSlotCount];
+				if (EquipSewIds != null)
+				{
+					int n = Math.Min(EquipSewIds.Length, EquipSlotCount);
+					for (int i = 0; i < n; i++) next[i] = EquipSewIds[i];
+				}
+				EquipSewIds = next;
+			}
 			if (SkillIDs == null || SkillIDs.Length < SkillSlotCount)
 			{
 				ushort[] next = new ushort[SkillSlotCount];
@@ -170,10 +214,20 @@ namespace Game
 
 		public bool SetEquip(byte equipSlot, ushort itemId, byte damage)
 		{
+			return SetEquip(equipSlot, itemId, damage, 0, 0, 0, 0);
+		}
+
+		public bool SetEquip(byte equipSlot, ushort itemId, byte damage, byte forge, byte bombId, ushort socketId, ushort sewId)
+		{
 			if (equipSlot < 1 || equipSlot > EquipSlotCount) return false;
 			EnsureArrays();
-			EquipIds[equipSlot - 1] = itemId;
-			EquipDamages[equipSlot - 1] = (itemId == 0) ? (byte)0 : damage;
+			int idx = equipSlot - 1;
+			EquipIds[idx] = itemId;
+			EquipDamages[idx] = (itemId == 0) ? (byte)0 : damage;
+			EquipForges[idx] = (itemId == 0) ? (byte)0 : forge;
+			EquipBombIds[idx] = (itemId == 0) ? (byte)0 : bombId;
+			EquipSockets[idx] = (itemId == 0) ? (ushort)0 : socketId;
+			EquipSewIds[idx] = (itemId == 0) ? (ushort)0 : sewId;
 			return true;
 		}
 
@@ -215,10 +269,30 @@ namespace Game
 					if (iid == 0) continue;
 					PhxItemInfo info = itemDat.GetItemByID(iid);
 					if (info == null || info.ItemID == 0 || info.StatusType == null || info.StatusUp == null) continue;
-					for (int j = 0; j < 2 && j < info.StatusType.Length && j < info.StatusUp.Length; j++)
+
+					byte forge = (EquipForges != null && i < EquipForges.Length) ? EquipForges[i] : (byte)0;
+					ushort socketId = (EquipSockets != null && i < EquipSockets.Length) ? EquipSockets[i] : (ushort)0;
+
+					int posStatSlots = 0;
+					int stLen = Math.Min(info.StatusType.Length, info.StatusUp.Length);
+					for (int j = 0; j < stLen; j++)
+					{
+						ushort st = info.StatusType[j];
+						if ((st == 207 || st == 208 || st == 210 || st == 211 || st == 214 || st == 215 || st == 216) && info.StatusUp[j] > 100)
+						{
+							posStatSlots++;
+						}
+					}
+					int forgePerStat = (forge > 0) ? ((posStatSlots <= 1) ? ((int)forge * 2) : (int)forge) : 0;
+
+					for (int j = 0; j < 2 && j < stLen; j++)
 					{
 						if (info.StatusUp[j] <= 0) continue;
 						long bonus = (long)info.StatusUp[j] - 100L;
+						if (forgePerStat > 0 && bonus > 0L)
+						{
+							bonus += (long)forgePerStat;
+						}
 						switch (info.StatusType[j])
 						{
 							case 207: hp += bonus; break;
@@ -228,6 +302,72 @@ namespace Game
 							case 214: spd += bonus; break;
 							case 215: matk += bonus; break;
 							case 216: mdef += bonus; break;
+						}
+					}
+
+					if (socketId != 0)
+					{
+						PhxItemInfo jewel = itemDat.GetItemByID(socketId);
+						if (jewel != null && jewel.StatusType != null && jewel.StatusUp != null)
+						{
+							bool appliedDirect = false;
+							int jLen = Math.Min(jewel.StatusType.Length, jewel.StatusUp.Length);
+							for (int j = 0; j < jLen; j++)
+							{
+								if (jewel.StatusUp[j] > 100)
+								{
+									long jBonus = (long)jewel.StatusUp[j] - 100L;
+									switch (jewel.StatusType[j])
+									{
+										case 207: hp += jBonus; appliedDirect = true; break;
+										case 208: sp += jBonus; appliedDirect = true; break;
+										case 210: atk += jBonus; appliedDirect = true; break;
+										case 211: def += jBonus; appliedDirect = true; break;
+										case 214: spd += jBonus; appliedDirect = true; break;
+										case 215: matk += jBonus; appliedDirect = true; break;
+										case 216: mdef += jBonus; appliedDirect = true; break;
+									}
+								}
+							}
+							if (!appliedDirect && jewel.ItemType == 52)
+							{
+								byte[] combatStats = new byte[5] { 210, 211, 214, 215, 216 };
+								int posCount = 0;
+								int firstPosIdx = -1;
+								bool[] hasPos = new bool[5];
+								for (int ci = 0; ci < combatStats.Length; ci++)
+								{
+									for (int j = 0; j < stLen; j++)
+									{
+										if (info.StatusType[j] == combatStats[ci] && info.StatusUp[j] > 100)
+										{
+											hasPos[ci] = true;
+											if (firstPosIdx < 0) firstPosIdx = ci;
+											posCount++;
+											break;
+										}
+									}
+								}
+								int totalPts = Math.Max(1, (int)jewel.rank) * 2;
+								if (posCount > 0)
+								{
+									int per = totalPts / posCount;
+									int rem = totalPts % posCount;
+									for (int ci = 0; ci < combatStats.Length; ci++)
+									{
+										if (!hasPos[ci]) continue;
+										int add = per + ((ci == firstPosIdx) ? rem : 0);
+										switch (combatStats[ci])
+										{
+											case 210: atk += add; break;
+											case 211: def += add; break;
+											case 214: spd += add; break;
+											case 215: matk += add; break;
+											case 216: mdef += add; break;
+										}
+									}
+								}
+							}
 						}
 					}
 				}
@@ -512,7 +652,18 @@ namespace Game
 				{
 					if (sb.Length > 0) sb.Append(',');
 					byte dmg = (EquipDamages != null && i < EquipDamages.Length) ? EquipDamages[i] : (byte)0;
-					sb.AppendFormat("{0}:{1}:{2}", i + 1, EquipIds[i], dmg);
+					byte forge = (EquipForges != null && i < EquipForges.Length) ? EquipForges[i] : (byte)0;
+					ushort socket = (EquipSockets != null && i < EquipSockets.Length) ? EquipSockets[i] : (ushort)0;
+					byte bomb = (EquipBombIds != null && i < EquipBombIds.Length) ? EquipBombIds[i] : (byte)0;
+					ushort sew = (EquipSewIds != null && i < EquipSewIds.Length) ? EquipSewIds[i] : (ushort)0;
+					if (forge > 0 || socket > 0 || bomb > 0 || sew > 0)
+					{
+						sb.AppendFormat("{0}:{1}:{2}:{3}:{4}:{5}:{6}", i + 1, EquipIds[i], dmg, forge, socket, bomb, sew);
+					}
+					else
+					{
+						sb.AppendFormat("{0}:{1}:{2}", i + 1, EquipIds[i], dmg);
+					}
 				}
 			}
 			return sb.ToString();
@@ -522,6 +673,10 @@ namespace Game
 		{
 			EquipIds = new ushort[6];
 			EquipDamages = new byte[6];
+			EquipForges = new byte[6];
+			EquipBombIds = new byte[6];
+			EquipSockets = new ushort[6];
+			EquipSewIds = new ushort[6];
 			if (string.IsNullOrEmpty(raw)) return;
 			string[] parts = raw.Split(',');
 			for (int i = 0; i < parts.Length; i++)
@@ -531,11 +686,24 @@ namespace Game
 				byte slot;
 				ushort iid;
 				byte dmg = 0;
+				byte forge = 0;
+				ushort socket = 0;
+				byte bomb = 0;
+				ushort sew = 0;
 				if (!byte.TryParse(cols[0], out slot) || slot < 1 || slot > 6) continue;
 				if (!ushort.TryParse(cols[1], out iid) || iid == 0) continue;
 				if (cols.Length >= 3) byte.TryParse(cols[2], out dmg);
-				EquipIds[slot - 1] = iid;
-				EquipDamages[slot - 1] = dmg;
+				if (cols.Length >= 4) byte.TryParse(cols[3], out forge);
+				if (cols.Length >= 5) ushort.TryParse(cols[4], out socket);
+				if (cols.Length >= 6) byte.TryParse(cols[5], out bomb);
+				if (cols.Length >= 7) ushort.TryParse(cols[6], out sew);
+				int idx = slot - 1;
+				EquipIds[idx] = iid;
+				EquipDamages[idx] = dmg;
+				EquipForges[idx] = forge;
+				EquipSockets[idx] = socket;
+				EquipBombIds[idx] = bomb;
+				EquipSewIds[idx] = sew;
 			}
 		}
 

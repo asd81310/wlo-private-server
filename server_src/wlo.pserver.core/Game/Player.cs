@@ -1421,7 +1421,11 @@ namespace Game
 					{
 						hasEquips = true;
 						byte dmg = (pet.EquipDamages != null && eq < pet.EquipDamages.Length) ? pet.EquipDamages[eq] : (byte)0;
-						SendPetEquipLogin(pet.Slot, pet.EquipIds[eq], dmg);
+						byte forge = (pet.EquipForges != null && eq < pet.EquipForges.Length) ? pet.EquipForges[eq] : (byte)0;
+						byte bombId = (pet.EquipBombIds != null && eq < pet.EquipBombIds.Length) ? pet.EquipBombIds[eq] : (byte)0;
+						ushort socketId = (pet.EquipSockets != null && eq < pet.EquipSockets.Length) ? pet.EquipSockets[eq] : (ushort)0;
+						ushort sewId = (pet.EquipSewIds != null && eq < pet.EquipSewIds.Length) ? pet.EquipSewIds[eq] : (ushort)0;
+						SendPetEquipLogin(pet.Slot, pet.EquipIds[eq], dmg, forge, bombId, socketId, sewId);
 					}
 				}
 			}
@@ -1501,9 +1505,19 @@ namespace Game
 			return PetPackets.EquipLogin(petSlot, itemId, damage);
 		}
 
+		public SendPacket BuildPetEquipLoginPacket(byte petSlot, ushort itemId, byte damage, byte forge, byte bombId, ushort socketId, ushort sewId)
+		{
+			return PetPackets.EquipLogin(petSlot, itemId, damage, forge, bombId, socketId, sewId);
+		}
+
 		public void SendPetEquipLogin(byte petSlot, ushort itemId, byte damage)
 		{
 			Send(BuildPetEquipLoginPacket(petSlot, itemId, damage));
+		}
+
+		public void SendPetEquipLogin(byte petSlot, ushort itemId, byte damage, byte forge, byte bombId, ushort socketId, ushort sewId)
+		{
+			Send(BuildPetEquipLoginPacket(petSlot, itemId, damage, forge, bombId, socketId, sewId));
 		}
 
 		public void SendPetEquipAck(byte petSlot, byte bagSlot)

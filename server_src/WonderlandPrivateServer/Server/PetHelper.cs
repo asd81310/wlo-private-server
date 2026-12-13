@@ -195,42 +195,7 @@ namespace Server
 		public static void RecalcPetEquipBonuses(PetData pet, PhxItemDat itemDat)
 		{
 			if (pet == null) return;
-			pet.EquipMaxHP = 0;
-			pet.EquipMaxSP = 0;
-			pet.EquipAtk = 0;
-			pet.EquipDef = 0;
-			pet.EquipMatk = 0;
-			pet.EquipMdef = 0;
-			pet.EquipSpd = 0;
-
-			if (itemDat != null && itemDat.Count > 0 && pet.EquipIds != null)
-			{
-				int equipCount = Math.Min(6, pet.EquipIds.Length);
-				for (int i = 0; i < equipCount; i++)
-				{
-					ushort iid = pet.EquipIds[i];
-					if (iid == 0) continue;
-					PhxItemInfo info = itemDat.GetItemByID(iid);
-					if (info == null || info.ItemID == 0 || info.StatusType == null || info.StatusUp == null) continue;
-					for (int j = 0; j < 2 && j < info.StatusType.Length && j < info.StatusUp.Length; j++)
-					{
-						if (info.StatusUp[j] <= 0) continue;
-						int bonus = info.StatusUp[j] - 100;
-						switch (info.StatusType[j])
-						{
-							case 207: pet.EquipMaxHP += bonus; break;
-							case 208: pet.EquipMaxSP += bonus; break;
-							case 210: pet.EquipAtk += bonus; break;
-							case 211: pet.EquipDef += bonus; break;
-							case 214: pet.EquipSpd += bonus; break;
-							case 215: pet.EquipMatk += bonus; break;
-							case 216: pet.EquipMdef += bonus; break;
-						}
-					}
-				}
-			}
-			if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
-			if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
+			pet.RecalcEquipBonuses(itemDat);
 		}
 
 		public static bool TryGetDefaultEquip(ushort npcId, out byte wearSlot, out ushort itemId)
