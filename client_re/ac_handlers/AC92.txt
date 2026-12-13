@@ -1,0 +1,465 @@
+﻿[docs/02] AC 92 is not documented yet - add it after verifying (see docs/05 Protocol-First SOP).
+
+################################################################
+## ac 92 1
+################################################################
+AC 92 (0x5c): RECV(S->C)=0x006e3167  SEND(C->S)=0x006d095e
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC92 @ 0x006e3167 (ceiling 0x006e317b, inside (no function)) -> PseudoDisassembler ===== */
+  006e3167: MOV EAX,[0x008b45bc]
+  006e316c: MOV EAX,dword ptr [EAX]
+  006e316e: MOV EDX,dword ptr [EBP + -0x8]
+  006e3171: CALL 0x008406e4
+  006e3176: JMP 0x006e3362
+
+/* --- Standalone callees from RECV AC92 --- */
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC92 @ 0x006d095e (ceiling 0x006d09b5, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006d095e: LEA EAX,[EBP + 0xffffef34]
+  006d0964: MOV DL,byte ptr [EBP + -0x5]
+  006d0967: CALL 0x0040404c
+  006d096c: LEA EAX,[EBP + 0xffffef34]
+  006d0972: PUSH EAX
+  006d0973: LEA ECX,[EBP + 0xffffef30]
+  006d0979: MOV EAX,[0x008b56a0]
+  006d097e: MOV EAX,dword ptr [EAX]
+  006d0980: MOV DL,byte ptr [EAX + 0x2164]
+  006d0986: MOV EAX,[0x008b45c0]
+  006d098b: MOV EAX,dword ptr [EAX]
+  006d098d: CALL 0x00504934
+  006d0992: MOV EDX,dword ptr [EBP + 0xffffef30]
+  006d0998: POP EAX
+  006d0999: CALL 0x0040412c
+  006d099e: MOV EDX,dword ptr [EBP + 0xffffef34]
+  006d09a4: MOV EAX,[0x008b5464]
+  006d09a9: MOV EAX,dword ptr [EAX]
+  006d09ab: CALL 0x0088f6a8
+  006d09b0: JMP 0x006d15cd
+
+/* --- Standalone callees from SEND AC92 --- */
+/* ===== SEND AC92 callee FUN_0040404c @ 0040404c ===== */
+
+void FUN_0040404c(undefined4 param_1,undefined4 param_2)
+
+{
+  undefined4 uStack_4;
+  
+  uStack_4 = param_2;
+  FUN_00403f8c(param_1,&uStack_4,1);
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_00403f8c @ 00403f8c ===== */
+
+void FUN_00403f8c(undefined4 *param_1,int param_2,undefined4 param_3)
+
+{
+  undefined4 uVar1;
+  
+  uVar1 = FUN_00403f68(param_3);
+  if (param_2 != 0) {
+    FUN_004028fc(param_2,uVar1,param_3);
+  }
+  FUN_00403ea4(param_1);
+  *param_1 = uVar1;
+  return;
+}
+
+
+/* ===== SEND AC92 callee FUN_00504934 @ 00504934 ===== */
+
+void FUN_00504934(undefined4 param_1,char param_2,undefined4 param_3)
+
+{
+  FUN_0040404c(param_3,param_2 != '\0');
+  return;
+}
+
+
+/* ===== SEND AC92 callee FUN_0040412c @ 0040412c ===== */
+
+void FUN_0040412c(int *param_1,int param_2)
+
+{
+  int *piVar1;
+  int iVar2;
+  int iVar3;
+  int iVar4;
+  
+  if (param_2 == 0) {
+    return;
+  }
+  iVar3 = *param_1;
+  if (iVar3 != 0) {
+    iVar2 = *(int *)(iVar3 + -4);
+    iVar4 = *(int *)(param_2 + -4) + iVar2;
+    if (param_2 == iVar3) {
+      FUN_00404458(param_1,iVar4);
+      param_2 = *param_1;
+      iVar3 = iVar2;
+    }
+    else {
+      FUN_00404458(param_1,iVar4);
+      iVar3 = *(int *)(param_2 + -4);
+    }
+    FUN_004028fc(param_2,*param_1 + iVar2,iVar3);
+    return;
+  }
+  if (param_2 != 0) {
+    if (*(uint *)(param_2 + -8) < 0x80000000) {
+      LOCK();
+      *(int *)(param_2 + -8) = *(int *)(param_2 + -8) + 1;
+      UNLOCK();
+    }
+    else {
+      iVar3 = FUN_00403f68(*(undefined4 *)(param_2 + -4));
+      FUN_004028fc(param_2,iVar3,*(undefined4 *)(param_2 + -4));
+      param_2 = iVar3;
+    }
+  }
+  LOCK();
+  iVar3 = *param_1;
+  *param_1 = param_2;
+  UNLOCK();
+  if ((iVar3 != 0) && (0 < *(int *)(iVar3 + -8))) {
+    LOCK();
+    piVar1 = (int *)(iVar3 + -8);
+    *piVar1 = *piVar1 + -1;
+    UNLOCK();
+    if (*piVar1 == 0) {
+      FUN_004027ac(iVar3 + -8);
+    }
+  }
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_00404458 @ 00404458 ===== */
+
+void FUN_00404458(int *param_1,int param_2)
+
+{
+  int iVar1;
+  int iVar2;
+  int iVar3;
+  int iStack_10;
+  
+  iVar3 = 0;
+  if (param_2 != 0) {
+    iStack_10 = *param_1;
+    if ((iStack_10 != 0) && (*(int *)(iStack_10 + -8) == 1)) {
+      iStack_10 = iStack_10 + -8;
+      FUN_004027c4(&iStack_10,param_2 + 9);
+      *param_1 = iStack_10 + 8;
+      *(int *)(iStack_10 + 4) = param_2;
+      *(undefined1 *)(iStack_10 + 8 + param_2) = 0;
+      return;
+    }
+    iStack_10 = 0x404495;
+    iVar3 = FUN_00403f68(param_2);
+    iVar1 = *param_1;
+    if (iVar1 != 0) {
+      iVar2 = *(int *)(iVar1 + -4);
+      if (param_2 <= *(int *)(iVar1 + -4)) {
+        iVar2 = param_2;
+      }
+      iStack_10 = 0x4044ad;
+      FUN_004028fc(iVar1,iVar3,iVar2);
+    }
+  }
+  iStack_10 = 0x4044b4;
+  FUN_00403ea4(param_1);
+  *param_1 = iVar3;
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_004028fc @ 004028fc ===== */
+
+void FUN_004028fc(undefined4 *param_1,undefined4 *param_2,uint param_3)
+
+{
+  int iVar1;
+  undefined1 *puVar2;
+  undefined1 *puVar3;
+  
+  iVar1 = (int)param_3 >> 2;
+  if (param_1 < param_2) {
+    param_1 = (undefined4 *)((int)param_1 + (param_3 - 4));
+    param_2 = (undefined4 *)((int)param_2 + (param_3 - 4));
+    if (-1 < iVar1) {
+      for (; iVar1 != 0; iVar1 = iVar1 + -1) {
+        *param_2 = *param_1;
+        param_1 = param_1 + -1;
+        param_2 = param_2 + -1;
+      }
+      puVar2 = (undefined1 *)((int)param_1 + 3);
+      puVar3 = (undefined1 *)((int)param_2 + 3);
+      for (param_3 = param_3 & 3; param_3 != 0; param_3 = param_3 - 1) {
+        *puVar3 = *puVar2;
+        puVar2 = puVar2 + -1;
+        puVar3 = puVar3 + -1;
+      }
+    }
+  }
+  else if ((param_2 != param_1) && (-1 < iVar1)) {
+    for (; iVar1 != 0; iVar1 = iVar1 + -1) {
+      *param_2 = *param_1;
+      param_1 = param_1 + 1;
+      param_2 = param_2 + 1;
+    }
+    for (param_3 = param_3 & 3; param_3 != 0; param_3 = param_3 - 1) {
+      *(undefined1 *)param_2 = *(undefined1 *)param_1;
+      param_1 = (undefined4 *)((int)param_1 + 1);
+      param_2 = (undefined4 *)((int)param_2 + 1);
+    }
+    return;
+  }
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_00403f68 @ 00403f68 ===== */
+
+undefined4 * FUN_00403f68(int param_1)
+
+{
+  undefined4 *puVar1;
+  
+  if (param_1 < 1) {
+    return (undefined4 *)0x0;
+  }
+  puVar1 = (undefined4 *)FUN_00402794(param_1 + 9);
+  puVar1[1] = param_1;
+  *puVar1 = 1;
+  *(undefined1 *)((int)(puVar1 + 2) + param_1) = 0;
+  return puVar1 + 2;
+}
+
+
+/* ===== callee(depth 1) FUN_004027ac @ 004027ac ===== */
+
+void FUN_004027ac(int param_1)
+
+{
+  int iVar1;
+  
+  if (param_1 != 0) {
+    iVar1 = (*(code *)PTR_FUN_00899028)();
+    if (iVar1 != 0) {
+      FUN_00402820(2);
+      return;
+    }
+  }
+  return;
+}
+
+
+/* ===== SEND AC92 callee FUN_0088f6a8 @ 0088f6a8 ===== */
+
+void FUN_0088f6a8(int param_1,undefined4 param_2)
+
+{
+  int iVar1;
+  char cVar2;
+  undefined4 uVar3;
+  undefined4 *in_FS_OFFSET;
+  undefined4 uVar4;
+  undefined *puVar5;
+  undefined4 uStack_20;
+  undefined1 *puStack_1c;
+  undefined1 *puStack_18;
+  undefined4 local_10;
+  undefined4 local_c;
+  undefined4 local_8;
+  
+  local_c = 0;
+  local_10 = 0;
+  puStack_18 = (undefined1 *)0x88f6bf;
+  local_8 = param_2;
+  FUN_004042d8(param_2);
+  puStack_1c = &LAB_0088f753;
+  uStack_20 = *in_FS_OFFSET;
+  *in_FS_OFFSET = &uStack_20;
+  puVar5 = &DAT_0088f768;
+  puStack_18 = (undefined1 *)((int)register0x00000010 + -4);
+  uVar3 = FUN_00404124(local_8);
+  FUN_005049a4(DAT_00c130d4,uVar3,&local_10);
+  uVar3 = local_8;
+  uVar4 = local_10;
+  FUN_004041e4(&local_c,3);
+  FUN_00412ae8(DAT_00c13aa0,local_c);
+  cVar2 = (**(code **)(**(int **)(param_1 + 0x42c) + 0xb4))();
+  if (cVar2 != '\0') {
+    FUN_00403ef8(&DAT_00c25cfc,local_8);
+    iVar1 = **(int **)(param_1 + 0x42c);
+    (**(code **)(iVar1 + 0xb8))(*(int **)(param_1 + 0x42c),0,iVar1,uVar3,uVar4);
+  }
+  *in_FS_OFFSET = uVar3;
+  FUN_00403ec8(&local_10,3,puVar5,&LAB_0088f75a);
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_004042d8 @ 004042d8 ===== */
+
+void FUN_004042d8(int param_1)
+
+{
+  if ((param_1 != 0) && (-1 < *(int *)(param_1 + -8))) {
+    LOCK();
+    *(int *)(param_1 + -8) = *(int *)(param_1 + -8) + 1;
+    UNLOCK();
+  }
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_00404124 @ 00404124 ===== */
+
+undefined4 FUN_00404124(int param_1)
+
+{
+  undefined4 uVar1;
+  
+  uVar1 = 0;
+  if (param_1 != 0) {
+    uVar1 = *(undefined4 *)(param_1 + -4);
+  }
+  return uVar1;
+}
+
+
+/* ===== callee(depth 1) FUN_005049a4 @ 005049a4 ===== */
+
+void FUN_005049a4(undefined4 param_1,undefined2 param_2,undefined4 param_3)
+
+{
+  FUN_0050488c(param_1,param_2,2,param_3);
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_004041e4 @ 004041e4 ===== */
+
+void FUN_004041e4(undefined4 param_1,int param_2)
+
+{
+  int iVar1;
+  int iVar2;
+  int iVar3;
+  int iVar4;
+  code *UNRECOVERED_JUMPTABLE;
+  
+  iVar2 = 0;
+  iVar3 = param_2;
+  do {
+    if (*(int *)((int)register0x00000010 + iVar3 * 4) != 0) {
+      iVar2 = iVar2 + *(int *)(*(int *)((int)register0x00000010 + iVar3 * 4) + -4);
+    }
+    iVar3 = iVar3 + -1;
+  } while (iVar3 != 0);
+  iVar2 = FUN_00403f68(iVar2);
+  iVar3 = iVar2;
+  do {
+    iVar1 = *(int *)((int)register0x00000010 + param_2 * 4);
+    iVar4 = iVar3;
+    if (iVar1 != 0) {
+      iVar4 = iVar3 + *(int *)(iVar1 + -4);
+      FUN_004028fc(iVar1,iVar3);
+    }
+    param_2 = param_2 + -1;
+    iVar3 = iVar4;
+  } while (param_2 != 0);
+  if (iVar2 != 0) {
+    *(int *)(iVar2 + -8) = *(int *)(iVar2 + -8) + -1;
+  }
+  FUN_00403ef8(param_1);
+                    /* WARNING: Could not recover jumptable at 0x0040422e. Too many branches */
+                    /* WARNING: Treating indirect jump as call */
+  (*UNRECOVERED_JUMPTABLE)(UNRECOVERED_JUMPTABLE);
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_00412ae8 @ 00412ae8 ===== */
+
+void FUN_00412ae8(int *param_1)
+
+{
+  (**(code **)(*param_1 + 0x34))();
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_00403ef8 @ 00403ef8 ===== */
+
+void FUN_00403ef8(int *param_1,int param_2)
+
+{
+  int *piVar1;
+  int iVar2;
+  
+  if (param_2 != 0) {
+    if (*(uint *)(param_2 + -8) < 0x80000000) {
+      LOCK();
+      *(int *)(param_2 + -8) = *(int *)(param_2 + -8) + 1;
+      UNLOCK();
+    }
+    else {
+      iVar2 = FUN_00403f68(*(undefined4 *)(param_2 + -4));
+      FUN_004028fc(param_2,iVar2,*(undefined4 *)(param_2 + -4));
+      param_2 = iVar2;
+    }
+  }
+  LOCK();
+  iVar2 = *param_1;
+  *param_1 = param_2;
+  UNLOCK();
+  if ((iVar2 != 0) && (0 < *(int *)(iVar2 + -8))) {
+    LOCK();
+    piVar1 = (int *)(iVar2 + -8);
+    *piVar1 = *piVar1 + -1;
+    UNLOCK();
+    if (*piVar1 == 0) {
+      FUN_004027ac(iVar2 + -8);
+    }
+  }
+  return;
+}
+
+
+/* ===== callee(depth 1) FUN_00403ec8 @ 00403ec8 ===== */
+
+void FUN_00403ec8(int *param_1,int param_2)
+
+{
+  int *piVar1;
+  int iVar2;
+  
+  do {
+    iVar2 = *param_1;
+    if (iVar2 != 0) {
+      *param_1 = 0;
+      if (0 < *(int *)(iVar2 + -8)) {
+        LOCK();
+        piVar1 = (int *)(iVar2 + -8);
+        *piVar1 = *piVar1 + -1;
+        UNLOCK();
+        if (*piVar1 == 0) {
+          FUN_004027ac(iVar2 + -8);
+        }
+      }
+    }
+    param_1 = param_1 + 1;
+    param_2 = param_2 + -1;
+  } while (param_2 != 0);
+  return;
+}
+
+
+
+[re] saved: D:\Game\WLO\ghidra_out\re\last.txt
