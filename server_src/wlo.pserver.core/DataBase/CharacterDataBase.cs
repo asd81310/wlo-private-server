@@ -38,6 +38,8 @@ namespace DataBase
 
 		private volatile bool _recordPointColsEnsured;
 
+		private volatile bool _bankGoldColEnsured;
+
 		public PhxItemDat ItemDat { private get; set; }
 
 		private void EnsureRecordPointColumnsOnce()
@@ -47,6 +49,19 @@ namespace DataBase
 			{
 				EnsureRecordPointColumns();
 				_recordPointColsEnsured = true;
+			}
+			catch
+			{
+			}
+		}
+
+		private void EnsureBankGoldColumnOnce()
+		{
+			if (_bankGoldColEnsured) return;
+			try
+			{
+				EnsureBankGoldColumn();
+				_bankGoldColEnsured = true;
 			}
 			catch
 			{
@@ -409,6 +424,16 @@ namespace DataBase
 						t.RecordMap = null;
 					}
 				}
+				if (dataTable.Columns.Contains("bankGold") && row0["bankGold"] != DBNull.Value)
+				{
+					uint bankGoldVal = 0u;
+					uint.TryParse(row0["bankGold"].ToString(), out bankGoldVal);
+					t.BankGold = bankGoldVal;
+				}
+				else
+				{
+					t.BankGold = 0u;
+				}
 
 				dataTable = GetDataTable("SELECT * FROM stats where charID = @cid", new DbParam("@cid", charID));
 				if (dataTable != null && dataTable.Rows.Count > 0)
@@ -497,6 +522,7 @@ namespace DataBase
 			DataTable dataTable = null;
 			DataRow[] array = new DataRow[0];
 			EnsureRecordPointColumnsOnce();
+			EnsureBankGoldColumnOnce();
 			string safeName = player.CharName ?? "";
 			string safeNick = player.NickName ?? "";
 			Game.Maps.WarpData rec = player.RecordMap;
@@ -506,8 +532,8 @@ namespace DataBase
 			try
 			{
 				ExecuteNonQuery(
-					"INSERT INTO characters (charID, slot, head, body, name, name_clean, nickname, location_map, location_x, location_y, record_map, record_x, record_y, haircolor, skincolor, clothingcolor, eyecolor, gold, element, rebirth, job, online) " +
-					"VALUES (@cid, @slot, @head, @body, @name, @name_clean, @nick, @map, @x, @y, @rmap, @rx, @ry, @hc, @sc, @cc, @ec, @gold, @elem, @reb, @job, @online);",
+					"INSERT INTO characters (charID, slot, head, body, name, name_clean, nickname, location_map, location_x, location_y, record_map, record_x, record_y, haircolor, skincolor, clothingcolor, eyecolor, gold, bankGold, element, rebirth, job, online) " +
+					"VALUES (@cid, @slot, @head, @body, @name, @name_clean, @nick, @map, @x, @y, @rmap, @rx, @ry, @hc, @sc, @cc, @ec, @gold, @bankGold, @elem, @reb, @job, @online);",
 					new DbParam("@cid", player.CharID),
 					new DbParam("@slot", player.Slot),
 					new DbParam("@head", player.Head),
@@ -526,6 +552,7 @@ namespace DataBase
 					new DbParam("@cc", player.ClothingColor),
 					new DbParam("@ec", player.EyeColor),
 					new DbParam("@gold", player.Gold),
+					new DbParam("@bankGold", player.BankGold),
 					new DbParam("@elem", (byte)player.Element),
 					new DbParam("@reb", BitConverter.GetBytes(player.Reborn)[0]),
 					new DbParam("@job", (byte)player.Job),
@@ -689,6 +716,7 @@ namespace DataBase
 				Cache[(int)charID] = player;
 			}
 			EnsureRecordPointColumnsOnce();
+			EnsureBankGoldColumnOnce();
 			Game.Maps.WarpData saveRec = player.RecordMap;
 			ushort recMap = (saveRec != null) ? saveRec.DstMap : (ushort)0;
 			ushort recX = (saveRec != null) ? saveRec.DstX_Axis : (ushort)0;
@@ -696,7 +724,7 @@ namespace DataBase
 			ExecuteNonQuery(
 				"UPDATE characters SET head = @head, body = @body, nickname = @nick, location_map = @map, location_x = @x, location_y = @y, " +
 				"record_map = @rmap, record_x = @rx, record_y = @ry, " +
-				"haircolor = @hc, skincolor = @sc, clothingcolor = @cc, eyecolor = @ec, gold = @gold, element = @elem, rebirth = @reb, job = @job, online = @online " +
+				"haircolor = @hc, skincolor = @sc, clothingcolor = @cc, eyecolor = @ec, gold = @gold, bankGold = @bankGold, element = @elem, rebirth = @reb, job = @job, online = @online " +
 				"WHERE charID = @cid;",
 				new DbParam("@head", player.Head),
 				new DbParam("@body", (byte)player.Body),
@@ -712,6 +740,7 @@ namespace DataBase
 				new DbParam("@cc", player.ClothingColor),
 				new DbParam("@ec", player.EyeColor),
 				new DbParam("@gold", player.Gold),
+				new DbParam("@bankGold", player.BankGold),
 				new DbParam("@elem", (byte)player.Element),
 				new DbParam("@reb", BitConverter.GetBytes(player.Reborn)[0]),
 				new DbParam("@job", (byte)player.Job),
@@ -1033,6 +1062,21 @@ namespace DataBase
 			catch (Exception ex)
 			{
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "UpdateRecordPoint", "CharacterDataBase.cs", 0));
+			}
+		}
+
+		public void UpdateBankGold(uint charID, uint bankGold)
+		{
+			if (charID == 0) return;
+			try
+			{
+				EnsureBankGoldColumnOnce();
+				ExecuteNonQuery("UPDATE characters SET bankGold = @bankGold WHERE charID = @cid;",
+					new DbParam("@bankGold", bankGold), new DbParam("@cid", charID));
+			}
+			catch (Exception ex)
+			{
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "UpdateBankGold", "CharacterDataBase.cs", 0));
 			}
 		}
 

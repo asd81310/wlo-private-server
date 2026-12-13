@@ -367,4 +367,181 @@ static partial class Phase4Tests
 		int hugeDmg = BattleManager.CalcSkillDamage(int.MaxValue, 0, Affinity.Fire, Affinity.Wind, false, 10.0, false, RebornJob.Killer, RebornJob.none, false);
 		Assert(zeroDmg >= 1 && hugeDmg > 0, "CalcSkillDamage boundary/overflow guards hold (zero=" + zeroDmg + ", huge=" + hugeDmg + ")");
 	}
+
+	public static void T57_Account_BankGoldDepositWithdrawAndPersistence(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		CharacterDataBase cdb = c.Cdb;
+		Console.WriteLine("[Test 57] AC29 Gold Bank Deposit/Withdraw, Overflow & Insufficient Guards, Balance Sync & MariaDB Round-Trip");
+
+		AC29 ac29 = new AC29();
+		Assert(ac29.ID == 29, "AC29.ID == 29");
+
+		bool dirtyCalled = false;
+		uint dirtyCid = 0u;
+		Action<uint, Player> prevDirty = Player.OnPlayerDirty;
+		Player.OnPlayerDirty = delegate(uint cid, Player pl)
+		{
+			dirtyCalled = true;
+			dirtyCid = cid;
+		};
+
+		try
+		{
+			// Helper: build C->S AC29 [29, sub, amount(4)] packet
+			Func<byte, uint, RecievePacket> makeBankPkt = delegate(byte subCode, uint amt)
+			{
+				byte[] raw = new byte[10];
+				raw[0] = 244; raw[1] = 68; raw[2] = 6; raw[3] = 0;
+				raw[4] = 29; raw[5] = subCode;
+				byte[] amtBytes = BitConverter.GetBytes(amt);
+				raw[6] = amtBytes[0]; raw[7] = amtBytes[1]; raw[8] = amtBytes[2]; raw[9] = amtBytes[3];
+				RecievePacket rp = new RecievePacket(raw);
+				rp.Unpack8();
+				return rp;
+			};
+
+			// 1. Deposit success (29,1)
+			p1.SetGold(5000);
+			p1.BankGold = 0u;
+			dirtyCalled = false; dirtyCid = 0u;
+			DrainOutgoingPackets(p1);
+			ac29.ProcessPkt(p1, makeBankPkt(1, 2000u));
+			List<byte[]> depPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Gold == 3000u && p1.BankGold == 2000u, "Deposit 2000 updated Gold=3000, BankGold=2000");
+			Assert(dirtyCalled && dirtyCid == c.Cid1, "Deposit triggered Player.OnPlayerDirty");
+			Assert(depPkts.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 26 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == 3000u; }),
+				"Deposit emitted SendGold (26,4,3000)");
+			Assert(depPkts.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 29 && b[5] == 1 && BitConverter.ToUInt32(b, 6) == 2000u; }),
+				"Deposit emitted AC 29,1 deposit ack (2000)");
+			Assert(depPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& depPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"Deposit emitted unlock 29,7 + 29,8");
+
+			// 2. Deposit insufficient pocket gold & zero-amount guards
+			dirtyCalled = false;
+			DrainOutgoingPackets(p1);
+			ac29.ProcessPkt(p1, makeBankPkt(1, 9999u));
+			List<byte[]> depFailPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Gold == 3000u && p1.BankGold == 2000u && !dirtyCalled, "Deposit rejected when Gold < amount");
+			Assert(!depFailPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 1; }),
+				"Rejected deposit did not emit 29,1 ack");
+			Assert(depFailPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& depFailPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"Rejected deposit still unlocked UI with 29,7 + 29,8");
+
+			dirtyCalled = false;
+			DrainOutgoingPackets(p1);
+			ac29.ProcessPkt(p1, makeBankPkt(1, 0u));
+			List<byte[]> depZeroPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Gold == 3000u && p1.BankGold == 2000u && !dirtyCalled, "Zero-amount deposit ignored safely");
+			Assert(depZeroPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& depZeroPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"Zero-amount deposit still unlocked UI with 29,7 + 29,8");
+
+			// 3. Deposit BankGold cap (9,999,999) & uint overflow guard
+			p1.SetGold(1000);
+			p1.BankGold = AC29.MaxBankGold - 50u;
+			dirtyCalled = false;
+			DrainOutgoingPackets(p1);
+			ac29.ProcessPkt(p1, makeBankPkt(1, 100u));
+			List<byte[]> depCapPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Gold == 1000u && p1.BankGold == AC29.MaxBankGold - 50u && !dirtyCalled,
+				"Deposit rejected when BankGold + amount exceeds client cap 9,999,999");
+			Assert(depCapPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& depCapPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"Cap-rejected deposit unlocked UI with 29,7 + 29,8");
+
+			p1.BankGold = uint.MaxValue - 10u;
+			dirtyCalled = false;
+			DrainOutgoingPackets(p1);
+			ac29.ProcessPkt(p1, makeBankPkt(1, 100u));
+			List<byte[]> depOvfPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Gold == 1000u && p1.BankGold == uint.MaxValue - 10u && !dirtyCalled,
+				"Deposit prevented BankGold uint wrap-around overflow");
+			Assert(depOvfPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& depOvfPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"Overflow-rejected deposit unlocked UI with 29,7 + 29,8");
+
+			// 4. Withdraw success (29,2)
+			p1.SetGold(1000);
+			p1.BankGold = 5000u;
+			dirtyCalled = false; dirtyCid = 0u;
+			DrainOutgoingPackets(p1);
+			ac29.ProcessPkt(p1, makeBankPkt(2, 1500u));
+			List<byte[]> wdPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Gold == 2500u && p1.BankGold == 3500u, "Withdraw 1500 updated Gold=2500, BankGold=3500");
+			Assert(dirtyCalled && dirtyCid == c.Cid1, "Withdraw triggered Player.OnPlayerDirty");
+			Assert(wdPkts.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 26 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == 2500u; }),
+				"Withdraw emitted SendGold (26,4,2500)");
+			Assert(wdPkts.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 29 && b[5] == 2 && BitConverter.ToUInt32(b, 6) == 1500u; }),
+				"Withdraw emitted AC 29,2 withdraw ack (1500)");
+			Assert(wdPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& wdPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"Withdraw emitted unlock 29,7 + 29,8");
+
+			// 5. Withdraw insufficient BankGold guard
+			dirtyCalled = false;
+			DrainOutgoingPackets(p1);
+			ac29.ProcessPkt(p1, makeBankPkt(2, 4000u));
+			List<byte[]> wdFailPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Gold == 2500u && p1.BankGold == 3500u && !dirtyCalled, "Withdraw rejected when BankGold < amount");
+			Assert(!wdFailPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 2; }),
+				"Rejected withdraw did not emit 29,2 ack");
+			Assert(wdFailPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& wdFailPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"Rejected withdraw still unlocked UI with 29,7 + 29,8");
+
+			// 6. Withdraw pocket Gold cap (999,999) / overflow guard
+			p1.SetGold(999950);
+			p1.BankGold = 5000u;
+			dirtyCalled = false;
+			DrainOutgoingPackets(p1);
+			ac29.ProcessPkt(p1, makeBankPkt(2, 100u));
+			List<byte[]> wdOvfPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Gold == 999950u && p1.BankGold == 5000u && !dirtyCalled,
+				"Withdraw rejected when Gold + amount exceeds pocket cap 999,999");
+			Assert(wdOvfPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& wdOvfPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"Cap-rejected withdraw unlocked UI with 29,7 + 29,8");
+
+			// 7. C->S sub=4 balance query / sync (S->C 29,4) + Clear() reset
+			DrainOutgoingPackets(p1);
+			ac29.ProcessPkt(p1, makeBankPkt(4, 0u));
+			List<byte[]> syncPkts = DrainOutgoingPackets(p1);
+			Assert(syncPkts.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 29 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == 5000u; }),
+				"AC 29,4 balance sync emitted exact BankGold (5000)");
+			Assert(syncPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 7; })
+				&& syncPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 8; }),
+				"AC 29 sub=4 emitted unlock 29,7 + 29,8");
+
+			Player pClear = CreateTestPlayer(9999997u, "ClearBankTest", c.ItemDat);
+			pClear.BankGold = 12345u;
+			pClear.Clear();
+			Assert(pClear.BankGold == 0u, "Player.Clear() reset BankGold to 0");
+
+			// 8. MariaDB idempotent migration & round-trip persistence
+			cdb.EnsureBankGoldColumn();
+			cdb.EnsureBankGoldColumn();
+			p1.SetGold(4321);
+			p1.BankGold = 7654321u;
+			Assert(cdb.WriteNewPlayer(c.Cid1, p1), "WriteNewPlayer created characters row with bankGold");
+			Assert(cdb.WritePlayer(c.Cid1, p1), "WritePlayer persisted Gold=4321 and BankGold=7654321");
+
+			Player pReload = CreateTestPlayer(c.Cid1, "ReloadBank1", c.ItemDat);
+			Assert(cdb.GetCharacterData(c.Cid1, ref pReload), "GetCharacterData loaded character");
+			Assert(pReload.Gold == 4321u && pReload.BankGold == 7654321u,
+				"MariaDB round-trip restored Gold=4321 and BankGold=7654321");
+
+			cdb.UpdateBankGold(c.Cid1, 8888888u);
+			Player pReload2 = CreateTestPlayer(c.Cid1, "ReloadBank2", c.ItemDat);
+			Assert(cdb.GetCharacterData(c.Cid1, ref pReload2) && pReload2.BankGold == 8888888u,
+				"UpdateBankGold persisted and GetCharacterData restored BankGold=8888888");
+		}
+		finally
+		{
+			Player.OnPlayerDirty = prevDirty;
+			CleanupAll(cdb, c.Cid1);
+		}
+	}
 }

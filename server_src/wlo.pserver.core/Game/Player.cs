@@ -96,6 +96,26 @@ namespace Game
 
 		public uint VehicleFuelTicks { get; private set; }
 
+		private uint m_bankGold;
+
+		public uint BankGold
+		{
+			get
+			{
+				lock (mlock)
+				{
+					return m_bankGold;
+				}
+			}
+			set
+			{
+				lock (mlock)
+				{
+					m_bankGold = value;
+				}
+			}
+		}
+
 		public double ExpBoostMultiplier { get; set; }
 		public DateTime ExpBoostUntil { get; set; }
 
@@ -383,6 +403,7 @@ namespace Game
 			ActiveVehicleSlot = 0;
 			_vehicleMoveAccum = 0;
 			VehicleFuelTicks = 0u;
+			BankGold = 0u;
 			ExpBoostMultiplier = 0.0;
 			ExpBoostUntil = DateTime.MinValue;
 			QueueData = new ConcurrentQueue<SendPacket>();

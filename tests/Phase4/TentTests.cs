@@ -679,4 +679,325 @@ static partial class Phase4Tests
 		p1.Tent.Close();
 		gm12000.RemovePlayer(p1);
 	}
+
+	public static void T60_Tent_Floor2WorkbenchCraftAndRollbackSafety(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 60] Tent 2F Workbench, Attached Tool, AC 64 Craft/Bounds/Rollback & 2F Functional Furniture");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		cdb.EnsureTentItemsTable();
+
+		GenericMap gm12000 = new GenericMap(12000);
+		gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+		p1.Tent.Open();
+		gm12000.onEnterTent(cid1, p1);
+		Assert(p1.CurMap == p1.Tent, "60a Entered Tent");
+
+		Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+		Wonderland_Private_Server.ActionCodes.AC64 ac64 = new Wonderland_Private_Server.ActionCodes.AC64();
+		Wonderland_Private_Server.ActionCodes.AC65 ac65 = new Wonderland_Private_Server.ActionCodes.AC65();
+
+		// 60a. Enlarge to 2F, place workbench 38007 & 38049 on floor 1, attach 38058 to 2F 38049
+		{
+			RecievePacket rpEn = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 12, 1 });
+			rpEn.Unpack8();
+			ac65.ProcessPkt(p1, rpEn);
+		}
+		Assert(p1.Tent.Enlarged, "60a Enlarged tent to 2F");
+
+		p1.Inv.AddItem(38007, 1);
+		byte sawBagSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38007) { sawBagSlot = s; break; } }
+		Assert(sawBagSlot > 0, "60a Added 38007 to bag slot " + sawBagSlot);
+		DrainOutgoingPackets(p1);
+		byte[] plSaw2f = new byte[4 + 17];
+		plSaw2f[0] = 244; plSaw2f[1] = 68; plSaw2f[2] = 17; plSaw2f[3] = 0;
+		plSaw2f[4] = 62; plSaw2f[5] = 1; plSaw2f[6] = sawBagSlot;
+		BitConverter.GetBytes(35u).CopyTo(plSaw2f, 7);
+		BitConverter.GetBytes(44u).CopyTo(plSaw2f, 11);
+		BitConverter.GetBytes(1u).CopyTo(plSaw2f, 15);
+		plSaw2f[19] = 0; plSaw2f[20] = 1;
+		{
+			RecievePacket rp = new RecievePacket(plSaw2f); rp.Unpack8(); ac62.ProcessPkt(p1, rp);
+		}
+		List<byte[]> sawPkts = DrainOutgoingPackets(p1);
+		byte[] p62_1Saw = sawPkts.Find(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 1; });
+		Assert(p62_1Saw != null, "60a Emitted S->C 62,1 for 2F 38007");
+		ushort sawSlot2f = BitConverter.ToUInt16(p62_1Saw, 6);
+		TentItem sawTi2f = p1.Tent.GetFurnitureByIndex((byte)sawSlot2f);
+		Assert(sawTi2f != null && sawTi2f.ItemID == 38007 && sawTi2f.floor == 1 && p1.Tent.HasItem(38007) && p1.Tent.HasItemOnFloor(38007, 1),
+			"60a 38007 placed on 2F (floor=1) and detected by HasItem/HasItemOnFloor");
+
+		p1.Inv.AddItem(38049, 1);
+		byte wbBagSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38049) { wbBagSlot = s; break; } }
+		DrainOutgoingPackets(p1);
+		byte[] plWb2f = new byte[4 + 17];
+		plWb2f[0] = 244; plWb2f[1] = 68; plWb2f[2] = 17; plWb2f[3] = 0;
+		plWb2f[4] = 62; plWb2f[5] = 1; plWb2f[6] = wbBagSlot;
+		BitConverter.GetBytes(32u).CopyTo(plWb2f, 7);
+		BitConverter.GetBytes(40u).CopyTo(plWb2f, 11);
+		BitConverter.GetBytes(1u).CopyTo(plWb2f, 15);
+		plWb2f[19] = 0; plWb2f[20] = 1;
+		{
+			RecievePacket rp = new RecievePacket(plWb2f); rp.Unpack8(); ac62.ProcessPkt(p1, rp);
+		}
+		List<byte[]> wbPkts = DrainOutgoingPackets(p1);
+		byte[] p62_1Wb = wbPkts.Find(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 1; });
+		Assert(p62_1Wb != null, "60a Emitted S->C 62,1 for 2F 38049");
+		ushort wbSlot2f = BitConverter.ToUInt16(p62_1Wb, 6);
+
+		p1.Inv.AddItem(38058, 1);
+		byte knifeBagSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 38058) { knifeBagSlot = s; break; } }
+		DrainOutgoingPackets(p1);
+		{
+			byte[] mntRaw = new byte[] { 244, 68, 5, 0, 62, 4, knifeBagSlot, (byte)(wbSlot2f & 0xFF), (byte)(wbSlot2f >> 8) };
+			RecievePacket rp = new RecievePacket(mntRaw); rp.Unpack8(); ac62.ProcessPkt(p1, rp);
+		}
+		List<byte[]> mntPkts = DrainOutgoingPackets(p1);
+		byte[] p62_5 = mntPkts.Find(delegate(byte[] b) { return b.Length >= 12 && b[4] == 62 && b[5] == 5; });
+		Assert(p62_5 != null, "60a Attached 38058 onto 2F 38049");
+		ushort knifeChildSlot = BitConverter.ToUInt16(p62_5, 6);
+		TentItem knifeTi2f = p1.Tent.GetFurnitureByIndex((byte)knifeChildSlot);
+		Assert(knifeTi2f != null && knifeTi2f.ItemID == 38058 && knifeTi2f.floor == 1 && knifeTi2f.parentSlot == (byte)wbSlot2f
+			&& p1.Tent.HasItem(38058) && p1.Tent.HasItemOnFloor(38058, 1) && p1.Tent.HasAttachedTool((byte)wbSlot2f, 38058),
+			"60a 2F attached 38058 inherited floor=1 and detected by Tent queries");
+
+		// Verify DB save/load preserves floor=1 and parentSlot for 2F workbench & attached tool
+		Assert(cdb.SaveTent(cid1, p1.Tent), "60a SaveTent persisted 2F workbench & attached tool");
+		Player pReload60 = CreateTestPlayer(cid1, "P1Rel60", itemDat);
+		gdb.LoadFinalData(pReload60);
+		TentItem relSaw2f = pReload60.Tent.GetFurnitureByIndex((byte)sawSlot2f);
+		TentItem relKnife2f = pReload60.Tent.GetFurnitureByIndex((byte)knifeChildSlot);
+		Assert(relSaw2f != null && relSaw2f.ItemID == 38007 && relSaw2f.floor == 1, "60a Reloaded 38007 preserved floor=1");
+		Assert(relKnife2f != null && relKnife2f.ItemID == 38058 && relKnife2f.floor == 1 && relKnife2f.parentSlot == (byte)wbSlot2f,
+			"60a Reloaded 38058 preserved floor=1 and parentSlot");
+
+		// 60b. Craft via AC 64,1 using 2F 38007 (37010) and 2F attached 38058 without harming enhanced gear
+		ushort rec38007Idx = 0;
+		Compound2Recipe rec38007 = null;
+		ushort rec38058Idx = 0;
+		Compound2Recipe rec38058 = null;
+		for (ushort ri = 1; ri <= 800; ri++)
+		{
+			Compound2Recipe cand = Compound2DatLoader.GetByIndex(ri);
+			if (cand == null || cand.Materials.Count == 0) continue;
+			if (rec38007 == null && cand.OutputItemID == 37010 && cand.ToolItemID == 38007)
+			{
+				rec38007Idx = ri;
+				rec38007 = cand;
+			}
+			if (rec38058 == null && cand.ToolItemID == 38058)
+			{
+				rec38058Idx = ri;
+				rec38058 = cand;
+			}
+		}
+		Assert(rec38007 != null && rec38058 != null, "60b Found Compound2 recipes for 38007 & 38058");
+
+		for (int mi = 0; mi < rec38007.Materials.Count; mi++)
+		{
+			p1.Inv.AddItem(rec38007.Materials[mi].ItemID, rec38007.Materials[mi].Qty);
+		}
+		DrainOutgoingPackets(p1);
+		{
+			byte[] c07Raw = new byte[] {
+				244, 68, 12, 0,
+				64, 1, (byte)(sawSlot2f & 0xFF), (byte)(sawSlot2f >> 8),
+				(byte)(rec38007Idx & 0xFF), (byte)(rec38007Idx >> 8),
+				1, 0, 0, 0, 0, 0, 0
+			};
+			RecievePacket rp = new RecievePacket(c07Raw); rp.Unpack8(); ac64.ProcessPkt(p1, rp);
+		}
+		List<byte[]> c07Pkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv.ContainsItem(37010)
+			&& c07Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 64 && b[5] == 1; })
+			&& c07Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 64 && b[5] == 4; }),
+			"60b Crafted 37010 using 2F workbench 38007");
+
+		for (int mi = 0; mi < rec38058.Materials.Count; mi++)
+		{
+			p1.Inv.AddItem(rec38058.Materials[mi].ItemID, rec38058.Materials[mi].Qty);
+		}
+		DrainOutgoingPackets(p1);
+		{
+			byte[] c58Raw = new byte[] {
+				244, 68, 12, 0,
+				64, 1, (byte)(wbSlot2f & 0xFF), (byte)(wbSlot2f >> 8),
+				(byte)(rec38058Idx & 0xFF), (byte)(rec38058Idx >> 8),
+				1, 0, 0, 0, 0, 0, 0
+			};
+			RecievePacket rp = new RecievePacket(c58Raw); rp.Unpack8(); ac64.ProcessPkt(p1, rp);
+		}
+		Assert(p1.Inv.ContainsItem(rec38058.OutputItemID), "60b Crafted " + rec38058.OutputItemID + " using 2F attached 38058");
+
+		// 60c. Batch bound (batchQty=0) & broken tool durability (Damage>=100) emit S->C 64,11 unlock
+		DrainOutgoingPackets(p1);
+		{
+			byte[] badQtyRaw = new byte[] {
+				244, 68, 12, 0,
+				64, 1, (byte)(sawSlot2f & 0xFF), (byte)(sawSlot2f >> 8),
+				(byte)(rec38007Idx & 0xFF), (byte)(rec38007Idx >> 8),
+				0, 0, 0, 0, 0, 0, 0
+			};
+			RecievePacket rp = new RecievePacket(badQtyRaw); rp.Unpack8(); ac64.ProcessPkt(p1, rp);
+		}
+		List<byte[]> badQtyPkts = DrainOutgoingPackets(p1);
+		Assert(badQtyPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 64 && b[5] == 11; }),
+			"60c batchQty=0 rejected with S->C 64,11 unlock");
+
+		sawTi2f.Damage = 100;
+		DrainOutgoingPackets(p1);
+		{
+			byte[] brokenRaw = new byte[] {
+				244, 68, 12, 0,
+				64, 1, (byte)(sawSlot2f & 0xFF), (byte)(sawSlot2f >> 8),
+				(byte)(rec38007Idx & 0xFF), (byte)(rec38007Idx >> 8),
+				1, 0, 0, 0, 0, 0, 0
+			};
+			RecievePacket rp = new RecievePacket(brokenRaw); rp.Unpack8(); ac64.ProcessPkt(p1, rp);
+		}
+		List<byte[]> brokenPkts = DrainOutgoingPackets(p1);
+		Assert(brokenPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 64 && b[5] == 11; }),
+			"60c Broken 2F workbench (Damage=100) rejected with S->C 64,11 unlock");
+		sawTi2f.Damage = 0;
+
+		// 60d. Inventory full exact-slot rollback preserving enhanced equipment of same OutputItemID
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+		PhxItemInfo outPhx = itemDat.GetItemByID(rec38007.OutputItemID);
+		Assert(outPhx != null && outPhx.ItemID == rec38007.OutputItemID, "60d Resolved output PhxItemInfo");
+		p1.Inv.AddItem(rec38007.OutputItemID, 1);
+		byte enhSlot = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == rec38007.OutputItemID) { enhSlot = s; break; } }
+		Assert(enhSlot > 0, "60d Placed enhanced output item at slot " + enhSlot);
+		p1.Inv[enhSlot].Forge = 7;
+		p1.Inv[enhSlot].SocketID = 2001;
+		byte enhAmtBefore = p1.Inv[enhSlot].Stackable ? (byte)50 : (byte)1;
+		p1.Inv[enhSlot].Ammt = enhAmtBefore;
+
+		Dictionary<ushort, int> matReqMap = new Dictionary<ushort, int>();
+		for (int mi = 0; mi < rec38007.Materials.Count; mi++)
+		{
+			int cur;
+			matReqMap.TryGetValue(rec38007.Materials[mi].ItemID, out cur);
+			matReqMap[rec38007.Materials[mi].ItemID] = cur + rec38007.Materials[mi].Qty;
+		}
+		List<byte> matSlots = new List<byte>();
+		List<ushort> matIds = new List<ushort>();
+		List<byte> matAmts = new List<byte>();
+		foreach (KeyValuePair<ushort, int> kv in matReqMap)
+		{
+			byte giveQty = (byte)Math.Min(50, kv.Value + 1);
+			p1.Inv.AddItem(kv.Key, giveQty);
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s].ItemID == kv.Key && !matSlots.Contains(s))
+				{
+					matSlots.Add(s);
+					matIds.Add(kv.Key);
+					matAmts.Add(p1.Inv[s].Ammt);
+				}
+			}
+		}
+		ushort fillerId = 41001;
+		if (fillerId == rec38007.OutputItemID || matReqMap.ContainsKey(fillerId)) fillerId = 41002;
+		PhxItemInfo fillerInfo = itemDat.GetItemByID(fillerId);
+		Assert(fillerInfo != null && fillerInfo.ItemID == fillerId, "60d Resolved filler PhxItemInfo");
+		for (byte s = 1; s <= 50; s++)
+		{
+			if (p1.Inv[s].ItemID == 0 && p1.Inv[s].Parent == 0)
+			{
+				p1.Inv[s].CopyFrom(fillerInfo);
+				p1.Inv[s].Ammt = 1;
+			}
+		}
+		Assert(p1.Inv.unFilledCount == 0, "60d Inventory completely full before craft rollback test");
+
+		DrainOutgoingPackets(p1);
+		{
+			byte[] fullRaw = new byte[] {
+				244, 68, 12, 0,
+				64, 1, (byte)(sawSlot2f & 0xFF), (byte)(sawSlot2f >> 8),
+				(byte)(rec38007Idx & 0xFF), (byte)(rec38007Idx >> 8),
+				1, 0, 0, 0, 0, 0, 0
+			};
+			RecievePacket rp = new RecievePacket(fullRaw); rp.Unpack8(); ac64.ProcessPkt(p1, rp);
+		}
+		List<byte[]> fullPkts = DrainOutgoingPackets(p1);
+		Assert(fullPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 64 && b[5] == 11; }),
+			"60d Full bag craft failure emitted S->C 64,11 unlock");
+		Assert(p1.Inv[enhSlot].ItemID == rec38007.OutputItemID && p1.Inv[enhSlot].Ammt == enhAmtBefore
+			&& p1.Inv[enhSlot].Forge == 7 && p1.Inv[enhSlot].SocketID == 2001,
+			"60d Existing enhanced equipment preserved untouched on rollback");
+		for (int i = 0; i < matSlots.Count; i++)
+		{
+			byte ms = matSlots[i];
+			Assert(p1.Inv[ms].ItemID == matIds[i] && p1.Inv[ms].Ammt == matAmts[i],
+				"60d Material slot " + ms + " rolled back to exact item " + matIds[i] + " x" + matAmts[i]);
+		}
+
+		// 60e. 2F Recycle Bin (AC 62,5) & 2F Functional Furniture (AC 62,7 rest / AC 62,9 storage)
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+		TentItem bin2f;
+		TentItem bed2f;
+		TentItem cab2f;
+		Assert(p1.Tent.AddFurnitureDirect(38055, 38, 40, 1, 0, 1, out bin2f) && bin2f != null && bin2f.floor == 1, "60e Placed 2F recycle bin 38055");
+		Assert(p1.Tent.AddFurnitureDirect(39022, 34, 42, 1, 0, 1, out bed2f) && bed2f != null && bed2f.floor == 1, "60e Placed 2F rest furniture 39022");
+		Assert(p1.Tent.AddFurnitureDirect(39019, 36, 42, 1, 0, 1, out cab2f) && cab2f != null && cab2f.floor == 1, "60e Placed 2F storage cabinet 39019");
+
+		p1.Inv.AddItem(41001, 1);
+		byte trashSlot2f = 0;
+		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 41001) { trashSlot2f = s; break; } }
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpRec2f = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 5, trashSlot2f, 1, bin2f.index, 0 });
+			rpRec2f.Unpack8();
+			ac62.ProcessPkt(p1, rpRec2f);
+		}
+		List<byte[]> rec2fPkts = DrainOutgoingPackets(p1);
+		Assert(p1.Inv[trashSlot2f].ItemID == 0 && rec2fPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+			"60e AC 62,5 recycled item into 2F recycle bin and emitted AC 20,8");
+
+		p1.CurHP = 1;
+		p1.CurSP = 1;
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpBed2f = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 7, bed2f.index, 0 });
+			rpBed2f.Unpack8();
+			ac62.ProcessPkt(p1, rpBed2f);
+		}
+		List<byte[]> bed2fPkts = DrainOutgoingPackets(p1);
+		Assert(p1.CurHP == p1.FullHP && p1.CurSP == p1.FullSP
+			&& bed2fPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 1; })
+			&& bed2fPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+			"60e AC 62,7 on 2F rest furniture restored HP/SP and emitted AC 8,1 + AC 20,8");
+
+		DrainOutgoingPackets(p1);
+		{
+			RecievePacket rpCab2f = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 9, cab2f.index, 0 });
+			rpCab2f.Unpack8();
+			ac62.ProcessPkt(p1, rpCab2f);
+		}
+		List<byte[]> cab2fPkts = DrainOutgoingPackets(p1);
+		Assert(cab2fPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 30 && b[5] == 8; })
+			&& cab2fPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 30 && b[5] == 1; })
+			&& cab2fPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+			"60e AC 62,9 on 2F storage furniture opened storage");
+
+		// 60f. Detach 2F attached tool via AC 62,6 and confirm parent 2F floor preserved
+		{
+			byte[] det2fRaw = new byte[] { 244, 68, 6, 0, 62, 6, (byte)(knifeChildSlot & 0xFF), (byte)(knifeChildSlot >> 8), (byte)(wbSlot2f & 0xFF), (byte)(wbSlot2f >> 8) };
+			RecievePacket rp = new RecievePacket(det2fRaw); rp.Unpack8(); ac62.ProcessPkt(p1, rp);
+		}
+		TentItem wbAfterDetach = p1.Tent.GetFurnitureByIndex((byte)wbSlot2f);
+		Assert(!p1.Tent.HasItem(38058) && p1.Inv.ContainsItem(38058) && wbAfterDetach != null && wbAfterDetach.floor == 1,
+			"60f Detached 2F 38058 back to bag while parent 2F workbench retained floor=1");
+
+		p1.Tent.Close();
+		gm12000.RemovePlayer(p1);
+	}
 }

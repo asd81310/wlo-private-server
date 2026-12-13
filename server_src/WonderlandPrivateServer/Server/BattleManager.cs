@@ -191,6 +191,7 @@ namespace Server
 			public byte PetGridY = 2;
 			public bool Defending;
 			public bool PetDefending;
+			public bool PetDeathProcessed;
 			public int ShieldTurns;
 			public int AtkBuffTurns;
 			public int SpdBuffTurns;
@@ -484,6 +485,7 @@ namespace Server
 					part.SpdBuffTurns = 0;
 					part.PlayerStatus.Clear();
 					part.PetStatus.Clear();
+					part.PetDeathProcessed = false;
 				}
 			}
 			if (session.MobStatuses != null)
@@ -646,6 +648,41 @@ namespace Server
 			BroadcastMultiAction(session, gx, gy, 0, list);
 		}
 
+		private static void HandlePetDeathInBattle(BattleSession session, BattleParticipant part, bool wasAlive)
+		{
+			if (part == null || part.Pet == null) return;
+			part.PetStatus.Clear();
+			part.PetDefending = false;
+			part.PendingPetCmd = null;
+			if (part.Index == 0 && session != null)
+			{
+				session.PendingPetCmd = null;
+				session.PetDefending = false;
+			}
+			if (!wasAlive || part.PetDeathProcessed)
+			{
+				return;
+			}
+			part.PetDeathProcessed = true;
+			if (part.Player != null)
+			{
+				if (!part.Player.OnPetDeath(part.Pet.Slot, PetData.DefaultDeathAmityPenalty, true))
+				{
+					part.Pet.ApplyDeathPenalty(PetData.DefaultDeathAmityPenalty);
+					part.Player.SendPetStat(part.Pet.Slot, EffectCodeHp, 0, 0);
+				}
+			}
+			else
+			{
+				part.Pet.ApplyDeathPenalty(PetData.DefaultDeathAmityPenalty);
+			}
+			Log(string.Format("PetDeath char={0} pet={1} slot={2} amity={3}",
+				part.Player != null ? part.Player.CharID : 0u,
+				part.Pet.NpcID,
+				part.Pet.Slot,
+				part.Pet.Amity));
+		}
+
 		private static void ProcessRoundStartStatuses(BattleSession session)
 		{
 			if (session == null) return;
@@ -676,14 +713,18 @@ namespace Server
 						{
 							int rem = part.PetStatus.GetTurns(BattleStatusType.Poison);
 							int dmg = Math.Max(1, (int)Math.Round(Math.Max(1, part.Pet.FullHP) * 0.08));
+							bool petWasAlive = part.Pet.CurHP > 0;
 							part.Pet.CurHP = Math.Max(0, part.Pet.CurHP - dmg);
 							BroadcastPoisonTick(session, part.PetGridX, part.PetGridY, dmg, rem);
 							BroadcastBattleStat(session, part.PetGridX, part.PetGridY, EffectCodeHp, Math.Max(0, part.Pet.CurHP));
-							part.Player.SendPetStat(part.Pet.Slot, EffectCodeHp, Math.Max(0, part.Pet.CurHP), 0);
 							Log(string.Format("PoisonTick pet={0} dmg={1} hp={2}/{3}", part.Pet.NpcID, dmg, part.Pet.CurHP, part.Pet.FullHP));
 							if (part.Pet.CurHP <= 0)
 							{
-								part.PetStatus.Clear();
+								HandlePetDeathInBattle(session, part, petWasAlive);
+							}
+							else
+							{
+								part.Player.SendPetStat(part.Pet.Slot, EffectCodeHp, Math.Max(0, part.Pet.CurHP), 0);
 							}
 						}
 						part.PetStatus.DecrementAll();
@@ -1480,6 +1521,7 @@ namespace Server
 						part.Pet = null;
 						part.PendingPetCmd = null;
 						part.PetDefending = false;
+						part.PetDeathProcessed = false;
 						part.PetStatus.Clear();
 						if (part.Index == 0)
 						{
@@ -1527,6 +1569,7 @@ namespace Server
 					part.PetGridX = 3;
 					part.PetGridY = part.GridY;
 					part.PetDefending = false;
+					part.PetDeathProcessed = false;
 					part.PetStatus.Clear();
 					if (part.Index == 0)
 					{
@@ -1932,14 +1975,27 @@ namespace Server
 							else
 							{
 								part.Fled = true;
+								part.PlayerStatus.Clear();
+								part.PetStatus.Clear();
 								BattleSession dummy;
 								_sessions.TryRemove(p.CharID, out dummy);
 								BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.GridX, part.GridY));
 								if (part.Pet != null)
 								{
 									BroadcastSession(session, Tools.FromFormat("bbbb", 11, 1, part.PetGridX, part.PetGridY));
+									p.SendPetStat(part.Pet.Slot, 25, Math.Max(0, part.Pet.CurHP), 0);
+									p.SendPetStat(part.Pet.Slot, 26, Math.Max(0, part.Pet.CurSP), 0);
+									p.SavePetsNow();
 								}
+								p.Send8_1(false);
 								SendParticipantExit(session, part, false);
+								if (!AnyParticipantAlive(session))
+								{
+									session.TurnQueue.Clear();
+									session.PendingEnd = true;
+									session.PendingWin = false;
+									session.PendingFlee = false;
+								}
 							}
 						}
 						ScheduleAnimWait(session, 1200);
@@ -2531,10 +2587,22 @@ namespace Server
 					p.Send8_1(false);
 					if (part.Pet != null)
 					{
-						if (part.Pet.CurHP <= 0) part.Pet.CurHP = Math.Max(1, part.Pet.FullHP / 4);
-						p.SendPetStat(part.Pet.Slot, 25, part.Pet.CurHP, 0);
-						p.SendPetStat(part.Pet.Slot, 26, part.Pet.CurSP, 0);
-						p.SavePetsNow();
+						if (part.Pet.CurHP <= 0)
+						{
+							if (!p.RevivePet(part.Pet.Slot, 0, 0, false, true))
+							{
+								part.Pet.CurHP = Math.Max(1, part.Pet.FullHP / 4);
+								p.SendPetStat(part.Pet.Slot, 25, part.Pet.CurHP, 0);
+								p.SendPetStat(part.Pet.Slot, 26, Math.Max(0, part.Pet.CurSP), 0);
+								p.SavePetsNow();
+							}
+						}
+						else
+						{
+							p.SendPetStat(part.Pet.Slot, 25, part.Pet.CurHP, 0);
+							p.SendPetStat(part.Pet.Slot, 26, Math.Max(0, part.Pet.CurSP), 0);
+							p.SavePetsNow();
+						}
 					}
 					Log(string.Format("Defeat char={0} restoredHP={1}", p.CharID, p.CurHP));
 				}
@@ -2758,6 +2826,8 @@ namespace Server
 			byte dstX = srcX;
 			byte dstY = srcY;
 			int dmg = 0;
+			BattleParticipant deadPetPart = null;
+			bool deadPetWasAlive = false;
 
 			MobFighter mobTarget = picked as MobFighter;
 			if (mobTarget != null)
@@ -2798,12 +2868,17 @@ namespace Server
 							}
 						}
 						bool petDef = (ownerPart != null && ownerPart.PetDefending);
+						bool petWasAlive = petTarget.CurHP > 0;
 						dmg = CalcSkillDamage(atkStat, petTarget.FullDef, actorElem, petTarget.Element, petDef, 1.0, false);
 						petTarget.CurHP = Math.Max(0, petTarget.CurHP - dmg);
 						if (ownerPart != null)
 						{
 							if (dmg > 0) ownerPart.PetStatus.Remove(BattleStatusType.Sleep);
-							if (petTarget.CurHP <= 0) ownerPart.PetStatus.Clear();
+							if (petTarget.CurHP <= 0)
+							{
+								deadPetPart = ownerPart;
+								deadPetWasAlive = petWasAlive;
+							}
 							dstX = ownerPart.PetGridX;
 							dstY = ownerPart.PetGridY;
 						}
@@ -2821,6 +2896,10 @@ namespace Server
 			List<BattleTargetResult> list = new List<BattleTargetResult>(1);
 			list.Add(tr);
 			BroadcastMultiAction(session, srcX, srcY, 10001, list);
+			if (deadPetPart != null)
+			{
+				HandlePetDeathInBattle(session, deadPetPart, deadPetWasAlive);
+			}
 			Log(string.Format("{0} confused attack ({1},{2})->({3},{4}) dmg={5}", logPrefix, srcX, srcY, dstX, dstY, dmg));
 		}
 
@@ -2859,15 +2938,19 @@ namespace Server
 						int fullHp = Math.Max(1, pt.Pet.FullHP);
 						double ratio = Math.Min(1.0, (0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0)) * GetJobHealMultiplier(casterJob));
 						int revHp = Math.Max(1, Math.Min(fullHp, (int)Math.Round(fullHp * ratio)));
-						pt.Pet.CurHP = revHp;
+						if (!pt.Player.RevivePet(pt.Pet.Slot, revHp, 0, false, false))
+						{
+							pt.Pet.CurHP = revHp;
+						}
 						pt.PetStatus.Clear();
+						pt.PetDeathProcessed = false;
 						revivedPets.Add(pt);
 						BattleTargetResult tr = new BattleTargetResult();
 						tr.DstX = pt.PetGridX;
 						tr.DstY = pt.PetGridY;
 						tr.Hit = 1;
 						tr.AtkType = 4;
-						tr.Effects.Add(new BattleEffect(EffectCodeHp, (uint)revHp, 0));
+						tr.Effects.Add(new BattleEffect(EffectCodeHp, (uint)pt.Pet.CurHP, 0));
 						results.Add(tr);
 					}
 				}
@@ -2898,15 +2981,19 @@ namespace Server
 						int fullHp = Math.Max(1, pt.Pet.FullHP);
 						double ratio = Math.Min(1.0, (0.30 + skillLv * 0.05 + (sk != null ? sk.Power * 0.01 : 0.0)) * GetJobHealMultiplier(casterJob));
 						int revHp = Math.Max(1, Math.Min(fullHp, (int)Math.Round(fullHp * ratio)));
-						pt.Pet.CurHP = revHp;
+						if (!pt.Player.RevivePet(pt.Pet.Slot, revHp, 0, false, false))
+						{
+							pt.Pet.CurHP = revHp;
+						}
 						pt.PetStatus.Clear();
+						pt.PetDeathProcessed = false;
 						revivedPets.Add(pt);
 						BattleTargetResult tr = new BattleTargetResult();
 						tr.DstX = pt.PetGridX;
 						tr.DstY = pt.PetGridY;
 						tr.Hit = 1;
 						tr.AtkType = 4;
-						tr.Effects.Add(new BattleEffect(EffectCodeHp, (uint)revHp, 0));
+						tr.Effects.Add(new BattleEffect(EffectCodeHp, (uint)pt.Pet.CurHP, 0));
 						results.Add(tr);
 					}
 				}
@@ -3216,11 +3303,15 @@ namespace Server
 			{
 				int atkStat = isMagic ? mob.FullMatk : mob.FullAtk;
 				int defStat = isMagic ? targetPart.Pet.FullMdef : targetPart.Pet.FullDef;
+				bool petWasAlive = targetPart.Pet.CurHP > 0;
 				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, targetPart.Pet.Element, targetPart.PetDefending, mult, false);
 				targetPart.Pet.CurHP = Math.Max(0, targetPart.Pet.CurHP - dmg);
 				if (dmg > 0) targetPart.PetStatus.Remove(BattleStatusType.Sleep);
-				if (targetPart.Pet.CurHP <= 0) targetPart.PetStatus.Clear();
 				BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.PetGridX, targetPart.PetGridY, animSkill, 1, 0, 25, (uint)dmg, 1);
+				if (targetPart.Pet.CurHP <= 0)
+				{
+					HandlePetDeathInBattle(session, targetPart, petWasAlive);
+				}
 				Log(string.Format("Mob {0} skill={1} hit pet dmg={2} petHP={3}/{4}", mob.ID, animSkill, dmg, targetPart.Pet.CurHP, targetPart.Pet.FullHP));
 			}
 			else
@@ -3389,44 +3480,17 @@ namespace Server
 
 		private static void AwardPetSkillExp(Player owner, PetData pet, ushort skillId)
 		{
-			if (owner == null || pet == null || skillId == 0 || pet.SkillIDs == null) return;
-			int idx = -1;
-			for (int i = 0; i < pet.SkillIDs.Length; i++)
+			if (owner == null || pet == null || IsBuiltInBattleSkill(skillId))
 			{
-				if (pet.SkillIDs[i] == skillId) { idx = i; break; }
+				return;
 			}
-			if (idx < 0) return;
-			if (pet.SkillLvs == null || pet.SkillLvs.Length <= idx) return;
-			if (pet.SkillExps == null || pet.SkillExps.Length <= idx) pet.SkillExps = new uint[3];
-
-			byte maxLv = SkillDatLoader.GetMaxLevel(skillId);
-			if (maxLv == 0) maxLv = Player.MaxSkillLevel;
-			byte oldLv = Math.Max((byte)1, pet.SkillLvs[idx]);
-			if (oldLv >= maxLv) return;
-			byte curLv = oldLv;
-			uint baseFloor = SkillDatLoader.CumulativeExpForLevel(curLv);
-			uint exp = pet.SkillExps[idx];
-			if (exp < baseFloor) exp = baseFloor;
-			exp += SkillExpGainPerCast;
-			while (curLv < maxLv)
-			{
-				uint nextReq = SkillDatLoader.CumulativeExpForLevel((byte)(curLv + 1));
-				if (exp < nextReq) break;
-				curLv++;
-			}
-			if (curLv >= maxLv)
-			{
-				curLv = maxLv;
-				uint capExp = SkillDatLoader.CumulativeExpForLevel(maxLv);
-				if (exp > capExp) exp = capExp;
-			}
-			pet.SkillLvs[idx] = curLv;
-			pet.SkillExps[idx] = exp;
-			if (curLv > oldLv)
-			{
-				owner.SendPetStat(pet.Slot, 110, (int)curLv, (int)skillId);
-			}
-			owner.SendPetStat(pet.Slot, 111, (int)exp, (int)skillId);
+			owner.AddPetSkillExp(
+				pet.Slot,
+				skillId,
+				SkillExpGainPerCast,
+				SkillDatLoader.CumulativeExpForLevel,
+				SkillDatLoader.GetMaxLevel,
+				true);
 		}
 
 		private static void ExecuteParticipantPetTurn(BattleSession session, BattleParticipant part, PetData pet, PendingTurn turn)

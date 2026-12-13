@@ -898,4 +898,300 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T59_Battle_PetDeathAmityAndSkillExpWiring(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 59] Battle Pet Death Amity Penalty (No Double-Deduct), Revive Continuation, Skill EXP Wiring & Defeat/Flee Cleanup");
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1, cid2 = c.Cid2;
+		GameMap sharedMap = c.Map;
+
+		FieldInfo skillsField = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skillDict = (Dictionary<ushort, SkillInfo>)skillsField.GetValue(null);
+		byte prevActivePet = p1.ActivePetSlot;
+
+		PetData pet1 = PetHelper.CreateByNpcId(14162);
+		pet1.Level = 15;
+		pet1.Con = 10;
+		pet1.Int = 20;
+		pet1.Wis = 20;
+		pet1.Agi = 200;
+		pet1.Amity = 2;
+		pet1.SkillIDs = new ushort[] { 11016, 0, 0 };
+		pet1.SkillLvs = new byte[] { 1, 1, 1 };
+		pet1.SkillExps = new uint[] { 0u, 0u, 0u };
+		pet1.FullRestore();
+		Assert(p1.AddPet(pet1, false), "Added pet1 to slot 1 for T59");
+		Assert(p1.SetActivePet(pet1.Slot, false), "Set pet1 active for T59");
+
+		try
+		{
+			SkillInfo skRevive = new SkillInfo();
+			skRevive.SkillID = 65019;
+			skRevive.Name = "\u5fa9\u6d3bT59";
+			skRevive.EffectType = 8;
+			skRevive.IsAllyTarget = true;
+			skRevive.SpCost = 5;
+			skRevive.Power = 1.0;
+			skRevive.TargetCount = 1;
+			skillDict[65019] = skRevive;
+
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+
+			p1.CurMap = sharedMap;
+			p2.CurMap = sharedMap;
+			p1.FillHP();
+			p1.FillSP();
+			p2.FillHP();
+			p2.FillSP();
+			p1.SetBaseStat((byte)30, (ushort)10);
+			p2.SetBaseStat((byte)30, (ushort)10);
+
+			string partyMsg;
+			Assert(PartyManager.Invite(p1, p2, out partyMsg) && PartyManager.AcceptInvite(p2, cid1, out partyMsg),
+				"Formed 2-player party for T59 co-op pet death & revive test");
+
+			NpcInfo boss = new NpcInfo();
+			boss.NpcID = 17998;
+			boss.Name = "T59 Boss";
+			boss.Level = 10;
+			boss.HP = 5000;
+			boss.SP = 100;
+			boss.STR = 500;
+			boss.CON = 1;
+			boss.AGI = 1;
+			boss.IsBoss = true;
+			List<NpcInfo> bossList = new List<NpcInfo>();
+			bossList.Add(boss);
+
+			Assert(BattleManager.StartWildBattle(p1, bossList, 140), "Started co-op Boss battle for T59");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			MethodInfo tryGetMi = sessDict.GetType().GetMethod("TryGetValue");
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, tArgs) && tArgs[1] != null, "Retrieved co-op BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList partsList = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			Assert(partsList.Count == 2, "Co-op session has 2 participants");
+			object part0 = partsList[0];
+			object part1 = partsList[1];
+			byte petGx = (byte)part0.GetType().GetField("PetGridX").GetValue(part0);
+			byte petGy = (byte)part0.GetType().GetField("PetGridY").GetValue(part0);
+			byte p1Gx = (byte)part0.GetType().GetField("GridX").GetValue(part0);
+			byte p1Gy = (byte)part0.GetType().GetField("GridY").GetValue(part0);
+			byte p2Gx = (byte)part1.GetType().GetField("GridX").GetValue(part1);
+			byte p2Gy = (byte)part1.GetType().GetField("GridY").GetValue(part1);
+			object petStatus = part0.GetType().GetField("PetStatus").GetValue(part0);
+			MethodInfo stApply = petStatus.GetType().GetMethod("Apply");
+			MethodInfo stHasAny = petStatus.GetType().GetMethod("HasAny");
+			List<Game.Battle.MobFighter> mobs = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = mobs[0];
+
+			MethodInfo procRoundMi = typeof(BattleManager).GetMethod("ProcessRoundStartStatuses", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo handleDeathMi = typeof(BattleManager).GetMethod("HandlePetDeathInBattle", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execSkillMi = typeof(BattleManager).GetMethod("ExecutePlayerSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execMobMi = typeof(BattleManager).GetMethod("ExecuteMobTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execConfMi = typeof(BattleManager).GetMethod("ExecuteConfusedTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execPetMi = typeof(BattleManager).GetMethod("ExecuteParticipantPetTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo finishMi = typeof(BattleManager).GetMethod("FinishBattle", BindingFlags.NonPublic | BindingFlags.Static);
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+
+			// 59a. Poison tick kills pet -> Player.OnPetDeath deducts amity 2 -> 1, clears statuses, emits AC 8,2; duplicate death does NOT deduct again
+			pet1.CurHP = 1;
+			stApply.Invoke(petStatus, new object[] { BattleStatusType.Poison, 2 });
+			stApply.Invoke(petStatus, new object[] { BattleStatusType.Freeze, 2 });
+			DrainOutgoingPackets(p1);
+			procRoundMi.Invoke(null, new object[] { sess });
+			List<byte[]> poisonDeathPkts = DrainOutgoingPackets(p1);
+			Assert(pet1.CurHP == 0 && pet1.IsDead, "Poison tick reduced pet1 CurHP to 0");
+			Assert(pet1.Amity == 1, "Poison death deducted pet1 Amity 2 -> 1 (got " + pet1.Amity + ")");
+			Assert(!(bool)stHasAny.Invoke(petStatus, null), "Poison death cleared all pet1 abnormal statuses");
+			Assert(HasPetStatPacket(poisonDeathPkts, pet1.Slot, 25, 0u, 0u), "Poison death emitted AC 8,2 statId=25 val=0");
+
+			// Duplicate death guard: calling HandlePetDeathInBattle & ProcessRoundStartStatuses again must not deduct Amity again
+			handleDeathMi.Invoke(null, new object[] { sess, part0, true });
+			procRoundMi.Invoke(null, new object[] { sess });
+			Assert(pet1.Amity == 1, "Duplicate death guard kept pet1 Amity at 1 (got " + pet1.Amity + ")");
+
+			// 59b. Teammate p2 revives fallen pet1, then pet1 acts in next round & gains skill EXP via Player.AddPetSkillExp
+			object revPetTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(revPetTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(revPetTurn, 1);
+			pendingTurnType.GetField("DstX").SetValue(revPetTurn, petGx);
+			pendingTurnType.GetField("DstY").SetValue(revPetTurn, petGy);
+			pendingTurnType.GetField("SkillId").SetValue(revPetTurn, (ushort)65019);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			execSkillMi.Invoke(null, new object[] { sess, p2, revPetTurn });
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			Assert(pet1.CurHP > 0 && !pet1.IsDead, "Teammate p2 revive restored pet1 CurHP > 0 (CurHP=" + pet1.CurHP + ")");
+			Assert(!(bool)part0.GetType().GetField("PetDeathProcessed").GetValue(part0), "Revive reset PetDeathProcessed to false");
+
+			// Next round: p1 & p2 defend, revived pet1 casts skill 11016 (highest SPD -> dispatches first)
+			pet1.CurSP = pet1.FullSP;
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			sessType.GetField("PendingPetCmd").SetValue(sess, null);
+			part0.GetType().GetField("PendingPlayerCmd").SetValue(part0, null);
+			part0.GetType().GetField("PendingPetCmd").SetValue(part0, null);
+			part1.GetType().GetField("PendingPlayerCmd").SetValue(part1, null);
+			int mobHpBeforePetSkill = mob0.CurHP;
+			DrainOutgoingPackets(p1);
+			BattleManager.OnPlayerAction(p1, p1Gx, p1Gy, p1Gx, p1Gy, 60021);
+			BattleManager.OnPlayerAction(p2, p2Gx, p2Gy, p2Gx, p2Gy, 60021);
+			BattleManager.OnPlayerAction(p1, petGx, petGy, mob0.GridX, mob0.GridY, 11016);
+			List<byte[]> petSkillPkts = DrainOutgoingPackets(p1);
+			Assert(mob0.CurHP < mobHpBeforePetSkill, "Revived pet1 acted and damaged Boss (" + mobHpBeforePetSkill + " -> " + mob0.CurHP + ")");
+			Assert(pet1.SkillExps[0] == 5u && pet1.SkillLvs[0] == 1, "Pet skill 11016 gained 5 EXP (exp=" + pet1.SkillExps[0] + ", lv=" + pet1.SkillLvs[0] + ")");
+			Assert(HasPetStatPacket(petSkillPkts, pet1.Slot, 111, 5u, 11016u), "Pet skill cast emitted AC 8,2 statId=111 (EXP=5, skill=11016)");
+
+			// Skill level-up via delegated Player.AddPetSkillExp -> emits both statId=110 (Lv2) and statId=111 (EXP=14)
+			uint reqLv2 = SkillDatLoader.CumulativeExpForLevel(2);
+			pet1.SkillExps[0] = (reqLv2 > 5u) ? (reqLv2 - 5u) : 0u;
+			pet1.CurSP = pet1.FullSP;
+			object petLvUpTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(petLvUpTurn, -1);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(petLvUpTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(petLvUpTurn, mob0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(petLvUpTurn, mob0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(petLvUpTurn, (ushort)11016);
+			DrainOutgoingPackets(p1);
+			execPetMi.Invoke(null, new object[] { sess, part0, pet1, petLvUpTurn });
+			List<byte[]> petLvUpPkts = DrainOutgoingPackets(p1);
+			Assert(pet1.SkillLvs[0] == 2 && pet1.SkillExps[0] == reqLv2,
+				"Pet skill 11016 leveled up to Lv2 with cumulative EXP=" + pet1.SkillExps[0]);
+			Assert(HasPetStatPacket(petLvUpPkts, pet1.Slot, 110, 2u, 11016u) && HasPetStatPacket(petLvUpPkts, pet1.Slot, 111, reqLv2, 11016u),
+				"Pet skill level-up emitted AC 8,2 statId=110 (Lv2) & statId=111 (EXP=" + reqLv2 + ")");
+
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+
+			// Solo battle for 59c (mob kill + floor 0), 59d (confused kill), 59e (flee with dead pet)
+			p1.FillHP();
+			p1.FillSP();
+			pet1.Amity = 1;
+			pet1.CurHP = 1;
+			pet1.CurSP = pet1.FullSP;
+			Assert(BattleManager.StartWildBattle(p1, bossList, 140), "Started solo Boss battle for T59c-e");
+			DrainOutgoingPackets(p1);
+			object[] sArgs = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, sArgs) && sArgs[1] != null, "Retrieved solo BattleSession");
+			object soloSess = sArgs[1];
+			System.Collections.IList soloParts = (System.Collections.IList)sessType.GetField("Participants").GetValue(soloSess);
+			object soloPart0 = soloParts[0];
+			object soloPetStatus = soloPart0.GetType().GetField("PetStatus").GetValue(soloPart0);
+			List<Game.Battle.MobFighter> soloMobs = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(soloSess);
+			Game.Battle.MobFighter soloMob = soloMobs[0];
+
+			// 59c. Mob attack kills pet -> Amity 1 -> 0, status cleared, AC 8,2 synced
+			stApply.Invoke(soloPetStatus, new object[] { BattleStatusType.Freeze, 2 });
+			List<byte[]> mobKillPkts = new List<byte[]>();
+			for (int attempt = 0; attempt < 60 && pet1.CurHP > 0; attempt++)
+			{
+				p1.CurHP = p1.FullHP;
+				DrainOutgoingPackets(p1);
+				execMobMi.Invoke(null, new object[] { soloSess, soloMob });
+				List<byte[]> stepPkts = DrainOutgoingPackets(p1);
+				if (pet1.CurHP <= 0) mobKillPkts = stepPkts;
+			}
+			Assert(pet1.CurHP == 0 && pet1.IsDead, "Mob attack killed pet1");
+			Assert(pet1.Amity == 0, "Mob kill deducted pet1 Amity 1 -> 0 (got " + pet1.Amity + ")");
+			Assert(!(bool)stHasAny.Invoke(soloPetStatus, null), "Mob kill cleared pet1 abnormal statuses");
+			Assert(HasPetStatPacket(mobKillPkts, pet1.Slot, 25, 0u, 0u), "Mob kill emitted AC 8,2 statId=25 val=0");
+
+			// Floor at 0: revive and kill again at Amity=0 -> stays 0 without underflow
+			p1.RevivePet(pet1.Slot, 1, 0, false, false);
+			soloPart0.GetType().GetField("PetDeathProcessed").SetValue(soloPart0, false);
+			stApply.Invoke(soloPetStatus, new object[] { BattleStatusType.Poison, 2 });
+			procRoundMi.Invoke(null, new object[] { soloSess });
+			DrainOutgoingPackets(p1);
+			Assert(pet1.CurHP == 0 && pet1.Amity == 0, "Pet death at Amity=0 stayed clamped at 0");
+
+			// 59d. Confused attack kills pet -> Amity 5 -> 4, status cleared, AC 8,2 synced
+			p1.RevivePet(pet1.Slot, 1, 0, false, false);
+			soloPart0.GetType().GetField("PetDeathProcessed").SetValue(soloPart0, false);
+			pet1.Amity = 5;
+			stApply.Invoke(soloPetStatus, new object[] { BattleStatusType.Seal, 2 });
+			int savedMobHp = soloMob.CurHP;
+			soloMob.CurHP = 0; // pet1 is now the sole living non-self target for confused player
+			DrainOutgoingPackets(p1);
+			execConfMi.Invoke(null, new object[] { soloSess, (byte)4, (byte)2, 500, Affinity.Normal, 2, "Player " + cid1 });
+			soloMob.CurHP = savedMobHp;
+			List<byte[]> confKillPkts = DrainOutgoingPackets(p1);
+			Assert(pet1.CurHP == 0 && pet1.IsDead, "Confused attack killed pet1");
+			Assert(pet1.Amity == 4, "Confused kill deducted pet1 Amity 5 -> 4 (got " + pet1.Amity + ")");
+			Assert(!(bool)stHasAny.Invoke(soloPetStatus, null), "Confused kill cleared pet1 abnormal statuses");
+			Assert(HasPetStatPacket(confKillPkts, pet1.Slot, 25, 0u, 0u), "Confused kill emitted AC 8,2 statId=25 val=0");
+
+			// 59e. Flee with dead pet -> round resolves immediately without waiting for dead pet, exits cleanly
+			sessType.GetField("WaitingForAnim").SetValue(soloSess, false);
+			sessType.GetField("WaitingForAction").SetValue(soloSess, true);
+			sessType.GetField("PendingPlayerCmd").SetValue(soloSess, null);
+			sessType.GetField("PendingPetCmd").SetValue(soloSess, null);
+			soloPart0.GetType().GetField("PendingPlayerCmd").SetValue(soloPart0, null);
+			soloPart0.GetType().GetField("PendingPetCmd").SetValue(soloPart0, null);
+			DrainOutgoingPackets(p1);
+			BattleManager.OnPlayerAction(p1, 4, 2, 4, 2, 18001);
+			bool stillWaiting = (bool)sessType.GetField("WaitingForAction").GetValue(soloSess);
+			Assert(!stillWaiting, "Flee command with dead pet resolved round immediately without deadlocking");
+			DrainOutgoingPackets(p1);
+			finishMi.Invoke(null, new object[] { soloSess, false, true });
+			List<byte[]> fleeExitPkts = DrainOutgoingPackets(p1);
+			bool sawFleeExit = fleeExitPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 11 && b[5] == 0; });
+			Assert(!BattleManager.IsInBattle(cid1) && sawFleeExit && pet1.Amity == 4,
+				"Flee with dead pet exited cleanly with AC 11,0 and preserved Amity=4");
+
+			// 59f. Defeat with dead pet -> exits cleanly, restores player & pet 1/4 HP, no duplicate Amity loss
+			p1.FillHP();
+			p1.FillSP();
+			p1.RevivePet(pet1.Slot, 1, 0, false, false);
+			Assert(BattleManager.StartWildBattle(p1, bossList, 140), "Started solo battle for T59f defeat test");
+			object[] dArgs = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, dArgs) && dArgs[1] != null, "Retrieved defeat BattleSession");
+			object defSess = dArgs[1];
+			System.Collections.IList defParts = (System.Collections.IList)sessType.GetField("Participants").GetValue(defSess);
+			object defPart0 = defParts[0];
+			object defPetStatus = defPart0.GetType().GetField("PetStatus").GetValue(defPart0);
+			stApply.Invoke(defPetStatus, new object[] { BattleStatusType.Poison, 2 });
+			procRoundMi.Invoke(null, new object[] { defSess });
+			Assert(pet1.CurHP == 0 && pet1.Amity == 3, "Pet died in T59f (Amity 4 -> 3)");
+			p1.CurHP = 0;
+			DrainOutgoingPackets(p1);
+			finishMi.Invoke(null, new object[] { defSess, false, false });
+			List<byte[]> defExitPkts = DrainOutgoingPackets(p1);
+			bool sawDefExit = defExitPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 11 && b[5] == 0; });
+			int expectedPetDefHp = Math.Max(1, pet1.FullHP / 4);
+			Assert(!BattleManager.IsInBattle(cid1) && sawDefExit, "Defeat with dead pet exited cleanly with AC 11,0");
+			Assert(p1.CurHP > 0 && pet1.CurHP == expectedPetDefHp && pet1.Amity == 3,
+				"Defeat restored player & pet HP (" + pet1.CurHP + "/" + expectedPetDefHp + ") without extra Amity deduction");
+			Assert(HasPetStatPacket(defExitPkts, pet1.Slot, 25, (uint)pet1.CurHP, 0u),
+				"Defeat emitted AC 8,2 pet HP sync after post-battle revive");
+		}
+		finally
+		{
+			skillDict.Remove(65019);
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			p2.FillHP();
+			p2.FillSP();
+			if (pet1 != null) pet1.FullRestore();
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
 }

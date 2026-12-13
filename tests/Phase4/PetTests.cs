@@ -315,4 +315,225 @@ static partial class Phase4Tests
 		Assert(lp.SkillIDs[1] == 11042 && lp.SkillLvs[1] == 5 && lp.SkillExps[1] == uint.MaxValue,
 			"DB round-trip preserved skill 1 uint.MaxValue exp");
 	}
+
+	private static RecievePacket BuildAc31ClientPacket(byte sub, params byte[] payload)
+	{
+		int bodyLen = 2 + (payload != null ? payload.Length : 0);
+		byte[] raw = new byte[4 + bodyLen];
+		raw[0] = 244;
+		raw[1] = 68;
+		raw[2] = (byte)(bodyLen & 0xFF);
+		raw[3] = (byte)((bodyLen >> 8) & 0xFF);
+		raw[4] = 31;
+		raw[5] = sub;
+		if (payload != null && payload.Length > 0)
+		{
+			Buffer.BlockCopy(payload, 0, raw, 6, payload.Length);
+		}
+		RecievePacket rp = new RecievePacket(raw);
+		rp.Unpack8();
+		return rp;
+	}
+
+	private static bool HasAc31UnlockTriplet(List<byte[]> pkts)
+	{
+		if (pkts == null) return false;
+		bool has8 = pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 31 && b[5] == 8; });
+		bool has9 = pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 31 && b[5] == 9; });
+		bool has12 = pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 31 && b[5] == 12; });
+		return has8 && has9 && has12;
+	}
+
+	public static void T58_Pet_StorageDepositWithdrawSwapAndDbRoundTrip(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		CharacterDataBase cdb = c.Cdb;
+		Console.WriteLine("[Test 58] AC31 Pet Storage (10 slots): Battle Guard, Deposit, Batch Load (31,6), Swap, Withdraw & MariaDB Round-Trip");
+
+		AC31 ac31 = new AC31();
+		cdb.EnsurePetStorageTableOnce();
+		AC31.CleanupPlayer(c.Cid1);
+		cdb.SavePetStorage(c.Cid1, null);
+
+		try
+		{
+			// Prepare 2 pets: petA with reborn/job/skills/equips, petB normal
+			PetData petA = PetHelper.CreateByNpcId(14162);
+			petA.Name = "PetAlpha";
+			petA.Level = 35;
+			petA.TotalExp = 54321L;
+			petA.Str = 45;
+			petA.Con = 40;
+			petA.Int = 30;
+			petA.Wis = 25;
+			petA.Agi = 38;
+			petA.CurHP = 210;
+			petA.CurSP = 95;
+			petA.Amity = 88;
+			petA.Reborn = true;
+			petA.Job = (byte)RebornJob.Warrior;
+			petA.Potential = 7;
+			petA.SkillPoints = 42;
+			petA.SkillIDs = new ushort[] { 11016, 11042, 0 };
+			petA.SkillLvs = new byte[] { 4, 2, 1 };
+			petA.SkillExps = new uint[] { 1234u, 567u, 0u };
+			petA.EquipIds = new ushort[] { 21001, 22002, 0, 0, 0, 0 };
+			petA.EquipDamages = new byte[] { 3, 5, 0, 0, 0, 0 };
+
+			PetData petB = new PetData
+			{
+				NpcID = 12178,
+				Name = "PetBeta",
+				Level = 20,
+				TotalExp = 8000L,
+				Str = 20,
+				Con = 22,
+				Int = 18,
+				Wis = 15,
+				Agi = 19,
+				Amity = 70
+			};
+			petB.CurHP = petB.FullHP;
+			petB.CurSP = petB.FullSP;
+
+			Assert(p1.AddPet(petA, false), "Added petA to party slot 1");
+			Assert(p1.AddPet(petB, false), "Added petB to party slot 2");
+			Assert(p1.SetActivePet(1, false) && p1.ActivePetSlot == 1, "Set petA active");
+			Assert(p1.MountPet(1, false) && p1.MountedPetSlot == 1, "Mounted petA");
+
+			// 1. Battle guard: reject deposit while in battle and still unlock UI
+			NpcInfo dummyMob = new NpcInfo();
+			dummyMob.NpcID = 17001;
+			dummyMob.Name = "StorageGuardMob";
+			dummyMob.Level = 1;
+			dummyMob.HP = 500;
+			dummyMob.SP = 10;
+			dummyMob.STR = 1;
+			dummyMob.CON = 1;
+			dummyMob.AGI = 1;
+			List<NpcInfo> mobList = new List<NpcInfo>();
+			mobList.Add(dummyMob);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "Started battle for AC31 battle guard check");
+			DrainOutgoingPackets(p1);
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(3, 1));
+			List<byte[]> battlePkts = DrainOutgoingPackets(p1);
+			Assert(HasAc31UnlockTriplet(battlePkts), "Battle-guarded AC31 deposit emitted 31,8/9/12 unlock");
+			Assert(p1.PetCount == 2 && AC31.GetStorageSnapshot(c.Cid1)[0] == null, "Battle-guarded deposit did not move pet");
+			BattleManager.ForceClear(c.Cid1);
+			Assert(!BattleManager.IsInBattle(c.Cid1), "Cleared battle state");
+
+			// 2. Deposit (C->S 31,3 petSlot=1): safely dismounts & rests active/mounted petA, moves to storage slot 1
+			DrainOutgoingPackets(p1);
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(3, 1));
+			List<byte[]> depPkts = DrainOutgoingPackets(p1);
+			Assert(p1.MountedPetSlot == 0 && p1.ActivePetSlot == 0, "Deposit safely dismounted and rested petA");
+			Assert(p1.PetCount == 1 && p1.GetPet(1) != null && p1.GetPet(1).NpcID == 12178,
+				"Party now holds only petB in slot 1");
+			PetData[] snapAfterDep = AC31.GetStorageSnapshot(c.Cid1);
+			Assert(snapAfterDep[0] != null && snapAfterDep[0].NpcID == 14162 && snapAfterDep[0].Slot == 1,
+				"petA stored in storage slot 1");
+			bool hasDepAck = depPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 3 && b[6] == 1 && b[7] == 1;
+			});
+			bool hasPetRemove = depPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 1;
+			});
+			Assert(hasDepAck && hasPetRemove && HasAc31UnlockTriplet(depPkts),
+				"Deposit emitted 31,3(1,1) + 15,2(slot 1) + 31,8/9/12 unlock");
+
+			// 3. Open & Query (SendPetStorageOpen + C->S 31,1): emits S->C 31,6 batch load before 31,7
+			DrainOutgoingPackets(p1);
+			AC31.SendPetStorageOpen(p1);
+			List<byte[]> openPkts = DrainOutgoingPackets(p1);
+			Assert(openPkts.Count == 4
+				&& openPkts[0].Length >= 6 + 62 + 8 && openPkts[0][4] == 31 && openPkts[0][5] == 6
+				&& openPkts[1].Length >= 6 && openPkts[1][4] == 31 && openPkts[1][5] == 7
+				&& openPkts[2].Length >= 6 && openPkts[2][4] == 31 && openPkts[2][5] == 12
+				&& openPkts[3].Length >= 6 && openPkts[3][4] == 20 && openPkts[3][5] == 8,
+				"SendPetStorageOpen emitted 31,6 batch + 31,7 + 31,12 + 20,8 when storage non-empty");
+			byte[] batch = openPkts[0];
+			Assert(batch[6] == 1 && BitConverter.ToUInt16(batch, 7) == 14162 && batch[13] == 35
+				&& batch[6 + 29] == 8 && batch[6 + 30 + 8 + 15 + 12] == 1 && batch[6 + 30 + 8 + 15 + 12 + 1] == (byte)RebornJob.Warrior
+				&& batch[6 + 30 + 8 + 15 + 12 + 2] == 7,
+				"S->C 31,6 batch packet matched FUN_007a7cbc offsets (slot/npcId/level/nameLen/reborn/job/potential)");
+
+			DrainOutgoingPackets(p1);
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(1));
+			List<byte[]> queryPkts = DrainOutgoingPackets(p1);
+			Assert(queryPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 31 && b[5] == 6; })
+				&& HasAc31UnlockTriplet(queryPkts),
+				"C->S 31,1 query emitted 31,6 batch + 31,8/9/12 unlock");
+
+			// 4. MariaDB round-trip: evict AC31 memory cache and reload from charpetstorage
+			AC31.CleanupPlayer(c.Cid1);
+			PetData[] loadedFromDb = cdb.LoadPetStorage(c.Cid1);
+			Assert(loadedFromDb != null && loadedFromDb.Length == 10 && loadedFromDb[0] != null,
+				"LoadPetStorage returned 10-slot array with slot 1 populated");
+			PetData dbPet = loadedFromDb[0];
+			Assert(dbPet.NpcID == 14162 && dbPet.Name == "PetAlpha" && dbPet.Level == 35 && dbPet.TotalExp == 54321L
+				&& dbPet.CurHP == 210 && dbPet.CurSP == 95 && dbPet.Str == 45 && dbPet.Con == 40
+				&& dbPet.Int == 30 && dbPet.Wis == 25 && dbPet.Agi == 38 && dbPet.Amity == 88
+				&& dbPet.Reborn && dbPet.Job == (byte)RebornJob.Warrior && dbPet.Potential == 7 && dbPet.SkillPoints == 42
+				&& dbPet.SkillIDs[0] == 11016 && dbPet.SkillLvs[0] == 4 && dbPet.SkillExps[0] == 1234u
+				&& dbPet.SkillIDs[1] == 11042 && dbPet.SkillLvs[1] == 2 && dbPet.SkillExps[1] == 567u
+				&& dbPet.EquipIds[0] == 21001 && dbPet.EquipDamages[0] == 3
+				&& dbPet.EquipIds[1] == 22002 && dbPet.EquipDamages[1] == 5,
+				"charpetstorage DB round-trip preserved all pet fields (stats/reborn/job/skills/equips)");
+
+			// 5. Swap (C->S 31,4: [partyCount=1, petSlot=1, storageCount=1, storageSlot=1])
+			DrainOutgoingPackets(p1);
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(4, 1, 1, 1, 1));
+			List<byte[]> swapPkts = DrainOutgoingPackets(p1);
+			Assert(p1.PetCount == 1 && p1.GetPet(1) != null && p1.GetPet(1).NpcID == 14162,
+				"Swap moved petA back to party slot 1");
+			PetData[] snapAfterSwap = AC31.GetStorageSnapshot(c.Cid1);
+			Assert(snapAfterSwap[0] != null && snapAfterSwap[0].NpcID == 12178,
+				"Swap moved petB into storage slot 1");
+			bool hasSwapAck = swapPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 15 && b[6] == 1 && b[7] == 1;
+			});
+			Assert(hasSwapAck && HasAc31UnlockTriplet(swapPkts),
+				"Swap emitted 31,15(petSlot=1, storageSlot=1) + 31,8/9/12 unlock");
+			PetData[] dbAfterSwap = cdb.LoadPetStorage(c.Cid1);
+			Assert(dbAfterSwap[0] != null && dbAfterSwap[0].NpcID == 12178,
+				"charpetstorage persisted swapped petB in slot 1");
+
+			// 6. Withdraw (C->S 31,2: storageSlot=1) -> moves petB to party slot 2
+			DrainOutgoingPackets(p1);
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(2, 1));
+			List<byte[]> wdPkts = DrainOutgoingPackets(p1);
+			Assert(p1.PetCount == 2 && p1.GetPet(1).NpcID == 14162 && p1.GetPet(2) != null && p1.GetPet(2).NpcID == 12178,
+				"Withdraw restored petB to party slot 2 alongside petA in slot 1");
+			Assert(AC31.GetStorageSnapshot(c.Cid1)[0] == null, "Storage slot 1 cleared in cache");
+			Assert(cdb.LoadPetStorage(c.Cid1)[0] == null, "Storage slot 1 cleared in charpetstorage DB");
+			bool hasWdAck = wdPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 5 && b[6] == 1 && b[7] == 2;
+			});
+			bool hasClearAck = wdPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 7 && b[4] == 31 && b[5] == 4 && b[6] == 1;
+			});
+			Assert(hasWdAck && hasClearAck && HasAc31UnlockTriplet(wdPkts),
+				"Withdraw emitted 31,5(1,2) + 31,4(1) + 31,8/9/12 unlock");
+
+			// 7. Boundary checks: out-of-range slots safely ignored with 31,8/9/12 unlock
+			DrainOutgoingPackets(p1);
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(2, 11));
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(3, 5));
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(4, 1, 5, 1, 11));
+			List<byte[]> boundPkts = DrainOutgoingPackets(p1);
+			Assert(HasAc31UnlockTriplet(boundPkts) && p1.PetCount == 2,
+				"Out-of-range AC31 slots safely ignored without corrupting state");
+		}
+		finally
+		{
+			BattleManager.ForceClear(c.Cid1);
+			AC31.CleanupPlayer(c.Cid1);
+			cdb.SavePetStorage(c.Cid1, null);
+		}
+	}
 }

@@ -536,7 +536,7 @@ static partial class Phase4Tests
 	public static void T50_Quest_OpenShopInnRestAndPendingFallback(Phase4Ctx c)
 	{
 		Player p1 = c.P1;
-		Console.WriteLine("[Test 50] AC20.OpenShop d1=7 Inn Rest & Pending RE d1=5,6,9,10,27 Safe Unlock");
+		Console.WriteLine("[Test 50] AC20.OpenShop d1=7 Inn Rest & Pending RE d1=5,10,27 Safe Unlock");
 		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
 		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
 		try
@@ -555,7 +555,7 @@ static partial class Phase4Tests
 			pet2.CurSP = 1;
 
 			EvMap synMap = new EvMap();
-			ushort[] d1List = new ushort[] { 7, 5, 6, 9, 10, 27 };
+			ushort[] d1List = new ushort[] { 7, 5, 10, 27 };
 			for (int i = 0; i < d1List.Length; i++)
 			{
 				ushort evId = (ushort)(i + 1);
@@ -568,7 +568,7 @@ static partial class Phase4Tests
 			mapsDict[65502] = synMap;
 
 			EvNpc innNpc = new EvNpc { clickId = 1, npcId = 9997 };
-			innNpc.ev.Add(1);
+			innNpc.ev.Add((byte)1);
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 65502, 1, innNpc), "Started OpenShop d1=7 Inn event");
 			Assert(p1.CurHP == p1.FullHP && p1.CurSP == p1.FullSP, "OpenShop d1=7 restored player HP/SP to full");
@@ -580,7 +580,7 @@ static partial class Phase4Tests
 			bool gotAc20_8 = innPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
 			Assert(gotAc8_1 && gotAc8_2 && gotAc20_8, "OpenShop d1=7 emitted AC 8,1 + AC 8,2 + AC 20,8");
 
-			// 2. Pending-RE d1 values (5, 6, 9, 10, 27) must unlock safely with ONLY AC 20,8 (no guessed packets)
+			// 2. Pending-RE d1 values (5, 10, 27) must unlock safely with ONLY AC 20,8 (d1=6/9 are now wired to AC31/AC29)
 			for (int i = 1; i < d1List.Length; i++)
 			{
 				ushort evId = (ushort)(i + 1);
@@ -651,17 +651,36 @@ static partial class Phase4Tests
 			Assert(storPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
 				"OpenShop d1=4 emitted AC 20,8 unlock");
 
-			// Pending d1=5,6,9,10,27 -> safe AC 20,8 unlock only
+			// d1=6 -> wired to AC31.SendPetStorageOpen (AC 31,7 + 31,12 + 20,8)
+			// d1=9 -> wired to AC29.SendBankOpen (AC 29,5 + 20,8)
+			// Pending d1=5,10,27 -> safe AC 20,8 unlock only
 			for (int i = 3; i < d1Cases.Length; i++)
 			{
 				ushort evId = (ushort)(i + 1);
+				ushort d1Val = d1Cases[i];
 				EvNpc npc = new EvNpc { clickId = evId, npcId = 9996 };
 				npc.ev.Add((byte)evId);
 				DrainOutgoingPackets(p1);
-				Assert(QuestEventEngine.StartNpcInteraction(p1, 65504, evId, npc), "OpenShop d1=" + d1Cases[i] + " started");
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 65504, evId, npc), "OpenShop d1=" + d1Val + " started");
 				List<byte[]> pkts = DrainOutgoingPackets(p1);
-				Assert(pkts.Count == 1 && pkts[0].Length >= 6 && pkts[0][4] == 20 && pkts[0][5] == 8,
-					"OpenShop d1=" + d1Cases[i] + " stayed safely unlocked with only AC 20,8");
+				if (d1Val == 6)
+				{
+					Assert(pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 31 && b[5] == 7; })
+						&& pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 31 && b[5] == 12; })
+						&& pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+						"OpenShop d1=6 wired to AC31.SendPetStorageOpen (31,7 + 31,12 + 20,8)");
+				}
+				else if (d1Val == 9)
+				{
+					Assert(pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 5; })
+						&& pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+						"OpenShop d1=9 wired to AC29.SendBankOpen (29,5 + 20,8)");
+				}
+				else
+				{
+					Assert(pkts.Count == 1 && pkts[0].Length >= 6 && pkts[0][4] == 20 && pkts[0][5] == 8,
+						"OpenShop d1=" + d1Val + " stayed safely unlocked with only AC 20,8");
+				}
 			}
 
 			// 2. AC29 (Gold Bank): verified S->C open (29,5 + 20,8) & safe C->S unlock (29,7 + 29,8)
@@ -670,10 +689,11 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 			Wonderland_Private_Server.ActionCodes.AC29.SendBankOpen(p1);
 			List<byte[]> bankOpen = DrainOutgoingPackets(p1);
-			Assert(bankOpen.Count == 2
-				&& bankOpen[0].Length >= 6 && bankOpen[0][4] == 29 && bankOpen[0][5] == 5
-				&& bankOpen[1].Length >= 6 && bankOpen[1][4] == 20 && bankOpen[1][5] == 8,
-				"AC29.SendBankOpen emitted verified 29,5 + 20,8");
+			Assert(bankOpen.Count == 3
+				&& bankOpen[0].Length >= 10 && bankOpen[0][4] == 29 && bankOpen[0][5] == 4
+				&& bankOpen[1].Length >= 6 && bankOpen[1][4] == 29 && bankOpen[1][5] == 5
+				&& bankOpen[2].Length >= 6 && bankOpen[2][4] == 20 && bankOpen[2][5] == 8,
+				"AC29.SendBankOpen emitted verified 29,4 + 29,5 + 20,8");
 
 			uint goldBefore = p1.Gold;
 			byte[] raw29 = new byte[10];
@@ -728,6 +748,80 @@ static partial class Phase4Tests
 		finally
 		{
 			mapsDict.Remove(65504);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+		}
+	}
+
+	public static void T57_Quest_OpenShopBankAndPetStorageWiring(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 57] AC20.OpenShop Confirmed Wiring (d1=6 Pet Storage, d1=9 Gold Bank) & Unconfirmed Guard (d1=5,10,27)");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		try
+		{
+			EvMap synMap = new EvMap();
+			ushort[] wiredAndPending = new ushort[] { 6, 9, 5, 10, 27 };
+			for (int i = 0; i < wiredAndPending.Length; i++)
+			{
+				ushort evId = (ushort)(i + 1);
+				EvEvent ev = new EvEvent { clickID = evId };
+				EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+				sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 7, d1 = wiredAndPending[i] });
+				ev.subs.Add(sub);
+				synMap.events[evId] = ev;
+			}
+			mapsDict[65505] = synMap;
+
+			uint goldBefore = p1.Gold;
+
+			// 1. d1=6 (Pet Storage, e.g. 12062 ev=4 sub=3) -> AC31.SendPetStorageOpen(p)
+			EvNpc npcPetStor = new EvNpc { clickId = 1, npcId = 9995 };
+			npcPetStor.ev.Add((byte)1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65505, 1, npcPetStor), "OpenShop d1=6 interaction started");
+			List<byte[]> petStorPkts = DrainOutgoingPackets(p1);
+			Assert(petStorPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 31 && b[5] == 7; }),
+				"OpenShop d1=6 emitted AC 31,7 (open pet storage)");
+			Assert(petStorPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 31 && b[5] == 12; }),
+				"OpenShop d1=6 emitted AC 31,12 (pet storage refresh/unlock)");
+			Assert(petStorPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"OpenShop d1=6 emitted AC 20,8 unlock");
+			Assert(!petStorPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && (b[5] == 5 || b[5] == 6); }),
+				"OpenShop d1=6 did not emit AC 29 bank/item-storage packets");
+			Assert(p1.Gold == goldBefore, "OpenShop d1=6 did not mutate p1.Gold");
+
+			// 2. d1=9 (Gold Bank, e.g. 12000 ev=55 / 12062 ev=5) -> AC29.SendBankOpen(p)
+			EvNpc npcBank = new EvNpc { clickId = 2, npcId = 9995 };
+			npcBank.ev.Add((byte)2);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65505, 2, npcBank), "OpenShop d1=9 interaction started");
+			List<byte[]> bankPkts = DrainOutgoingPackets(p1);
+			Assert(bankPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 5; }),
+				"OpenShop d1=9 emitted AC 29,5 (open gold bank)");
+			Assert(bankPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"OpenShop d1=9 emitted AC 20,8 unlock");
+			Assert(!bankPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 31 && b[5] == 7; }),
+				"OpenShop d1=9 did not emit AC 31,7 pet storage packet");
+			Assert(p1.Gold == goldBefore, "OpenShop d1=9 did not mutate p1.Gold");
+
+			// 3. Unconfirmed d1=5, 10, 27 must stay safe AC 20,8 only (no guessed AC 15/29/31 packets)
+			for (int i = 2; i < wiredAndPending.Length; i++)
+			{
+				ushort evId = (ushort)(i + 1);
+				ushort d1Val = wiredAndPending[i];
+				EvNpc npcPending = new EvNpc { clickId = evId, npcId = 9995 };
+				npcPending.ev.Add((byte)evId);
+				DrainOutgoingPackets(p1);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 65505, evId, npcPending), "OpenShop d1=" + d1Val + " started");
+				List<byte[]> pendingPkts = DrainOutgoingPackets(p1);
+				Assert(pendingPkts.Count == 1 && pendingPkts[0].Length >= 6 && pendingPkts[0][4] == 20 && pendingPkts[0][5] == 8,
+					"OpenShop d1=" + d1Val + " emitted only safe AC 20,8 unlock");
+			}
+		}
+		finally
+		{
+			mapsDict.Remove(65505);
 			QuestEventEngine.ClearPlayerState(c.Cid1);
 		}
 	}

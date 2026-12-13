@@ -849,4 +849,227 @@ static partial class Phase4Tests
 			QuestEventEngine.ClearPlayerState(cid1);
 		}
 	}
+
+	public static void T61_World_UserGMlvlLoadAndAC09BoundsSafety(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 61] UserDataBase GMlvl Load/Fallback & AC09 Bounds/Null/Validation Safety");
+
+		// 1. UserDataBase.ReadGMlvlFromRow column compatibility & DBNull/missing fallback
+		DataTable dtGm = new DataTable();
+		dtGm.Columns.Add("gm", typeof(int));
+		dtGm.Rows.Add(3);
+		Assert(UserDataBase.ReadGMlvlFromRow(dtGm.Rows[0], "gm") == 3, "ReadGMlvlFromRow reads 'gm' column == 3");
+
+		DataTable dtGmlvl = new DataTable();
+		dtGmlvl.Columns.Add("GMlvl", typeof(int));
+		dtGmlvl.Rows.Add(5);
+		Assert(UserDataBase.ReadGMlvlFromRow(dtGmlvl.Rows[0], "gm") == 5, "ReadGMlvlFromRow falls back to 'GMlvl' column == 5");
+
+		DataTable dtGmUnderscore = new DataTable();
+		dtGmUnderscore.Columns.Add("gm_lvl", typeof(string));
+		dtGmUnderscore.Rows.Add("2");
+		Assert(UserDataBase.ReadGMlvlFromRow(dtGmUnderscore.Rows[0], "gm") == 2, "ReadGMlvlFromRow parses string 'gm_lvl' == 2");
+
+		DataTable dtDbNull = new DataTable();
+		dtDbNull.Columns.Add("gm", typeof(object));
+		dtDbNull.Rows.Add(DBNull.Value);
+		dtDbNull.Rows.Add("not_a_number");
+		dtDbNull.Rows.Add(-4);
+		Assert(UserDataBase.ReadGMlvlFromRow(dtDbNull.Rows[0], "gm") == 0, "ReadGMlvlFromRow DBNull safely defaults to 0");
+		Assert(UserDataBase.ReadGMlvlFromRow(dtDbNull.Rows[1], "gm") == 0, "ReadGMlvlFromRow invalid string safely defaults to 0");
+		Assert(UserDataBase.ReadGMlvlFromRow(dtDbNull.Rows[2], "gm") == 0, "ReadGMlvlFromRow negative value safely clamps to 0");
+
+		DataTable dtMissing = new DataTable();
+		dtMissing.Columns.Add("username", typeof(string));
+		dtMissing.Rows.Add("plainuser");
+		Assert(UserDataBase.ReadGMlvlFromRow(dtMissing.Rows[0], "gm") == 0, "ReadGMlvlFromRow missing column safely defaults to 0");
+		Assert(UserDataBase.ReadGMlvlFromRow(null, "gm") == 0, "ReadGMlvlFromRow null row safely defaults to 0");
+
+		// 2. UserDataBase.PopulateUser fills User.GMlvl safely
+		User memUser = new User();
+		UserDataBase.PopulateUser(memUser, 77u, new string[] { "gmtester", "secret6", "250", "4" });
+		Assert(memUser.DataBaseID == 77u && memUser.UserName == "gmtester" && memUser.Cipher == "secret6" && memUser.IM == 250 && memUser.GMlvl == 4,
+			"PopulateUser populated DataBaseID/UserName/Cipher/IM/GMlvl=4");
+		UserDataBase.PopulateUser(memUser, 78u, new string[] { "legacy", "secret6", "10" });
+		Assert(memUser.GMlvl == 0, "PopulateUser defaults GMlvl to 0 for legacy 3-element userData");
+
+		// 3. Live MariaDB UserDataBase round-trip (does not break auto-register or password check)
+		UserDataBase udb = new UserDataBase();
+		ConfigureDb(udb);
+		udb.PassVerification = VerifyPassType.None;
+		string testAcc = "__t61_gmlvl_acc";
+		try { udb.ExecuteNonQuery("DELETE FROM user WHERE username = '" + testAcc + "';"); } catch { }
+		try
+		{
+			uint uid = 0u;
+			string[] ud = null;
+			Assert(udb.GetUserData(testAcc, "pass1234", out uid, out ud), "UserDataBase.GetUserData auto-registered " + testAcc);
+			Assert(uid > 0u && ud != null && ud.Length >= 4 && ud[0] == testAcc && ud[1] == "pass1234",
+				"GetUserData returned 4-element userData with username & cipher intact");
+			int gmParsed = -1;
+			Assert(int.TryParse(ud[3], out gmParsed) && gmParsed >= 0, "GetUserData userData[3] is valid GMlvl (" + ud[3] + ")");
+
+			User liveUsr = new User();
+			liveUsr.DataBaseID = uid;
+			liveUsr.GMlvl = 99;
+			Assert(udb.OnLogin(liveUsr) && liveUsr.GMlvl == gmParsed,
+				"UserDataBase.OnLogin loaded DB GMlvl (" + liveUsr.GMlvl + ") onto User");
+
+			// If live user table has a gm/gmlvl column, verify non-zero value round-trip as well
+			DataTable liveRow = udb.GetDataTable("SELECT * FROM " + udb.TableName + " WHERE " + udb.DataBaseID_Ref + " = " + uid + ";");
+			if (liveRow != null && liveRow.Rows.Count > 0)
+			{
+				string[] candCols = new string[] { "gm", "gmlvl", "gm_lvl", "gm_level", "gmlevel" };
+				string foundCol = null;
+				for (int i = 0; i < candCols.Length; i++)
+				{
+					if (liveRow.Columns.Contains(candCols[i])) { foundCol = candCols[i]; break; }
+				}
+				if (foundCol != null)
+				{
+					udb.ExecuteNonQuery("UPDATE " + udb.TableName + " SET " + foundCol + " = 3 WHERE " + udb.DataBaseID_Ref + " = " + uid + ";");
+					uint uid2 = 0u;
+					string[] ud2 = null;
+					Assert(udb.GetUserData(testAcc, "pass1234", out uid2, out ud2) && ud2 != null && ud2.Length >= 4 && ud2[3] == "3",
+						"Live DB '" + foundCol + "=3' loaded via GetUserData");
+					Assert(udb.GetGMlvl(uid) == 3, "Live DB GetGMlvl returned 3");
+					liveUsr.GMlvl = 0;
+					udb.OnLogin(liveUsr);
+					Assert(liveUsr.GMlvl == 3, "Live DB OnLogin populated User.GMlvl == 3");
+				}
+			}
+		}
+		finally
+		{
+			try { udb.ExecuteNonQuery("DELETE FROM user WHERE username = '" + testAcc + "';"); } catch { }
+		}
+
+		// 4. AC09 null, UserAcc==null, truncated packet, invalid name & invalid stat bounds safety
+		Network.ActionCodes.AC09 ac09 = new Network.ActionCodes.AC09();
+		Assert(ac09.ID == 9, "AC09.ID == 9");
+
+		// Static validators
+		Assert(Network.ActionCodes.AC09.IsValidCharName("Hero1"), "IsValidCharName accepts 'Hero1'");
+		Assert(!Network.ActionCodes.AC09.IsValidCharName(""), "IsValidCharName rejects empty");
+		Assert(!Network.ActionCodes.AC09.IsValidCharName("    "), "IsValidCharName rejects whitespace-only");
+		Assert(!Network.ActionCodes.AC09.IsValidCharName("abc"), "IsValidCharName rejects < 4 bytes");
+		Assert(!Network.ActionCodes.AC09.IsValidCharName("123456789012345"), "IsValidCharName rejects > 14 bytes");
+		Assert(!Network.ActionCodes.AC09.IsValidCharName("Bad\0Name"), "IsValidCharName rejects control chars");
+		Assert(Network.ActionCodes.AC09.IsValidCreateStats(1, 3, 3, 3, 3, 3, 3), "IsValidCreateStats accepts valid stats");
+		Assert(!Network.ActionCodes.AC09.IsValidCreateStats(0, 3, 3, 3, 3, 3, 3), "IsValidCreateStats rejects BodyStyle=0");
+		Assert(!Network.ActionCodes.AC09.IsValidCreateStats(9, 3, 3, 3, 3, 3, 3), "IsValidCreateStats rejects BodyStyle=9");
+		Assert(!Network.ActionCodes.AC09.IsValidCreateStats(1, 0, 3, 3, 3, 3, 3), "IsValidCreateStats rejects Element=0");
+		Assert(!Network.ActionCodes.AC09.IsValidCreateStats(1, 7, 3, 3, 3, 3, 3), "IsValidCreateStats rejects Element=7");
+		Assert(!Network.ActionCodes.AC09.IsValidCreateStats(1, 3, 0, 3, 3, 3, 3), "IsValidCreateStats rejects zero stat");
+		Assert(!Network.ActionCodes.AC09.IsValidCreateStats(1, 3, 255, 1, 1, 1, 1), "IsValidCreateStats rejects excessive stat sum");
+
+		// Null player / null packet / empty subcode / UserAcc == null must not throw
+		ac09.ProcessPkt(null, null);
+		ac09.ProcessPkt(p1, null);
+		RecievePacket pOnlyAc = new RecievePacket(new byte[] { 244, 68, 1, 0, 9 });
+		pOnlyAc.Unpack8();
+		ac09.ProcessPkt(p1, pOnlyAc);
+
+		Assert(p1.UserAcc == null, "Test player starts with UserAcc == null");
+		RecievePacket pNoAcc1 = new RecievePacket(new byte[] { 244, 68, 2, 0, 9, 1 });
+		pNoAcc1.Unpack8();
+		ac09.ProcessPkt(p1, pNoAcc1);
+		RecievePacket pNoAcc2 = new RecievePacket(new byte[] { 244, 68, 6, 0, 9, 2, (byte)'H', (byte)'e', (byte)'r', (byte)'o' });
+		pNoAcc2.Unpack8();
+		ac09.ProcessPkt(p1, pNoAcc2);
+		Assert(true, "AC09 safely ignored null player, null/truncated packet, and UserAcc == null");
+
+		// Attach a UserAcc to test truncated Recv1/Recv2, bad stats, and bad names
+		FieldInfo uf = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		string origName = p1.CharName;
+		byte origSlot = p1.Slot;
+		BodyStyle origBody = p1.Eqs.Body;
+		ushort origStr = p1.Eqs.Str;
+		try
+		{
+			User testUsr = new User();
+			testUsr.DataBaseID = 999991u;
+			testUsr.UserName = "__t61_ac09";
+			testUsr.Cipher = "123456";
+			if (uf != null) uf.SetValue(p1, testUsr);
+			p1.Slot = 1;
+			p1.CharName = "Hero1";
+
+			// Truncated Recv1 (only 6 bytes after sub=1 instead of 18)
+			DrainOutgoingPackets(p1);
+			RecievePacket truncRecv1 = new RecievePacket(new byte[] { 244, 68, 8, 0, 9, 1, 1, 0, 1, 0, 0, 0 });
+			truncRecv1.Unpack8();
+			ac09.ProcessPkt(p1, truncRecv1);
+			List<byte[]> outTrunc1 = DrainOutgoingPackets(p1);
+			Assert(outTrunc1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 0 && b[5] == 30; }),
+				"Truncated AC09 sub=1 returned safely with AC 0,30");
+
+			// Truncated cipher in Recv1 when Cipher is empty (18 valid bytes, missing cipher)
+			testUsr.Cipher = "";
+			DrainOutgoingPackets(p1);
+			RecievePacket truncCipher = new RecievePacket(new byte[] {
+				244, 68, 20, 0, 9, 1,
+				1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+				3, 3, 3, 3, 3, 3
+			});
+			truncCipher.Unpack8();
+			ac09.ProcessPkt(p1, truncCipher);
+			List<byte[]> outTruncCipher = DrainOutgoingPackets(p1);
+			Assert(outTruncCipher.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 0 && b[5] == 30; }),
+				"AC09 sub=1 missing cipher bytes returned safely with AC 0,30");
+			testUsr.Cipher = "123456";
+
+			// Invalid stats in Recv1 (BodyStyle=99, Str=250) must be rejected without mutating player
+			DrainOutgoingPackets(p1);
+			RecievePacket badStats = new RecievePacket(new byte[] {
+				244, 68, 20, 0, 9, 1,
+				99, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+				3, 250, 3, 3, 3, 3
+			});
+			badStats.Unpack8();
+			ac09.ProcessPkt(p1, badStats);
+			List<byte[]> outBadStats = DrainOutgoingPackets(p1);
+			Assert(outBadStats.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 0 && b[5] == 30; }),
+				"Invalid creation stats in AC09 sub=1 rejected with AC 0,30");
+			Assert(p1.Eqs.Body == origBody && p1.Eqs.Str == origStr,
+				"Invalid AC09 sub=1 did not mutate player Body/Str");
+
+			// Truncated Recv2 (no name bytes)
+			DrainOutgoingPackets(p1);
+			RecievePacket truncRecv2 = new RecievePacket(new byte[] { 244, 68, 2, 0, 9, 2 });
+			truncRecv2.Unpack8();
+			ac09.ProcessPkt(p1, truncRecv2);
+			List<byte[]> outTrunc2 = DrainOutgoingPackets(p1);
+			Assert(outTrunc2.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 9 && b[5] == 3 && b[6] == 1; }),
+				"Truncated AC09 sub=2 rejected with AC 9,3,1");
+
+			// Whitespace-only name in Recv2 ("    ")
+			DrainOutgoingPackets(p1);
+			RecievePacket wsName = new RecievePacket(new byte[] { 244, 68, 6, 0, 9, 2, 0x20, 0x20, 0x20, 0x20 });
+			wsName.Unpack8();
+			ac09.ProcessPkt(p1, wsName);
+			List<byte[]> outWs = DrainOutgoingPackets(p1);
+			Assert(outWs.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 9 && b[5] == 3 && b[6] == 1; }),
+				"Whitespace-only name in AC09 sub=2 rejected with AC 9,3,1");
+
+			// Overlong name in Recv2 (16 bytes > 14)
+			DrainOutgoingPackets(p1);
+			RecievePacket longName = new RecievePacket(new byte[] {
+				244, 68, 18, 0, 9, 2,
+				65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80
+			});
+			longName.Unpack8();
+			ac09.ProcessPkt(p1, longName);
+			List<byte[]> outLong = DrainOutgoingPackets(p1);
+			Assert(outLong.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 9 && b[5] == 3 && b[6] == 1; }),
+				"Overlong name in AC09 sub=2 rejected with AC 9,3,1");
+		}
+		finally
+		{
+			if (uf != null) uf.SetValue(p1, null);
+			p1.CharName = origName;
+			p1.Slot = origSlot;
+		}
+	}
 }

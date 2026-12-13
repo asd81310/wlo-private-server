@@ -223,6 +223,12 @@ namespace Network.ActionCodes
 								int imVal = 0;
 								int.TryParse(userData[2], out imVal);
 								p.UserAcc.IM = imVal;
+								int gmVal = 0;
+								if (userData.Length > 3 && !string.IsNullOrEmpty(userData[3]))
+								{
+									int.TryParse(userData[3], out gmVal);
+								}
+								p.UserAcc.GMlvl = (gmVal < 0) ? 0 : gmVal;
 							}
 							else
 							{

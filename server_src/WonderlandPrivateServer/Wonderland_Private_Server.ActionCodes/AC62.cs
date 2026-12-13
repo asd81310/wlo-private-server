@@ -146,6 +146,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendUnlock(r);
 				return;
 			}
+			if (furn.floor == 1 && !tent.Enlarged)
+			{
+				SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓家具");
+				SendUnlock(r);
+				return;
+			}
 			if (IsRestFurniture(furn.ItemID))
 			{
 				r.FillHP();
@@ -331,6 +337,13 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendUnlock(r);
 						return;
 					}
+					TentItem parent = tent.GetFurnitureByIndex((byte)parentSlot);
+					if (parent != null && parent.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法於二樓工作台掛載工具");
+						SendUnlock(r);
+						return;
+					}
 					TentItem child;
 					if (tent.AttachTool(r, invSlot, (byte)parentSlot, out child))
 					{
@@ -366,6 +379,12 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendUnlock(r);
 						return;
 					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓資源回收桶");
+						SendUnlock(r);
+						return;
+					}
 					invSlot = ResolveBagSlot(r, invSlot);
 					if (invSlot < 1 || invSlot > 50)
 					{
@@ -390,6 +409,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 						SendNotice(r, "[資源回收桶] 已回收物品");
 						MarkPlayerDirty(r);
+						SendUnlock(r);
 					}
 					else
 					{
@@ -451,7 +471,7 @@ namespace Wonderland_Private_Server.ActionCodes
 						if (furnSlot > 0 && furnSlot <= 130)
 						{
 							TentItem furn = tent.GetFurnitureByIndex((byte)furnSlot);
-							if (furn != null && IsRestFurniture(furn.ItemID) && (r.CurHP < r.FullHP || r.CurSP < r.FullSP))
+							if (furn != null && (furn.floor == 0 || tent.Enlarged) && IsRestFurniture(furn.ItemID) && (r.CurHP < r.FullHP || r.CurSP < r.FullSP))
 							{
 								r.FillHP();
 								r.FillSP();

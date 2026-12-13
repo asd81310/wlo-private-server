@@ -104,6 +104,12 @@ namespace DataBase
 				"Ensure characters.record_y column exists",
 				"ALTER TABLE characters ADD COLUMN record_y INT NOT NULL DEFAULT 0;",
 				"ALTER TABLE characters ADD COLUMN record_y INTEGER NOT NULL DEFAULT 0;",
+				true),
+			new MigrationStep(
+				"014_characters_bank_gold",
+				"Ensure characters.bankGold column exists",
+				"ALTER TABLE characters ADD COLUMN bankGold INT UNSIGNED NOT NULL DEFAULT 0;",
+				"ALTER TABLE characters ADD COLUMN bankGold INTEGER NOT NULL DEFAULT 0;",
 				true)
 		};
 

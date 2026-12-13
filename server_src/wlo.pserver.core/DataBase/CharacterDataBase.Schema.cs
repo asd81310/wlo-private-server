@@ -729,6 +729,7 @@ namespace DataBase
 					}
 				}
 				EnsureRecordPointColumns();
+				EnsureBankGoldColumn();
 				EnsureSkillsTable();
 				EnsurePetsTable();
 				EnsureTentItemsTable();
@@ -825,6 +826,20 @@ namespace DataBase
 			if (!existing.Columns.Contains("record_y"))
 			{
 				SchemaMigrator.RunStep(this, isMy, "013_characters_record_y");
+			}
+		}
+
+		public void EnsureBankGoldColumn()
+		{
+			bool isMy = (ServType == DataBaseTypes.MySQl);
+			DataTable existing = GetDataTable("SELECT * FROM characters LIMIT 1");
+			if (existing == null)
+			{
+				return;
+			}
+			if (!existing.Columns.Contains("bankGold"))
+			{
+				SchemaMigrator.RunStep(this, isMy, "014_characters_bank_gold");
 			}
 		}
 	}

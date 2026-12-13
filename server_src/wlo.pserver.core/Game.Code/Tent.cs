@@ -204,6 +204,24 @@ namespace Game.Code
 						}
 					}
 				}
+				for (int i = 0; i < _items.Count; i++)
+				{
+					TentItem child = _items[i];
+					if (child == null || child.parentSlot == 0) continue;
+					for (int j = 0; j < _items.Count; j++)
+					{
+						TentItem parent = _items[j];
+						if (parent != null && parent.index == child.parentSlot)
+						{
+							if (child.floor != parent.floor)
+							{
+								child.floor = parent.floor;
+								migrated = true;
+							}
+							break;
+						}
+					}
+				}
 				if (_items.Count > 0)
 				{
 					_starterSeeded = true;
@@ -240,6 +258,74 @@ namespace Game.Code
 					{
 						return true;
 					}
+				}
+			}
+			return false;
+		}
+
+		public bool HasItemOnFloor(ushort itemId, byte floor)
+		{
+			if (itemId == 0 || floor > 1) return false;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].ItemID == itemId && _items[i].floor == floor)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		public bool HasAttachedTool(byte parentIdx, ushort itemId)
+		{
+			if (parentIdx == 0 || itemId == 0) return false;
+			lock (_tentLock)
+			{
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].parentSlot == parentIdx && _items[i].ItemID == itemId)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		public bool HasUsableItem(ushort itemId, byte preferredFurnSlot, out bool foundBroken)
+		{
+			foundBroken = false;
+			if (itemId == 0) return false;
+			lock (_tentLock)
+			{
+				if (preferredFurnSlot > 0 && preferredFurnSlot <= 130)
+				{
+					for (int i = 0; i < _items.Count; i++)
+					{
+						TentItem ti = _items[i];
+						if (ti == null || ti.ItemID != itemId) continue;
+						if (ti.index != preferredFurnSlot && ti.parentSlot != preferredFurnSlot) continue;
+						if (ti.floor == 1 && !_enlarged) continue;
+						if (ti.Damage < 100)
+						{
+							return true;
+						}
+						foundBroken = true;
+					}
+				}
+				for (int i = 0; i < _items.Count; i++)
+				{
+					TentItem ti = _items[i];
+					if (ti == null || ti.ItemID != itemId) continue;
+					if (ti.floor == 1 && !_enlarged) continue;
+					if (ti.Damage < 100)
+					{
+						return true;
+					}
+					foundBroken = true;
 				}
 			}
 			return false;
@@ -336,7 +422,7 @@ namespace Game.Code
 		public bool AddFurnitureDirect(ushort itemId, ushort x, ushort y, ushort z, byte rotate, byte floor, out TentItem placed)
 		{
 			placed = null;
-			if (itemId == 0) return false;
+			if (itemId == 0 || floor > 1) return false;
 			lock (_tentLock)
 			{
 				byte idx = NextFreeSlotIndex();
@@ -353,6 +439,44 @@ namespace Game.Code
 				ti.floor = floor;
 				_items.Add(ti);
 				placed = ti;
+			}
+			MarkDirty();
+			return true;
+		}
+
+		public bool RestoreFurniture(TentItem original, out TentItem restored)
+		{
+			restored = null;
+			if (original == null || original.ItemID == 0 || original.floor > 1) return false;
+			lock (_tentLock)
+			{
+				byte idx = 0;
+				if (original.index >= 1 && original.index <= 130)
+				{
+					bool occupied = false;
+					for (int i = 0; i < _items.Count; i++)
+					{
+						if (_items[i] != null && _items[i].index == original.index)
+						{
+							occupied = true;
+							break;
+						}
+					}
+					if (!occupied) idx = original.index;
+				}
+				if (idx == 0) idx = NextFreeSlotIndex();
+				if (idx == 0) return false;
+				TentItem ti = new TentItem();
+				ti.CopyFrom(original);
+				ti.index = idx;
+				ti.tentX = original.tentX;
+				ti.tentY = original.tentY;
+				ti.tentZ = original.tentZ;
+				ti.rotate = original.rotate;
+				ti.floor = original.floor;
+				ti.parentSlot = original.parentSlot;
+				_items.Add(ti);
+				restored = ti;
 			}
 			MarkDirty();
 			return true;

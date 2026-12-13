@@ -29,6 +29,17 @@ namespace DataBase
 
 		public string Char_Delete_Code_Ref = "char_delete_code";
 
+		public string GMlvl_Ref = "gm";
+
+		private static readonly string[] GMlvlColumnCandidates = new string[]
+		{
+			"gmlvl",
+			"gm",
+			"gm_lvl",
+			"gm_level",
+			"gmlevel"
+		};
+
 		public VerifyPassType PassVerification;
 
 		private List<User> GOnlineUsers = new List<User>();
@@ -121,36 +132,14 @@ namespace DataBase
 				case VerifyPassType.None:
 					if (VerifyPassword(pass, array[0][Password_Ref].ToString()))
 					{
-						string text = "";
-						if (array[0][Char_Delete_Code_Ref] != DBNull.Value)
-						{
-							text = array[0][Char_Delete_Code_Ref].ToString();
-						}
-						uint.TryParse(array[0][DataBaseID_Ref].ToString(), out userID);
-						userData = new string[3]
-						{
-							array[0][Username_Ref].ToString(),
-							text,
-							(array[0][IM_Ref].ToString() == "") ? "0" : array[0][IM_Ref].ToString()
-						};
+						ExtractUserRowData(array[0], out userID, out userData);
 						return true;
 					}
 					break;
 				case VerifyPassType.IPBoard_3x:
 					if (VerifySaltedPassword(pass, array[0]["members_pass_salt"].ToString(), array[0][Password_Ref].ToString()))
 					{
-						string text = "";
-						if (array[0][Char_Delete_Code_Ref] != DBNull.Value)
-						{
-							text = array[0][Char_Delete_Code_Ref].ToString();
-						}
-						uint.TryParse(array[0][DataBaseID_Ref].ToString(), out userID);
-						userData = new string[3]
-						{
-							array[0][Username_Ref].ToString(),
-							text,
-							(array[0][IM_Ref].ToString() == "") ? "0" : array[0][IM_Ref].ToString()
-						};
+						ExtractUserRowData(array[0], out userID, out userData);
 						return true;
 					}
 					break;
@@ -231,8 +220,154 @@ namespace DataBase
 			}
 		}
 
+		private void ExtractUserRowData(DataRow row, out uint userID, out string[] userData)
+		{
+			userID = 0u;
+			string text = "";
+			if (row.Table.Columns.Contains(Char_Delete_Code_Ref) && row[Char_Delete_Code_Ref] != DBNull.Value)
+			{
+				text = row[Char_Delete_Code_Ref].ToString();
+			}
+			string imText = "0";
+			if (row.Table.Columns.Contains(IM_Ref) && row[IM_Ref] != DBNull.Value)
+			{
+				string rawIm = row[IM_Ref].ToString();
+				if (!string.IsNullOrEmpty(rawIm))
+				{
+					imText = rawIm;
+				}
+			}
+			int gmLvl = ReadGMlvlFromRow(row, GMlvl_Ref);
+			uint.TryParse(row[DataBaseID_Ref].ToString(), out userID);
+			userData = new string[4]
+			{
+				row[Username_Ref].ToString(),
+				text,
+				imText,
+				gmLvl.ToString()
+			};
+		}
+
+		public static int ReadGMlvlFromRow(DataRow row, string preferredColumn = null)
+		{
+			if (row == null || row.Table == null)
+			{
+				return 0;
+			}
+			DataColumnCollection cols = row.Table.Columns;
+			string matchedCol = null;
+			if (!string.IsNullOrEmpty(preferredColumn) && cols.Contains(preferredColumn))
+			{
+				matchedCol = preferredColumn;
+			}
+			else
+			{
+				for (int i = 0; i < GMlvlColumnCandidates.Length; i++)
+				{
+					if (cols.Contains(GMlvlColumnCandidates[i]))
+					{
+						matchedCol = GMlvlColumnCandidates[i];
+						break;
+					}
+				}
+			}
+			if (matchedCol == null)
+			{
+				return 0;
+			}
+			object raw = row[matchedCol];
+			if (raw == null || raw == DBNull.Value)
+			{
+				return 0;
+			}
+			if (raw is bool)
+			{
+				return ((bool)raw) ? 1 : 0;
+			}
+			int parsed = 0;
+			if (int.TryParse(raw.ToString().Trim(), out parsed))
+			{
+				return (parsed < 0) ? 0 : parsed;
+			}
+			return 0;
+		}
+
+		public int GetGMlvl(uint user)
+		{
+			if (user == 0u)
+			{
+				return 0;
+			}
+			DataTable dataTable = null;
+			try
+			{
+				dataTable = GetDataTable("SELECT * FROM " + TableName + " WHERE " + DataBaseID_Ref + " = @uid", new DbParam("@uid", user));
+			}
+			catch (Exception ex)
+			{
+				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "GetGMlvl", "UserDataBase.cs", 282));
+				return 0;
+			}
+			if (dataTable != null && dataTable.Rows.Count > 0)
+			{
+				return ReadGMlvlFromRow(dataTable.Rows[0], GMlvl_Ref);
+			}
+			return 0;
+		}
+
+		public int LoadUserGMlvl(User usr)
+		{
+			if (usr == null)
+			{
+				return 0;
+			}
+			if (usr.DataBaseID == 0u)
+			{
+				usr.GMlvl = 0;
+				return 0;
+			}
+			int lvl = GetGMlvl(usr.DataBaseID);
+			usr.GMlvl = lvl;
+			return lvl;
+		}
+
+		public static void PopulateUser(User usr, uint userID, string[] userData)
+		{
+			if (usr == null)
+			{
+				return;
+			}
+			usr.DataBaseID = userID;
+			if (userData == null)
+			{
+				usr.GMlvl = 0;
+				return;
+			}
+			if (userData.Length > 0)
+			{
+				usr.UserName = userData[0] ?? "";
+			}
+			if (userData.Length > 1)
+			{
+				usr.Cipher = userData[1] ?? "";
+			}
+			int imVal = 0;
+			if (userData.Length > 2 && !string.IsNullOrEmpty(userData[2]))
+			{
+				int.TryParse(userData[2], out imVal);
+			}
+			usr.IM = imVal;
+			int gmVal = 0;
+			if (userData.Length > 3 && !string.IsNullOrEmpty(userData[3]))
+			{
+				int.TryParse(userData[3], out gmVal);
+			}
+			usr.GMlvl = (gmVal < 0) ? 0 : gmVal;
+		}
+
 		public bool OnLogin(User usr)
 		{
+			LoadUserGMlvl(usr);
 			return true;
 		}
 
