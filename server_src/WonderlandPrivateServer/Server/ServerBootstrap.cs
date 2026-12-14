@@ -170,6 +170,34 @@ namespace Server
 					target.SavePets(cid, pets);
 				}
 			};
+			Game.Player.OnPlayerTickHook = delegate(Game.Player pl, DateTime utcNow)
+			{
+				if (pl == null || pl.CharID == 0)
+				{
+					return;
+				}
+				FishingManager.TickPlayer(pl, utcNow);
+				if (RemoteControlManager.IsRemoteActive(pl.CharID) || pl.RemoteCloakRemSec > 0)
+				{
+					if (pl.LastRemoteTickUtc == DateTime.MinValue || pl.LastRemoteTickUtc > utcNow)
+					{
+						pl.LastRemoteTickUtc = utcNow;
+					}
+					else
+					{
+						int elapsedSec = (int)(utcNow - pl.LastRemoteTickUtc).TotalSeconds;
+						if (elapsedSec >= 1)
+						{
+							pl.LastRemoteTickUtc = pl.LastRemoteTickUtc.AddSeconds(elapsedSec);
+							RemoteControlManager.TickRemote(pl, elapsedSec);
+						}
+					}
+				}
+				else
+				{
+					pl.LastRemoteTickUtc = utcNow;
+				}
+			};
 		}
 
 		public static PhxItemDat Initialize(string dataDir, CharacterDataBase cdb, GameDataBase gdb, Action<string> log = null)

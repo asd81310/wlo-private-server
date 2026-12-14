@@ -945,6 +945,30 @@ namespace DataBase
 				{
 				}
 			}
+			if (!existing.Columns.Contains("remote_rem_sec"))
+			{
+				try
+				{
+					ExecuteNonQuery(isMy
+						? "ALTER TABLE characters ADD COLUMN remote_rem_sec INT NOT NULL DEFAULT 3600;"
+						: "ALTER TABLE characters ADD COLUMN remote_rem_sec INTEGER NOT NULL DEFAULT 3600;");
+				}
+				catch
+				{
+				}
+			}
+			if (!existing.Columns.Contains("remote_cloak_rem_sec"))
+			{
+				try
+				{
+					ExecuteNonQuery(isMy
+						? "ALTER TABLE characters ADD COLUMN remote_cloak_rem_sec INT NOT NULL DEFAULT 0;"
+						: "ALTER TABLE characters ADD COLUMN remote_cloak_rem_sec INTEGER NOT NULL DEFAULT 0;");
+				}
+				catch
+				{
+				}
+			}
 		}
 	}
 }

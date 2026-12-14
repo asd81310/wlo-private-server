@@ -937,6 +937,8 @@ namespace Server
 				session.Mobs.Add(mob);
 			}
 			_sessions[p.CharID] = session;
+			FishingManager.ClearPlayer(p.CharID);
+			p.IsFishing = false;
 
 			if (p.CurHP <= 0) p.CurHP = Math.Max(1, p.FullHP / 4);
 
@@ -1014,6 +1016,7 @@ namespace Server
 			if (p == null || p.CurMap == null || p.isDisconnected()) return;
 			if (IsInBattle(p.CharID)) return;
 			if (p.IsPeaceRamenActive()) return;
+			if (p.RemoteCloakRemSec > 0) return;
 
 			ushort mapId = (ushort)p.CurMap.MapID;
 			if (_safeMaps.Contains(mapId) || p.CurMap.Type == MapType.Tent)
@@ -1184,7 +1187,10 @@ namespace Server
 
 				for (int i = 0; i < session.Participants.Count; i++)
 				{
-					_sessions[session.Participants[i].Player.CharID] = session;
+					BattleParticipant part = session.Participants[i];
+					_sessions[part.Player.CharID] = session;
+					FishingManager.ClearPlayer(part.Player.CharID);
+					part.Player.IsFishing = false;
 				}
 			}
 
@@ -2934,6 +2940,7 @@ namespace Server
 					double playerExpMult = p.GetActiveExpMultiplier() * equipExpMult;
 					long pExpGain = (long)Math.Round((double)expGain * playerExpMult);
 					p.TotalExp += pExpGain;
+					RemoteControlManager.RecordExpGain(p, pExpGain);
 					byte newLv = p.Level;
 					bool leveledUp = newLv > oldLv;
 					if (leveledUp)

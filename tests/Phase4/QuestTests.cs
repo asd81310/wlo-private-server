@@ -1996,4 +1996,308 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T163_Quest_Q07_EveBattleGroupAlliesAndFlagsParsed(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 163] Q-07: EveEventLoader BattleGroup Allies/Flags Parsing & QuestEventEngine Defeat Branch Wiring");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		try
+		{
+			Assert(EveEventLoader.Loaded && EveEventLoader.MapCount > 0, "T163 EveEventLoader loaded eve.Emg maps");
+			List<ushort> allMapIds = EveEventLoader.GetAllMapIds();
+			Assert(allMapIds != null && allMapIds.Count == EveEventLoader.MapCount, "T163 GetAllMapIds count matches MapCount");
+
+			int totalEvents = 0;
+			int totalBattleGroups = 0;
+			int groupsWithAllies = 0;
+			int groupsWithFlags = 0;
+			for (int i = 0; i < allMapIds.Count; i++)
+			{
+				EvMap em = EveEventLoader.GetMap(allMapIds[i]);
+				if (em == null) continue;
+				if (em.events != null) totalEvents += em.events.Count;
+				if (em.battleGroups != null)
+				{
+					foreach (EvBattleGroup bg in em.battleGroups.Values)
+					{
+						if (bg == null) continue;
+						totalBattleGroups++;
+						EvBattleGroupEx bgEx = bg as EvBattleGroupEx;
+						Assert(bgEx != null, "T163 every loaded BattleGroup is EvBattleGroupEx");
+						if (bgEx.Allies != null && bgEx.Allies.Count > 0) groupsWithAllies++;
+						if (bgEx.Flags != 0u) groupsWithFlags++;
+					}
+				}
+			}
+			Assert(totalEvents > 0, "T163 eve.Emg total events > 0 (zero regression)");
+			Assert(totalBattleGroups > 0, "T163 eve.Emg total battle groups > 0");
+			Assert(groupsWithAllies > 0 || groupsWithFlags > 0,
+				"T163 parsed real BattleGroups with Allies (" + groupsWithAllies + ") or non-zero Flags (" + groupsWithFlags + ")");
+
+			// Verify known 12007 BattleGroup #2 (17175 Giant Chameleon) remains offset-intact
+			EvBattleGroupEx bg12007 = EveEventLoader.GetBattleGroupEx(12007, 2);
+			Assert(bg12007 != null && bg12007.mobNpcIds != null && bg12007.mobNpcIds.Contains(17175),
+				"T163 map 12007 group #2 still contains mob 17175 with zero byte-offset drift");
+
+			// Synthetic Q-07 battle group with Allies + NoFlee/MustLose/IsBossFlag & defeat branch continuation
+			EvMap synMap = new EvMap();
+			EvBattleGroupEx synBg = new EvBattleGroupEx();
+			synBg.groupId = 1;
+			synBg.mobNpcIds.Add(17001);
+			synBg.Flags = EvBattleGroupEx.FlagNoFlee | EvBattleGroupEx.FlagMustLose | EvBattleGroupEx.FlagBoss;
+			EvBattleAlly synAlly = new EvBattleAlly();
+			synAlly.NpcID = 14162;
+			synAlly.GridPos = 2;
+			synBg.Allies.Add(synAlly);
+			synMap.battleGroups[1] = synBg;
+			Assert(synBg.NoFlee && synBg.MustLose && synBg.IsBossFlag, "T163 EvBattleGroupEx flag helpers match bitmask");
+
+			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub subStart = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subStart.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 4, d1 = 1, d2 = 1 });
+			synEv.subs.Add(subStart);
+			EvSub subLose = new EvSub { subIndex = 2, words = new ushort[6] { 1, 2, 0, 0, 0, (ushort)(1 << 8) } };
+			subLose.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 5, d1 = 19963, d2 = 0, d3 = 1 });
+			synEv.subs.Add(subLose);
+			synMap.events[1] = synEv;
+			mapsDict[65463] = synMap;
+
+			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 17001 };
+			synNpc.ev.Add((byte)1);
+			p1.SetQuestFlag(19963, 0);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65463, 1, synNpc), "T163 started synthetic Q-07 battle event");
+			Assert(BattleManager.IsInBattle(cid1), "T163 entered battle for synthetic Q-07 group");
+
+			ushort activeGrp;
+			uint activeFlags;
+			List<EvBattleAlly> activeAllies;
+			Assert(QuestEventEngine.GetActiveBattleContext(cid1, out activeGrp, out activeFlags, out activeAllies),
+				"T163 QuestEventEngine recorded active battle context");
+			Assert(activeGrp == 1 && activeFlags == synBg.Flags && activeAllies != null && activeAllies.Count == 1 && activeAllies[0].NpcID == 14162,
+				"T163 active battle context preserved groupId=1, Flags, and Ally NpcID=14162");
+
+			BattleManager.ForceClear(cid1);
+			QuestEventEngine.OnBattleResult(p1, false);
+			Assert(p1.GetQuestFlag(19963) == 1, "T163 defeat storyline branch (w1==2) executed and set flag 19963=1");
+		}
+		finally
+		{
+			p1.SetQuestFlag(19963, 0);
+			BattleManager.ForceClear(cid1);
+			mapsDict.Remove(65463);
+			QuestEventEngine.ClearPlayerState(cid1);
+		}
+	}
+
+	public static void T164_Quest_Q02_RemainingActionsAndCharConditions(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 164] Q-02: Remaining Actions (dp=1 d1=6/7, dp=11/12/13/15/16), w0==1 Conditions & Pitfall #4 12002 Jar");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		uint origGold = p1.Gold;
+		bool origReborn = p1.Reborn;
+		RebornJob origJob = p1.Job;
+		Affinity origElem = p1.Element;
+		BodyStyle origBody = p1.Body;
+		int origHp = p1.CurHP;
+		int origSp = p1.CurSP;
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			for (byte eqs = 1; eqs <= 6; eqs++) p1.Eqs[eqs].Clear();
+
+			// Seed active pet + inventory item + gold + HP for action tests
+			PetData pet = PetHelper.CreateByNpcId(14162);
+			pet.Amity = 60;
+			pet.CurHP = 1;
+			p1.AddPet(pet, false);
+			p1.SetActivePet(pet.Slot, false);
+			p1.SetGold(1000);
+			p1.CurHP = 10;
+			p1.Inv.AddItem(41001, 3);
+			p1.SetQuestFlag(19964, 0);
+			p1.SetQuestFlag(19965, 0);
+			QuestEventEngine.SetPropState(p1, 65464, 7, 0);
+
+			EvMap synMap = new EvMap();
+			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			// dp=1, d1=6: +500 gold (d2=1, d3=500) and -200 gold (d2=0, d3=200, d4=(-1)<<8)
+			sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 6, d2 = 1, d3 = 500 });
+			sub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 6, d2 = 0, d3 = 200, d4 = unchecked((ushort)((-1) << 8)) });
+			// dp=1, d1=7: heal HP +20 (d2=1, d3=20) & set status var d2=14, d3=3
+			sub.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 1, d1 = 7, d2 = 1, d3 = 20 });
+			sub.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 1, d1 = 7, d2 = 14, d3 = 3 });
+			// dp=11: party/NPC follow state update (d1=2, d2=5)
+			sub.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 11, d1 = 2, d2 = 5 });
+			// dp=12: deduct 2 of item 41001, and toggle prop clickId=7 (0 -> 1)
+			sub.items.Add(new EvSubSub { subsubIndex = 6, dialogPtr = 12, d1 = 41001, d2 = 2 });
+			sub.items.Add(new EvSubSub { subsubIndex = 7, dialogPtr = 12, d1 = 7, d2 = 0 });
+			// dp=13: active pet amity +5 (d1=1, d3=5) and heal pet (d1=2)
+			sub.items.Add(new EvSubSub { subsubIndex = 8, dialogPtr = 13, d1 = 1, d2 = 0, d3 = 5 });
+			sub.items.Add(new EvSubSub { subsubIndex = 9, dialogPtr = 13, d1 = 2, d2 = 0 });
+			// dp=15: scene effect cue (type=1, fxId=42)
+			sub.items.Add(new EvSubSub { subsubIndex = 10, dialogPtr = 15, d1 = 1, d2 = 42 });
+			// dp=16: set quest flag 19965=7 and map counter 9=4
+			sub.items.Add(new EvSubSub { subsubIndex = 11, dialogPtr = 16, d1 = 19965, d2 = 0, d3 = 7 });
+			sub.items.Add(new EvSubSub { subsubIndex = 12, dialogPtr = 16, d1 = 9, d2 = 0, d3 = 4 });
+			// Trailing dp=5 flag to confirm uninterrupted execution
+			sub.items.Add(new EvSubSub { subsubIndex = 13, dialogPtr = 5, d1 = 19964, d2 = 0, d3 = 1 });
+			synEv.subs.Add(sub);
+			synMap.events[1] = synEv;
+			mapsDict[65464] = synMap;
+
+			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 9964 };
+			synNpc.ev.Add((byte)1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65464, 1, synNpc), "T164 synthetic Q-02 actions ran cleanly");
+			Assert(p1.Gold == 1300u, "T164 dp=1,d1=6 updated Gold 1000 + 500 - 200 = 1300");
+			Assert(p1.CurHP >= 30 || p1.CurHP == p1.FullHP, "T164 dp=1,d1=7 adjusted HP safely");
+			Assert(QuestEventEngine.GetDungeonVar(cid1, 65464, 10014) == 3, "T164 dp=1,d1=7 stored status var 14=3");
+			Assert(QuestEventEngine.GetDungeonVar(cid1, 65464, 11002) == 5, "T164 dp=11 stored party/NPC state 2=5");
+			Assert(p1.Inv.ContainsItem(41001) && p1.Inv[1].Ammt == 1, "T164 dp=12 deducted 2 of item 41001 (3 -> 1)");
+			Assert(QuestEventEngine.GetPropState(p1, 65464, 7) == 1, "T164 dp=12 toggled map prop #7 state 0 -> 1");
+			Assert(pet.Amity == 65 && pet.CurHP == pet.FullHP, "T164 dp=13 adjusted pet amity (+5 -> 65) and restored pet HP");
+			ushort fxType, fxId;
+			Assert(QuestEventEngine.TryGetLastSceneEffect(cid1, out fxType, out fxId) && fxType == 1 && fxId == 42,
+				"T164 dp=15 recorded scene effect cue (1, 42)");
+			Assert(p1.GetQuestFlag(19965) == 7 && QuestEventEngine.GetDungeonVar(cid1, 65464, 9) == 4,
+				"T164 dp=16 updated quest flag 19965=7 and map counter 9=4");
+			Assert(p1.GetQuestFlag(19964) == 1, "T164 trailing dp=5 flag 19964=1 executed without stall");
+
+			List<byte[]> outPkts = DrainOutgoingPackets(p1);
+			Assert(outPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 26 && b[5] == 4; }), "T164 emitted AC 26,4 gold sync");
+			Assert(outPkts.Exists(delegate(byte[] b) { return b.Length >= 9 && b[4] == 22 && b[5] == 1 && BitConverter.ToUInt16(b, 6) == 7 && b[8] == 1; }), "T164 emitted AC 22,1 prop state");
+			Assert(outPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "T164 emitted AC 20,8 unlock");
+
+			// w0 == 1 character conditions: gender (w1=8), element (w1=9), equipped item (w1=5), reborn job (w1=10), free slots (w1=0)
+			p1.Body = BodyStyle.Small_Female;
+			p1.Element = Affinity.Fire;
+			p1.Reborn = true;
+			p1.Job = RebornJob.Priest;
+			EvSub condFemale = new EvSub { words = new ushort[6] { 1, 8, 2, 0, 0, 256 } };
+			EvSub condMale = new EvSub { words = new ushort[6] { 1, 8, 1, 0, 0, 256 } };
+			EvSub condFire = new EvSub { words = new ushort[6] { 1, 9, (ushort)Affinity.Fire, 0, 0, 256 } };
+			EvSub condWater = new EvSub { words = new ushort[6] { 1, 9, (ushort)Affinity.Water, 0, 0, 256 } };
+			EvSub condJobPriest = new EvSub { words = new ushort[6] { 1, 10, (ushort)RebornJob.Priest, 0, 0, 256 } };
+			EvSub condFreeGe1 = new EvSub { words = new ushort[6] { 1, 0, 0, (ushort)((1 << 8) | 6), 0, 256 } };
+			Assert(QuestEventEngine.EvaluateCondition(p1, condFemale), "T164 w0=1,w1=8 female check true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condMale), "T164 w0=1,w1=8 male check false");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condFire), "T164 w0=1,w1=9 Fire element check true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condWater), "T164 w0=1,w1=9 Water element check false");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condJobPriest), "T164 w0=1,w1=10 Priest job check true");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condFreeGe1), "T164 w0=1,w1=0 free bag slots >= 1 true");
+
+			// Equipped item check (w0=1, w1=5)
+			Item eqItem = new Item(c.ItemDat.GetItemByID(10002));
+			EvSub condEq10002 = new EvSub { words = new ushort[6] { 1, 5, 10002, 0, 0, 256 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condEq10002), "T164 w0=1,w1=5 equipped 10002 false before wearing");
+			p1.Eqs.Wear(eqItem);
+			Assert(QuestEventEngine.EvaluateCondition(p1, condEq10002), "T164 w0=1,w1=5 equipped 10002 true after wearing");
+
+			// Pitfall #4 regression guard: Map 12002 click=1 breakable jar (w0==1, w1==3) MUST still evaluate prop state
+			EvSub jar12002Intact = new EvSub { words = new ushort[6] { 1, 3, 0, 5, 0, 256 } };
+			EvSub jar12002Broken = new EvSub { words = new ushort[6] { 1, 3, 0, (ushort)((1 << 8) | 5), 0, 256 } };
+			QuestEventEngine.SetPropState(p1, 12002, 1, 0);
+			Assert(QuestEventEngine.EvaluateCondition(p1, jar12002Intact, 12002, true), "T164 Pitfall #4: 12002 click=1 jar intact == 0 true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, jar12002Broken, 12002, true), "T164 Pitfall #4: 12002 click=1 jar broken == 1 false");
+			QuestEventEngine.SetPropState(p1, 12002, 1, 1);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, jar12002Intact, 12002, true), "T164 Pitfall #4: 12002 click=1 jar intact == 0 false when broken");
+			Assert(QuestEventEngine.EvaluateCondition(p1, jar12002Broken, 12002, true), "T164 Pitfall #4: 12002 click=1 jar broken == 1 true when broken");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			for (byte eqs = 1; eqs <= 6; eqs++) p1.Eqs[eqs].Clear();
+			p1.RemovePetByNpcId(14162, false);
+			p1.SetGold((origGold > (uint)int.MaxValue) ? int.MaxValue : (int)origGold);
+			p1.Reborn = origReborn;
+			p1.Job = origJob;
+			p1.Element = origElem;
+			p1.Body = origBody;
+			p1.CurHP = origHp;
+			p1.CurSP = origSp;
+			p1.SetQuestFlag(19964, 0);
+			p1.SetQuestFlag(19965, 0);
+			mapsDict.Remove(65464);
+			QuestEventEngine.ClearPlayerState(cid1);
+		}
+	}
+
+	public static void T165_Quest_R04_RebornCommandJobNumbersMatchEnum(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		Console.WriteLine("[Test 165] R-04: AC02 :reborn 5=Priest / 6=Seer Help Text & Enum Alignment (Pitfall #2 unlocked)");
+		bool p1OrigReborn = p1.Reborn;
+		RebornJob p1OrigJob = p1.Job;
+		bool p2OrigReborn = p2.Reborn;
+		RebornJob p2OrigJob = p2.Job;
+		try
+		{
+			p1.Reborn = false;
+			p1.Job = RebornJob.none;
+			p2.Reborn = false;
+			p2.Job = RebornJob.none;
+
+			Network.ActionCodes.AC02 ac02 = new Network.ActionCodes.AC02();
+			System.Text.Encoding big5 = System.Text.Encoding.GetEncoding(950);
+			Action<Player, string> sendChatCmd = delegate(Player target, string cmd)
+			{
+				byte[] payload = big5.GetBytes(cmd);
+				int bodyLen = 2 + payload.Length;
+				byte[] buf = new byte[4 + bodyLen];
+				buf[0] = 244; buf[1] = 68;
+				buf[2] = (byte)(bodyLen & 0xFF); buf[3] = (byte)((bodyLen >> 8) & 0xFF);
+				buf[4] = 2; buf[5] = 2;
+				Buffer.BlockCopy(payload, 0, buf, 6, payload.Length);
+				RecievePacket rp = new RecievePacket(buf);
+				rp.Unpack8();
+				ac02.ProcessPkt(target, rp);
+			};
+
+			// 1. Help text must map 5=牧師 and 6=先知 (never reversed)
+			DrainOutgoingPackets(p1);
+			sendChatCmd(p1, ":reborn");
+			List<byte[]> helpPkts = DrainOutgoingPackets(p1);
+			string helpText = "";
+			for (int i = 0; i < helpPkts.Count; i++)
+			{
+				byte[] b = helpPkts[i];
+				if (b.Length > 10 && b[4] == 2 && b[5] == 2)
+				{
+					helpText = big5.GetString(b, 10, b.Length - 10);
+					break;
+				}
+			}
+			Assert(helpText.IndexOf("5=牧師", StringComparison.Ordinal) >= 0 && helpText.IndexOf("6=先知", StringComparison.Ordinal) >= 0,
+				"T165 :reborn usage notice lists 5=牧師 and 6=先知");
+			Assert(helpText.IndexOf("5=先知", StringComparison.Ordinal) < 0 && helpText.IndexOf("6=牧師", StringComparison.Ordinal) < 0,
+				"T165 :reborn usage notice no longer has reversed 5=先知 / 6=牧師");
+
+			// 2. :reborn 5 -> RebornJob.Priest (5); :reborn 6 -> RebornJob.Seer (6) without GMlvl gate
+			Assert((byte)RebornJob.Priest == 5 && (byte)RebornJob.Seer == 6, "T165 RebornJob enum values Priest=5, Seer=6");
+			DrainOutgoingPackets(p1);
+			sendChatCmd(p1, ":reborn 5");
+			Assert(p1.Reborn && p1.Job == RebornJob.Priest, "T165 :reborn 5 set RebornJob.Priest");
+
+			DrainOutgoingPackets(p2);
+			sendChatCmd(p2, ":reborn 6");
+			Assert(p2.Reborn && p2.Job == RebornJob.Seer, "T165 :reborn 6 set RebornJob.Seer");
+		}
+		finally
+		{
+			p1.Reborn = p1OrigReborn;
+			p1.Job = p1OrigJob;
+			p2.Reborn = p2OrigReborn;
+			p2.Job = p2OrigJob;
+		}
+	}
+
 }

@@ -6,6 +6,49 @@ using System.IO;
 
 namespace Server
 {
+	public class EvBattleAlly
+	{
+		public ushort NpcID;
+
+		// In eve.Emg sec[8], each 3-byte ally entry is (u16 npcId, u8 gridPos/param).
+		public byte GridPos;
+
+		public byte Level
+		{
+			get { return GridPos; }
+			set { GridPos = value; }
+		}
+	}
+
+	public class EvBattleGroupEx : EvBattleGroup
+	{
+		// 4-byte battle flags bitmask from eve.Emg sec[8]
+		public const uint FlagNoFlee = 0x00000001u;
+		public const uint FlagMustLose = 0x00000002u;
+		public const uint FlagBoss = 0x00000004u;
+
+		public List<EvBattleAlly> Allies = new List<EvBattleAlly>();
+
+		public uint Flags;
+
+		public byte TrailingByte;
+
+		public bool NoFlee
+		{
+			get { return (Flags & FlagNoFlee) != 0u; }
+		}
+
+		public bool MustLose
+		{
+			get { return (Flags & FlagMustLose) != 0u; }
+		}
+
+		public bool IsBossFlag
+		{
+			get { return (Flags & FlagBoss) != 0u; }
+		}
+	}
+
 	public static class EveEventLoader
 	{
 		private class MapEntry
@@ -416,11 +459,12 @@ namespace Server
 			for (int i = 0; i < gcnt; i++)
 			{
 				if (p + 39 > d.Length) break;
-				EvBattleGroup bg = new EvBattleGroup();
+				EvBattleGroupEx bg = new EvBattleGroupEx();
 				bg.groupId = U16(d, p);
 				p += 2;
 				p += 20; // name
 				p += 12; // unk12
+				bg.Flags = U32(d, p);
 				p += 4;  // flags
 				int mcnt = d[p];
 				p++;
@@ -438,7 +482,20 @@ namespace Server
 				int acnt = d[p];
 				p++;
 				if (p + acnt * 3 + 1 > d.Length) break;
-				p += acnt * 3;
+				for (int j = 0; j < acnt; j++)
+				{
+					ushort allyId = U16(d, p);
+					byte allyParam = d[p + 2];
+					p += 3; // allyNpcId(2) + gridPos/param(1)
+					if (allyId > 0)
+					{
+						EvBattleAlly ally = new EvBattleAlly();
+						ally.NpcID = allyId;
+						ally.GridPos = allyParam;
+						bg.Allies.Add(ally);
+					}
+				}
+				bg.TrailingByte = d[p];
 				p += 1; // trailing byte
 				if (bg.groupId > 0)
 				{
@@ -550,6 +607,30 @@ namespace Server
 			}
 			EvBattleGroup bg;
 			return map.battleGroups.TryGetValue(groupId, out bg) ? bg : null;
+		}
+
+		public static EvBattleGroupEx GetBattleGroupEx(ushort mapID, ushort groupId)
+		{
+			return GetBattleGroup(mapID, groupId) as EvBattleGroupEx;
+		}
+
+		public static List<ushort> GetAllMapIds()
+		{
+			List<ushort> ids = new List<ushort>();
+			if (!Loaded)
+			{
+				return ids;
+			}
+			Dictionary<ushort, EvMap> maps = _maps;
+			if (maps == null)
+			{
+				return ids;
+			}
+			foreach (ushort mapId in maps.Keys)
+			{
+				ids.Add(mapId);
+			}
+			return ids;
 		}
 
 		private static ushort U16(byte[] d, int p)

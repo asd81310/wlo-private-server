@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using DataBase;
 using DataFiles;
 using Game;
@@ -397,5 +398,51 @@ static partial class Phase4Tests
 			try { if (File.Exists(tmpBox)) File.Delete(tmpBox); } catch { }
 			SetGlobalField("gCharacterDataBase", prevCdb);
 		}
+	}
+
+	/// <summary>T161: /api/wiki/items 裝備查詢與 +1..+9 / ＋１..＋９ 強化變體合併驗證</summary>
+	public static void T161_GmWeb_WikiItemsApiAndDeduplication(Phase4Ctx c)
+	{
+		string docsDir = GmWebServer.ResolveDocsDataDir();
+		Assert(!string.IsNullOrEmpty(docsDir), "ResolveDocsDataDir locates docs/data");
+
+		GmApiResponse skyResp = GmWebServer.HandleApiRequest(
+			"GET",
+			"/api/wiki/items?cat=1&q=" + Uri.EscapeDataString("天空之刃"),
+			null);
+		Assert(skyResp != null && skyResp.StatusCode == 200, "GET /api/wiki/items?cat=1&q=天空之刃 status 200");
+		Assert(skyResp.Body.IndexOf("\"ok\":true", StringComparison.Ordinal) >= 0, "Wiki items ok=true");
+		Assert(skyResp.Body.IndexOf("\"name\":\"天空之刃\"", StringComparison.Ordinal) >= 0, "Merged base item 天空之刃 present");
+		Assert(skyResp.Body.IndexOf("\"plusVariants\":\"+1..+4", StringComparison.Ordinal) >= 0, "Merged item includes plusVariants metadata");
+		Assert(skyResp.Body.IndexOf("\"name\":\"天空之刃+2\"", StringComparison.Ordinal) < 0, "Duplicate 天空之刃+2 removed");
+		Assert(skyResp.Body.IndexOf("\"name\":\"天空之刃+3\"", StringComparison.Ordinal) < 0, "Duplicate 天空之刃+3 removed");
+		Assert(skyResp.Body.IndexOf("\"name\":\"天空之刃+4\"", StringComparison.Ordinal) < 0, "Duplicate 天空之刃+4 removed");
+
+		GmApiResponse allEqResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?cat=1&limit=500&offset=0", null);
+		Assert(allEqResp != null && allEqResp.StatusCode == 200, "GET /api/wiki/items?cat=1&limit=500 status 200");
+		MatchCollection plusDupMatches = Regex.Matches(allEqResp.Body, "\"name\":\"[^\"]*[\\+＋][2-9２-９]\"");
+		Assert(plusDupMatches.Count == 0, "No standalone +2..+9 / ＋２..＋９ equipment entries remain in cat=1");
+	}
+
+	/// <summary>T162: /api/wiki/quests 關鍵字查詢（克蘭村）與 limit/offset 分頁驗證</summary>
+	public static void T162_GmWeb_WikiQuestsApiSearchAndPaging(Phase4Ctx c)
+	{
+		string qEnc = Uri.EscapeDataString("克蘭村");
+		GmApiResponse page1 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?part=1&q=" + qEnc + "&limit=5&offset=0", null);
+		Assert(page1 != null && page1.StatusCode == 200, "GET /api/wiki/quests page 1 status 200");
+		Assert(page1.Body.IndexOf("\"ok\":true", StringComparison.Ordinal) >= 0, "Wiki quests page 1 ok=true");
+		Assert(page1.Body.IndexOf("克蘭村", StringComparison.Ordinal) >= 0, "Page 1 contains 克蘭村 quest results");
+		Assert(page1.Body.IndexOf("\"primaryMapId\":12", StringComparison.Ordinal) >= 0, "Page 1 includes valid primaryMapId");
+
+		Match totalMatch = Regex.Match(page1.Body, "\"total\":(\\d+)");
+		Assert(totalMatch.Success, "Response includes total count");
+		int total = int.Parse(totalMatch.Groups[1].Value);
+		Assert(total > 5, "克蘭村 has more than 5 quest entries for paging test");
+
+		GmApiResponse page2 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?part=1&q=" + qEnc + "&limit=5&offset=5", null);
+		Assert(page2 != null && page2.StatusCode == 200, "GET /api/wiki/quests page 2 status 200");
+		Assert(page2.Body.IndexOf("\"ok\":true", StringComparison.Ordinal) >= 0, "Wiki quests page 2 ok=true");
+		Assert(page2.Body.IndexOf("\"offset\":5", StringComparison.Ordinal) >= 0, "Page 2 reflects offset=5");
+		Assert(!string.Equals(page1.Body, page2.Body, StringComparison.Ordinal), "Page 1 and Page 2 return distinct slices");
 	}
 }

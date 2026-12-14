@@ -296,6 +296,81 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
   width: 140px;
   padding: 4px 6px !important;
 }
+
+.wiki-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.chip-btn {
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 11px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 0.15s;
+}
+.chip-btn:hover { color: var(--text); border-color: #475569; }
+.chip-btn.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+.pager-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.quest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.quest-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.quest-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.quest-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  flex: 1;
+}
+.quest-title {
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.quest-detail {
+  display: none;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  font-size: 13px;
+  color: #cbd5e1;
+}
+.quest-card.open .quest-detail { display: block; }
+.quest-meta-row { margin-bottom: 5px; }
+.quest-meta-row b { color: #93c5fd; }
 </style>
 </head>
 <body>
@@ -321,6 +396,8 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     <button class="tab-btn" data-tab="tab-pets">④ 夥伴管理</button>
     <button class="tab-btn" data-tab="tab-skills">⑤ 技能與任務旗標</button>
     <button class="tab-btn" data-tab="tab-mall">⑥ 商城上架與自訂禮包</button>
+    <button class="tab-btn" data-tab="tab-wiki-items">⑦ 道具百科</button>
+    <button class="tab-btn" data-tab="tab-wiki-quests">⑧ 任務攻略</button>
   </nav>
 
   <!-- TAB 1: Character & Points -->
@@ -639,6 +716,86 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
       </div>
     </div>
   </section>
+
+  <!-- TAB 7: Item Encyclopedia (Wave 6B) -->
+  <section id="tab-wiki-items" class="tab-panel">
+    <div class="card">
+      <h3>
+        <span>📚 道具百科全書（已清洗瘦身並合併 +1~+9 強化變體）</span>
+        <span class="badge purple" id="wikiItemsTotalBadge">載入中...</span>
+      </h3>
+      <div class="wiki-chips" id="wikiItemCats">
+        <button class="chip-btn active" data-cat="all">全部</button>
+        <button class="chip-btn" data-cat="1">裝備</button>
+        <button class="chip-btn" data-cat="2">材料</button>
+        <button class="chip-btn" data-cat="3">製作家具</button>
+        <button class="chip-btn" data-cat="4">消耗載具</button>
+        <button class="chip-btn" data-cat="5">商城遊樂場</button>
+      </div>
+      <div class="form-row">
+        <input type="text" id="wikiItemQuery" placeholder="即時搜尋：道具名稱、ItemID、說明或來源（如：天空之刃、威靈村、福袋）" style="flex:1; min-width:220px;">
+        <div class="field" style="min-width:75px;">
+          <input type="number" id="wikiGiveQty" min="1" max="50" value="1" title="發送數量" style="width:75px;">
+        </div>
+        <button class="btn" id="btnWikiItemSearch">搜尋</button>
+      </div>
+      <div class="table-wrap" style="max-height:540px;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>名稱（含強化標記）</th>
+              <th>類型</th>
+              <th>說明</th>
+              <th>取得方式</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="wikiItemsBody">
+            <tr><td colspan="6" class="sub-note">切換至此分頁自動載入道具百科...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="pager-bar">
+        <span id="wikiItemsPageInfo">-</span>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-secondary btn-sm" id="btnWikiItemsPrev">◀ 上一頁</button>
+          <button class="btn btn-secondary btn-sm" id="btnWikiItemsNext">下一頁 ▶</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 8: Quest Walkthrough (Wave 6B) -->
+  <section id="tab-wiki-quests" class="tab-panel">
+    <div class="card">
+      <h3>
+        <span>🗺️ 任務與夥伴攻略（支援一鍵傳送至任務地圖與座標）</span>
+        <span class="badge green" id="wikiQuestsTotalBadge">載入中...</span>
+      </h3>
+      <div class="wiki-chips" id="wikiQuestParts">
+        <button class="chip-btn active" data-part="all">全部</button>
+        <button class="chip-btn" data-part="1">新手與北島</button>
+        <button class="chip-btn" data-part="2">南島與海域</button>
+        <button class="chip-btn" data-part="3">世界與副本</button>
+        <button class="chip-btn" data-part="4">夥伴轉生與設施</button>
+      </div>
+      <div class="form-row">
+        <input type="text" id="wikiQuestQuery" placeholder="即時搜尋：任務名、繁中地名、MapID、NPC 或獎勵道具（如：克蘭村、蘿卡、羽毛）" style="flex:1; min-width:240px;">
+        <button class="btn" id="btnWikiQuestSearch">搜尋</button>
+      </div>
+      <div id="wikiQuestsList" class="quest-list">
+        <div class="sub-note">切換至此分頁自動載入任務攻略...</div>
+      </div>
+      <div class="pager-bar">
+        <span id="wikiQuestsPageInfo">-</span>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-secondary btn-sm" id="btnWikiQuestsPrev">◀ 上一頁</button>
+          <button class="btn btn-secondary btn-sm" id="btnWikiQuestsNext">下一頁 ▶</button>
+        </div>
+      </div>
+    </div>
+  </section>
 </main>
 
 <div class="toast-container" id="toasts"></div>
@@ -650,7 +807,17 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     selectedCharId: 0,
     charDetail: null,
     mallItems: [],
-    customBoxes: []
+    customBoxes: [],
+    wikiItemCat: "all",
+    wikiItemOffset: 0,
+    wikiItemLimit: 50,
+    wikiItemTotal: 0,
+    wikiItemLoaded: false,
+    wikiQuestPart: "all",
+    wikiQuestOffset: 0,
+    wikiQuestLimit: 30,
+    wikiQuestTotal: 0,
+    wikiQuestLoaded: false
   };
 
   function $(id) { return document.getElementById(id); }
@@ -704,6 +871,10 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
       if (target === "tab-mall") {
         loadMallCatalog();
         loadCustomBoxes();
+      } else if (target === "tab-wiki-items" && !state.wikiItemLoaded) {
+        loadWikiItems(true);
+      } else if (target === "tab-wiki-quests" && !state.wikiQuestLoaded) {
+        loadWikiQuests(true);
       }
     });
   }
@@ -1314,6 +1485,202 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
       toast("已儲存並熱重載自訂禮包（共 " + r.count + " 條規則）");
       loadCustomBoxes();
     });
+  });
+
+  // Tab 7 actions - Wiki Items
+  var wikiItemTimer = null;
+  function loadWikiItems(resetOffset) {
+    if (resetOffset) state.wikiItemOffset = 0;
+    var q = $("wikiItemQuery").value.trim();
+    var url = "/api/wiki/items?cat=" + encodeURIComponent(state.wikiItemCat) +
+      "&q=" + encodeURIComponent(q) +
+      "&limit=" + state.wikiItemLimit +
+      "&offset=" + state.wikiItemOffset;
+    apiGet(url).then(function (r) {
+      if (!r.ok) {
+        $("wikiItemsBody").innerHTML = '<tr><td colspan="6" class="sub-note">' + escHtml(r.error || "讀取道具百科失敗") + '</td></tr>';
+        $("wikiItemsTotalBadge").textContent = "讀取失敗";
+        return;
+      }
+      state.wikiItemLoaded = true;
+      state.wikiItemTotal = r.total || 0;
+      var items = r.items || [];
+      $("wikiItemsTotalBadge").textContent = "共 " + state.wikiItemTotal.toLocaleString() + " 件";
+      var body = $("wikiItemsBody");
+      if (items.length === 0) {
+        body.innerHTML = '<tr><td colspan="6" class="sub-note">查無符合道具</td></tr>';
+      } else {
+        var html = "";
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i];
+          var plusTag = it.plusVariants ? (' <span class="badge amber" title="' + escHtml(it.plusVariants) + '">可強化 ' + escHtml(it.plusVariants.split(" ")[0]) + '</span>') : "";
+          var typeTxt = "T" + it.type + (it.lv ? (" / Lv." + it.lv) : "") + (it.rank ? (" / R" + it.rank) : "");
+          html += '<tr>' +
+            '<td class="mono">' + it.id + '</td>' +
+            '<td><b>' + escHtml(it.name) + '</b>' + plusTag + '</td>' +
+            '<td class="mono" style="white-space:nowrap;">' + escHtml(typeTxt) + '</td>' +
+            '<td style="max-width:260px;">' + escHtml(it.desc || "-") + '</td>' +
+            '<td style="max-width:260px; font-size:12px; color:#cbd5e1;">' + escHtml(it.sources || "-") + '</td>' +
+            '<td><button class="btn btn-sm btn-success" onclick="wikiGiveItem(' + it.id + ')">發給角色</button></td>' +
+          '</tr>';
+        }
+        body.innerHTML = html;
+      }
+      var fromIdx = state.wikiItemTotal === 0 ? 0 : (state.wikiItemOffset + 1);
+      var toIdx = Math.min(state.wikiItemOffset + items.length, state.wikiItemTotal);
+      $("wikiItemsPageInfo").textContent = "顯示第 " + fromIdx + " - " + toIdx + " 筆 / 共 " + state.wikiItemTotal + " 筆";
+      $("btnWikiItemsPrev").disabled = state.wikiItemOffset <= 0;
+      $("btnWikiItemsNext").disabled = (state.wikiItemOffset + state.wikiItemLimit) >= state.wikiItemTotal;
+    }).catch(function (e) {
+      toast("讀取道具百科失敗: " + e.message, true);
+    });
+  }
+
+  window.wikiGiveItem = function (itemId) {
+    var cid = requireCharId(); if (!cid) return;
+    var qty = parseInt($("wikiGiveQty").value, 10) || 1;
+    apiPost("/api/char/give-item", { charId: cid, itemId: itemId, qty: qty }).then(function (r) {
+      if (!r.ok) return toast(r.error || "發放道具失敗", true);
+      toast("已發送 " + r.name + " x" + r.qty + " 給當前角色");
+      loadCharDetail(cid);
+    });
+  };
+
+  var catChips = $("wikiItemCats").querySelectorAll(".chip-btn");
+  for (var ci = 0; ci < catChips.length; ci++) {
+    catChips[ci].addEventListener("click", function () {
+      for (var cj = 0; cj < catChips.length; cj++) catChips[cj].classList.remove("active");
+      this.classList.add("active");
+      state.wikiItemCat = this.getAttribute("data-cat") || "all";
+      loadWikiItems(true);
+    });
+  }
+  $("btnWikiItemSearch").addEventListener("click", function () { loadWikiItems(true); });
+  $("wikiItemQuery").addEventListener("input", function () {
+    clearTimeout(wikiItemTimer);
+    wikiItemTimer = setTimeout(function () { loadWikiItems(true); }, 250);
+  });
+  $("wikiItemQuery").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { clearTimeout(wikiItemTimer); loadWikiItems(true); }
+  });
+  $("btnWikiItemsPrev").addEventListener("click", function () {
+    state.wikiItemOffset = Math.max(0, state.wikiItemOffset - state.wikiItemLimit);
+    loadWikiItems(false);
+  });
+  $("btnWikiItemsNext").addEventListener("click", function () {
+    if (state.wikiItemOffset + state.wikiItemLimit < state.wikiItemTotal) {
+      state.wikiItemOffset += state.wikiItemLimit;
+      loadWikiItems(false);
+    }
+  });
+
+  // Tab 8 actions - Wiki Quests
+  var wikiQuestTimer = null;
+  function loadWikiQuests(resetOffset) {
+    if (resetOffset) state.wikiQuestOffset = 0;
+    var q = $("wikiQuestQuery").value.trim();
+    var url = "/api/wiki/quests?part=" + encodeURIComponent(state.wikiQuestPart) +
+      "&q=" + encodeURIComponent(q) +
+      "&limit=" + state.wikiQuestLimit +
+      "&offset=" + state.wikiQuestOffset;
+    apiGet(url).then(function (r) {
+      if (!r.ok) {
+        $("wikiQuestsList").innerHTML = '<div class="sub-note">' + escHtml(r.error || "讀取任務攻略失敗") + '</div>';
+        $("wikiQuestsTotalBadge").textContent = "讀取失敗";
+        return;
+      }
+      state.wikiQuestLoaded = true;
+      state.wikiQuestTotal = r.total || 0;
+      var quests = r.quests || [];
+      $("wikiQuestsTotalBadge").textContent = "共 " + state.wikiQuestTotal.toLocaleString() + " 筆";
+      var wrap = $("wikiQuestsList");
+      if (quests.length === 0) {
+        wrap.innerHTML = '<div class="sub-note">查無符合任務或夥伴事件</div>';
+      } else {
+        var html = "";
+        for (var i = 0; i < quests.length; i++) {
+          var qx = quests[i];
+          var markBadge = qx.markId ? ('<span class="badge">Mark #' + qx.markId + '</span>') : "";
+          var mapBadge = qx.primaryMap ? ('<span class="badge green">🗺️ ' + escHtml(qx.primaryMap) + '</span>') : "";
+          var coordTxt = (qx.x || qx.y) ? ("(" + qx.x + "," + qx.y + ")") : "(自動座標)";
+          var warpBtn = qx.primaryMapId > 0
+            ? ('<button class="btn btn-sm btn-accent" onclick="wikiWarpToQuest(' + qx.primaryMapId + ',' + (qx.x || 0) + ',' + (qx.y || 0) + ')">🚀 傳送至此地圖</button>')
+            : "";
+          html += '<div class="quest-card" id="qcard_' + i + '">' +
+            '<div class="quest-head">' +
+              '<div class="quest-title-wrap" onclick="toggleQuestCard(' + i + ')">' +
+                '<span class="quest-title">▸ ' + escHtml(qx.title || "(未命名)") + '</span>' +
+                mapBadge + markBadge +
+              '</div>' +
+              '<div style="display:flex; gap:6px; align-items:center;">' +
+                '<button class="btn btn-secondary btn-sm" onclick="toggleQuestCard(' + i + ')">展開詳情</button>' +
+                warpBtn +
+              '</div>' +
+            '</div>' +
+            '<div class="quest-detail">' +
+              '<div class="quest-meta-row"><b>觸發地點與座標：</b>' + escHtml(qx.primaryMap || "-") + ' ' + escHtml(coordTxt) + '</div>' +
+              (qx.npcs ? ('<div class="quest-meta-row"><b>觸發 NPC／物件：</b>' + escHtml(qx.npcs) + '</div>') : '') +
+              (qx.requirements ? ('<div class="quest-meta-row"><b>觸發條件／需求道具：</b>' + escHtml(qx.requirements) + '</div>') : '') +
+              '<div class="quest-meta-row"><b>流程摘要：</b>' + escHtml((qx.desc && qx.desc !== "0") ? qx.desc : "依觸發 NPC 對話與事件指示推進") + '</div>' +
+              (qx.battles ? ('<div class="quest-meta-row"><b>戰鬥群組：</b>' + escHtml(qx.battles) + '</div>') : '') +
+              (qx.warpsTo ? ('<div class="quest-meta-row"><b>事件傳送：</b>' + escHtml(qx.warpsTo) + '</div>') : '') +
+              (qx.rewards ? ('<div class="quest-meta-row"><b>任務獎勵：</b>' + escHtml(qx.rewards) + '</div>') : '') +
+              (qx.companions ? ('<div class="quest-meta-row"><b>關聯夥伴：</b>' + escHtml(qx.companions) + '</div>') : '') +
+            '</div>' +
+          '</div>';
+        }
+        wrap.innerHTML = html;
+      }
+      var fromIdx = state.wikiQuestTotal === 0 ? 0 : (state.wikiQuestOffset + 1);
+      var toIdx = Math.min(state.wikiQuestOffset + quests.length, state.wikiQuestTotal);
+      $("wikiQuestsPageInfo").textContent = "顯示第 " + fromIdx + " - " + toIdx + " 筆 / 共 " + state.wikiQuestTotal + " 筆";
+      $("btnWikiQuestsPrev").disabled = state.wikiQuestOffset <= 0;
+      $("btnWikiQuestsNext").disabled = (state.wikiQuestOffset + state.wikiQuestLimit) >= state.wikiQuestTotal;
+    }).catch(function (e) {
+      toast("讀取任務攻略失敗: " + e.message, true);
+    });
+  }
+
+  window.toggleQuestCard = function (idx) {
+    var el = $("qcard_" + idx);
+    if (el) el.classList.toggle("open");
+  };
+
+  window.wikiWarpToQuest = function (mapId, x, y) {
+    var cid = requireCharId(); if (!cid) return;
+    apiPost("/api/char/warp", { charId: cid, mapId: mapId, x: x || 0, y: y || 0 }).then(function (r) {
+      if (!r.ok) return toast(r.error || "傳送失敗", true);
+      toast("已傳送至 " + r.mapName + " (" + r.mapId + " @ " + r.x + "," + r.y + ")");
+      loadCharDetail(cid);
+    });
+  };
+
+  var partChips = $("wikiQuestParts").querySelectorAll(".chip-btn");
+  for (var pi = 0; pi < partChips.length; pi++) {
+    partChips[pi].addEventListener("click", function () {
+      for (var pj = 0; pj < partChips.length; pj++) partChips[pj].classList.remove("active");
+      this.classList.add("active");
+      state.wikiQuestPart = this.getAttribute("data-part") || "all";
+      loadWikiQuests(true);
+    });
+  }
+  $("btnWikiQuestSearch").addEventListener("click", function () { loadWikiQuests(true); });
+  $("wikiQuestQuery").addEventListener("input", function () {
+    clearTimeout(wikiQuestTimer);
+    wikiQuestTimer = setTimeout(function () { loadWikiQuests(true); }, 250);
+  });
+  $("wikiQuestQuery").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { clearTimeout(wikiQuestTimer); loadWikiQuests(true); }
+  });
+  $("btnWikiQuestsPrev").addEventListener("click", function () {
+    state.wikiQuestOffset = Math.max(0, state.wikiQuestOffset - state.wikiQuestLimit);
+    loadWikiQuests(false);
+  });
+  $("btnWikiQuestsNext").addEventListener("click", function () {
+    if (state.wikiQuestOffset + state.wikiQuestLimit < state.wikiQuestTotal) {
+      state.wikiQuestOffset += state.wikiQuestLimit;
+      loadWikiQuests(false);
+    }
   });
 
   // Initial load

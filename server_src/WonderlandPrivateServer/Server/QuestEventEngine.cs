@@ -56,12 +56,51 @@ namespace Server
 			public bool ShowedInteraction;
 			public bool MutatedState;
 			public int ChainDepth;
+			public ushort BattleGroupId;
+			public uint BattleFlags;
+			public List<EvBattleAlly> BattleAllies;
+			public bool BattleNoFlee;
+			public bool BattleMustLose;
+			public bool BattleIsBoss;
 			public DateTime UpdatedAt;
 		}
 
 		private static readonly ConcurrentDictionary<uint, EventSession> _sessions = new ConcurrentDictionary<uint, EventSession>();
 		private static readonly ConcurrentDictionary<string, byte> _propStates = new ConcurrentDictionary<string, byte>();
 		private static readonly ConcurrentDictionary<uint, Dictionary<int, int>> _dungeonVars = new ConcurrentDictionary<uint, Dictionary<int, int>>();
+		private static readonly ConcurrentDictionary<uint, uint> _lastSceneEffects = new ConcurrentDictionary<uint, uint>();
+
+		public static bool TryGetLastSceneEffect(uint charId, out ushort effectType, out ushort effectId)
+		{
+			effectType = 0;
+			effectId = 0;
+			if (charId == 0) return false;
+			uint packed;
+			if (!_lastSceneEffects.TryGetValue(charId, out packed))
+			{
+				return false;
+			}
+			effectType = (ushort)((packed >> 16) & 0xFFFFu);
+			effectId = (ushort)(packed & 0xFFFFu);
+			return true;
+		}
+
+		public static bool GetActiveBattleContext(uint charId, out ushort groupId, out uint flags, out List<EvBattleAlly> allies)
+		{
+			groupId = 0;
+			flags = 0u;
+			allies = null;
+			if (charId == 0) return false;
+			EventSession session;
+			if (!_sessions.TryGetValue(charId, out session) || session == null || !session.WaitingBattle)
+			{
+				return false;
+			}
+			groupId = session.BattleGroupId;
+			flags = session.BattleFlags;
+			allies = (session.BattleAllies != null) ? new List<EvBattleAlly>(session.BattleAllies) : new List<EvBattleAlly>();
+			return true;
+		}
 
 		private static int MakeDungeonVarKey(ushort mapId, int varId)
 		{
@@ -370,6 +409,14 @@ namespace Server
 						if (op == 5 || op == 0) return hasVeh;
 						return CompareOp(hasVeh ? 1 : 0, op, target);
 					}
+					if (w1 == 5 && w2 >= 10000)
+					{
+						// Q-02: equipped specific item check
+						bool isEquipped = (p.Eqs != null) && p.Eqs.IsEquipped(w2);
+						if (op == 4) return !isEquipped;
+						if (op == 5 || op == 0) return isEquipped;
+						return CompareOp(isEquipped ? 1 : 0, op, target);
+					}
 					if (w1 == 6)
 					{
 						// Q-02: player reborn status check
@@ -394,6 +441,41 @@ namespace Server
 							return CompareOp(curGold, op, target);
 						}
 						return true;
+					}
+					if (w1 == 8)
+					{
+						// Q-02: player gender check (1=Male, 2=Female)
+						int gender = 0;
+						if (p.Body == BodyStyle.Small_Male || p.Body == BodyStyle.Big_Male) gender = 1;
+						else if (p.Body == BodyStyle.Small_Female || p.Body == BodyStyle.Big_Female) gender = 2;
+						if (op == 0)
+						{
+							return (w2 == 0) ? true : (gender == (int)w2);
+						}
+						int cmpTarget = (target > 0) ? target : (int)w2;
+						return CompareOp(gender, op, cmpTarget);
+					}
+					if (w1 == 9)
+					{
+						// Q-02: player element affinity check (1=Earth, 2=Water, 3=Fire, 4=Wind)
+						int elem = (int)p.Element;
+						if (op == 0)
+						{
+							return (w2 == 0) ? true : (elem == (int)w2);
+						}
+						int cmpTarget = (target > 0) ? target : (int)w2;
+						return CompareOp(elem, op, cmpTarget);
+					}
+					if (w1 == 10)
+					{
+						// Q-02: player reborn job check
+						int jobVal = (int)p.Job;
+						if (op == 0)
+						{
+							return (w2 == 0) ? (jobVal > 0) : (jobVal == (int)w2);
+						}
+						int cmpTarget = (target > 0) ? target : (int)w2;
+						return CompareOp(jobVal, op, cmpTarget);
 					}
 					return true;
 				}
@@ -641,6 +723,8 @@ namespace Server
 		{
 			ClearSession(charId);
 			ClearDungeonVars(charId);
+			uint dummyFx;
+			_lastSceneEffects.TryRemove(charId, out dummyFx);
 			string prefix = charId + ":";
 			foreach (string key in _propStates.Keys)
 			{
@@ -1323,8 +1407,29 @@ namespace Server
 					session.WaitingMenu = false;
 					session.WaitingBattle = true;
 					session.ShowedInteraction = true;
+					session.BattleGroupId = ss.d2;
+					session.BattleFlags = 0u;
+					session.BattleAllies = null;
+					session.BattleNoFlee = false;
+					session.BattleMustLose = false;
+					session.BattleIsBoss = false;
+					EvBattleGroupEx bgEx = (ss.d2 > 0) ? EveEventLoader.GetBattleGroupEx(session.MapId, ss.d2) : null;
+					if (bgEx != null)
+					{
+						session.BattleFlags = bgEx.Flags;
+						session.BattleNoFlee = bgEx.NoFlee;
+						session.BattleMustLose = bgEx.MustLose;
+						session.BattleIsBoss = bgEx.IsBossFlag;
+						if (bgEx.Allies != null && bgEx.Allies.Count > 0)
+						{
+							session.BattleAllies = new List<EvBattleAlly>(bgEx.Allies);
+						}
+					}
 					session.UpdatedAt = DateTime.Now;
-					Log(string.Format("StartBattle map={0} click={1} npc={2} grp={3}", session.MapId, session.ClickId, session.Npc != null ? session.Npc.npcId : (ushort)0, ss.d2));
+					int allyCount = (session.BattleAllies != null) ? session.BattleAllies.Count : 0;
+					Log(string.Format("StartBattle map={0} click={1} npc={2} grp={3} flags=0x{4:X8} allies={5} noFlee={6} mustLose={7} boss={8}",
+						session.MapId, session.ClickId, session.Npc != null ? session.Npc.npcId : (ushort)0,
+						ss.d2, session.BattleFlags, allyCount, session.BattleNoFlee, session.BattleMustLose, session.BattleIsBoss));
 					AC20.StartEventBattle(p, session.MapId, session.Npc, ss.d2, OnBattleResult);
 					if (!BattleManager.IsInBattle(p.CharID))
 					{
@@ -1517,10 +1622,123 @@ namespace Server
 					continue;
 				}
 
-				if (ss.dialogPtr == 1 && (ss.d1 == 6 || ss.d1 == 7))
+				if (ss.dialogPtr == 1 && ss.d1 == 6)
 				{
-					Log(string.Format("SkipAction dp=1 d1={0} map={1} click={2} d2={3} d3={4} d4={5}",
-						ss.d1, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4));
+					// Q-02: adjust gold or pet amity safely with bounds clamping and packet sync
+					int d4Delta = ((short)ss.d4) >> 8;
+					if (ss.d3 >= 10000 && d4Delta != 0)
+					{
+						bool amityOk = p.AdjustPetAmity(ss.d3, d4Delta);
+						PetData amityPet = p.GetPetByNpcId(ss.d3);
+						if (amityOk && amityPet != null)
+						{
+							p.SendPetAllStats(amityPet);
+							session.MutatedState = true;
+						}
+						Log(string.Format("ActionDp1D6Amity char={0} npc={1} delta={2} ok={3}", p.CharID, ss.d3, d4Delta, amityOk));
+					}
+					else
+					{
+						int goldDelta = 0;
+						if (d4Delta != 0)
+						{
+							if (ss.dw1 > 0u && ss.dw1 <= 10000000u)
+							{
+								goldDelta = (d4Delta < 0) ? -(int)ss.dw1 : (int)ss.dw1;
+							}
+							else if (ss.d2 == 0 && ss.d3 > 0)
+							{
+								goldDelta = (d4Delta < 0) ? -(int)ss.d3 : (int)ss.d3;
+							}
+							else
+							{
+								goldDelta = d4Delta;
+							}
+						}
+						else if (ss.dw1 > 0u && ss.dw1 <= 10000000u)
+						{
+							goldDelta = (int)ss.dw1;
+						}
+						else if (ss.d2 == 1 && ss.d3 > 0)
+						{
+							goldDelta = (int)ss.d3;
+						}
+
+						if (goldDelta > 0)
+						{
+							p.AddGold(goldDelta);
+							p.SendGold();
+							session.MutatedState = true;
+						}
+						else if (goldDelta < 0)
+						{
+							int takeAmt = (goldDelta == int.MinValue) ? int.MaxValue : -goldDelta;
+							if ((long)p.Gold <= (long)takeAmt)
+							{
+								p.SetGold(0);
+							}
+							else
+							{
+								p.TakeGold(takeAmt);
+							}
+							p.SendGold();
+							session.MutatedState = true;
+						}
+						Log(string.Format("ActionDp1D6Gold char={0} map={1} click={2} delta={3} gold={4}",
+							p.CharID, session.MapId, session.ClickId, goldDelta, p.Gold));
+					}
+					continue;
+				}
+
+				if (ss.dialogPtr == 1 && ss.d1 == 7)
+				{
+					// Q-02: adjust player HP/SP, gold, or event status counter safely
+					int d4Delta = ((short)ss.d4) >> 8;
+					if (ss.d2 == 1)
+					{
+						int hpDelta = (d4Delta != 0) ? d4Delta : (int)ss.d3;
+						if (hpDelta != 0)
+						{
+							long nextHp = (long)p.CurHP + (long)hpDelta;
+							if (nextHp < 1L) nextHp = 1L;
+							if (nextHp > (long)p.FullHP) nextHp = (long)p.FullHP;
+							p.CurHP = (int)nextHp;
+							p.Send8_1(false);
+							session.MutatedState = true;
+						}
+						Log(string.Format("ActionDp1D7Hp char={0} delta={1} hp={2}/{3}", p.CharID, hpDelta, p.CurHP, p.FullHP));
+					}
+					else if (ss.d2 == 2 && d4Delta != 0)
+					{
+						int amt = (ss.d3 > 0) ? (int)ss.d3 : Math.Abs(d4Delta);
+						if (d4Delta > 0)
+						{
+							p.AddGold(amt);
+						}
+						else
+						{
+							if ((long)p.Gold <= (long)amt) p.SetGold(0);
+							else p.TakeGold(amt);
+						}
+						p.SendGold();
+						session.MutatedState = true;
+						Log(string.Format("ActionDp1D7Gold char={0} delta={1} amt={2} gold={3}", p.CharID, d4Delta, amt, p.Gold));
+					}
+					else
+					{
+						int varKey = 10000 + (int)ss.d2;
+						if (d4Delta != 0)
+						{
+							IncrementDungeonVar(p.CharID, session.MapId, varKey, d4Delta);
+						}
+						else
+						{
+							SetDungeonVar(p.CharID, session.MapId, varKey, (int)ss.d3);
+						}
+						session.MutatedState = true;
+						Log(string.Format("ActionDp1D7State char={0} map={1} key={2} d3={3} d4Delta={4}",
+							p.CharID, session.MapId, varKey, ss.d3, d4Delta));
+					}
 					continue;
 				}
 
@@ -1558,11 +1776,164 @@ namespace Server
 					continue;
 				}
 
-				if (ss.dialogPtr == 11 || ss.dialogPtr == 12 || ss.dialogPtr == 13
-					|| ss.dialogPtr == 15 || ss.dialogPtr == 16)
+				if (ss.dialogPtr == 11)
 				{
-					Log(string.Format("SkipAction dp={0} d1={1} map={2} click={3} d2={4} d3={5} d4={6} dw1={7}",
-						ss.dialogPtr, ss.d1, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4, ss.dw1));
+					// Q-02: party / NPC follow state update
+					if (ss.d1 == 1 && ss.d2 >= 10000)
+					{
+						if (!p.HasPet(ss.d2) && p.FreePetSlots > 0)
+						{
+							PetData followPet = PetHelper.CreateByNpcId(ss.d2);
+							if (followPet != null && p.AddPet(followPet, true))
+							{
+								if (p.ActivePetSlot == 0) p.SetActivePet(followPet.Slot, true);
+								session.MutatedState = true;
+							}
+						}
+					}
+					else if (ss.d1 == 2 && ss.d2 >= 10000)
+					{
+						if (p.RemovePetByNpcId(ss.d2, true))
+						{
+							session.MutatedState = true;
+						}
+					}
+					else if (ss.d1 > 0)
+					{
+						int followVal = (ss.d2 > 0) ? (int)ss.d2 : ((((short)ss.d4) >> 8) != 0 ? (((short)ss.d4) >> 8) : 1);
+						SetDungeonVar(p.CharID, session.MapId, 11000 + (int)ss.d1, followVal);
+						session.MutatedState = true;
+					}
+					Log(string.Format("ActionDp11PartyNpc char={0} map={1} d1={2} d2={3} d3={4} d4={5}",
+						p.CharID, session.MapId, ss.d1, ss.d2, ss.d3, ss.d4));
+					continue;
+				}
+
+				if (ss.dialogPtr == 12)
+				{
+					// Q-02: deduct item (d1>=10000) or toggle/set map prop state (d1<1000)
+					if (ss.d1 >= 10000 && p.Inv != null)
+					{
+						int qty = (ss.d2 > 0) ? (int)ss.d2 : 1;
+						RemoveInventoryItem(p, ss.d1, qty);
+						session.MutatedState = true;
+						Log(string.Format("ActionDp12TakeItem char={0} item={1} qty={2}", p.CharID, ss.d1, qty));
+					}
+					else if (ss.d1 > 0 && ss.d1 < 1000)
+					{
+						byte curState = GetPropState(p, session.MapId, ss.d1);
+						int d4State = ((short)ss.d4) >> 8;
+						byte nextState;
+						if (ss.d2 > 0) nextState = (byte)(ss.d2 & 0xFF);
+						else if (d4State > 0) nextState = (byte)(d4State & 0xFF);
+						else nextState = (curState == 0) ? (byte)1 : (byte)0;
+						SetPropState(p, session.MapId, ss.d1, nextState);
+						SendPropState(p, ss.d1, nextState);
+						session.MutatedState = true;
+						Log(string.Format("ActionDp12PropState char={0} map={1} click={2} {3}->{4}",
+							p.CharID, session.MapId, ss.d1, curState, nextState));
+					}
+					continue;
+				}
+
+				if (ss.dialogPtr == 13)
+				{
+					// Q-02: adjust pet amity / HP-SP / EXP safely
+					PetData targetPet = (ss.d2 >= 10000) ? p.GetPetByNpcId(ss.d2) : p.GetActivePet();
+					if (targetPet != null)
+					{
+						int d4Delta = ((short)ss.d4) >> 8;
+						int delta = (d4Delta != 0) ? d4Delta : (int)ss.d3;
+						if (ss.d1 == 2)
+						{
+							targetPet.CurHP = targetPet.FullHP;
+							targetPet.CurSP = targetPet.FullSP;
+							p.SendPetAllStats(targetPet);
+							session.MutatedState = true;
+						}
+						else if (ss.d1 == 3 && delta > 0)
+						{
+							targetPet.TotalExp += (long)delta;
+							p.SendPetAllStats(targetPet);
+							session.MutatedState = true;
+						}
+						else if (delta != 0)
+						{
+							targetPet.AdjustAmity(delta);
+							p.SendPetAllStats(targetPet);
+							session.MutatedState = true;
+						}
+					}
+					Log(string.Format("ActionDp13PetStat char={0} map={1} d1={2} d2={3} d3={4} d4={5} hasPet={6}",
+						p.CharID, session.MapId, ss.d1, ss.d2, ss.d3, ss.d4, targetPet != null));
+					continue;
+				}
+
+				if (ss.dialogPtr == 15)
+				{
+					// Q-02: scene visual/SFX cue (recorded safely without unverified client opcode)
+					if (p.CharID > 0)
+					{
+						uint packedFx = (((uint)ss.d1) << 16) | (uint)ss.d2;
+						_lastSceneEffects[p.CharID] = packedFx;
+					}
+					Log(string.Format("ActionDp15SceneEffect char={0} map={1} click={2} type={3} fxId={4} d3={5}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ss.d3));
+					continue;
+				}
+
+				if (ss.dialogPtr == 16)
+				{
+					// Q-02: set / increment / clear quest flag (d1>=1000) or map counter (1..999)
+					int d4Step = ((short)ss.d4) >> 8;
+					if (ss.d1 >= 1000)
+					{
+						int newVal;
+						if (ss.d2 == 2)
+						{
+							newVal = 0;
+						}
+						else if (ss.d2 == 1)
+						{
+							int step = (d4Step != 0) ? d4Step : ((ss.d3 > 0) ? (int)ss.d3 : 1);
+							long sum = (long)p.GetQuestFlag(ss.d1) + (long)step;
+							if (sum < 0L) newVal = 0;
+							else if (sum > (long)int.MaxValue) newVal = int.MaxValue;
+							else newVal = (int)sum;
+						}
+						else
+						{
+							newVal = (ss.d3 > 0) ? (int)ss.d3 : (d4Step != 0 ? d4Step : 1);
+						}
+						p.SetQuestFlag(ss.d1, newVal);
+						session.MutatedState = true;
+						if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
+						{
+							try { cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, ss.d1, newVal); }
+							catch (Exception dbEx) { Log("ActionDp16 SaveQuestFlag error: " + dbEx.Message); }
+						}
+						Log(string.Format("ActionDp16Flag char={0} flag={1} d2={2} -> {3}", p.CharID, ss.d1, ss.d2, newVal));
+					}
+					else if (ss.d1 > 0)
+					{
+						if (ss.d2 == 2)
+						{
+							SetDungeonVar(p.CharID, session.MapId, (int)ss.d1, 0);
+						}
+						else if (ss.d2 == 1)
+						{
+							int step = (d4Step != 0) ? d4Step : ((ss.d3 > 0) ? (int)ss.d3 : 1);
+							IncrementDungeonVar(p.CharID, session.MapId, (int)ss.d1, step);
+						}
+						else
+						{
+							int setVal = (ss.d3 > 0) ? (int)ss.d3 : (d4Step != 0 ? d4Step : 1);
+							SetDungeonVar(p.CharID, session.MapId, (int)ss.d1, setVal);
+						}
+						session.MutatedState = true;
+						Log(string.Format("ActionDp16Counter char={0} map={1} id={2} d2={3} val={4}",
+							p.CharID, session.MapId, ss.d1, ss.d2, GetDungeonVar(p.CharID, session.MapId, (int)ss.d1)));
+					}
 					continue;
 				}
 
@@ -1658,17 +2029,23 @@ namespace Server
 				session.UpdatedAt = DateTime.Now;
 
 				EvBranch resultBranch = FindMatchingBattleResultBranch(p, session.Branches, won);
+				if (resultBranch == null && session.BattleMustLose && won)
+				{
+					// MustLose scripted battle: if solo player wins and no win branch exists, route cleanly to defeat branch
+					resultBranch = FindMatchingBattleResultBranch(p, session.Branches, false);
+				}
 				if (resultBranch == null || resultBranch.Actions == null || resultBranch.Actions.Count == 0)
 				{
-					Log(string.Format("BattleResult map={0} click={1} won={2} -> no matching branch", session.MapId, session.ClickId, won));
+					Log(string.Format("BattleResult map={0} click={1} grp={2} flags=0x{3:X8} won={4} -> no matching branch",
+						session.MapId, session.ClickId, session.BattleGroupId, session.BattleFlags, won));
 					ClearSession(p.CharID);
 					return;
 				}
 
 				session.ActiveBranch = resultBranch;
 				session.ActionIndex = 0;
-				Log(string.Format("BattleResult map={0} click={1} won={2} -> branchSub=#{3} actions={4}",
-					session.MapId, session.ClickId, won,
+				Log(string.Format("BattleResult map={0} click={1} grp={2} flags=0x{3:X8} mustLose={4} won={5} -> branchSub=#{6} actions={7}",
+					session.MapId, session.ClickId, session.BattleGroupId, session.BattleFlags, session.BattleMustLose, won,
 					resultBranch.Head != null ? resultBranch.Head.subIndex : 0,
 					resultBranch.Actions.Count));
 

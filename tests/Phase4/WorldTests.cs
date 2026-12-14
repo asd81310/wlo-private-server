@@ -2467,4 +2467,272 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T158_World_Wave5_TickHookFishingAndRemoteAutoTick(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 158] Wave 5 OnPlayerTickHook: Remote/Cloak Auto-Tick, Timeout S->C 23,79 & Fishing Tick");
+
+		int origRemSec = p1.RemoteRemainingSec;
+		int origCloakSec = p1.RemoteCloakRemSec;
+		DateTime origLastRemoteTick = p1.LastRemoteTickUtc;
+		bool origIsFishing = p1.IsFishing;
+
+		try
+		{
+			Assert(Player.OnPlayerTickHook != null,
+				"158a Player.OnPlayerTickHook is wired by ServerBootstrap");
+
+			FishingManager.ClearPlayer(cid1);
+			RemoteControlManager.ClearPlayer(cid1);
+			p1.IsFishing = false;
+			p1.Inv.RemoveAll(true);
+			DrainOutgoingPackets(p1);
+
+			// 1. Active remote + cloak both decrement on p1.onTick_Tick()
+			p1.RemoteRemainingSec = 10;
+			p1.RemoteCloakRemSec = 25;
+			Assert(RemoteControlManager.StartRemote(p1, new byte[] { 0x31 }),
+				"158a Started remote session");
+			p1.LastRemoteTickUtc = DateTime.UtcNow.AddSeconds(-4);
+			p1.onTick_Tick();
+			Assert(p1.RemoteRemainingSec <= 6 && p1.RemoteRemainingSec >= 4 && RemoteControlManager.IsRemoteActive(cid1),
+				"158a p1.onTick_Tick() deducted RemoteRemainingSec via OnPlayerTickHook (actual=" + p1.RemoteRemainingSec + ")");
+			Assert(p1.RemoteCloakRemSec <= 21 && p1.RemoteCloakRemSec >= 19,
+				"158a p1.onTick_Tick() deducted RemoteCloakRemSec via OnPlayerTickHook (actual=" + p1.RemoteCloakRemSec + ")");
+
+			// 2. Remote reaching 0 via p1.onTick_Tick() auto-stops and emits S->C 23,79
+			DrainOutgoingPackets(p1);
+			p1.RemoteRemainingSec = 3;
+			p1.LastRemoteTickUtc = DateTime.UtcNow.AddSeconds(-5);
+			p1.onTick_Tick();
+			List<byte[]> timeoutOut = DrainOutgoingPackets(p1);
+			bool sawClose23_79 = timeoutOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 79; });
+			Assert(p1.RemoteRemainingSec == 0 && !RemoteControlManager.IsRemoteActive(cid1) && sawClose23_79,
+				"158b p1.onTick_Tick() depleted remote timer to 0 and emitted S->C 23,79");
+
+			// 3. Cloak continues to decrement via p1.onTick_Tick() even when remote is inactive
+			p1.RemoteCloakRemSec = 15;
+			p1.LastRemoteTickUtc = DateTime.UtcNow.AddSeconds(-5);
+			p1.onTick_Tick();
+			Assert(!RemoteControlManager.IsRemoteActive(cid1) && p1.RemoteCloakRemSec <= 10 && p1.RemoteCloakRemSec >= 8,
+				"158c RemoteCloakRemSec decremented while remote inactive (actual=" + p1.RemoteCloakRemSec + ")");
+
+			// 4. Fishing tick is driven by p1.onTick_Tick()
+			Assert(p1.Inv.AddItem((ushort)37105, 1) > 0, "158d Added fishing rod 37105");
+			Assert(FishingManager.StartFishing(p1, 1, 2) && FishingManager.IsFishing(cid1) && p1.IsFishing,
+				"158d Started fishing session");
+			FieldInfo fishSessFi = typeof(FishingManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(fishSessFi != null, "158d Located FishingManager._sessions");
+			ConcurrentDictionary<uint, FishingSession> fishSessions =
+				(ConcurrentDictionary<uint, FishingSession>)fishSessFi.GetValue(null);
+			FishingSession fs = null;
+			Assert(fishSessions != null && fishSessions.TryGetValue(cid1, out fs) && fs != null,
+				"158d Retrieved active FishingSession");
+			int beforeCatchCount = fs.CatchCount;
+			fs.NextCatchUtc = DateTime.UtcNow.AddSeconds(-1);
+			DrainOutgoingPackets(p1);
+			p1.onTick_Tick();
+			Assert(fs.CatchCount == beforeCatchCount + 1,
+				"158d p1.onTick_Tick() advanced FishingManager.TickPlayer and completed catch");
+		}
+		finally
+		{
+			FishingManager.ClearPlayer(cid1);
+			RemoteControlManager.ClearPlayer(cid1);
+			p1.IsFishing = origIsFishing;
+			p1.RemoteRemainingSec = origRemSec;
+			p1.RemoteCloakRemSec = origCloakSec;
+			p1.LastRemoteTickUtc = origLastRemoteTick;
+			p1.Inv.RemoveAll(true);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T159_World_Wave5_RemoteCloakBlockExpStopwatchAndTentType(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 159] Wave 5 Cloak Encounter Block, Battle ExpStopwatch, Fishing Clear & Custom TentType");
+
+		Game.IMap prevMap1 = p1.CurMap;
+		Game.IMap prevMap2 = p2.CurMap;
+		int origCloakSec = p1.RemoteCloakRemSec;
+		DateTime origPeaceUntil = p1.PeaceRamenUntilUtc;
+		bool origSwActive = p1.ExpStopwatchActive;
+		long origSwGained = p1.ExpStopwatchGained;
+		DateTime origSwStart = p1.ExpStopwatchStartUtc;
+		bool origIsFishing = p1.IsFishing;
+		ushort origTentType = (p1.Tent != null) ? p1.Tent.TentType : (ushort)36002;
+		GenericMap tentMap = null;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			FishingManager.ClearPlayer(cid1);
+			p1.Inv.RemoveAll(true);
+
+			// 1. RemoteCloakRemSec > 0 blocks BattleManager.OnStep wild encounters even without Peace Ramen
+			p1.PeaceRamenUntilUtc = DateTime.MinValue;
+			p1.RemoteCloakRemSec = 600;
+			p1.CurMap = new GenericMap(11000);
+			for (int step = 0; step < 30; step++)
+			{
+				BattleManager.OnStep(p1);
+			}
+			Assert(!BattleManager.IsInBattle(cid1),
+				"159a RemoteCloakRemSec > 0 blocked random wild encounters across 30 steps");
+
+			// 2. Entering battle clears active fishing state (FishingManager + Player.IsFishing)
+			Assert(p1.Inv.AddItem((ushort)37105, 1) > 0, "159b Added fishing rod 37105");
+			Assert(FishingManager.StartFishing(p1, 1, 2) && FishingManager.IsFishing(cid1) && p1.IsFishing,
+				"159b Started fishing prior to battle");
+
+			p1.ExpStopwatchActive = true;
+			p1.ExpStopwatchGained = 0L;
+			p1.ExpStopwatchStartUtc = DateTime.UtcNow;
+
+			NpcInfo mob = NpcDatLoader.Get(17002) ?? NpcDatLoader.Get(17001) ?? NpcDatLoader.Get(11001);
+			Assert(mob != null, "159b Loaded valid NpcInfo for wild battle");
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140),
+				"159b StartWildBattle succeeded");
+			Assert(!FishingManager.IsFishing(cid1) && !p1.IsFishing,
+				"159b Entering battle cleared FishingManager session and Player.IsFishing");
+
+			// 3. Battle victory automatically accumulates ExpStopwatchGained via RemoteControlManager.RecordExpGain
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			MethodInfo tryGetMi = sessDict.GetType().GetMethod("TryGetValue");
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, tArgs) && tArgs[1] != null,
+				"159c Retrieved active BattleSession");
+			MethodInfo finishMi = typeof(BattleManager).GetMethod("FinishBattle", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(finishMi != null, "159c Found BattleManager.FinishBattle");
+			finishMi.Invoke(null, new object[] { tArgs[1], true, false });
+			Assert(!BattleManager.IsInBattle(cid1), "159c Battle finished cleanly");
+			Assert(p1.ExpStopwatchGained > 0L,
+				"159c Battle victory accumulated ExpStopwatchGained (actual=" + p1.ExpStopwatchGained + ")");
+
+			// 4. GameMap AC 65,1 (open tent) and AC 65,3 (SendOpenTents) carry custom Tent.TentType (36004)
+			tentMap = new GenericMap(12000);
+			tentMap.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+			p1.Tent.TentType = 36004;
+			DrainOutgoingPackets(p1);
+			p1.Tent.Open();
+			List<byte[]> openPkts = DrainOutgoingPackets(p1);
+			ushort emittedOpenType = 0;
+			for (int i = 0; i < openPkts.Count; i++)
+			{
+				byte[] b = openPkts[i];
+				if (b.Length >= 12 && b[4] == 65 && b[5] == 1)
+				{
+					emittedOpenType = BitConverter.ToUInt16(b, 10);
+				}
+			}
+			Assert(emittedOpenType == 36004,
+				"159d GameMap onTentOpened AC 65,1 emitted custom TentType=36004 (actual=" + emittedOpenType + ")");
+
+			DrainOutgoingPackets(p2);
+			tentMap.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1210, DstY_Axis = 1210 }, 0);
+			List<byte[]> syncPkts = DrainOutgoingPackets(p2);
+			ushort emittedSyncType = 0;
+			for (int i = 0; i < syncPkts.Count; i++)
+			{
+				byte[] b = syncPkts[i];
+				if (b.Length >= 12 && b[4] == 65 && b[5] == 3)
+				{
+					emittedSyncType = BitConverter.ToUInt16(b, 10);
+				}
+			}
+			Assert(emittedSyncType == 36004,
+				"159d GameMap SendOpenTents AC 65,3 emitted custom TentType=36004 (actual=" + emittedSyncType + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			FishingManager.ClearPlayer(cid1);
+			if (p1.Tent != null && !p1.Tent.IsClosed)
+			{
+				try { p1.Tent.Close(); } catch { }
+			}
+			if (p1.Tent != null)
+			{
+				p1.Tent.TentType = origTentType;
+			}
+			if (tentMap != null)
+			{
+				try { tentMap.RemovePlayer(p1); } catch { }
+				try { tentMap.RemovePlayer(p2); } catch { }
+			}
+			p1.CurMap = prevMap1;
+			p2.CurMap = prevMap2;
+			p1.RemoteCloakRemSec = origCloakSec;
+			p1.PeaceRamenUntilUtc = origPeaceUntil;
+			p1.ExpStopwatchActive = origSwActive;
+			p1.ExpStopwatchGained = origSwGained;
+			p1.ExpStopwatchStartUtc = origSwStart;
+			p1.IsFishing = origIsFishing;
+			p1.Inv.RemoveAll(true);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T160_World_Wave5_RemoteTimerMariaDbPersistence(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		PhxItemDat itemDat = c.ItemDat;
+		Console.WriteLine("[Test 160] Wave 5 RemoteRemainingSec & RemoteCloakRemSec MariaDB Persistence");
+
+		int origRemSec = p1.RemoteRemainingSec;
+		int origCloakSec = p1.RemoteCloakRemSec;
+
+		try
+		{
+			// Idempotent schema migration check
+			cdb.EnsureTimedBuffColumns();
+			cdb.EnsureTimedBuffColumns();
+
+			Assert(cdb.WriteNewPlayer(cid1, p1), "160a WriteNewPlayer created base character row");
+
+			// 1. Persist non-default positive timers via WritePlayer -> reload via GetCharacterData & LoadTimedBuffs
+			p1.RemoteRemainingSec = 5432;
+			p1.RemoteCloakRemSec = 1234;
+			Assert(cdb.WritePlayer(cid1, p1, true), "160b WritePlayer persisted remote timers (5432, 1234)");
+
+			Player pReload = CreateTestPlayer(cid1, "P1RemRel", itemDat);
+			Assert(cdb.GetCharacterData(cid1, ref pReload), "160b GetCharacterData reloaded remote timers");
+			Assert(pReload.RemoteRemainingSec == 5432 && pReload.RemoteCloakRemSec == 1234,
+				"160b GetCharacterData restored RemoteRemainingSec=5432 and RemoteCloakRemSec=1234 (actual=" +
+				pReload.RemoteRemainingSec + "," + pReload.RemoteCloakRemSec + ")");
+
+			Player pBuffOnly = CreateTestPlayer(cid1, "P1RemBuff", itemDat);
+			pBuffOnly.RemoteRemainingSec = 1;
+			pBuffOnly.RemoteCloakRemSec = 2;
+			Assert(cdb.LoadTimedBuffs(cid1, pBuffOnly), "160b LoadTimedBuffs succeeded");
+			Assert(pBuffOnly.RemoteRemainingSec == 5432 && pBuffOnly.RemoteCloakRemSec == 1234,
+				"160b LoadTimedBuffs restored RemoteRemainingSec=5432 and RemoteCloakRemSec=1234");
+
+			// 2. Persist depleted zero values -> must remain 0 after reload (not revert to 3600)
+			p1.RemoteRemainingSec = 0;
+			p1.RemoteCloakRemSec = 0;
+			Assert(cdb.WritePlayer(cid1, p1, true), "160c WritePlayer persisted zero remote timers");
+
+			Player pZero = CreateTestPlayer(cid1, "P1RemZero", itemDat);
+			Assert(cdb.GetCharacterData(cid1, ref pZero), "160c GetCharacterData reloaded zero remote timers");
+			Assert(pZero.RemoteRemainingSec == 0 && pZero.RemoteCloakRemSec == 0,
+				"160c Zero RemoteRemainingSec/RemoteCloakRemSec preserved after reload (actual=" +
+				pZero.RemoteRemainingSec + "," + pZero.RemoteCloakRemSec + ")");
+		}
+		finally
+		{
+			p1.RemoteRemainingSec = origRemSec;
+			p1.RemoteCloakRemSec = origCloakSec;
+		}
+	}
 }

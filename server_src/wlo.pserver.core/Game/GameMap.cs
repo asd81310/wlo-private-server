@@ -714,7 +714,8 @@ namespace Game
 		{
 			if (Tents.TryAdd(Tentsrc.MapID, Tentsrc))
 			{
-				Broadcast(Tools.FromFormat("bbdWddW", 65, 1, Tentsrc.MapID, 36002, Tentsrc.X, Tentsrc.Y, 0));
+				ushort tentType = (Tentsrc.TentType > 0) ? Tentsrc.TentType : (ushort)36002;
+				Broadcast(Tools.FromFormat("bbdWddW", 65, 1, Tentsrc.MapID, tentType, Tentsrc.X, Tentsrc.Y, 0));
 			}
 		}
 
@@ -759,8 +760,9 @@ namespace Game
 				tmp.Pack8(3);
 				foreach (Tent r in Tents.Values)
 				{
+					ushort tentType = (r.TentType > 0) ? r.TentType : (ushort)36002;
 					tmp.Pack32(r.MapID);
-					tmp.Pack16(36002);
+					tmp.Pack16(tentType);
 					tmp.Pack32(r.X);
 					tmp.Pack32(r.Y);
 					tmp.Pack8(0);

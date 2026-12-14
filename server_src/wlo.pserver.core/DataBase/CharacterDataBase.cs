@@ -328,11 +328,13 @@ namespace DataBase
 			int expBoostRemSec;
 			int peaceRamenRemSec;
 			ExtractTimedBuffs(player, out expBoostMult, out expBoostRemSec, out peaceRamenRemSec);
+			int remoteRemSec = (player.RemoteRemainingSec > 0) ? player.RemoteRemainingSec : 0;
+			int remoteCloakRemSec = (player.RemoteCloakRemSec > 0) ? player.RemoteCloakRemSec : 0;
 			try
 			{
 				ExecuteNonQuery(
-					"INSERT INTO characters (charID, slot, head, body, name, name_clean, nickname, location_map, location_x, location_y, record_map, record_x, record_y, haircolor, skincolor, clothingcolor, eyecolor, gold, bankGold, element, rebirth, job, online, exp_boost_mult, exp_boost_rem_sec, peace_ramen_rem_sec) " +
-					"VALUES (@cid, @slot, @head, @body, @name, @name_clean, @nick, @map, @x, @y, @rmap, @rx, @ry, @hc, @sc, @cc, @ec, @gold, @bankGold, @elem, @reb, @job, @online, @ebm, @ebr, @prr);",
+					"INSERT INTO characters (charID, slot, head, body, name, name_clean, nickname, location_map, location_x, location_y, record_map, record_x, record_y, haircolor, skincolor, clothingcolor, eyecolor, gold, bankGold, element, rebirth, job, online, exp_boost_mult, exp_boost_rem_sec, peace_ramen_rem_sec, remote_rem_sec, remote_cloak_rem_sec) " +
+					"VALUES (@cid, @slot, @head, @body, @name, @name_clean, @nick, @map, @x, @y, @rmap, @rx, @ry, @hc, @sc, @cc, @ec, @gold, @bankGold, @elem, @reb, @job, @online, @ebm, @ebr, @prr, @rrm, @rcr);",
 					new DbParam("@cid", player.CharID),
 					new DbParam("@slot", player.Slot),
 					new DbParam("@head", player.Head),
@@ -358,7 +360,9 @@ namespace DataBase
 					new DbParam("@online", BitConverter.GetBytes(false)[0]),
 					new DbParam("@ebm", expBoostMult.ToString(CultureInfo.InvariantCulture)),
 					new DbParam("@ebr", expBoostRemSec),
-					new DbParam("@prr", peaceRamenRemSec));
+					new DbParam("@prr", peaceRamenRemSec),
+					new DbParam("@rrm", remoteRemSec),
+					new DbParam("@rcr", remoteCloakRemSec));
 			}
 			catch (MySqlException ex)
 			{
@@ -453,11 +457,13 @@ namespace DataBase
 			int expBoostRemSec;
 			int peaceRamenRemSec;
 			ExtractTimedBuffs(player, out expBoostMult, out expBoostRemSec, out peaceRamenRemSec);
+			int remoteRemSec = (player.RemoteRemainingSec > 0) ? player.RemoteRemainingSec : 0;
+			int remoteCloakRemSec = (player.RemoteCloakRemSec > 0) ? player.RemoteCloakRemSec : 0;
 			ExecuteNonQuery(
 				"UPDATE characters SET head = @head, body = @body, nickname = @nick, location_map = @map, location_x = @x, location_y = @y, " +
 				"record_map = @rmap, record_x = @rx, record_y = @ry, " +
 				"haircolor = @hc, skincolor = @sc, clothingcolor = @cc, eyecolor = @ec, gold = @gold, bankGold = @bankGold, element = @elem, rebirth = @reb, job = @job, online = @online, " +
-				"exp_boost_mult = @ebm, exp_boost_rem_sec = @ebr, peace_ramen_rem_sec = @prr " +
+				"exp_boost_mult = @ebm, exp_boost_rem_sec = @ebr, peace_ramen_rem_sec = @prr, remote_rem_sec = @rrm, remote_cloak_rem_sec = @rcr " +
 				"WHERE charID = @cid;",
 				new DbParam("@head", player.Head),
 				new DbParam("@body", (byte)player.Body),
@@ -481,6 +487,8 @@ namespace DataBase
 				new DbParam("@ebm", expBoostMult.ToString(CultureInfo.InvariantCulture)),
 				new DbParam("@ebr", expBoostRemSec),
 				new DbParam("@prr", peaceRamenRemSec),
+				new DbParam("@rrm", remoteRemSec),
+				new DbParam("@rcr", remoteCloakRemSec),
 				new DbParam("@cid", charID));
 
 			SavePlayerInventory(charID, player);
@@ -926,6 +934,29 @@ namespace DataBase
 			{
 				t.PeaceRamenUntilUtc = DateTime.UtcNow.AddSeconds(peaceRemSec);
 			}
+
+			if (dataTable.Columns.Contains("remote_rem_sec"))
+			{
+				int remoteRemSec = 3600;
+				if (row0["remote_rem_sec"] != DBNull.Value && int.TryParse(row0["remote_rem_sec"].ToString(), out remoteRemSec))
+				{
+					t.RemoteRemainingSec = (remoteRemSec > 0) ? remoteRemSec : 0;
+				}
+				else
+				{
+					t.RemoteRemainingSec = 3600;
+				}
+			}
+
+			if (dataTable.Columns.Contains("remote_cloak_rem_sec"))
+			{
+				int remoteCloakRemSec = 0;
+				if (row0["remote_cloak_rem_sec"] != DBNull.Value)
+				{
+					int.TryParse(row0["remote_cloak_rem_sec"].ToString(), out remoteCloakRemSec);
+				}
+				t.RemoteCloakRemSec = (remoteCloakRemSec > 0) ? remoteCloakRemSec : 0;
+			}
 		}
 
 		public bool LoadTimedBuffs(uint charID, Player t)
@@ -935,7 +966,7 @@ namespace DataBase
 			{
 				EnsureTimedBuffColumnsOnce();
 				DataTable dt = GetDataTable(
-					"SELECT exp_boost_mult, exp_boost_rem_sec, peace_ramen_rem_sec FROM characters WHERE charID = @cid",
+					"SELECT exp_boost_mult, exp_boost_rem_sec, peace_ramen_rem_sec, remote_rem_sec, remote_cloak_rem_sec FROM characters WHERE charID = @cid",
 					new DbParam("@cid", charID));
 				if (dt == null || dt.Rows.Count == 0) return false;
 				LoadPlayerTimedBuffs(dt, dt.Rows[0], t);

@@ -396,7 +396,7 @@ namespace Server
 				{
 					return HandleSearchMaps(query);
 				}
-				if (m == "POST" && path == "/api/char/teleport")
+				if (m == "POST" && (path == "/api/char/teleport" || path == "/api/char/warp"))
 				{
 					return HandleTeleport(bodyJson);
 				}
@@ -439,6 +439,14 @@ namespace Server
 				if (m == "POST" && path == "/api/mall/custom-boxes/save")
 				{
 					return HandleSaveCustomBoxes(bodyJson);
+				}
+				if (m == "GET" && path == "/api/wiki/items")
+				{
+					return HandleWikiItems(query);
+				}
+				if (m == "GET" && path == "/api/wiki/quests")
+				{
+					return HandleWikiQuests(query);
 				}
 
 				return GmApiResponse.Error(404, "找不到 API 路由: " + m + " " + path);
@@ -2095,6 +2103,571 @@ namespace Server
 			if (val < min) return min;
 			if (val > max) return max;
 			return val;
+		}
+
+		// =========================================================================
+		// 7. Wiki Encyclopedia (Items & Quests from docs/data, C# 5)
+		// =========================================================================
+
+		private sealed class WikiItemEntry
+		{
+			public int Id;
+			public int Cat;
+			public string Category;
+			public string Name;
+			public int Type;
+			public int Lv;
+			public int Rank;
+			public int Wear;
+			public int Buy;
+			public string Desc;
+			public string PlusVariants;
+			public string Sources;
+			public string SearchText;
+		}
+
+		private sealed class WikiQuestEntry
+		{
+			public int Part;
+			public string Region;
+			public int MarkId;
+			public int BitIndex;
+			public string Title;
+			public string Desc;
+			public string PrimaryMap;
+			public int PrimaryMapId;
+			public int X;
+			public int Y;
+			public string Npcs;
+			public string Requirements;
+			public string Rewards;
+			public string Battles;
+			public string WarpsTo;
+			public string Companions;
+			public string SearchText;
+		}
+
+		private static readonly object _wikiCacheLock = new object();
+		private static string _wikiCachedDir;
+		private static List<WikiItemEntry> _wikiItemsCache;
+		private static List<WikiQuestEntry> _wikiQuestsCache;
+
+		public static string ResolveDocsDataDir()
+		{
+			string cwd = Environment.CurrentDirectory ?? "";
+			string baseDir = AppDomain.CurrentDomain.BaseDirectory ?? "";
+			string[] candidates = new string[]
+			{
+				Path.Combine(Path.Combine(cwd, "data"), "docs_data"),
+				Path.Combine(Path.Combine(baseDir, "data"), "docs_data"),
+				Path.Combine(cwd, Path.Combine("..", Path.Combine("docs", "data"))),
+				Path.Combine(cwd, Path.Combine("..", Path.Combine("..", Path.Combine("docs", "data")))),
+				Path.Combine(baseDir, Path.Combine("..", Path.Combine("docs", "data"))),
+				Path.Combine(baseDir, Path.Combine("..", Path.Combine("..", Path.Combine("docs", "data")))),
+				Path.Combine(cwd, Path.Combine("docs", "data")),
+				Path.Combine(baseDir, Path.Combine("docs", "data"))
+			};
+
+			for (int i = 0; i < candidates.Length; i++)
+			{
+				try
+				{
+					if (string.IsNullOrEmpty(candidates[i])) continue;
+					string full = Path.GetFullPath(candidates[i]);
+					if (Directory.Exists(full))
+					{
+						if (File.Exists(Path.Combine(full, "items_01_equipment.json")) ||
+							File.Exists(Path.Combine(full, "quests_part1_starter_north.json")))
+						{
+							return full;
+						}
+					}
+				}
+				catch
+				{
+				}
+			}
+			return null;
+		}
+
+		private static bool EnsureWikiCacheLoaded(out string docsDir)
+		{
+			docsDir = ResolveDocsDataDir();
+			if (string.IsNullOrEmpty(docsDir))
+			{
+				return false;
+			}
+			lock (_wikiCacheLock)
+			{
+				if (_wikiItemsCache != null && _wikiQuestsCache != null &&
+					string.Equals(_wikiCachedDir, docsDir, StringComparison.OrdinalIgnoreCase))
+				{
+					return true;
+				}
+				_wikiItemsCache = LoadWikiItemsFromDir(docsDir);
+				_wikiQuestsCache = LoadWikiQuestsFromDir(docsDir);
+				_wikiCachedDir = docsDir;
+				return true;
+			}
+		}
+
+		private static List<WikiItemEntry> LoadWikiItemsFromDir(string docsDir)
+		{
+			List<WikiItemEntry> list = new List<WikiItemEntry>();
+			string[] files = new string[]
+			{
+				"items_01_equipment.json",
+				"items_02_materials.json",
+				"items_03_crafting_furniture.json",
+				"items_04_consumables_vehicles.json",
+				"items_05_mall_playground.json"
+			};
+			for (int idx = 0; idx < files.Length; idx++)
+			{
+				int catNum = idx + 1;
+				string fp = Path.Combine(docsDir, files[idx]);
+				if (!File.Exists(fp)) continue;
+				try
+				{
+					string json = File.ReadAllText(fp, Encoding.UTF8);
+					Dictionary<string, object> root = ParseJsonObject(json);
+					if (root == null) continue;
+					string catName = GetString(root, "category", "分類 " + catNum);
+					List<object> itemsArr = GetArray(root, "items");
+					if (itemsArr == null) continue;
+					for (int i = 0; i < itemsArr.Count; i++)
+					{
+						Dictionary<string, object> obj = itemsArr[i] as Dictionary<string, object>;
+						if (obj == null) continue;
+						WikiItemEntry e = new WikiItemEntry();
+						e.Id = GetInt(obj, "id", 0);
+						e.Cat = catNum;
+						e.Category = catName;
+						e.Name = GetString(obj, "name", "");
+						e.Type = GetInt(obj, "type", 0);
+						e.Lv = GetInt(obj, "lv", 0);
+						e.Rank = GetInt(obj, "rank", 0);
+						e.Wear = GetInt(obj, "wear", 0);
+						e.Buy = GetInt(obj, "buy", 0);
+						e.Desc = GetString(obj, "desc", "");
+						e.PlusVariants = GetString(obj, "plusVariants", "");
+						e.Sources = BuildWikiItemSources(obj);
+						e.SearchText = e.Id.ToString(CultureInfo.InvariantCulture) + " " +
+							(e.Name ?? "") + " " + (e.Desc ?? "") + " " +
+							(e.PlusVariants ?? "") + " " + (e.Sources ?? "");
+						list.Add(e);
+					}
+				}
+				catch
+				{
+				}
+			}
+			return list;
+		}
+
+		private static string BuildWikiItemSources(Dictionary<string, object> obj)
+		{
+			List<string> parts = new List<string>();
+			object mallObj;
+			if (obj.TryGetValue("mall", out mallObj))
+			{
+				Dictionary<string, object> md = mallObj as Dictionary<string, object>;
+				if (md != null)
+				{
+					parts.Add("商城 " + GetInt(md, "costIM", 0) + " IM (x" + GetInt(md, "qty", 1) + ")");
+				}
+			}
+			string shops = JoinJsonStringArray(GetArray(obj, "shops"), "、", 4);
+			if (!string.IsNullOrEmpty(shops)) parts.Add("商店：" + shops);
+
+			string gather = JoinJsonStringArray(GetArray(obj, "gather"), "、", 4);
+			if (!string.IsNullOrEmpty(gather)) parts.Add("採集：" + gather);
+
+			object craftObj;
+			if (obj.TryGetValue("craft", out craftObj))
+			{
+				Dictionary<string, object> cd = craftObj as Dictionary<string, object>;
+				if (cd != null)
+				{
+					string tool = GetString(cd, "tool", "");
+					string mats = JoinJsonStringArray(GetArray(cd, "mats"), "+", 6);
+					parts.Add("製作(" + tool + ")：" + mats);
+				}
+			}
+
+			string drops = JoinJsonStringArray(GetArray(obj, "drops"), "、", 4);
+			if (!string.IsNullOrEmpty(drops)) parts.Add("掉落：" + drops);
+
+			string quests = JoinJsonStringArray(GetArray(obj, "quests"), "、", 4);
+			if (!string.IsNullOrEmpty(quests)) parts.Add("任務：" + quests);
+
+			return parts.Count > 0 ? string.Join("；", parts.ToArray()) : "商城／禮盒／系統道具";
+		}
+
+		private static List<WikiQuestEntry> LoadWikiQuestsFromDir(string docsDir)
+		{
+			List<WikiQuestEntry> list = new List<WikiQuestEntry>();
+			string[] files = new string[]
+			{
+				"quests_part1_starter_north.json",
+				"quests_part2_south_sea.json",
+				"quests_part3_world_dungeons.json",
+				"quests_part4_companions_reborn.json"
+			};
+			for (int idx = 0; idx < files.Length; idx++)
+			{
+				int partNum = idx + 1;
+				string fp = Path.Combine(docsDir, files[idx]);
+				if (!File.Exists(fp)) continue;
+				try
+				{
+					string json = File.ReadAllText(fp, Encoding.UTF8);
+					Dictionary<string, object> root = ParseJsonObject(json);
+					if (root == null) continue;
+					string region = GetString(root, "region", "分區 " + partNum);
+
+					List<object> qArr = GetArray(root, "quests");
+					if (qArr != null)
+					{
+						for (int i = 0; i < qArr.Count; i++)
+						{
+							Dictionary<string, object> obj = qArr[i] as Dictionary<string, object>;
+							if (obj == null) continue;
+							WikiQuestEntry qe = ParseWikiQuestObject(partNum, region, obj);
+							if (qe != null) list.Add(qe);
+						}
+					}
+
+					List<object> cjArr = GetArray(root, "companionJoins");
+					if (cjArr != null)
+					{
+						for (int i = 0; i < cjArr.Count; i++)
+						{
+							Dictionary<string, object> obj = cjArr[i] as Dictionary<string, object>;
+							if (obj == null) continue;
+							WikiQuestEntry qe = ParseWikiCompanionJoin(partNum, region, obj);
+							if (qe != null) list.Add(qe);
+						}
+					}
+				}
+				catch
+				{
+				}
+			}
+			return list;
+		}
+
+		private static WikiQuestEntry ParseWikiQuestObject(int partNum, string region, Dictionary<string, object> obj)
+		{
+			WikiQuestEntry qe = new WikiQuestEntry();
+			qe.Part = partNum;
+			qe.Region = region;
+			qe.MarkId = GetInt(obj, "markId", 0);
+			qe.BitIndex = GetInt(obj, "bitIndex", 0);
+			qe.Title = GetString(obj, "title", "");
+			qe.Desc = GetString(obj, "desc", "");
+			qe.PrimaryMap = GetString(obj, "primaryMap", "");
+			qe.PrimaryMapId = GetInt(obj, "primaryMapId", 0);
+
+			List<string> npcList = new List<string>();
+			List<string> reqList = new List<string>();
+			List<string> rewardList = new List<string>();
+			List<string> battleList = new List<string>();
+			List<string> warpList = new List<string>();
+			List<string> compList = new List<string>();
+
+			List<object> events = GetArray(obj, "events");
+			if (events != null)
+			{
+				for (int i = 0; i < events.Count; i++)
+				{
+					Dictionary<string, object> ev = events[i] as Dictionary<string, object>;
+					if (ev == null) continue;
+					int evMapId = GetInt(ev, "mapId", 0);
+					string evMap = GetString(ev, "map", "");
+					List<object> sources = GetArray(ev, "sources");
+					if (sources != null)
+					{
+						for (int s = 0; s < sources.Count; s++)
+						{
+							Dictionary<string, object> so = sources[s] as Dictionary<string, object>;
+							if (so == null) continue;
+							int sx = GetInt(so, "x", 0);
+							int sy = GetInt(so, "y", 0);
+							if (qe.X == 0 && qe.Y == 0 && (evMapId == qe.PrimaryMapId || qe.PrimaryMapId == 0) && (sx > 0 || sy > 0))
+							{
+								qe.X = sx;
+								qe.Y = sy;
+							}
+							string sname = GetString(so, "name", "");
+							int npcId = GetInt(so, "npcId", 0);
+							string label = evMap + "・" + sname;
+							if (npcId > 0) label += "(NpcID:" + npcId + ", " + sx + "," + sy + ")";
+							else label += "(" + sx + "," + sy + ")";
+							AddUniqueLimited(npcList, label, 6);
+						}
+					}
+					CollectUniqueStrings(GetArray(ev, "reqItems"), reqList, "持有：", 8);
+					CollectUniqueStrings(GetArray(ev, "takeItems"), reqList, "繳交：", 8);
+					CollectUniqueStrings(GetArray(ev, "giveItems"), rewardList, "", 10);
+					CollectUniqueStrings(GetArray(ev, "skills"), rewardList, "技能：", 6);
+					CollectUniqueStrings(GetArray(ev, "battles"), battleList, "", 6);
+					CollectUniqueStrings(GetArray(ev, "warpsTo"), warpList, "", 6);
+					CollectUniqueStrings(GetArray(ev, "companions"), compList, "", 6);
+				}
+			}
+
+			qe.Npcs = string.Join("；", npcList.ToArray());
+			qe.Requirements = string.Join("；", reqList.ToArray());
+			qe.Rewards = string.Join("、", rewardList.ToArray());
+			qe.Battles = string.Join("、", battleList.ToArray());
+			qe.WarpsTo = string.Join("、", warpList.ToArray());
+			qe.Companions = string.Join("、", compList.ToArray());
+			qe.SearchText = qe.MarkId.ToString(CultureInfo.InvariantCulture) + " " +
+				qe.PrimaryMapId.ToString(CultureInfo.InvariantCulture) + " " +
+				(qe.Title ?? "") + " " + (qe.PrimaryMap ?? "") + " " +
+				(qe.Npcs ?? "") + " " + (qe.Rewards ?? "") + " " +
+				(qe.Companions ?? "") + " " + (qe.Desc ?? "");
+			return qe;
+		}
+
+		private static WikiQuestEntry ParseWikiCompanionJoin(int partNum, string region, Dictionary<string, object> obj)
+		{
+			WikiQuestEntry qe = new WikiQuestEntry();
+			qe.Part = partNum;
+			qe.Region = region;
+			int petNpcId = GetInt(obj, "petNpcId", 0);
+			string petName = GetString(obj, "petName", "");
+			int evId = GetInt(obj, "evId", 0);
+			qe.PrimaryMap = GetString(obj, "map", "");
+			qe.PrimaryMapId = GetInt(obj, "mapId", 0);
+			qe.Title = "夥伴入隊：" + petName + " (NpcID:" + petNpcId + ")";
+
+			List<object> marksArr = GetArray(obj, "marks");
+			if (marksArr != null && marksArr.Count > 0)
+			{
+				int firstMark;
+				if (int.TryParse(marksArr[0].ToString(), out firstMark))
+				{
+					qe.MarkId = firstMark;
+				}
+			}
+			string marksTxt = JoinJsonStringArray(marksArr, ", ", 8);
+			qe.Desc = "觸發事件 ev#" + evId + (string.IsNullOrEmpty(marksTxt) ? "" : ("；關聯 MarkID: " + marksTxt));
+
+			List<string> npcList = new List<string>();
+			List<object> sources = GetArray(obj, "sources");
+			if (sources != null)
+			{
+				for (int s = 0; s < sources.Count; s++)
+				{
+					Dictionary<string, object> so = sources[s] as Dictionary<string, object>;
+					if (so == null) continue;
+					int sx = GetInt(so, "x", 0);
+					int sy = GetInt(so, "y", 0);
+					if (qe.X == 0 && qe.Y == 0 && (sx > 0 || sy > 0))
+					{
+						qe.X = sx;
+						qe.Y = sy;
+					}
+					string sname = GetString(so, "name", "");
+					AddUniqueLimited(npcList, qe.PrimaryMap + "・" + sname + "(" + sx + "," + sy + ")", 4);
+				}
+			}
+			qe.Npcs = string.Join("；", npcList.ToArray());
+			qe.Requirements = string.IsNullOrEmpty(marksTxt) ? "無特定旗標" : ("關聯旗標：" + marksTxt);
+			qe.Rewards = "夥伴加入：" + petName + " (NpcID:" + petNpcId + ")";
+			qe.Battles = "";
+			qe.WarpsTo = "";
+			qe.Companions = petName;
+			qe.SearchText = qe.PrimaryMapId.ToString(CultureInfo.InvariantCulture) + " " +
+				petNpcId.ToString(CultureInfo.InvariantCulture) + " " +
+				qe.Title + " " + qe.PrimaryMap + " " + qe.Npcs + " " + qe.Rewards + " " + qe.Desc;
+			return qe;
+		}
+
+		private static void AddUniqueLimited(List<string> list, string val, int maxCount)
+		{
+			if (string.IsNullOrEmpty(val) || list.Count >= maxCount) return;
+			for (int i = 0; i < list.Count; i++)
+			{
+				if (string.Equals(list[i], val, StringComparison.Ordinal)) return;
+			}
+			list.Add(val);
+		}
+
+		private static void CollectUniqueStrings(List<object> arr, List<string> target, string prefix, int maxCount)
+		{
+			if (arr == null) return;
+			for (int i = 0; i < arr.Count; i++)
+			{
+				if (arr[i] == null) continue;
+				string s = arr[i].ToString().Trim();
+				if (string.IsNullOrEmpty(s)) continue;
+				AddUniqueLimited(target, prefix + s, maxCount);
+			}
+		}
+
+		private static string JoinJsonStringArray(List<object> arr, string sep, int maxItems)
+		{
+			if (arr == null || arr.Count == 0) return "";
+			List<string> tmp = new List<string>();
+			int take = Math.Min(arr.Count, maxItems);
+			for (int i = 0; i < take; i++)
+			{
+				if (arr[i] != null)
+				{
+					string s = arr[i].ToString().Trim();
+					if (!string.IsNullOrEmpty(s)) tmp.Add(s);
+				}
+			}
+			string joined = string.Join(sep, tmp.ToArray());
+			if (arr.Count > maxItems) joined += " 等" + arr.Count + "項";
+			return joined;
+		}
+
+		private static GmApiResponse HandleWikiItems(Dictionary<string, string> query)
+		{
+			string docsDir;
+			if (!EnsureWikiCacheLoaded(out docsDir))
+			{
+				return GmApiResponse.Error(404, "找不到 docs/data 道具百科資料目錄");
+			}
+
+			string catRaw = GetQuery(query, "cat", "all").Trim().ToLowerInvariant();
+			int filterCat = 0;
+			if (catRaw != "all" && !string.IsNullOrEmpty(catRaw))
+			{
+				int parsedCat;
+				if (int.TryParse(catRaw, out parsedCat) && parsedCat >= 1 && parsedCat <= 5)
+				{
+					filterCat = parsedCat;
+				}
+			}
+
+			string q = GetQuery(query, "q", "").Trim();
+			int limit = ClampInt(ParseIntQuery(query, "limit", 100), 1, 500);
+			int offset = Math.Max(0, ParseIntQuery(query, "offset", 0));
+
+			List<WikiItemEntry> all = _wikiItemsCache ?? new List<WikiItemEntry>();
+			List<WikiItemEntry> matched = new List<WikiItemEntry>();
+			for (int i = 0; i < all.Count; i++)
+			{
+				WikiItemEntry it = all[i];
+				if (filterCat > 0 && it.Cat != filterCat) continue;
+				if (!string.IsNullOrEmpty(q) &&
+					it.SearchText.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
+				{
+					continue;
+				}
+				matched.Add(it);
+			}
+
+			int total = matched.Count;
+			StringBuilder sb = new StringBuilder();
+			sb.Append("{\"ok\":true");
+			AppendKV(sb, "total", total, false);
+			AppendKV(sb, "limit", limit, false);
+			AppendKV(sb, "offset", offset, false);
+			sb.Append(",\"items\":[");
+			bool first = true;
+			int end = Math.Min(total, offset + limit);
+			for (int i = offset; i < end; i++)
+			{
+				WikiItemEntry it = matched[i];
+				if (!first) sb.Append(',');
+				first = false;
+				sb.Append('{');
+				AppendKV(sb, "id", it.Id, true);
+				AppendKV(sb, "cat", it.Cat, false);
+				AppendKVStr(sb, "category", it.Category, false);
+				AppendKVStr(sb, "name", it.Name, false);
+				AppendKV(sb, "type", it.Type, false);
+				AppendKV(sb, "lv", it.Lv, false);
+				AppendKV(sb, "rank", it.Rank, false);
+				AppendKV(sb, "wear", it.Wear, false);
+				AppendKV(sb, "buy", it.Buy, false);
+				AppendKVStr(sb, "desc", it.Desc, false);
+				AppendKVStr(sb, "plusVariants", it.PlusVariants, false);
+				AppendKVStr(sb, "sources", it.Sources, false);
+				sb.Append('}');
+			}
+			sb.Append("]}");
+			return GmApiResponse.Ok(sb.ToString());
+		}
+
+		private static GmApiResponse HandleWikiQuests(Dictionary<string, string> query)
+		{
+			string docsDir;
+			if (!EnsureWikiCacheLoaded(out docsDir))
+			{
+				return GmApiResponse.Error(404, "找不到 docs/data 任務攻略資料目錄");
+			}
+
+			string partRaw = GetQuery(query, "part", "all").Trim().ToLowerInvariant();
+			int filterPart = 0;
+			if (partRaw != "all" && !string.IsNullOrEmpty(partRaw))
+			{
+				int parsedPart;
+				if (int.TryParse(partRaw, out parsedPart) && parsedPart >= 1 && parsedPart <= 4)
+				{
+					filterPart = parsedPart;
+				}
+			}
+
+			string q = GetQuery(query, "q", "").Trim();
+			int limit = ClampInt(ParseIntQuery(query, "limit", 50), 1, 200);
+			int offset = Math.Max(0, ParseIntQuery(query, "offset", 0));
+
+			List<WikiQuestEntry> all = _wikiQuestsCache ?? new List<WikiQuestEntry>();
+			List<WikiQuestEntry> matched = new List<WikiQuestEntry>();
+			for (int i = 0; i < all.Count; i++)
+			{
+				WikiQuestEntry qe = all[i];
+				if (filterPart > 0 && qe.Part != filterPart) continue;
+				if (!string.IsNullOrEmpty(q) &&
+					qe.SearchText.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
+				{
+					continue;
+				}
+				matched.Add(qe);
+			}
+
+			int total = matched.Count;
+			StringBuilder sb = new StringBuilder();
+			sb.Append("{\"ok\":true");
+			AppendKV(sb, "total", total, false);
+			AppendKV(sb, "limit", limit, false);
+			AppendKV(sb, "offset", offset, false);
+			sb.Append(",\"quests\":[");
+			bool first = true;
+			int end = Math.Min(total, offset + limit);
+			for (int i = offset; i < end; i++)
+			{
+				WikiQuestEntry qe = matched[i];
+				if (!first) sb.Append(',');
+				first = false;
+				sb.Append('{');
+				AppendKV(sb, "part", qe.Part, true);
+				AppendKVStr(sb, "region", qe.Region, false);
+				AppendKV(sb, "markId", qe.MarkId, false);
+				AppendKV(sb, "bitIndex", qe.BitIndex, false);
+				AppendKVStr(sb, "title", qe.Title, false);
+				AppendKVStr(sb, "desc", qe.Desc, false);
+				AppendKVStr(sb, "primaryMap", qe.PrimaryMap, false);
+				AppendKV(sb, "primaryMapId", qe.PrimaryMapId, false);
+				AppendKV(sb, "x", qe.X, false);
+				AppendKV(sb, "y", qe.Y, false);
+				AppendKVStr(sb, "npcs", qe.Npcs, false);
+				AppendKVStr(sb, "requirements", qe.Requirements, false);
+				AppendKVStr(sb, "rewards", qe.Rewards, false);
+				AppendKVStr(sb, "battles", qe.Battles, false);
+				AppendKVStr(sb, "warpsTo", qe.WarpsTo, false);
+				AppendKVStr(sb, "companions", qe.Companions, false);
+				sb.Append('}');
+			}
+			sb.Append("]}");
+			return GmApiResponse.Ok(sb.ToString());
 		}
 
 		// =========================================================================

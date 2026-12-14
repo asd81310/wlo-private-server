@@ -268,6 +268,7 @@ namespace Game
 			set { _remoteRemainingSec = value; }
 		}
 		public int RemoteCloakRemSec { get; set; }
+		public DateTime LastRemoteTickUtc { get; set; }
 		public bool ExpStopwatchActive { get; set; }
 		public long ExpStopwatchGained { get; set; }
 		public DateTime ExpStopwatchStartUtc { get; set; }
@@ -633,6 +634,7 @@ namespace Game
 			SavedWarpY = 0;
 			RemoteRemainingSec = 3600;
 			RemoteCloakRemSec = 0;
+			LastRemoteTickUtc = DateTime.MinValue;
 			ExpStopwatchActive = false;
 			ExpStopwatchGained = 0L;
 			ExpStopwatchStartUtc = DateTime.MinValue;
@@ -661,6 +663,7 @@ namespace Game
 		}
 
 		public static Action<Player, ushort, int, int> OnQuestFlagChanged;
+		public static Action<Player, DateTime> OnPlayerTickHook;
 
 		public void SetQuestFlag(ushort flagId, int val)
 		{
@@ -1960,7 +1963,19 @@ namespace Game
 
 		public void onTick_Tick()
 		{
-			TickSittingRegen(DateTime.UtcNow);
+			DateTime utcNow = DateTime.UtcNow;
+			TickSittingRegen(utcNow);
+			Action<Player, DateTime> tickHook = OnPlayerTickHook;
+			if (tickHook != null)
+			{
+				try
+				{
+					tickHook(this, utcNow);
+				}
+				catch
+				{
+				}
+			}
 			OnPropertyChanged("DisplayName");
 		}
 

@@ -1262,12 +1262,13 @@ namespace Network.ActionCodes
 						byte jid = 0;
 						if (array.Length < 2 || !byte.TryParse(array[1], out jid) || jid < 1 || jid > 6)
 						{
-							SendLocalNotice(p, "[轉生] 用法: :reborn <jobId 1..6> (1=殺手 2=武士 3=騎士 4=智者 5=先知 6=牧師)");
+							SendLocalNotice(p, "[轉生] 用法: :reborn <jobId 1..6> (1=殺手 2=武士 3=騎士 4=智者 5=牧師 6=先知)");
 							break;
 						}
-						if (p.PerformReborn((RebornJob)jid))
+						RebornJob targetJob = (RebornJob)jid;
+						if (p.PerformReborn(targetJob))
 						{
-							SendLocalNotice(p, "[轉生] 轉生成功！職業=" + ((RebornJob)jid).ToString() + "，獲得額外 50 點屬性點");
+							SendLocalNotice(p, "[轉生] 轉生成功！職業=" + targetJob.ToString() + "，獲得額外 50 點屬性點");
 						}
 						else
 						{
