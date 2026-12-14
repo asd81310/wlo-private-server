@@ -4507,6 +4507,450 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T166_Battle_C07_GuardInvisibleLifestealAndCounter(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 166] C-07 Guard (60031), InvisibleTurns, Lifesteal & Counterattack");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		ushort prevStr = p1.Str;
+		ushort prevCon = p1.Con;
+		ushort prevAgi = p1.Agi;
+		ushort prevEq3 = p1[(byte)3].ItemID;
+		byte prevEq3Dmg = p1[(byte)3].Damage;
+		ushort prevEq6 = p1[(byte)6].ItemID;
+		byte prevEq6Dmg = p1[(byte)6].Damage;
+
+		FieldInfo itemsField = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemsField.GetValue(null);
+		const ushort counterRingId = 65401;
+		const ushort lifestealSwordId = 65402;
+		const ushort uncounterBowId = 65403;
+		ItemPriceInfo orig1 = null, orig2 = null, orig3 = null;
+		bool had1 = itemDict.TryGetValue(counterRingId, out orig1);
+		bool had2 = itemDict.TryGetValue(lifestealSwordId, out orig2);
+		bool had3 = itemDict.TryGetValue(uncounterBowId, out orig3);
+		PetData pet = null;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			p1.SetBaseStat((byte)28, (ushort)120);
+			p1.SetBaseStat((byte)29, (ushort)80);
+			p1.SetBaseStat((byte)30, (ushort)60);
+
+			pet = p1.GetPet(1);
+			if (pet == null)
+			{
+				pet = PetHelper.CreateByNpcId(14162);
+				p1.AddPet(pet, false);
+			}
+			p1.SetActivePet(pet.Slot, false);
+			p1.FillHP();
+			p1.FillSP();
+			pet.CurHP = pet.FullHP;
+			pet.CurSP = pet.FullSP;
+
+			ItemPriceInfo counterRing = new ItemPriceInfo();
+			counterRing.ItemID = counterRingId;
+			counterRing.Name = "反擊測試戒";
+			counterRing.Description = "100%反擊敵人近戰攻擊";
+			counterRing.Type = 16;
+			itemDict[counterRingId] = counterRing;
+
+			ItemPriceInfo lsSword = new ItemPriceInfo();
+			lsSword.ItemID = lifestealSwordId;
+			lsSword.Name = "吸血測試劍";
+			lsSword.Description = "攻擊時30%吸血回復自身";
+			lsSword.Type = 2;
+			itemDict[lifestealSwordId] = lsSword;
+
+			ItemPriceInfo bowItem = new ItemPriceInfo();
+			bowItem.ItemID = uncounterBowId;
+			bowItem.Name = "長弓測試";
+			bowItem.Description = "遠程攻擊不被反擊";
+			bowItem.Type = 4;
+			itemDict[uncounterBowId] = bowItem;
+			EquipmentPassiveHelper.ClearCache();
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17966;
+			mobInfo.Name = "C07Dummy";
+			mobInfo.Level = 30;
+			mobInfo.HP = 50000;
+			mobInfo.SP = 100;
+			mobInfo.STR = 120;
+			mobInfo.CON = 30;
+			mobInfo.INT = 10;
+			mobInfo.WIS = 10;
+			mobInfo.AGI = 10;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "166a: Started battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "166a: Retrieved session");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			Type partType = part0.GetType();
+			object playerStatus = partType.GetField("PlayerStatus").GetValue(part0);
+			object petStatus = partType.GetField("PetStatus").GetValue(part0);
+			List<Game.Battle.MobFighter> mobList = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = mobList[0];
+
+			MethodInfo execMobMi = typeof(BattleManager).GetMethod("ExecuteMobTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execPlayerSkillMi = typeof(BattleManager).GetMethod("ExecuteParticipantSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Type ptType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+
+			// 166b. Guard (60031): pet guards player (4,2); make pet invisible so mob deterministically targets player -> pet intercepts for 70% dmg
+			Assert(BattleManager.IsBuiltInBattleSkill(60031), "166b: 60031 is built-in battle skill");
+			petStatus.GetType().GetMethod("ApplyInvisible").Invoke(petStatus, new object[] { 2 });
+			partType.GetField("PetGuarding").SetValue(part0, true);
+			partType.GetField("PetGuardTargetGridX").SetValue(part0, (byte)4);
+			partType.GetField("PetGuardTargetGridY").SetValue(part0, (byte)2);
+			int p1HpBeforeGuard = p1.CurHP;
+			int petHpBeforeGuard = pet.CurHP;
+			DrainOutgoingPackets(p1);
+			execMobMi.Invoke(null, new object[] { sess, mob0 });
+			List<byte[]> guardPkts = DrainOutgoingPackets(p1);
+			ushort skOut; byte hitOut, atkTypeOut, dmgTypeOut, signOut; uint amtOut; int blkCnt;
+			Assert(p1.CurHP == p1HpBeforeGuard && pet.CurHP < petHpBeforeGuard,
+				"166b: Guard protected player (p1HP=" + p1.CurHP + "/" + p1HpBeforeGuard + ") and pet absorbed 70% dmg (petHP=" + pet.CurHP + "/" + petHpBeforeGuard + ")");
+			Assert(FindAC50ActionBlock(guardPkts, 3, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 60031 && atkTypeOut == 2,
+				"166b: Guard emitted AC 50,1 with skill=60031 atkType=2");
+			partType.GetField("PetGuarding").SetValue(part0, false);
+			petStatus.GetType().GetMethod("ClearInvisible").Invoke(petStatus, null);
+
+			// 166c. Invisible: player invisible while pet visible -> mob single-target never hits player; active attack breaks invisibility
+			playerStatus.GetType().GetMethod("ApplyInvisible").Invoke(playerStatus, new object[] { 3 });
+			int p1HpBeforeInvis = p1.CurHP;
+			for (int i = 0; i < 6; i++)
+			{
+				pet.CurHP = pet.FullHP;
+				execMobMi.Invoke(null, new object[] { sess, mob0 });
+			}
+			Assert(p1.CurHP == p1HpBeforeInvis, "166c: Invisible player was never selected by mob single-target AI");
+			int invisBeforeAtk = (int)playerStatus.GetType().GetField("InvisibleTurns").GetValue(playerStatus);
+			Assert(invisBeforeAtk == 3, "166c: InvisibleTurns remained 3 before attacking");
+
+			// 166d. Lifesteal + breaking invisibility on active attack
+			SetTestEquipSlot(p1, 3, lifestealSwordId, 0);
+			p1.CurHP = Math.Max(1, p1.FullHP - 300);
+			int p1HpBeforeLs = p1.CurHP;
+			DrainOutgoingPackets(p1);
+			object atkTurn = Activator.CreateInstance(ptType);
+			ptType.GetField("ActorIndex").SetValue(atkTurn, 0);
+			ptType.GetField("ParticipantIndex").SetValue(atkTurn, 0);
+			ptType.GetField("SkillId").SetValue(atkTurn, (ushort)10002);
+			ptType.GetField("DstX").SetValue(atkTurn, mob0.GridX);
+			ptType.GetField("DstY").SetValue(atkTurn, mob0.GridY);
+			execPlayerSkillMi.Invoke(null, new object[] { sess, part0, atkTurn });
+			List<byte[]> lsPkts = DrainOutgoingPackets(p1);
+			int invisAfterAtk = (int)playerStatus.GetType().GetField("InvisibleTurns").GetValue(playerStatus);
+			Assert(invisAfterAtk == 0, "166d: Active attack broke player invisibility (InvisibleTurns=" + invisAfterAtk + ")");
+			Assert(p1.CurHP > p1HpBeforeLs && p1.CurHP <= p1.FullHP,
+				"166d: Lifesteal restored player HP (" + p1HpBeforeLs + "->" + p1.CurHP + "/" + p1.FullHP + ")");
+			bool sawHpStat51 = false;
+			for (int i = 0; i < lsPkts.Count; i++)
+			{
+				byte[] b = lsPkts[i];
+				if (b.Length >= 9 && b[4] == 51 && b[5] == 1 && b[6] == 4 && b[7] == 2 && b[8] == 25)
+				{
+					sawHpStat51 = true;
+					break;
+				}
+			}
+			Assert(sawHpStat51, "166d: Lifesteal broadcast AC 51,1 HP stat update");
+
+			// 166e. Counterattack & Uncounterable bow check
+			SetTestEquipSlot(p1, 3, uncounterBowId, 0);
+			Assert(EquipmentPassiveHelper.HasUncounterableWeapon(p1), "166e: Bow recognized as uncounterable weapon");
+			SetTestEquipSlot(p1, 3, lifestealSwordId, 0);
+			SetTestEquipSlot(p1, 6, counterRingId, 0);
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerCounterChance(p1) - 1.0) < 1e-6, "166e: Counter ring parsed as 100% counter chance");
+			petStatus.GetType().GetMethod("ApplyInvisible").Invoke(petStatus, new object[] { 2 });
+			p1.FillHP();
+			int mobHpBeforeCounter = mob0.CurHP;
+			DrainOutgoingPackets(p1);
+			execMobMi.Invoke(null, new object[] { sess, mob0 });
+			List<byte[]> cntPkts = DrainOutgoingPackets(p1);
+			Assert(mob0.CurHP < mobHpBeforeCounter,
+				"166e: Player counterattacked mob on melee hit (mobHP=" + mobHpBeforeCounter + "->" + mob0.CurHP + ")");
+			Assert(FindAC50ActionBlock(cntPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				hitOut == 1 && atkTypeOut == 0 && dmgTypeOut == 25 && amtOut > 0 && signOut == 1,
+				"166e: Counterattack emitted valid AC 50,1 (dmg=" + amtOut + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (had1) itemDict[counterRingId] = orig1; else itemDict.Remove(counterRingId);
+			if (had2) itemDict[lifestealSwordId] = orig2; else itemDict.Remove(lifestealSwordId);
+			if (had3) itemDict[uncounterBowId] = orig3; else itemDict.Remove(uncounterBowId);
+			EquipmentPassiveHelper.ClearCache();
+			SetTestEquipSlot(p1, 3, prevEq3, prevEq3Dmg);
+			SetTestEquipSlot(p1, 6, prevEq6, prevEq6Dmg);
+			p1.SetBaseStat((byte)28, prevStr);
+			p1.SetBaseStat((byte)29, prevCon);
+			p1.SetBaseStat((byte)30, prevAgi);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			if (pet != null) { pet.CurHP = pet.FullHP; pet.CurSP = pet.FullSP; }
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T167_Battle_P02_ComfortSaddle25214Regen(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 167] P-02 Comfort Saddle (25214) Non-Combat HP/SP Regen");
+		Player p1 = c.P1;
+		byte prevMounted = p1.MountedPetSlot;
+		byte prevActive = p1.ActivePetSlot;
+		PetData pet = null;
+		ushort prevPetSaddle = 0;
+		byte prevPetSaddleDmg = 0;
+		try
+		{
+			BattleManager.ForceClear(c.Cid1);
+			p1.CurMap = c.Map;
+			pet = p1.GetPet(1);
+			if (pet == null)
+			{
+				pet = PetHelper.CreateByNpcId(14162);
+				p1.AddPet(pet, false);
+			}
+			pet.EnsureArrays();
+			prevPetSaddle = pet.EquipIds[5];
+			prevPetSaddleDmg = pet.EquipDamages[5];
+			pet.CurHP = Math.Max(1, pet.FullHP / 2);
+			pet.CurSP = Math.Max(0, pet.FullSP / 2);
+			pet.EquipIds[5] = 25214;
+			pet.EquipDamages[5] = 0;
+
+			Assert(p1.MountPet(pet.Slot, false) && p1.MountedPetSlot == pet.Slot, "167a: Mounted pet with Comfort Saddle 25214");
+			p1.CurHP = Math.Max(1, p1.FullHP / 2);
+			p1.CurSP = Math.Max(0, p1.FullSP / 2);
+			int pHp0 = p1.CurHP, pSp0 = p1.CurSP;
+			int petHp0 = pet.CurHP, petSp0 = pet.CurSP;
+
+			DateTime t0 = DateTime.UtcNow.AddSeconds(10);
+			DrainOutgoingPackets(p1);
+			Assert(p1.TickComfortSaddleRegen(t0), "167b: First Comfort Saddle tick restored HP/SP");
+			Assert(p1.CurHP > pHp0 && p1.CurSP > pSp0,
+				"167b: Player HP/SP increased (" + pHp0 + "->" + p1.CurHP + ", " + pSp0 + "->" + p1.CurSP + ")");
+			Assert(pet.CurHP > petHp0 && pet.CurSP > petSp0,
+				"167b: Mounted pet HP/SP increased (" + petHp0 + "->" + pet.CurHP + ", " + petSp0 + "->" + pet.CurSP + ")");
+			List<byte[]> regenPkts = DrainOutgoingPackets(p1);
+			Assert(regenPkts.Count > 0, "167b: Comfort Saddle regen synced stats packets");
+
+			// Within 3s cooldown -> should NOT regen
+			Assert(!p1.TickComfortSaddleRegen(t0.AddSeconds(1.5)), "167c: Cooldown (<3s) blocked premature regen");
+
+			// After 3s -> regens again and caps at FullHP/FullSP
+			int pHp1 = p1.CurHP;
+			p1.CurHP = p1.FullHP - 1;
+			Assert(p1.TickComfortSaddleRegen(t0.AddSeconds(3.5)), "167d: Tick after 3.5s restored HP/SP again");
+			Assert(p1.CurHP == p1.FullHP && p1.CurHP >= pHp1, "167d: Player HP capped cleanly at FullHP");
+
+			// Dismounted -> should NOT regen
+			p1.DismountPet(false);
+			p1.CurHP = Math.Max(1, p1.FullHP / 2);
+			Assert(!p1.TickComfortSaddleRegen(t0.AddSeconds(10.0)), "167e: Dismounted player does not trigger Comfort Saddle regen");
+		}
+		finally
+		{
+			p1.DismountPet(false);
+			if (pet != null)
+			{
+				pet.EquipIds[5] = prevPetSaddle;
+				pet.EquipDamages[5] = prevPetSaddleDmg;
+				pet.CurHP = pet.FullHP;
+				pet.CurSP = pet.FullSP;
+			}
+			if (prevMounted >= 1 && prevMounted <= 4) p1.MountPet(prevMounted, false);
+			p1.SetActivePet(prevActive, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T168_Battle_P05_D403_EquipDurabilityAndVacuumCleaner(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 168] P-05 Post-Battle Equip Durability Wear & D4-03 Vacuum Cleaner (117)");
+		Player p1 = c.P1;
+		ushort[] prevIds = new ushort[6];
+		byte[] prevDmgs = new byte[6];
+		for (byte s = 1; s <= 6; s++)
+		{
+			prevIds[s - 1] = p1[s].ItemID;
+			prevDmgs[s - 1] = p1[s].Damage;
+		}
+		Action<uint, Player> prevDirty = Player.OnPlayerDirty;
+		FieldInfo itemsField = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemsField.GetValue(null);
+		const ushort normalArmorId = 65411;
+		const ushort vacuumId = 65412;
+		ItemPriceInfo origA = null, origV = null;
+		bool hadA = itemDict.TryGetValue(normalArmorId, out origA);
+		bool hadV = itemDict.TryGetValue(vacuumId, out origV);
+		try
+		{
+			ItemPriceInfo normalArmor = new ItemPriceInfo();
+			normalArmor.ItemID = normalArmorId;
+			normalArmor.Name = "耐久測試鎧甲";
+			normalArmor.Type = 12;
+			normalArmor.SpecialStatus = 0;
+			itemDict[normalArmorId] = normalArmor;
+
+			ItemPriceInfo vacuum = new ItemPriceInfo();
+			vacuum.ItemID = vacuumId;
+			vacuum.Name = "超級吸塵器";
+			vacuum.Type = 16;
+			vacuum.SpecialStatus = EquipmentPassiveHelper.SubVacuumCleaner;
+			itemDict[vacuumId] = vacuum;
+			EquipmentPassiveHelper.ClearCache();
+
+			for (byte s = 1; s <= 6; s++) SetTestEquipSlot(p1, s, 0, 0);
+
+			int dirtyCount = 0;
+			Player.OnPlayerDirty = delegate(uint cid, Player pl)
+			{
+				if (cid == p1.CharID) dirtyCount++;
+			};
+
+			// 168a. Normal equip at Damage=99 wears to 100 and fires OnPlayerDirty; at 100 never exceeds 100
+			SetTestEquipSlot(p1, 2, normalArmorId, 99);
+			byte wornSlot = BattleManager.ApplyPostBattleEquipDurabilityWear(p1, 100);
+			Assert(wornSlot == 2 && p1[(byte)2].Damage == 100 && dirtyCount == 1,
+				"168a: Normal equip wore 99->100 and fired OnPlayerDirty (slot=" + wornSlot + ", dmg=" + p1[(byte)2].Damage + ", dirty=" + dirtyCount + ")");
+
+			byte wornAgain = BattleManager.ApplyPostBattleEquipDurabilityWear(p1, 100);
+			Assert(wornAgain == 0 && p1[(byte)2].Damage == 100 && dirtyCount == 1,
+				"168b: Broken equip (Damage==100) skipped and capped at 100");
+
+			// 168c. Vacuum cleaner (byte[47]==117) exempt from normal wear, detected by HasVacuumCleaner, and boosts drop chance +25%
+			Assert(!EquipmentPassiveHelper.HasVacuumCleaner(p1) && BattleManager.GetMobDropChancePct(p1) == 45,
+				"168c: Without vacuum cleaner, HasVacuumCleaner==false and dropChance==45");
+			SetTestEquipSlot(p1, 6, vacuumId, 0);
+			Assert(EquipmentPassiveHelper.HasVacuumCleaner(p1) && BattleManager.GetMobDropChancePct(p1) == 70,
+				"168d: With vacuum cleaner (117), HasVacuumCleaner==true and dropChance==70");
+			Assert(BattleManager.ApplyPostBattleEquipDurabilityWear(p1, 100) == 0 && p1[(byte)6].Damage == 0,
+				"168e: Special accessory (vacuum 117) exempt from random post-battle wear");
+			p1[(byte)6].Damage = 100;
+			Assert(!EquipmentPassiveHelper.HasVacuumCleaner(p1) && BattleManager.GetMobDropChancePct(p1) == 45,
+				"168f: Broken vacuum cleaner (Damage==100) does not grant drop bonus");
+		}
+		finally
+		{
+			Player.OnPlayerDirty = prevDirty;
+			if (hadA) itemDict[normalArmorId] = origA; else itemDict.Remove(normalArmorId);
+			if (hadV) itemDict[vacuumId] = origV; else itemDict.Remove(vacuumId);
+			EquipmentPassiveHelper.ClearCache();
+			for (byte s = 1; s <= 6; s++) SetTestEquipSlot(p1, s, prevIds[s - 1], prevDmgs[s - 1]);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T169_Battle_R05_D202_RebornLevelBonusAndVehicleDirty(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 169] R-05 Pre-Reborn Level Bonus Points & D2-02 Vehicle Wear OnPlayerDirty");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		Action<uint, Player> prevDirty = Player.OnPlayerDirty;
+		bool p1PrevReborn = p1.Reborn;
+		RebornJob p1PrevJob = p1.Job;
+		long p1PrevExp = p1.TotalExp;
+		ushort p1PrevSp = p1.SkillPoints;
+		bool p2PrevReborn = p2.Reborn;
+		RebornJob p2PrevJob = p2.Job;
+		long p2PrevExp = p2.TotalExp;
+		ushort p2PrevSp = p2.SkillPoints;
+		try
+		{
+			// 169a. Verify bonus formula directly
+			Assert(Player.CalcRebornLevelBonusPoints(100) == 0 &&
+				Player.CalcRebornLevelBonusPoints(120) == 10 &&
+				Player.CalcRebornLevelBonusPoints(140) == 20 &&
+				Player.CalcRebornLevelBonusPoints(199) == 49,
+				"169a: CalcRebornLevelBonusPoints matches (preLv - 100) / 2");
+
+			// 169b. Compare Lv.100 vs Lv.140 PerformReborn free skill point grant
+			p1.Reborn = false;
+			p1.Job = RebornJob.none;
+			p1.SkillPoints = 0;
+			long exp100 = 6L;
+			for (int lv = 1; lv < 100; lv++) exp100 += p1.CalcMaxExp(0, lv);
+			p1.TotalExp = exp100;
+			Assert(p1.Level == 100, "169b: p1 set to exact Lv.100 (actual=" + p1.Level + ")");
+
+			p2.Reborn = false;
+			p2.Job = RebornJob.none;
+			p2.SkillPoints = 0;
+			long exp140 = 6L;
+			for (int lv = 1; lv < 140; lv++) exp140 += p2.CalcMaxExp(0, lv);
+			p2.TotalExp = exp140;
+			Assert(p2.Level == 140, "169b: p2 set to exact Lv.140 (actual=" + p2.Level + ")");
+
+			Assert(p1.PerformReborn(RebornJob.Killer), "169b: p1 Lv.100 PerformReborn succeeded");
+			Assert(p2.PerformReborn(RebornJob.Killer), "169b: p2 Lv.140 PerformReborn succeeded");
+			Assert(p1.SkillPoints == 50 && p2.SkillPoints == 70 && (p2.SkillPoints - p1.SkillPoints) == 20,
+				"169b: Lv.140 rebirth granted +20 bonus SkillPoints over Lv.100 (" + p1.SkillPoints + " vs " + p2.SkillPoints + ")");
+
+			// 169c. D2-02: OnVehicleMove triggers OnPlayerDirty when Damage/VehicleFuelTicks crosses integer point
+			p1.CurMap = c.Map;
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			InvItem raft = new InvItem();
+			PhxItemInfo raftInfo = c.ItemDat.GetItemByID(48016);
+			if (raftInfo == null)
+			{
+				raftInfo = new PhxItemInfo();
+				raftInfo.ItemID = 48016;
+			}
+			raft.CopyFrom(raftInfo);
+			raft.Ammt = 1;
+			raft.Damage = 0;
+			p1.Inv.AddItem(raft, 6, false);
+			Assert(p1.MountVehicle(48016, false, 6), "169c: Mounted raft 48016 at slot 6");
+
+			int vehDirtyCount = 0;
+			Player.OnPlayerDirty = delegate(uint cid, Player pl)
+			{
+				if (cid == p1.CharID) vehDirtyCount++;
+			};
+
+			// Small move (< 500px) -> no integer wear change -> no dirty callback
+			p1.OnVehicleMove(1000, 1000, 1100, 1000);
+			Assert(p1.Inv[6].Damage == 0 && vehDirtyCount == 0,
+				"169c: Sub-threshold vehicle move did not fire OnPlayerDirty");
+
+			// Move crossing 500px -> Damage 0->1 -> fires OnPlayerDirty once
+			p1.OnVehicleMove(1100, 1000, 1600, 1000);
+			Assert(p1.Inv[6].Damage == 1 && vehDirtyCount == 1,
+				"169d: Vehicle durability wear (0->1) triggered OnPlayerDirty (dirty=" + vehDirtyCount + ")");
+		}
+		finally
+		{
+			Player.OnPlayerDirty = prevDirty;
+			p1.DismountVehicle(false, 6);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Reborn = p1PrevReborn;
+			p1.Job = p1PrevJob;
+			p1.TotalExp = p1PrevExp;
+			p1.SkillPoints = p1PrevSp;
+			p2.Reborn = p2PrevReborn;
+			p2.Job = p2PrevJob;
+			p2.TotalExp = p2PrevExp;
+			p2.SkillPoints = p2PrevSp;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
 	private static void SetTestEquipSlot(Player p, byte slot, ushort itemId, byte dmg)
 	{
 		if (p == null) return;

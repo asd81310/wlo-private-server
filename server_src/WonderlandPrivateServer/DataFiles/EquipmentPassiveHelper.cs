@@ -15,6 +15,7 @@ namespace DataFiles
 	{
 		public const byte SubDeathProtection = 115;
 		public const byte SubEscapeLeggings = 116;
+		public const byte SubVacuumCleaner = 117;
 		public const byte SubMudBodhisattva = 126;
 		public const byte SubSmilingMudBodhisattva = 127;
 		public const byte SubFriendshipBrooch = 136;
@@ -40,6 +41,9 @@ namespace DataFiles
 		public const int EscapeLeggingsFleeBonus = 50;
 		public const int CaptureNetChanceBonus = 25;
 		public const double MudBodhisattvaExpMultiplier = 1.5;
+		public const int VacuumCleanerDropChanceBonus = 25;
+		public const double MaxCounterChance = 1.0;
+		public const double MaxDrainRatio = 0.50;
 
 		private sealed class ParsedPassive
 		{
@@ -60,6 +64,11 @@ namespace DataFiles
 			public int FleeChanceBonus;
 			public int CaptureChanceBonus;
 			public double ExpMultiplier;
+			public bool IsVacuumCleaner;
+			public int CounterChancePct;
+			public bool IsUncounterable;
+			public int LifestealPct;
+			public int ManastealPct;
 		}
 
 		private static readonly object _cacheLock = new object();
@@ -364,6 +373,62 @@ namespace DataFiles
 			if (info.SpecialStatus == SubSmilingMudBodhisattva || info.SpecialStatus == SubMudBodhisattva)
 			{
 				p.ExpMultiplier = MudBodhisattvaExpMultiplier;
+			}
+
+			// 13. Vacuum cleaner (sub=117 or name contains "吸塵器")
+			if (info.SpecialStatus == SubVacuumCleaner ||
+				name.IndexOf("吸塵器", StringComparison.Ordinal) >= 0)
+			{
+				p.IsVacuumCleaner = true;
+			}
+
+			// 14. Uncounterable weapon/equip passive
+			if (desc.IndexOf("不被反擊", StringComparison.Ordinal) >= 0 ||
+				desc.IndexOf("不可反擊", StringComparison.Ordinal) >= 0 ||
+				desc.IndexOf("無法反擊", StringComparison.Ordinal) >= 0 ||
+				desc.IndexOf("不會被反擊", StringComparison.Ordinal) >= 0)
+			{
+				p.IsUncounterable = true;
+			}
+			else
+			{
+				int counterIdx = desc.IndexOf("反擊", StringComparison.Ordinal);
+				if (counterIdx >= 0)
+				{
+					int counterPct = 0;
+					if (!TryExtractPercentBefore(desc, counterIdx, out counterPct))
+					{
+						TryExtractPercentAfter(desc, counterIdx + 2, 10, out counterPct);
+					}
+					if (counterPct <= 0) counterPct = 25;
+					p.CounterChancePct = counterPct;
+				}
+			}
+
+			// 15. Lifesteal / Manasteal equipment passive
+			int lsIdx = desc.IndexOf("吸血", StringComparison.Ordinal);
+			if (lsIdx < 0) lsIdx = desc.IndexOf("吸收HP", StringComparison.Ordinal);
+			if (lsIdx >= 0)
+			{
+				int lsPct = 0;
+				if (!TryExtractPercentBefore(desc, lsIdx, out lsPct))
+				{
+					TryExtractPercentAfter(desc, lsIdx + 2, 10, out lsPct);
+				}
+				if (lsPct <= 0) lsPct = 10;
+				p.LifestealPct = lsPct;
+			}
+			int msIdx = desc.IndexOf("吸魔", StringComparison.Ordinal);
+			if (msIdx < 0) msIdx = desc.IndexOf("吸收SP", StringComparison.Ordinal);
+			if (msIdx >= 0)
+			{
+				int msPct = 0;
+				if (!TryExtractPercentBefore(desc, msIdx, out msPct))
+				{
+					TryExtractPercentAfter(desc, msIdx + 2, 10, out msPct);
+				}
+				if (msPct <= 0) msPct = 10;
+				p.ManastealPct = msPct;
 			}
 
 			return p;
@@ -696,6 +761,229 @@ namespace DataFiles
 				}
 			}
 			return 1.0;
+		}
+
+		/// <summary>
+		/// Checks player equip slots 1..6 for Vacuum Cleaner (byte[47] == 117 or name containing "吸塵器") with Damage &lt; 100.
+		/// </summary>
+		public static bool HasVacuumCleaner(Player p)
+		{
+			if (p == null) return false;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.IsVacuumCleaner)
+				{
+					return true;
+				}
+				if (!string.IsNullOrEmpty(eq.Name) && eq.Name.IndexOf("吸塵器", StringComparison.Ordinal) >= 0)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/// <summary>
+		/// Returns true for special charms/accessories exempt from random post-battle durability wear
+		/// (e.g. Mud Bodhisattva 127/126 which has its own per-win wear, Vacuum Cleaner, Capture Net, etc.).
+		/// </summary>
+		public static bool IsDurabilityExemptEquip(ushort itemId)
+		{
+			if (itemId == 0) return true;
+			ParsedPassive pp = GetParsed(itemId);
+			if (pp == null) return false;
+			byte st = pp.SpecialStatus;
+			return st == SubDeathProtection ||
+				st == SubEscapeLeggings ||
+				st == SubVacuumCleaner ||
+				st == SubMudBodhisattva ||
+				st == SubSmilingMudBodhisattva ||
+				st == SubFriendshipBrooch ||
+				st == SubCaptureNet ||
+				pp.IsVacuumCleaner;
+		}
+
+		public static double GetCounterChance(ushort[] equipIds)
+		{
+			if (equipIds == null) return 0.0;
+			int totalPct = 0;
+			for (int i = 0; i < equipIds.Length; i++)
+			{
+				ParsedPassive pp = GetParsed(equipIds[i]);
+				if (pp != null && pp.CounterChancePct > 0)
+				{
+					totalPct += pp.CounterChancePct;
+				}
+			}
+			if (totalPct <= 0) return 0.0;
+			double chance = (double)totalPct / 100.0;
+			return (chance > MaxCounterChance) ? MaxCounterChance : chance;
+		}
+
+		public static double GetPlayerCounterChance(Player p)
+		{
+			if (p == null) return 0.0;
+			ushort[] ids = new ushort[6];
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq != null && eq.ItemID != 0 && eq.Damage < 100)
+				{
+					ids[slot - 1] = eq.ItemID;
+				}
+			}
+			return GetCounterChance(ids);
+		}
+
+		public static double GetPetCounterChance(PetData pet)
+		{
+			if (pet == null) return 0.0;
+			ushort[] ids = new ushort[6];
+			for (int i = 0; i < 6; i++)
+			{
+				ushort itemId = pet.GetEquipId(i);
+				if (itemId == 0) continue;
+				if (pet.EquipDamages != null && i < pet.EquipDamages.Length && pet.EquipDamages[i] >= 100) continue;
+				ids[i] = itemId;
+			}
+			return GetCounterChance(ids);
+		}
+
+		private static bool IsRangedWeaponItem(ushort itemId)
+		{
+			if (itemId == 0) return false;
+			ItemPriceInfo info = ItemDatLoader.Get(itemId);
+			if (info == null) return false;
+			if (info.Type == 4 || info.Type == 11) return true;
+			if (!string.IsNullOrEmpty(info.Name) && info.Name.IndexOf("火箭筒", StringComparison.Ordinal) >= 0) return true;
+			return false;
+		}
+
+		public static bool HasUncounterableWeapon(Player p)
+		{
+			if (p == null) return false;
+			Equip weapon = p[(byte)3];
+			if (weapon != null && weapon.ItemID != 0 && weapon.Damage < 100)
+			{
+				if (IsRangedWeaponItem(weapon.ItemID)) return true;
+				if ((byte)weapon.Type == 4 || (byte)weapon.Type == 11) return true;
+			}
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.IsUncounterable) return true;
+			}
+			return false;
+		}
+
+		public static bool HasPetUncounterableWeapon(PetData pet)
+		{
+			if (pet == null) return false;
+			ushort weaponId = pet.GetEquipId(2);
+			if (weaponId != 0 && (pet.EquipDamages == null || pet.EquipDamages.Length <= 2 || pet.EquipDamages[2] < 100))
+			{
+				if (IsRangedWeaponItem(weaponId)) return true;
+			}
+			for (int i = 0; i < 6; i++)
+			{
+				ushort itemId = pet.GetEquipId(i);
+				if (itemId == 0) continue;
+				if (pet.EquipDamages != null && i < pet.EquipDamages.Length && pet.EquipDamages[i] >= 100) continue;
+				ParsedPassive pp = GetParsed(itemId);
+				if (pp != null && pp.IsUncounterable) return true;
+			}
+			return false;
+		}
+
+		public static double GetLifestealRatio(ushort[] equipIds)
+		{
+			if (equipIds == null) return 0.0;
+			int totalPct = 0;
+			for (int i = 0; i < equipIds.Length; i++)
+			{
+				ParsedPassive pp = GetParsed(equipIds[i]);
+				if (pp != null && pp.LifestealPct > 0)
+				{
+					totalPct += pp.LifestealPct;
+				}
+			}
+			if (totalPct <= 0) return 0.0;
+			double ratio = (double)totalPct / 100.0;
+			return (ratio > MaxDrainRatio) ? MaxDrainRatio : ratio;
+		}
+
+		public static double GetPlayerLifestealRatio(Player p)
+		{
+			if (p == null) return 0.0;
+			ushort[] ids = new ushort[6];
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq != null && eq.ItemID != 0 && eq.Damage < 100) ids[slot - 1] = eq.ItemID;
+			}
+			return GetLifestealRatio(ids);
+		}
+
+		public static double GetPetLifestealRatio(PetData pet)
+		{
+			if (pet == null) return 0.0;
+			ushort[] ids = new ushort[6];
+			for (int i = 0; i < 6; i++)
+			{
+				ushort itemId = pet.GetEquipId(i);
+				if (itemId == 0) continue;
+				if (pet.EquipDamages != null && i < pet.EquipDamages.Length && pet.EquipDamages[i] >= 100) continue;
+				ids[i] = itemId;
+			}
+			return GetLifestealRatio(ids);
+		}
+
+		public static double GetManastealRatio(ushort[] equipIds)
+		{
+			if (equipIds == null) return 0.0;
+			int totalPct = 0;
+			for (int i = 0; i < equipIds.Length; i++)
+			{
+				ParsedPassive pp = GetParsed(equipIds[i]);
+				if (pp != null && pp.ManastealPct > 0)
+				{
+					totalPct += pp.ManastealPct;
+				}
+			}
+			if (totalPct <= 0) return 0.0;
+			double ratio = (double)totalPct / 100.0;
+			return (ratio > MaxDrainRatio) ? MaxDrainRatio : ratio;
+		}
+
+		public static double GetPlayerManastealRatio(Player p)
+		{
+			if (p == null) return 0.0;
+			ushort[] ids = new ushort[6];
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq != null && eq.ItemID != 0 && eq.Damage < 100) ids[slot - 1] = eq.ItemID;
+			}
+			return GetManastealRatio(ids);
+		}
+
+		public static double GetPetManastealRatio(PetData pet)
+		{
+			if (pet == null) return 0.0;
+			ushort[] ids = new ushort[6];
+			for (int i = 0; i < 6; i++)
+			{
+				ushort itemId = pet.GetEquipId(i);
+				if (itemId == 0) continue;
+				if (pet.EquipDamages != null && i < pet.EquipDamages.Length && pet.EquipDamages[i] >= 100) continue;
+				ids[i] = itemId;
+			}
+			return GetManastealRatio(ids);
 		}
 	}
 }

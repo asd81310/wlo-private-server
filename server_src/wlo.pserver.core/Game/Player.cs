@@ -385,7 +385,9 @@ namespace Game
 		private bool _isSitting;
 		private ushort _sitX;
 		private ushort _sitY;
+		public const ushort ComfortSaddleItemId = 25214;
 		private DateTime _lastSitRegenUtc;
+		private DateTime _lastComfortSaddleRegenUtc;
 
 		public bool IsSitting
 		{
@@ -442,6 +444,92 @@ namespace Game
 				return true;
 			}
 			return false;
+		}
+
+		public bool TickComfortSaddleRegen(DateTime utcNow)
+		{
+			if (MyBattle != null || ActiveVehicleId != 0)
+			{
+				return false;
+			}
+			byte mountedSlot = MountedPetSlot;
+			if (mountedSlot < 1 || mountedSlot > 4)
+			{
+				return false;
+			}
+			PetData pet = GetPet(mountedSlot);
+			if (pet == null || pet.EquipIds == null)
+			{
+				return false;
+			}
+			bool hasComfortSaddle = false;
+			for (int i = 0; i < pet.EquipIds.Length; i++)
+			{
+				if (pet.EquipIds[i] == ComfortSaddleItemId)
+				{
+					if (pet.EquipDamages == null || i >= pet.EquipDamages.Length || pet.EquipDamages[i] < 100)
+					{
+						hasComfortSaddle = true;
+						break;
+					}
+				}
+			}
+			if (!hasComfortSaddle)
+			{
+				return false;
+			}
+			if ((utcNow - _lastComfortSaddleRegenUtc).TotalSeconds < 3.0)
+			{
+				return false;
+			}
+			_lastComfortSaddleRegenUtc = utcNow;
+			bool playerChanged = false;
+			if (CurHP < FullHP || CurSP < FullSP)
+			{
+				int addHp = Math.Max(1, (int)((long)FullHP * 5L / 100L));
+				int addSp = Math.Max(1, (int)((long)FullSP * 5L / 100L));
+				if (CurHP < FullHP)
+				{
+					long nextHp = (long)CurHP + (long)addHp;
+					CurHP = (nextHp > (long)FullHP) ? FullHP : (int)nextHp;
+					playerChanged = true;
+				}
+				if (CurSP < FullSP)
+				{
+					long nextSp = (long)CurSP + (long)addSp;
+					CurSP = (nextSp > (long)FullSP) ? FullSP : (int)nextSp;
+					playerChanged = true;
+				}
+				if (playerChanged)
+				{
+					Send8_1(false);
+				}
+			}
+			bool petChanged = false;
+			int petFullHp = pet.FullHP;
+			int petFullSp = pet.FullSP;
+			if (pet.CurHP < petFullHp || pet.CurSP < petFullSp)
+			{
+				int addPetHp = Math.Max(1, (int)((long)petFullHp * 5L / 100L));
+				int addPetSp = Math.Max(1, (int)((long)petFullSp * 5L / 100L));
+				if (pet.CurHP < petFullHp)
+				{
+					long nextPetHp = (long)pet.CurHP + (long)addPetHp;
+					pet.CurHP = (nextPetHp > (long)petFullHp) ? petFullHp : (int)nextPetHp;
+					petChanged = true;
+				}
+				if (pet.CurSP < petFullSp)
+				{
+					long nextPetSp = (long)pet.CurSP + (long)addPetSp;
+					pet.CurSP = (nextPetSp > (long)petFullSp) ? petFullSp : (int)nextPetSp;
+					petChanged = true;
+				}
+				if (petChanged)
+				{
+					SendPetAllStats(pet);
+				}
+			}
+			return playerChanged || petChanged;
 		}
 
 		public BattleScene MyBattle
@@ -1965,6 +2053,7 @@ namespace Game
 		{
 			DateTime utcNow = DateTime.UtcNow;
 			TickSittingRegen(utcNow);
+			TickComfortSaddleRegen(utcNow);
 			Action<Player, DateTime> tickHook = OnPlayerTickHook;
 			if (tickHook != null)
 			{
@@ -2143,12 +2232,18 @@ namespace Game
 			}
 			int wear = _vehicleMoveAccum / pixelsPerWear;
 			_vehicleMoveAccum = _vehicleMoveAccum % pixelsPerWear;
+			byte prevDmg = vehItem.Damage;
+			uint prevFuelTicks = VehicleFuelTicks;
 			int nextDmg = (int)vehItem.Damage + wear;
 			if (nextDmg > 100) nextDmg = 100;
 			vehItem.Damage = (byte)nextDmg;
 			uint maxFuel = GetVehicleMaxFuelTicks(ActiveVehicleId);
 			VehicleFuelTicks = (uint)((ulong)nextDmg * (ulong)maxFuel / 100UL);
 			SendVehicleDurabilityUpdate(ActiveVehicleSlot, VehicleFuelTicks, (ushort)nextDmg);
+			if ((vehItem.Damage != prevDmg || VehicleFuelTicks != prevFuelTicks) && OnPlayerDirty != null && CharID > 0)
+			{
+				try { OnPlayerDirty(CharID, this); } catch { }
+			}
 			if (nextDmg >= 100)
 			{
 				byte slot = ActiveVehicleSlot;
@@ -2288,17 +2383,25 @@ namespace Game
 
 		// --- Rebirth System ---
 
+		public static int CalcRebornLevelBonusPoints(int preRebornLevel)
+		{
+			if (preRebornLevel <= 100) return 0;
+			return (preRebornLevel - 100) / 2;
+		}
+
 		public bool PerformReborn(RebornJob targetJob)
 		{
 			if (targetJob == RebornJob.none || !Enum.IsDefined(typeof(RebornJob), targetJob) || Reborn)
 			{
 				return false;
 			}
+			int preRebornLevel = (int)Level;
+			int levelBonus = CalcRebornLevelBonusPoints(preRebornLevel);
 			Job = targetJob;
 			Reborn = true;
 			TotalExp = 0L;
 			SyncCurExpFromTotalExp();
-			long nextSp = (long)SkillPoints + 50L;
+			long nextSp = (long)SkillPoints + 50L + (long)levelBonus;
 			SkillPoints = (nextSp > (long)ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
 			CurHP = FullHP;
 			CurSP = FullSP;
