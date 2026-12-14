@@ -1544,6 +1544,12 @@ namespace Server
 							// instead of 16 (Flip-Card [0x008b4f9c]); redirect only this machine.
 							machineType = 16;
 						}
+						else if (session.MapId == 11094 && session.ClickId == 11 && ss.d1 == 15)
+						{
+							// Old eve.Emg on Map 11094 click=11 (ev=8, 3rd machine from left: Diamond Slot 2)
+							// encodes d1=15 (number-memory minigame in this client) instead of 10 (Slot2 [0x008b4768]).
+							machineType = 10;
+						}
 						byte prevMachine = 0;
 						bool closedPrev = false;
 						if (p.CharID > 0 && AC57.HasActiveMiniGame(p.CharID, out prevMachine))
