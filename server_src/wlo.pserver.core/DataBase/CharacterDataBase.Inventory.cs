@@ -14,6 +14,25 @@ namespace DataBase
 	{
 		private const byte MaxInventorySlot = 50;
 		private const byte MaxEquipmentSlot = 6;
+		private volatile bool _inventoryChargeColumnEnsured;
+		private readonly object _inventoryChargeColumnLock = new object();
+
+		private void EnsureInventoryChargeColumnOnce()
+		{
+			if (_inventoryChargeColumnEnsured) return;
+			lock (_inventoryChargeColumnLock)
+			{
+				if (_inventoryChargeColumnEnsured) return;
+				try
+				{
+					EnsureInventoryChargeColumn();
+				}
+				catch
+				{
+				}
+				_inventoryChargeColumnEnsured = true;
+			}
+		}
 
 		private void ClearCharacterEquipment(Character character)
 		{
@@ -88,13 +107,14 @@ namespace DataBase
 				return;
 			}
 
-			const string insertSql = "INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge) VALUES(@idx,@cid,@stor,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge);";
+			const string insertSql = "INSERT INTO inventory (invIdx,charID,storID,itemID,dmg,qty,pos,socketID,bombID,sewID,forge,charge) VALUES(@idx,@cid,@stor,@iid,@dmg,@qty,@pos,@sock,@bomb,@sew,@forge,@charge);";
 			foreach (KeyValuePair<byte, uint[]> entry in items)
 			{
 				if (entry.Key < 1 || entry.Key > maxSlot) continue;
 				uint[] vals = entry.Value;
 				if (vals == null || vals.Length < 8 || vals[0] == 0u) continue;
 				if (vals[3] < 1u || vals[3] > (uint)maxSlot) continue;
+				uint chargeVal = (vals.Length > 8) ? vals[8] : 0u;
 
 				ExecuteNonQueryInTx(conn, tx,
 					insertSql,
@@ -108,13 +128,15 @@ namespace DataBase
 					new DbParam("@sock", vals[4]),
 					new DbParam("@bomb", vals[5]),
 					new DbParam("@sew", vals[6]),
-					new DbParam("@forge", vals[7]));
+					new DbParam("@forge", vals[7]),
+					new DbParam("@charge", chargeVal));
 			}
 		}
 
 		private void SaveNewPlayerInventoryAndEquipment(uint charID, Player player)
 		{
 			if (charID == 0 || player == null) return;
+			EnsureInventoryChargeColumnOnce();
 			try
 			{
 				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
@@ -137,6 +159,7 @@ namespace DataBase
 		private void SaveInventoryPartition(uint charID, byte storID, Dictionary<byte, uint[]> items, string logTag)
 		{
 			if (charID == 0) return;
+			EnsureInventoryChargeColumnOnce();
 			try
 			{
 				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)

@@ -80,6 +80,7 @@ namespace DataBase
 			dictionary6.Add("bombID", "int");
 			dictionary6.Add("sewID", "int");
 			dictionary6.Add("forge", "int");
+			dictionary6.Add("charge", "int");
 			Dictionary<string, string> dictionary7 = new Dictionary<string, string>();
 			dictionary7.Add("pri_key", "int/NN/AI/PK");
 			dictionary7.Add("statIdx", "int/NN");
@@ -628,6 +629,7 @@ namespace DataBase
 					}
 					ExecuteNonQuery(text2);
 				}
+				EnsureInventoryChargeColumn();
 				foreach (string key6 in dictionary6.Keys)
 				{
 					if (GetDataTable("select " + key6 + " from inventory") == null)
@@ -735,6 +737,7 @@ namespace DataBase
 				EnsureTentItemsTable();
 				EnsureTentStorageTable();
 				EnsureTimedBuffColumns();
+				EnsureInventoryChargeColumn();
 				return;
 			}
 		}
@@ -898,6 +901,20 @@ namespace DataBase
 			if (!existing.Columns.Contains("bankGold"))
 			{
 				SchemaMigrator.RunStep(this, isMy, "014_characters_bank_gold");
+			}
+		}
+
+		public void EnsureInventoryChargeColumn()
+		{
+			bool isMy = (ServType == DataBaseTypes.MySQl);
+			DataTable existing = GetDataTable("SELECT * FROM inventory LIMIT 1");
+			if (existing == null)
+			{
+				return;
+			}
+			if (!existing.Columns.Contains("charge"))
+			{
+				SchemaMigrator.RunStep(this, isMy, "015_inventory_charge");
 			}
 		}
 

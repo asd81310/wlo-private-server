@@ -1152,9 +1152,43 @@ namespace Server
 			r.Send(Tools.FromFormat("bb", 20, 8));
 		}
 
+		public static bool TryGetCanisterSpec(ushort iid, out bool isSp, out int maxCharge)
+		{
+			isSp = false;
+			maxCharge = 0;
+			switch (iid)
+			{
+				// HP canisters (8)
+				case 34330: isSp = false; maxCharge = 5000; return true;    // 小補血劑
+				case 34281: isSp = false; maxCharge = 10000; return true;   // 補血劑
+				case 34335: isSp = false; maxCharge = 10000; return true;   // 補血罐
+				case 34283: isSp = false; maxCharge = 20000; return true;   // 高級補血劑
+				case 34337: isSp = false; maxCharge = 20000; return true;   // 高級補血罐
+				case 34285: isSp = false; maxCharge = 30000; return true;   // 強力補血劑
+				case 34339: isSp = false; maxCharge = 30000; return true;   // 強效補血罐
+				case 34298: isSp = false; maxCharge = 2000000; return true; // 補血填充瓶
+				// SP canisters (8)
+				case 34331: isSp = true; maxCharge = 5000; return true;     // 小補魔劑
+				case 34282: isSp = true; maxCharge = 10000; return true;    // 補魔劑
+				case 34336: isSp = true; maxCharge = 10000; return true;    // 補魔罐
+				case 34284: isSp = true; maxCharge = 20000; return true;    // 高級補魔劑
+				case 34338: isSp = true; maxCharge = 20000; return true;    // 高級補魔罐
+				case 34286: isSp = true; maxCharge = 30000; return true;    // 強力補魔劑
+				case 34340: isSp = true; maxCharge = 30000; return true;    // 強效補魔罐
+				case 34299: isSp = true; maxCharge = 2000000; return true;  // 補魔填充瓶
+				default: return false;
+			}
+		}
+
 		public static bool IsKnownFunctionalItem(ushort iid)
 		{
 			if (_petRebornPills.ContainsKey(iid))
+			{
+				return true;
+			}
+			bool canIsSp;
+			int canMaxCharge;
+			if (TryGetCanisterSpec(iid, out canIsSp, out canMaxCharge))
 			{
 				return true;
 			}
@@ -1190,10 +1224,10 @@ namespace Server
 				case 34014: case 34070: case 34096: case 34097: case 34098: case 34126:
 				// Equipment repair
 				case 34105: case 34104:
-				// HP/SP potions & canisters
+				// HP/SP potions, canisters & refills (all 16 handled via TryGetCanisterSpec above)
 				case 34335: case 34337: case 34336: case 34338: case 34340:
 				case 34330: case 34331: case 34281: case 34282: case 34283: case 34284:
-				case 34285: case 34286: case 34339:
+				case 34285: case 34286: case 34339: case 34298: case 34299:
 				// Core crafting & equipment processing items (D3-01)
 				case 34167: case 34170: case 34198: case 34179:
 				// Tent expansion & customization items (D1-05)
@@ -3055,103 +3089,183 @@ namespace Server
 				return true;
 			}
 
-			// 5. HP/SP Potions & Canisters (34330/34331, 34281..34286, 34335..34340)
-			int hpRestore = 0;
-			switch (iid)
+			// 5. HP/SP Potions, Canisters & Refills (16 items: 34330/34331, 34281..34286, 34335..34340, 34298/34299)
+			// Scheme B: Full bottles (Charge == 0) stack up to 50; opening splits 1 bottle into an empty slot with Charge > 0.
+			bool canIsSp;
+			int canMaxCharge;
+			if (TryGetCanisterSpec(iid, out canIsSp, out canMaxCharge))
 			{
-				case 34330: hpRestore = 5000; break;  // 小補血劑
-				case 34281: hpRestore = 10000; break; // 補血劑
-				case 34283: hpRestore = 20000; break; // 高級補血劑
-				case 34285: hpRestore = 30000; break; // 強力補血劑
-				case 34339: hpRestore = 30000; break; // 強效補血罐
-				case 34335: case 34337: hpRestore = int.MaxValue; break; // 補血罐
-			}
-			if (hpRestore > 0)
-			{
+				PetData targetPet = null;
+				int curVal = 0;
+				int fullVal = 0;
 				if (useTarget >= 1 && useTarget <= 4)
 				{
-					PetData pet = r.GetPet(useTarget);
-					if (pet == null || pet.NpcID == 0)
+					targetPet = r.GetPet(useTarget);
+					if (targetPet == null || targetPet.NpcID == 0)
 					{
 						r.Send(Tools.FromFormat("bb", 23, 15));
 						SendChatNotice(r, "[道具] 找不到指定的夥伴！");
 						return true;
 					}
-					if (pet.CurHP >= pet.FullHP)
+					curVal = canIsSp ? targetPet.CurSP : targetPet.CurHP;
+					fullVal = canIsSp ? targetPet.FullSP : targetPet.FullHP;
+					if (curVal >= fullVal)
 					{
 						r.Send(Tools.FromFormat("bb", 23, 15));
-						SendChatNotice(r, string.Format("[道具] {0} 的生命值已滿！", pet.Name));
+						SendChatNotice(r, string.Format("[道具] {0} 的{1}已滿！", targetPet.Name, canIsSp ? "魔力值" : "生命值"));
 						return true;
 					}
-					if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
-					long nextPetHp = (hpRestore == int.MaxValue) ? (long)pet.FullHP : Math.Min((long)pet.FullHP, (long)pet.CurHP + (long)hpRestore);
-					pet.CurHP = (int)nextPetHp;
-					r.SendPetStat(pet.Slot, 25, pet.CurHP, 0);
+				}
+				else
+				{
+					curVal = canIsSp ? r.CurSP : r.CurHP;
+					fullVal = canIsSp ? r.FullSP : r.FullHP;
+					if (curVal >= fullVal)
+					{
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						SendChatNotice(r, string.Format("[道具] {0}已滿！", canIsSp ? "魔力值" : "生命值"));
+						return true;
+					}
+				}
+
+				InvItem srcCan = (r.Inv != null && slot >= 1 && slot <= 50) ? r.Inv[slot] : null;
+				if (srcCan == null || srcCan.ItemID != iid || srcCan.Ammt == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+
+				int needed = fullVal - curVal;
+				bool isOpened = srcCan.Charge > 0;
+				int availableCharge = isOpened ? srcCan.Charge : canMaxCharge;
+				int actualUsed = Math.Min(needed, availableCharge);
+				int remainingCharge = availableCharge - actualUsed;
+
+				if (isOpened)
+				{
+					if (remainingCharge <= 0)
+					{
+						if (r.Inv.RemoveItem(slot, 1, true) == null)
+						{
+							r.Send(Tools.FromFormat("bb", 23, 15));
+							return true;
+						}
+					}
+					else
+					{
+						srcCan.Charge = remainingCharge;
+					}
+				}
+				else
+				{
+					if (remainingCharge <= 0)
+					{
+						if (r.Inv.RemoveItem(slot, 1, true) == null)
+						{
+							r.Send(Tools.FromFormat("bb", 23, 15));
+							return true;
+						}
+					}
+					else if (srcCan.Ammt == 1)
+					{
+						srcCan.Charge = remainingCharge;
+					}
+					else
+					{
+						byte freeSlot = r.Inv.FindFirstEmptySlot();
+						if (freeSlot == 0)
+						{
+							r.Send(Tools.FromFormat("bb", 23, 15));
+							SendChatNotice(r, "[道具] 背包已滿，無法開封新藥水瓶，請先騰出一格空間！");
+							return true;
+						}
+						InvItem splitBottle = r.Inv.RemoveItem(slot, 1, false);
+						if (splitBottle == null)
+						{
+							r.Send(Tools.FromFormat("bb", 23, 15));
+							return true;
+						}
+						splitBottle.Ammt = 1;
+						splitBottle.Charge = remainingCharge;
+						if (r.Inv.AddItem(splitBottle, freeSlot, false) <= 0)
+						{
+							splitBottle.Charge = 0;
+							r.Inv.AddItem(splitBottle, slot, false);
+							r.Send(Tools.FromFormat("bb", 23, 15));
+							SendChatNotice(r, "[道具] 背包已滿，無法開封新藥水瓶，請先騰出一格空間！");
+							return true;
+						}
+						// Emit native AC 23,10 (split/move 1 from stack slot to freeSlot) so client immediately shows 2 distinct slots
+						SendPacket splitMovePkt = new SendPacket(17652);
+						splitMovePkt.Pack8(23);
+						splitMovePkt.Pack8(10);
+						splitMovePkt.Pack8(slot);
+						splitMovePkt.Pack8(1);
+						splitMovePkt.Pack8(freeSlot);
+						r.Send(splitMovePkt);
+					}
+				}
+
+				if (targetPet != null)
+				{
+					if (canIsSp)
+					{
+						targetPet.CurSP = Math.Min(targetPet.FullSP, targetPet.CurSP + actualUsed);
+						r.SendPetStat(targetPet.Slot, 26, targetPet.CurSP, 0);
+					}
+					else
+					{
+						targetPet.CurHP = Math.Min(targetPet.FullHP, targetPet.CurHP + actualUsed);
+						r.SendPetStat(targetPet.Slot, 25, targetPet.CurHP, 0);
+					}
 					r.SavePetsNow();
-					r.Send(Tools.FromFormat("bb", 23, 15));
-					if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
-					return true;
 				}
-				if (r.CurHP >= r.FullHP)
+				else
 				{
-					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, "[道具] 生命值已滿！");
-					return true;
-				}
-				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
-				long nextHp = (hpRestore == int.MaxValue) ? (long)r.FullHP : Math.Min((long)r.FullHP, (long)r.CurHP + (long)hpRestore);
-				r.CurHP = (int)nextHp;
-				r.Send8_1(false);
-				r.Send(Tools.FromFormat("bb", 23, 15));
-				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
-				return true;
-			}
-			int spRestore = 0;
-			switch (iid)
-			{
-				case 34331: spRestore = 5000; break;  // 小補魔劑
-				case 34282: spRestore = 10000; break; // 補魔劑
-				case 34284: spRestore = 20000; break; // 高級補魔劑
-				case 34286: spRestore = 30000; break; // 強力補魔劑
-				case 34336: case 34338: case 34340: spRestore = int.MaxValue; break; // 補魔罐
-			}
-			if (spRestore > 0)
-			{
-				if (useTarget >= 1 && useTarget <= 4)
-				{
-					PetData pet = r.GetPet(useTarget);
-					if (pet == null || pet.NpcID == 0)
+					if (canIsSp)
 					{
-						r.Send(Tools.FromFormat("bb", 23, 15));
-						SendChatNotice(r, "[道具] 找不到指定的夥伴！");
-						return true;
+						r.CurSP = Math.Min(r.FullSP, r.CurSP + actualUsed);
 					}
-					if (pet.CurSP >= pet.FullSP)
+					else
 					{
-						r.Send(Tools.FromFormat("bb", 23, 15));
-						SendChatNotice(r, string.Format("[道具] {0} 的魔力值已滿！", pet.Name));
-						return true;
+						r.CurHP = Math.Min(r.FullHP, r.CurHP + actualUsed);
 					}
-					if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
-					long nextPetSp = (spRestore == int.MaxValue) ? (long)pet.FullSP : Math.Min((long)pet.FullSP, (long)pet.CurSP + (long)spRestore);
-					pet.CurSP = (int)nextPetSp;
-					r.SendPetStat(pet.Slot, 26, pet.CurSP, 0);
-					r.SavePetsNow();
-					r.Send(Tools.FromFormat("bb", 23, 15));
-					if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
-					return true;
+					r.Send8_1(false);
 				}
-				if (r.CurSP >= r.FullSP)
-				{
-					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, "[道具] 魔力值已滿！");
-					return true;
-				}
-				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
-				long nextSp = (spRestore == int.MaxValue) ? (long)r.FullSP : Math.Min((long)r.FullSP, (long)r.CurSP + (long)spRestore);
-				r.CurSP = (int)nextSp;
-				r.Send8_1(false);
+
 				r.Send(Tools.FromFormat("bb", 23, 15));
+				string statLabel = canIsSp ? "SP" : "HP";
+				string itemName = ResolveItemName(iid);
+				if (remainingCharge > 0)
+				{
+					if (targetPet != null)
+					{
+						SendChatNotice(r, string.Format(global::System.Globalization.CultureInfo.InvariantCulture,
+							"[道具] 使用 {0} 為 {1} 回復 {2:N0} {3}（剩餘容量：{4:N0} / {5:N0}）",
+							itemName, targetPet.Name, actualUsed, statLabel, remainingCharge, canMaxCharge));
+					}
+					else
+					{
+						SendChatNotice(r, string.Format(global::System.Globalization.CultureInfo.InvariantCulture,
+							"[道具] 使用 {0} 回復 {1:N0} {2}（剩餘容量：{3:N0} / {4:N0}）",
+							itemName, actualUsed, statLabel, remainingCharge, canMaxCharge));
+					}
+				}
+				else
+				{
+					if (targetPet != null)
+					{
+						SendChatNotice(r, string.Format(global::System.Globalization.CultureInfo.InvariantCulture,
+							"[道具] 使用 {0} 為 {1} 回復 {2:N0} {3}（藥水瓶已用盡）",
+							itemName, targetPet.Name, actualUsed, statLabel));
+					}
+					else
+					{
+						SendChatNotice(r, string.Format(global::System.Globalization.CultureInfo.InvariantCulture,
+							"[道具] 使用 {0} 回復 {1:N0} {2}（藥水瓶已用盡）",
+							itemName, actualUsed, statLabel));
+					}
+				}
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}

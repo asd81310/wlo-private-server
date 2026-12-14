@@ -560,13 +560,15 @@ static partial class Phase4Tests
 		Assert(CountItem(p1, 34105) == 0 && p1[1].Damage == 0,
 			"34105 repaired equipped item Damage 5 -> 0");
 
-		// 7. 高級補血罐 (34337) -> restores HP to FullHP
+		// 7. 高級補血罐 (34337, MaxCharge=20000) -> restores HP to FullHP and deducts actual used charge
 		p1.CurHP = 10;
 		p1.Inv.AddItem((ushort)34337, 1);
 		byte sCan = FindSlot(p1, 34337);
+		int usedCan = Math.Min(p1.FullHP - 10, 20000);
+		int remCan = 20000 - usedCan;
 		p1.Inv.onItemUsed(sCan, 0, 1);
-		Assert(CountItem(p1, 34337) == 0 && p1.CurHP == p1.FullHP,
-			"34337 restored HP to FullHP (" + p1.FullHP + ")");
+		Assert(((remCan > 0) ? (CountItem(p1, 34337) == 1 && p1.Inv[sCan].Charge == remCan) : (CountItem(p1, 34337) == 0)) && p1.CurHP == 10 + usedCan,
+			"34337 restored HP to " + p1.CurHP + " (remCharge=" + p1.Inv[sCan].Charge + ", expected=" + remCan + ")");
 	}
 
 	public static void T39_World_ClientStackableSync(Phase4Ctx c)
@@ -2832,24 +2834,30 @@ static partial class Phase4Tests
 
 		p1.CurHP = 1;
 		p1.Inv.AddItem((ushort)34330, 1);
+		byte s34330 = FindSlot(p1, 34330);
+		int used34330 = Math.Min(p1.FullHP - 1, 5000);
+		int rem34330 = 5000 - used34330;
 		DrainOutgoingPackets(p1);
-		p1.Inv.onItemUsed(FindSlot(p1, 34330), 0, 1);
-		Assert(CountItem(p1, 34330) == 0 && p1.CurHP == Math.Min(p1.FullHP, 5001) && HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"103f 34330 restored HP up to FullHP and consumed");
+		p1.Inv.onItemUsed(s34330, 0, 1);
+		Assert(((rem34330 > 0) ? (CountItem(p1, 34330) == 1 && p1.Inv[s34330].Charge == rem34330) : (CountItem(p1, 34330) == 0)) && p1.CurHP == 1 + used34330 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103f 34330 restored HP up to FullHP with remaining Charge=" + rem34330);
 
 		// 5. SP potions (34282 full-SP guard + low-SP restore)
 		p1.CurSP = p1.FullSP;
 		p1.Inv.AddItem((ushort)34282, 1);
+		byte s34282 = FindSlot(p1, 34282);
 		DrainOutgoingPackets(p1);
-		p1.Inv.onItemUsed(FindSlot(p1, 34282), 0, 1);
-		Assert(CountItem(p1, 34282) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+		p1.Inv.onItemUsed(s34282, 0, 1);
+		Assert(CountItem(p1, 34282) == 1 && p1.Inv[s34282].Charge == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
 			"103g 34282 did not consume when SP is full");
 
 		p1.CurSP = 0;
+		int used34282 = Math.Min(p1.FullSP, 10000);
+		int rem34282 = 10000 - used34282;
 		DrainOutgoingPackets(p1);
-		p1.Inv.onItemUsed(FindSlot(p1, 34282), 0, 1);
-		Assert(CountItem(p1, 34282) == 0 && p1.CurSP == Math.Min(p1.FullSP, 10000) && HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"103h 34282 restored SP up to FullSP and consumed");
+		p1.Inv.onItemUsed(s34282, 0, 1);
+		Assert(((rem34282 > 0) ? (CountItem(p1, 34282) == 1 && p1.Inv[s34282].Charge == rem34282) : (CountItem(p1, 34282) == 0)) && p1.CurSP == used34282 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103h 34282 restored SP up to FullSP with remaining Charge=" + rem34282);
 	}
 
 	public static void T104_Mall_PeaceRamenMemoryChipAndSatelliteLocator(Phase4Ctx c)
@@ -3900,7 +3908,13 @@ static partial class Phase4Tests
 				if (raw != null && raw.Length >= 15 && raw[4] == 8 && raw[5] == 2 && raw[6] == 4 && raw[9] == 25) hasPetHpStat = true;
 			}
 			Assert(pet.CurHP == 1473, "170b Mall HP potion healed target pet to FullHP (1473), got " + pet.CurHP);
-			Assert(p1.Inv[hpSlot] != null && p1.Inv[hpSlot].Ammt == 1, "170b Mall HP potion consumed 1 item");
+			Assert(p1.Inv[hpSlot] != null && p1.Inv[hpSlot].Ammt == 1 && p1.Inv[hpSlot].Charge == 0, "170b Mall HP potion split 1 full bottle from stack");
+			byte openedHpSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (s != hpSlot && p1.Inv[s] != null && p1.Inv[s].ItemID == 34281 && p1.Inv[s].Charge == 10000 - 321) { openedHpSlot = s; break; }
+			}
+			Assert(openedHpSlot >= 1 && p1.Inv[openedHpSlot].Ammt == 1, "170b Mall HP potion created opened bottle with Charge=9679");
 			Assert(hasHpUnlock && hasPetHpStat, "170b Mall HP potion sent AC 23,15 unlock and AC 8,2 pet HP stat");
 
 			// Using again when pet HP is already full should NOT consume item
@@ -3921,7 +3935,13 @@ static partial class Phase4Tests
 				if (raw != null && raw.Length >= 15 && raw[4] == 8 && raw[5] == 2 && raw[6] == 4 && raw[9] == 26) hasPetSpStat = true;
 			}
 			Assert(pet.CurSP == 688, "170b Mall SP potion healed target pet to FullSP (688), got " + pet.CurSP);
-			Assert(p1.Inv[spSlot] != null && p1.Inv[spSlot].Ammt == 1, "170b Mall SP potion consumed 1 item");
+			Assert(p1.Inv[spSlot] != null && p1.Inv[spSlot].Ammt == 1 && p1.Inv[spSlot].Charge == 0, "170b Mall SP potion split 1 full bottle from stack");
+			byte openedSpSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (s != spSlot && p1.Inv[s] != null && p1.Inv[s].ItemID == 34282 && p1.Inv[s].Charge == 10000 - 486) { openedSpSlot = s; break; }
+			}
+			Assert(openedSpSlot >= 1 && p1.Inv[openedSpSlot].Ammt == 1, "170b Mall SP potion created opened bottle with Charge=9514");
 			Assert(hasSpUnlock && hasPetSpStat, "170b Mall SP potion sent AC 23,15 unlock and AC 8,2 pet SP stat");
 		}
 		finally
@@ -4168,4 +4188,212 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T176_Mall_PotionCanisterStackSplitChargeAndDbPersist(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 176] Mall Potion/Canister/Refill Stack-Split, Charge Pool, MoveItem Swap & DB Persistence");
+
+		ushort prevCon = p1.Con;
+		ushort prevWis = p1.Wis;
+		try
+		{
+			// Ensure player has enough FullHP (>= 500) and FullSP (>= 300) for exact delta assertions
+			p1.SetBaseStat((byte)29, (ushort)200);
+			p1.SetBaseStat((byte)33, (ushort)200);
+			p1.FillHP();
+			p1.FillSP();
+			Assert(p1.FullHP > 500 && p1.FullSP > 300,
+				"176a Player stats ready (FullHP=" + p1.FullHP + ", FullSP=" + p1.FullSP + ")");
+
+			// 0. Verify all 16 canister/refill IDs are registered in TryGetCanisterSpec, IsKnownFunctionalItem & Stackable
+			ushort[] all16Ids = new ushort[]
+			{
+				34330, 34281, 34335, 34283, 34337, 34285, 34339, 34298,
+				34331, 34282, 34336, 34284, 34338, 34286, 34340, 34299
+			};
+			for (int i = 0; i < all16Ids.Length; i++)
+			{
+				bool specSp;
+				int specMax;
+				Assert(MallBoxHelper.TryGetCanisterSpec(all16Ids[i], out specSp, out specMax) && specMax > 0,
+					"176a TryGetCanisterSpec registered " + all16Ids[i]);
+				Assert(MallBoxHelper.IsKnownFunctionalItem(all16Ids[i]),
+					"176a IsKnownFunctionalItem includes " + all16Ids[i]);
+				Item probe = new Item(c.ItemDat.GetItemByID(all16Ids[i]));
+				Assert(probe.Stackable, "176a Unopened canister " + all16Ids[i] + " is Stackable");
+			}
+
+			// 1. Two AddItem(34281, 3) calls stack into 1 slot with Ammt==6, Charge==0
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)34281, 3);
+			p1.Inv.AddItem((ushort)34281, 3);
+			byte stackSlot = FindSlot(p1, 34281);
+			Assert(stackSlot == 1 && p1.Inv[stackSlot].Ammt == 6 && p1.Inv[stackSlot].Charge == 0 && p1.Inv.FilledCount == 1,
+				"176b Two AddItem(34281, 3) stacked into slot 1 (Ammt=6, Charge=0)");
+
+			// 2. Player missing 300 HP uses stack -> original slot Ammt==5, Charge==0; empty slot gets opened bottle Ammt==1, Charge==9700
+			p1.CurHP = p1.FullHP - 300;
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(stackSlot, 0, 1);
+			List<byte[]> splitPkts = DrainOutgoingPackets(p1);
+			byte openedSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (s != stackSlot && p1.Inv[s].ItemID == 34281 && p1.Inv[s].Charge > 0) { openedSlot = s; break; }
+			}
+			bool hasSplitMove10 = false;
+			for (int i = 0; i < splitPkts.Count; i++)
+			{
+				byte[] raw = splitPkts[i];
+				if (raw != null && raw.Length >= 9 && raw[4] == 23 && raw[5] == 10 && raw[6] == stackSlot && raw[7] == 1 && raw[8] == openedSlot) hasSplitMove10 = true;
+			}
+			Assert(p1.CurHP == p1.FullHP && p1.Inv[stackSlot].Ammt == 5 && p1.Inv[stackSlot].Charge == 0,
+				"176c Stack split reduced full stack to Ammt=5, Charge=0 and healed 300 HP");
+			Assert(openedSlot >= 1 && p1.Inv[openedSlot].Ammt == 1 && p1.Inv[openedSlot].Charge == 9700 && !p1.Inv[openedSlot].Stackable,
+				"176c Opened bottle placed at slot " + openedSlot + " (Ammt=1, Charge=9700, non-stackable)");
+			Assert(hasSplitMove10 && HasAC23Unlock15(splitPkts),
+				"176c Split emitted native AC 23,10 (from=" + stackSlot + ", qty=1, to=" + openedSlot + ") + AC 23,15");
+
+			// 3. Using opened bottle on full-HP player does NOT deduct charge or consume
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(openedSlot, 0, 1);
+			Assert(p1.Inv[openedSlot].Ammt == 1 && p1.Inv[openedSlot].Charge == 9700 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"176d Full-HP player did not deduct charge from opened bottle");
+
+			// 4. Using same opened bottle on pet missing 500 HP heals pet 500 HP -> Charge becomes 9200
+			PetData pet = new PetData
+			{
+				NpcID = 14001,
+				Name = "CanisterPet",
+				Level = 50,
+				Con = 100,
+				Wis = 50
+			};
+			pet.FullRestore();
+			Assert(pet.FullHP > 600, "176e Pet FullHP > 600 (" + pet.FullHP + ")");
+			Assert(p1.AddPet(pet, false), "176e Added pet");
+			pet.CurHP = pet.FullHP - 500;
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(openedSlot, pet.Slot, 1);
+			Assert(pet.CurHP == pet.FullHP && p1.Inv[openedSlot].Ammt == 1 && p1.Inv[openedSlot].Charge == 9200 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"176e Pet healed 500 HP and opened bottle Charge dropped 9700 -> 9200");
+
+			// 5. AddItem(34281, 1) must NOT merge into opened bottle; stacks onto original full stack (Ammt -> 6)
+			p1.Inv.AddItem((ushort)34281, 1);
+			Assert(p1.Inv[stackSlot].Ammt == 6 && p1.Inv[stackSlot].Charge == 0 && p1.Inv[openedSlot].Ammt == 1 && p1.Inv[openedSlot].Charge == 9200,
+				"176f New full 34281 stacked onto full stack (Ammt=6) without touching opened bottle (Charge=9200)");
+
+			// 6. MoveItem dragging opened bottle onto full stack swaps positions without merging, preserving Charge==9200
+			p1.Inv.MoveItem(openedSlot, stackSlot, 1);
+			Assert(p1.Inv[stackSlot].ItemID == 34281 && p1.Inv[stackSlot].Ammt == 1 && p1.Inv[stackSlot].Charge == 9200,
+				"176g MoveItem swapped opened bottle (Charge=9200) into slot " + stackSlot);
+			Assert(p1.Inv[openedSlot].ItemID == 34281 && p1.Inv[openedSlot].Ammt == 6 && p1.Inv[openedSlot].Charge == 0,
+				"176g MoveItem swapped full stack (Ammt=6, Charge=0) into slot " + openedSlot);
+			// Swap slot variables to match new positions
+			byte newOpenedSlot = stackSlot;
+			byte newFullSlot = openedSlot;
+
+			// 7. Full bag (50/50): using Ammt>1 full stack rejects split without consuming; using Ammt==1 full bottle opens in place
+			// Put a single full 34330 in slot 3, fill slots 4..50 with non-stackable 34163
+			InvItem singleCan = new InvItem();
+			singleCan.CopyFrom(c.ItemDat.GetItemByID(34330));
+			singleCan.Ammt = 1;
+			singleCan.Charge = 0;
+			Assert(p1.Inv.AddItem(singleCan, 3, false) == 1, "176h Placed single full 34330 in slot 3");
+			for (byte s = 4; s <= 50; s++)
+			{
+				InvItem filler = new InvItem();
+				filler.CopyFrom(c.ItemDat.GetItemByID(34163));
+				filler.Ammt = 1;
+				p1.Inv.AddItem(filler, s, false);
+			}
+			Assert(p1.Inv.FindFirstEmptySlot() == 0 && p1.Inv.unFilledCount == 0, "176h Bag is 50/50 full");
+
+			p1.CurHP = p1.FullHP - 100;
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(newFullSlot, 0, 1);
+			Assert(p1.Inv[newFullSlot].Ammt == 6 && p1.Inv[newFullSlot].Charge == 0 && p1.CurHP == p1.FullHP - 100 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"176h Full bag rejected splitting Ammt>1 full stack without consuming");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(3, 0, 1);
+			Assert(p1.CurHP == p1.FullHP && p1.Inv[3].ItemID == 34330 && p1.Inv[3].Ammt == 1 && p1.Inv[3].Charge == 4900 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"176h Full bag allowed opening single Ammt==1 bottle in place (Charge=4900)");
+
+			// 8. Drain opened bottle to 0 removes slot + verify 34298 (2,000,000 HP) & 34299 (2,000,000 SP) refills
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)34281, 1);
+			byte drainSlot = FindSlot(p1, 34281);
+			p1.Inv[drainSlot].Charge = 150;
+			p1.CurHP = p1.FullHP - 200;
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(drainSlot, 0, 1);
+			Assert(p1.CurHP == p1.FullHP - 50 && p1.Inv[drainSlot].ItemID == 0 && p1.Inv[drainSlot].Charge == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"176i Depleted opened 34281 healed remaining 150 HP and removed slot");
+
+			p1.Inv.AddItem((ushort)34298, 1);
+			byte refillHpSlot = FindSlot(p1, 34298);
+			p1.CurHP = p1.FullHP - 200;
+			p1.Inv.onItemUsed(refillHpSlot, 0, 1);
+			Assert(p1.CurHP == p1.FullHP && p1.Inv[refillHpSlot].Ammt == 1 && p1.Inv[refillHpSlot].Charge == 1999800,
+				"176i 34298 (2M HP refill) opened in place with Charge=1999800");
+			p1.Inv[refillHpSlot].Charge = 100;
+			p1.CurHP = p1.FullHP - 200;
+			p1.Inv.onItemUsed(refillHpSlot, 0, 1);
+			Assert(p1.CurHP == p1.FullHP - 100 && p1.Inv[refillHpSlot].ItemID == 0,
+				"176i 34298 removed cleanly when depleted to 0");
+
+			p1.Inv.AddItem((ushort)34299, 1);
+			byte refillSpSlot = FindSlot(p1, 34299);
+			p1.CurSP = p1.FullSP - 100;
+			p1.Inv.onItemUsed(refillSpSlot, 0, 1);
+			Assert(p1.CurSP == p1.FullSP && p1.Inv[refillSpSlot].Ammt == 1 && p1.Inv[refillSpSlot].Charge == 1999900,
+				"176i 34299 (2M SP refill) opened in place with Charge=1999900");
+			p1.Inv[refillSpSlot].Charge = 50;
+			p1.CurSP = p1.FullSP - 100;
+			p1.Inv.onItemUsed(refillSpSlot, 0, 1);
+			Assert(p1.CurSP == p1.FullSP - 50 && p1.Inv[refillSpSlot].ItemID == 0,
+				"176i 34299 removed cleanly when depleted to 0");
+
+			// 9. DB persistence round-trip (WritePlayer -> LoadFinalData) restores Charge > 0 and Charge == 0 accurately
+			c.Cdb.EnsureInventoryChargeColumn();
+			c.Cdb.EnsureInventoryChargeColumn();
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)34281, 4); // slot 1: full stack Charge==0
+			InvItem dbOpened1 = new InvItem();
+			dbOpened1.CopyFrom(c.ItemDat.GetItemByID(34281));
+			dbOpened1.Ammt = 1;
+			dbOpened1.Charge = 7654;
+			Assert(p1.Inv.AddItem(dbOpened1, 2, false) == 1, "176j Placed opened 34281 (Charge=7654) in slot 2");
+			InvItem dbOpened2 = new InvItem();
+			dbOpened2.CopyFrom(c.ItemDat.GetItemByID(34298));
+			dbOpened2.Ammt = 1;
+			dbOpened2.Charge = 1999123;
+			Assert(p1.Inv.AddItem(dbOpened2, 3, false) == 1, "176j Placed opened 34298 (Charge=1999123) in slot 3");
+
+			Assert(c.Cdb.WritePlayer(c.Cid1, p1, true), "176j WritePlayer persisted inventory with Charge column");
+			Player pReload = CreateTestPlayer(c.Cid1, p1.CharName, c.ItemDat);
+			c.Gdb.LoadFinalData(pReload);
+			Assert(pReload.Inv[1].ItemID == 34281 && pReload.Inv[1].Ammt == 4 && pReload.Inv[1].Charge == 0,
+				"176j Reloaded full stack slot 1 (Ammt=4, Charge=0)");
+			Assert(pReload.Inv[2].ItemID == 34281 && pReload.Inv[2].Ammt == 1 && pReload.Inv[2].Charge == 7654,
+				"176j Reloaded opened 34281 slot 2 (Ammt=1, Charge=7654)");
+			Assert(pReload.Inv[3].ItemID == 34298 && pReload.Inv[3].Ammt == 1 && pReload.Inv[3].Charge == 1999123,
+				"176j Reloaded opened 34298 slot 3 (Ammt=1, Charge=1999123)");
+
+			// Verify post-reload stacking protection
+			pReload.Inv.AddItem((ushort)34281, 1);
+			Assert(pReload.Inv[1].Ammt == 5 && pReload.Inv[1].Charge == 0 && pReload.Inv[2].Ammt == 1 && pReload.Inv[2].Charge == 7654,
+				"176j Post-reload AddItem stacked onto full stack (slot 1) without merging into opened bottle (slot 2)");
+		}
+		finally
+		{
+			ClearBag(p1);
+			p1.SetBaseStat((byte)29, prevCon);
+			p1.SetBaseStat((byte)33, prevWis);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

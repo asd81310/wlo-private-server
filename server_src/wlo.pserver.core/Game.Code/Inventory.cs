@@ -58,7 +58,7 @@ namespace Game.Code
 					Dictionary<byte, uint[]> dictionary = new Dictionary<byte, uint[]>();
 					for (byte b = 1; b < 51; b++)
 					{
-						dictionary.Add(b, new uint[8]
+						dictionary.Add(b, new uint[9]
 						{
 							this[b].ItemID,
 							this[b].Damage,
@@ -67,7 +67,8 @@ namespace Game.Code
 							this[b].SocketID,
 							this[b].BombID,
 							this[b].SewID,
-							this[b].Forge
+							this[b].Forge,
+							(uint)(this[b].Charge > 0 ? this[b].Charge : 0)
 						});
 					}
 					return dictionary;
@@ -157,6 +158,21 @@ namespace Game.Code
 		public bool onItemPickedUp_fromMap(Item item)
 		{
 			return AddItem(item, 0) > 0;
+		}
+
+		public byte FindFirstEmptySlot()
+		{
+			lock (mylock)
+			{
+				for (byte b = 1; b < 51; b++)
+				{
+					if (this[b].ItemID == 0 && this[b].Parent == 0)
+					{
+						return b;
+					}
+				}
+				return 0;
+			}
 		}
 
 		public bool ContainsItem(ushort ItemID)
@@ -400,11 +416,11 @@ namespace Game.Code
 
 				// Two-pass stacking when at == 0 && item.Stackable (matches client FUN_00822b00):
 				// Pass 1: stack onto existing matching slots first across 1..50
-				if (at == 0 && item.Stackable)
+				if (at == 0 && item.Stackable && item.Charge == 0)
 				{
 					for (byte b = 1; b < 51 && remaining > 0; b++)
 					{
-						if (this[b].ItemID == item.ItemID && this[b].Parent == 0 && this[b].SpaceLeft > 0)
+						if (this[b].ItemID == item.ItemID && this[b].Parent == 0 && this[b].Charge == 0 && this[b].SpaceLeft > 0)
 						{
 							byte add = (byte)Math.Min(remaining, this[b].SpaceLeft);
 							this[b].Ammt += add;
@@ -455,7 +471,7 @@ namespace Game.Code
 								break;
 							}
 						}
-						else if (item.Stackable && this[b].ItemID == item.ItemID && this[b].SpaceLeft > 0)
+						else if (item.Stackable && item.Charge == 0 && this[b].ItemID == item.ItemID && this[b].Charge == 0 && this[b].SpaceLeft > 0)
 						{
 							this[b].Ammt++;
 							placedHere++;
@@ -512,11 +528,13 @@ namespace Game.Code
 				ushort[] simId = new ushort[51];
 				byte[] simAmt = new byte[51];
 				byte[] simParent = new byte[51];
+				int[] simCharge = new int[51];
 				for (byte s = 1; s < 51; s++)
 				{
 					simId[s] = this[s].ItemID;
 					simAmt[s] = this[s].Ammt;
 					simParent[s] = this[s].Parent;
+					simCharge[s] = this[s].Charge;
 				}
 				foreach (KeyValuePair<ushort, int> entry in entries)
 				{
@@ -543,7 +561,7 @@ namespace Game.Code
 					{
 						for (byte b = 1; b < 51 && remaining > 0; b++)
 						{
-							if (simId[b] == entry.Key && simParent[b] == 0 && simAmt[b] < 50)
+							if (simId[b] == entry.Key && simParent[b] == 0 && simCharge[b] == 0 && simAmt[b] < 50)
 							{
 								int add = Math.Min(remaining, 50 - simAmt[b]);
 								simAmt[b] += (byte)add;
@@ -583,6 +601,7 @@ namespace Game.Code
 							continue;
 						}
 						simId[b] = entry.Key;
+						simCharge[b] = 0;
 						int add = stackable ? Math.Min(remaining, 50) : 1;
 						simAmt[b] = (byte)add;
 						remaining -= add;
@@ -630,11 +649,47 @@ namespace Game.Code
 					return;
 				}
 				byte actual = Math.Min(ammt, this[from].Ammt);
-				if (this[to].ItemID != 0 && !(this[from].Stackable && this[to].ItemID == this[from].ItemID && this[to].Parent == 0 && this[to].SpaceLeft > 0))
+				bool canStack = this[from].Stackable && this[from].Charge == 0 &&
+					this[to].ItemID == this[from].ItemID && this[to].Parent == 0 &&
+					this[to].Charge == 0 && this[to].SpaceLeft > 0;
+				if (this[to].ItemID != 0 && !canStack)
 				{
+					// Swap 1x1 slots when moving a full stack involving an opened canister (Charge > 0)
+					// (prevents opened canisters from merging with full stacks or other opened canisters,
+					// while keeping normal full-stack merge rejection intact for regular Charge == 0 stacks)
+					bool hasOpenedCharge = (this[from].Charge > 0 || this[to].Charge > 0);
+					bool canSwap = hasOpenedCharge &&
+						this[to].Parent == 0 &&
+						actual == this[from].Ammt &&
+						Math.Max(1, this[from].Width) == 1 && Math.Max(1, this[from].Height) == 1 &&
+						Math.Max(1, this[to].Width) == 1 && Math.Max(1, this[to].Height) == 1;
+					if (!canSwap)
+					{
+						return;
+					}
+					InvItem tmpFrom = new InvItem();
+					tmpFrom.CopyFrom(this[from]);
+					tmpFrom.Parent = 0;
+					InvItem tmpTo = new InvItem();
+					tmpTo.CopyFrom(this[to]);
+					tmpTo.Parent = 0;
+					this[from].CopyFrom(tmpTo);
+					this[from].Parent = 0;
+					this[to].CopyFrom(tmpFrom);
+					this[to].Parent = 0;
+					if (owner != null)
+					{
+						SendPacket swapPacket = new SendPacket(17652);
+						swapPacket.Pack8(23);
+						swapPacket.Pack8(10);
+						swapPacket.Pack8(from);
+						swapPacket.Pack8(actual);
+						swapPacket.Pack8(to);
+						owner.Send(swapPacket);
+					}
 					return;
 				}
-				if (this[to].ItemID == this[from].ItemID && this[from].Stackable)
+				if (canStack)
 				{
 					int space = this[to].SpaceLeft;
 					if (space <= 0)
@@ -829,7 +884,7 @@ namespace Game.Code
 				InvItem anchor = this[cell];
 				if (anchor.ItemID != 0)
 				{
-					return item.Stackable && anchor.ItemID == item.ItemID && anchor.Parent == 0 && anchor.SpaceLeft > 0;
+					return item.Stackable && item.Charge == 0 && anchor.ItemID == item.ItemID && anchor.Parent == 0 && anchor.Charge == 0 && anchor.SpaceLeft > 0;
 				}
 				for (int i = 0; i < h; i++)
 				{

@@ -27,6 +27,8 @@ namespace Game.Code
 
 		private byte forge;
 
+		private int charge;
+
 		public static Func<ushort, PhxItemInfo> ItemResolver;
 
 		public static Func<ushort, bool?> StackableResolver;
@@ -103,6 +105,12 @@ namespace Game.Code
 		{
 			get { return forge; }
 			set { SetField(ref forge, value, "Forge"); }
+		}
+
+		public int Charge
+		{
+			get { return charge; }
+			set { SetField(ref charge, value, "Charge"); }
 		}
 
 		public eItemType Type
@@ -259,6 +267,10 @@ namespace Game.Code
 				{
 					return false;
 				}
+				if (charge > 0)
+				{
+					return false;
+				}
 				if (StackableResolver != null)
 				{
 					bool? resolved = StackableResolver(data.ItemID);
@@ -332,6 +344,7 @@ namespace Game.Code
 			bombId = 0;
 			sewId = 0;
 			forge = 0;
+			charge = 0;
 		}
 
 		public void CopyFrom(Item i)
@@ -347,6 +360,7 @@ namespace Game.Code
 				bombId = i.BombID;
 				sewId = i.SewID;
 				forge = i.Forge;
+				charge = i.Charge;
 			}
 			else
 			{
@@ -370,6 +384,7 @@ namespace Game.Code
 			bombId = 0;
 			sewId = 0;
 			forge = 0;
+			charge = 0;
 		}
 	}
 }

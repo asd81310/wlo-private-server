@@ -81,8 +81,15 @@ namespace DataBase
 							invItem.Damage = dmgVal;
 							invItem.SocketID = sockVal;
 							invItem.BombID = bombVal;
+							int chargeVal = 0;
+							if (dataTable.Columns.Contains("charge") && dataTable.Rows[i]["charge"] != DBNull.Value)
+							{
+								int.TryParse(dataTable.Rows[i]["charge"].ToString(), out chargeVal);
+							}
+							if (chargeVal < 0) chargeVal = 0;
 							invItem.SewID = sewVal;
 							invItem.Forge = forgeVal;
+							invItem.Charge = chargeVal;
 							c.Inv[slotPos].CopyFrom(invItem);
 						}
 						catch (Exception ex)
@@ -113,8 +120,15 @@ namespace DataBase
 							invItem.Damage = dmgVal;
 							invItem.SocketID = sockVal;
 							invItem.BombID = bombVal;
+							int chargeVal = 0;
+							if (dataTable.Columns.Contains("charge") && dataTable.Rows[i]["charge"] != DBNull.Value)
+							{
+								int.TryParse(dataTable.Rows[i]["charge"].ToString(), out chargeVal);
+							}
+							if (chargeVal < 0) chargeVal = 0;
 							invItem.SewID = sewVal;
 							invItem.Forge = forgeVal;
+							invItem.Charge = chargeVal;
 							c.Storage[slotPos].CopyFrom(invItem);
 						}
 						catch (Exception ex)

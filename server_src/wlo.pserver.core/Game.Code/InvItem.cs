@@ -6,7 +6,7 @@ namespace Game.Code
 		{
 			get
 			{
-				if (base.Stackable)
+				if (base.Stackable && base.Charge == 0)
 				{
 					return 50 - base.Ammt;
 				}

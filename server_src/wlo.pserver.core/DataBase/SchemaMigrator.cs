@@ -110,6 +110,12 @@ namespace DataBase
 				"Ensure characters.bankGold column exists",
 				"ALTER TABLE characters ADD COLUMN bankGold INT UNSIGNED NOT NULL DEFAULT 0;",
 				"ALTER TABLE characters ADD COLUMN bankGold INTEGER NOT NULL DEFAULT 0;",
+				true),
+			new MigrationStep(
+				"015_inventory_charge",
+				"Ensure inventory.charge column exists",
+				"ALTER TABLE inventory ADD COLUMN charge INT NOT NULL DEFAULT 0;",
+				"ALTER TABLE inventory ADD COLUMN charge INTEGER NOT NULL DEFAULT 0;",
 				true)
 		};
 
