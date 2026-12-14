@@ -2973,12 +2973,17 @@ namespace Server
 			}
 		}
 
-		public static long CalcPetMobBaseExp(int mobLevel)
+		public static long CalcMobBaseExp(int mobLevel)
 		{
 			int lv = Math.Max(1, mobLevel);
 			long linear = (long)lv * 25L + 15L;
 			long scaled = (long)lv * (long)lv * 2L + (long)lv * 20L + 15L;
 			return Math.Max(linear, scaled);
+		}
+
+		public static long CalcPetMobBaseExp(int mobLevel)
+		{
+			return CalcMobBaseExp(mobLevel);
 		}
 
 		private static void FinishBattle(BattleSession session, bool won, bool fled)
@@ -3010,11 +3015,11 @@ namespace Server
 			int goldGain = 0;
 			foreach (MobFighter m in session.Mobs)
 			{
-				expGain += (long)m.Level * 25L + 15L;
-				petBaseExp += CalcPetMobBaseExp(m.Level);
+				long mobExp = CalcMobBaseExp(m.Level);
+				expGain += mobExp;
+				petBaseExp += mobExp;
 				goldGain += m.Level * 5 + 3;
 			}
-			if (petBaseExp < expGain) petBaseExp = expGain;
 
 			bool dropsAwarded = false;
 			for (int i = 0; i < session.Participants.Count; i++)

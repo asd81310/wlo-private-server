@@ -1167,15 +1167,24 @@ namespace Server
 			{
 				// Stat reset / reallocation scrolls
 				case 34089: case 34122: case 34137: case 34139:
-				// EXP capsules (% and fixed)
+				// EXP capsules (% and fixed - player)
 				case 34136: case 34145: case 34086:
 				case 34443: case 34061: case 34062: case 34063: case 34064: case 34065: case 34419:
+				case 34436: case 34439: case 34434: case 34444:
+				case 34429: case 34430: case 34431: case 34432: case 34433:
 				case 34437: case 34503: case 34605: case 34453:
-				// EXP potions & statues
-				case 34146: case 34108: case 34147: case 34131: case 34185:
+				// Pet EXP pills (% and fixed)
+				case 34138: case 34440: case 34090: case 34091: case 34092: case 34093: case 34094: case 34095:
+				case 34438: case 34504: case 34606: case 34420: case 34454:
+				// EXP potions, holy waters & statues
+				case 34099: case 34100: case 34101: case 34124: case 34087: case 34191:
+				case 34107: case 34108: case 34109: case 34110: case 34111: case 34112:
+				case 34113: case 34114: case 34115: case 34116: case 34123: case 34173:
+				case 34457: case 34458: case 34459: case 34460:
+				case 34140: case 34146: case 34147: case 34131: case 34185:
 				case 34143: case 34186: case 34144: case 34187: case 34188:
-				case 34189: case 34190: case 34101:
-				case 34087: case 34191:
+				case 34189: case 34190:
+				case 34461: case 34462: case 34463: case 34464:
 				// Amity jellies & general riceballs
 				case 34119: case 34120: case 34121:
 				case 34014: case 34070: case 34096: case 34097: case 34098: case 34126:
@@ -2770,26 +2779,28 @@ namespace Server
 				return true;
 			}
 
-			// 1. EXP Capsules (% and fixed)
+			// 1. EXP Capsules (% and fixed - player)
 			int expPct = 0;
 			switch (iid)
 			{
-				case 34136: expPct = 1; break;
-				case 34145: expPct = 2; break;
-				case 34086: expPct = 3; break;
-				case 34443: expPct = 4; break;
-				case 34061: expPct = 5; break;
-				case 34062: case 34419: expPct = 10; break;
-				case 34063: expPct = 15; break;
-				case 34064: expPct = 20; break;
-				case 34065: expPct = 25; break;
+				case 34136: case 34436: expPct = 1; break;
+				case 34145: case 34439: expPct = 2; break;
+				case 34086: case 34434: expPct = 3; break;
+				case 34443: case 34444: expPct = 4; break;
+				case 34061: case 34429: expPct = 5; break;
+				case 34062: case 34430: expPct = 10; break;
+				case 34063: case 34431: expPct = 15; break;
+				case 34064: case 34432: expPct = 20; break;
+				case 34065: case 34433: expPct = 25; break;
 			}
 			long fixedExp = 0L;
+			bool playerCapLv99Unreborn = false;
 			switch (iid)
 			{
-				case 34437: fixedExp = 50000L; break;
+				case 34437: fixedExp = 50000L; playerCapLv99Unreborn = true; break;
 				case 34503: fixedExp = 100000L; break;
 				case 34605: fixedExp = 120000L; break;
+				case 34419: fixedExp = 2600000L; playerCapLv99Unreborn = true; break;
 				case 34453: fixedExp = 5000000L; break;
 			}
 			if (expPct > 0 || fixedExp > 0L)
@@ -2798,6 +2809,12 @@ namespace Server
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
 					SendChatNotice(r, "[道具] 等級已達上限，無法使用經驗膠囊！");
+					return true;
+				}
+				if (playerCapLv99Unreborn && (r.Reborn || r.Level > 99))
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[道具] {0} 限 99 等（含）以下未轉職角色使用！", ResolveItemName(iid)));
 					return true;
 				}
 				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
@@ -2819,25 +2836,109 @@ namespace Server
 				return true;
 			}
 
-			// 2. EXP Potions & 菩薩像 (34087 泥菩薩, 34101 金菩薩卷, 34191 金菩薩像)
+			// 1b. Pet EXP Pills (% and fixed - 經驗藥丸)
+			int petExpPct = 0;
+			switch (iid)
+			{
+				case 34138: petExpPct = 1; break;  // 1%經驗藥丸
+				case 34440: petExpPct = 2; break;  // 2%經驗藥丸
+				case 34090: petExpPct = 3; break;  // 3%經驗藥丸
+				case 34091: petExpPct = 5; break;  // 5%經驗藥丸
+				case 34092: petExpPct = 10; break; // 10%經驗藥丸
+				case 34093: petExpPct = 15; break; // 15%經驗藥丸
+				case 34094: petExpPct = 20; break; // 20%經驗藥丸
+				case 34095: petExpPct = 25; break; // 25%經驗藥丸
+			}
+			long petFixedExp = 0L;
+			bool petCapLv99 = false;
+			switch (iid)
+			{
+				case 34438: petFixedExp = 50000L; petCapLv99 = true; break;   // 5萬經驗藥丸 (限99等含以下)
+				case 34504: petFixedExp = 100000L; break;                     // 10萬經驗藥丸
+				case 34606: petFixedExp = 120000L; break;                     // 12萬經驗藥丸
+				case 34420: petFixedExp = 2600000L; petCapLv99 = true; break; // 大經驗藥丸 (260萬, 限99等含以下)
+				case 34454: petFixedExp = 5000000L; break;                    // 500萬經驗藥丸
+			}
+			if (petExpPct > 0 || petFixedExp > 0L)
+			{
+				PetData targetPet = (useTarget >= 1 && useTarget <= 4)
+					? r.GetPet(useTarget)
+					: ((r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4) ? r.GetPet(r.ActivePetSlot) : null);
+				if (targetPet == null || targetPet.NpcID == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[道具] 請對目標夥伴使用經驗藥丸，或先設定出戰夥伴！");
+					return true;
+				}
+				if (targetPet.Level >= PetData.MaxLevel)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[道具] {0} 等級已達上限，無法使用經驗藥丸！", targetPet.Name));
+					return true;
+				}
+				if (petCapLv99 && targetPet.Level > 99)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[道具] {0} 限 99 等（含）以下寵物使用！", ResolveItemName(iid)));
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				long petGain;
+				if (petExpPct > 0)
+				{
+					long levelSpan = PetData.ExpForLevel(targetPet.Level + 1, targetPet.Reborn) - PetData.ExpForLevel(targetPet.Level, targetPet.Reborn);
+					if (levelSpan < 1L) levelSpan = 1L;
+					petGain = Math.Max(1L, levelSpan * (long)petExpPct / 100L);
+				}
+				else
+				{
+					petGain = petFixedExp;
+				}
+				byte prevPetLv = targetPet.Level;
+				bool petLeveled = targetPet.GainExp(petGain);
+				r.SendPetAllStats(targetPet);
+				r.SavePetsNow();
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				if (petLeveled && targetPet.Level > prevPetLv)
+				{
+					SendChatNotice(r, string.Format("[道具] 使用 {0}，{1} 獲得 {2} 經驗值並升至 Lv.{3}！",
+						ResolveItemName(iid), targetPet.Name, petGain, targetPet.Level));
+				}
+				else
+				{
+					SendChatNotice(r, string.Format("[道具] 使用 {0}，{1} 獲得 {2} 經驗值！",
+						ResolveItemName(iid), targetPet.Name, petGain));
+				}
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 2. EXP Potions, Holy Waters & 菩薩卷/像
 			double expMult = 0.0;
 			int hours = 2;
 			switch (iid)
 			{
 				case 34087: expMult = 1.5; hours = 4; break; // 泥菩薩
-				case 34146: case 34108: expMult = 2.0; break;
-				case 34147: expMult = 2.5; break;
-				case 34131: expMult = 3.0; break;
-				case 34185: expMult = 3.5; break;
-				case 34143: expMult = 4.0; break;
-				case 34186: expMult = 4.5; break;
-				case 34144: expMult = 5.0; break;
-				case 34187: expMult = 5.5; break;
-				case 34188: expMult = 6.0; break;
-				case 34189: expMult = 8.0; break;
-				case 34190: expMult = 10.0; break;
+				case 34099: case 34124: expMult = 2.0; hours = 2; break; // 銅菩薩卷 / 銅菩薩像
+				case 34100: expMult = 2.0; hours = 4; break; // 銀菩薩卷
 				case 34101: expMult = 2.0; hours = 8; break; // 金菩薩卷
 				case 34191: expMult = 2.0; hours = 12; break; // 金菩薩像
+				case 34107: case 34140: expMult = 1.5; break; // 1.5倍經驗藥水 / 聖水
+				case 34108: case 34146: expMult = 2.0; break; // 2倍經驗藥水 / 聖水
+				case 34109: case 34147: expMult = 2.5; break; // 2.5倍經驗藥水 / 聖水
+				case 34110: case 34131: expMult = 3.0; break; // 3倍經驗藥水 / 聖水
+				case 34111: case 34185: expMult = 3.5; break; // 3.5倍經驗藥水 / 聖水
+				case 34112: case 34143: expMult = 4.0; break; // 4倍經驗藥水 / 聖水
+				case 34113: case 34186: expMult = 4.5; break; // 4.5倍經驗藥水 / 聖水
+				case 34114: case 34144: expMult = 5.0; break; // 5倍經驗藥水 / 聖水
+				case 34115: case 34187: expMult = 5.5; break; // 5.5倍經驗藥水 / 聖水
+				case 34116: case 34188: expMult = 6.0; break; // 6倍經驗藥水 / 聖水
+				case 34123: case 34189: expMult = 8.0; break; // 8倍經驗藥水 / 聖水
+				case 34173: case 34190: expMult = 10.0; break; // 10倍經驗藥水 / 聖水
+				case 34457: case 34461: expMult = 12.0; break; // 12倍經驗藥水 / 聖水
+				case 34458: case 34462: expMult = 13.0; break; // 13倍經驗藥水 / 聖水
+				case 34459: case 34463: expMult = 14.0; break; // 14倍經驗藥水 / 聖水
+				case 34460: case 34464: expMult = 15.0; break; // 15倍經驗藥水 / 聖水
 			}
 			if (expMult > 1.0)
 			{

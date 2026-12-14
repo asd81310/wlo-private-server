@@ -4055,4 +4055,117 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T172_Mall_PetExpPillsAndPlayerPetBaseExpParity(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 172] Pet EXP Pills (34090..34095/34138/34438/34420), EXP Potions (34110/34099) & Player/Pet Base EXP Parity");
+
+		byte prevActivePet = p1.ActivePetSlot;
+		double prevMult = p1.ExpBoostMultiplier;
+		DateTime prevUntil = p1.ExpBoostUntil;
+		long prevTotalExp = p1.TotalExp;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			ClearBag(p1);
+			p1.ExpBoostMultiplier = 0.0;
+			p1.ExpBoostUntil = DateTime.MinValue;
+
+			// 172a. Pet EXP pills (% and fixed) work on target pet slot and honor Lv99 cap
+			PetData pet = PetHelper.CreateByNpcId(14162);
+			Assert(pet != null && p1.AddPet(pet, false), "172a Added companion pet");
+			pet.Level = 20;
+			pet.TotalExp = PetData.ExpForLevel(20, false);
+			pet.FullRestore();
+			p1.SetActivePet(pet.Slot, false);
+
+			long spanLv20 = PetData.ExpForLevel(21, false) - PetData.ExpForLevel(20, false);
+			long expected5Pct = Math.Max(1L, spanLv20 * 5L / 100L);
+			p1.Inv.AddItem((ushort)34091, 2); // 5%經驗藥丸
+			byte pillSlot = FindSlot(p1, 34091);
+			Assert(pillSlot >= 1 && pillSlot <= 50, "172a 34091 placed in bag");
+			long petExpBefore = pet.TotalExp;
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(pillSlot, pet.Slot, 1);
+			List<byte[]> pillPkts = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34091) == 1 && (pet.TotalExp - petExpBefore) == expected5Pct && HasAC23Unlock15(pillPkts),
+				"172a 34091 (5%經驗藥丸) consumed 1 and granted exact 5% pet EXP (" + (pet.TotalExp - petExpBefore) + " == " + expected5Pct + ")");
+
+			// Fixed 5萬經驗藥丸 (34438)
+			p1.Inv.AddItem((ushort)34438, 1);
+			byte fixedPillSlot = FindSlot(p1, 34438);
+			long petExpBeforeFixed = pet.TotalExp;
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(fixedPillSlot, 0, 1); // target=0 falls back to active pet
+			Assert(CountItem(p1, 34438) == 0 && (pet.TotalExp - petExpBeforeFixed) == 50000L && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"172a 34438 (5萬經驗藥丸) with target=0 fell back to active pet and added 50000 EXP");
+
+			// Lv100 pet blocked from Lv99-capped 34420 (大經驗藥丸)
+			pet.Level = 100;
+			pet.TotalExp = PetData.ExpForLevel(100, false);
+			p1.Inv.AddItem((ushort)34420, 1);
+			byte bigPillSlot = FindSlot(p1, 34420);
+			long expAt100 = pet.TotalExp;
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(bigPillSlot, pet.Slot, 1);
+			Assert(CountItem(p1, 34420) == 1 && pet.TotalExp == expAt100 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"172a 34420 (大經驗藥丸) rejected for Lv100 pet without consuming item");
+
+			// 172b. Previously missing EXP potions (34110 3x) & 銅菩薩卷 (34099 2x)
+			p1.Inv.AddItem((ushort)34110, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34110), 0, 1);
+			Assert(CountItem(p1, 34110) == 0 && Math.Abs(p1.GetActiveExpMultiplier() - 3.0) < 0.01 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"172b 34110 (3倍經驗藥水) activated 3.0x EXP boost");
+
+			p1.Inv.AddItem((ushort)34099, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34099), 0, 1);
+			Assert(CountItem(p1, 34099) == 0 && Math.Abs(p1.GetActiveExpMultiplier() - 2.0) < 0.01 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"172b 34099 (銅菩薩卷) activated 2.0x EXP boost");
+
+			// 172c. Battle victory player & pet base EXP parity (no 6x-8x gap on high-level mobs)
+			p1.ExpBoostMultiplier = 0.0;
+			p1.ExpBoostUntil = DateTime.MinValue;
+			p1.CurMap = c.Map;
+			p1.FillHP();
+			p1.FillSP();
+			pet.Level = 20;
+			pet.TotalExp = PetData.ExpForLevel(20, false);
+			pet.FullRestore();
+
+			NpcInfo mob72 = new NpcInfo();
+			mob72.NpcID = 17497; mob72.Name = "ParityMob72"; mob72.Level = 72;
+			mob72.HP = 100; mob72.SP = 10; mob72.STR = 1; mob72.CON = 1; mob72.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mob72);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "172c Started Lv72 wild battle");
+
+			MethodInfo finishMi = typeof(BattleManager).GetMethod("FinishBattle", BindingFlags.NonPublic | BindingFlags.Static);
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "172c Retrieved session");
+			long pExpBefore = p1.TotalExp;
+			long petExpBattleBefore = pet.TotalExp;
+			finishMi.Invoke(null, new object[] { tArgs[1], true, false });
+			long pGain = p1.TotalExp - pExpBefore;
+			long petGain = pet.TotalExp - petExpBattleBefore;
+			long expectedMobExp = BattleManager.CalcMobBaseExp(72);
+			Assert(expectedMobExp == 11823L && pGain == expectedMobExp && petGain == expectedMobExp,
+				"172c Lv72 battle granted identical base EXP to player and pet (player=" + pGain + ", pet=" + petGain + ", expected=" + expectedMobExp + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			ClearBag(p1);
+			p1.ExpBoostMultiplier = prevMult;
+			p1.ExpBoostUntil = prevUntil;
+			p1.TotalExp = prevTotalExp;
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }
