@@ -972,18 +972,38 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 						session.FirstOfPairIcon = iconId;
 					}
-					else if (flipCount == 2 || flipCount == 4)
+					else if (flipCount == 2)
 					{
 						if (iconId == session.FirstOfPairIcon)
 						{
-							session.PairMatches++;
+							// Client FUN_00559014 locks board (+0x72=1) and enters win animation on first-pair match;
+							// finish immediately with top-tier prize so client never deadlocks waiting for reward.
+							session.PairMatches = 2;
+							finished = true;
+						}
+						else
+						{
+							// Client FUN_0055859c(..., 1) flips all cards face-down after a mismatch;
+							// reset Flipped[] so cards 1..8 can be legally re-picked on flips #3 and #4.
+							for (int fi = 1; fi <= 8; fi++)
+							{
+								session.Flipped[fi] = false;
+							}
 						}
 						session.FirstOfPairIcon = 0;
 					}
-
-					if (flipCount == 4)
+					else if (flipCount == 4)
 					{
+						if (iconId == session.FirstOfPairIcon)
+						{
+							session.PairMatches = 1;
+						}
+						session.FirstOfPairIcon = 0;
 						finished = true;
+					}
+
+					if (finished)
+					{
 						finalPairs = session.PairMatches;
 						payMode = session.PayMode;
 						boardSnapshot = new byte[8];

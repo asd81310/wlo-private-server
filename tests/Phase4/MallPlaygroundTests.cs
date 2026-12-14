@@ -2030,14 +2030,15 @@ static partial class Phase4Tests
 					Assert(DrainOutgoingPackets(p1).Count == 0, "90b Duplicate flip on cardIdx=1 safely ignored");
 				}
 
-				if (step < 4)
+				bool expectFinish = (step == 4) || (step == 2 && flippedIcons[1] == flippedIcons[2]);
+				if (!expectFinish)
 				{
 					Assert(revealedBoard == null && flipPrizeId == 0u,
 						"90b Flip #" + step + " did not prematurely end round");
 				}
 				else
 				{
-					Assert(revealedBoard != null, "90b Flip #4 emitted S->C 57,9,4 full 8-card board");
+					Assert(revealedBoard != null, "90b Flip #" + step + " emitted S->C 57,9,4 full 8-card board");
 					int[] iconCounts = new int[5];
 					for (int k = 0; k < 8; k++)
 					{
@@ -2049,17 +2050,18 @@ static partial class Phase4Tests
 					{
 						Assert(iconCounts[ic] == 2, "90b Revealed board has exact pair count=2 for icon " + ic);
 					}
-					for (int k = 1; k <= 4; k++)
+					for (int k = 1; k <= step; k++)
 					{
 						Assert(revealedBoard[k - 1] == flippedIcons[k],
 							"90b Revealed board[" + (k - 1) + "] matches flipped icon #" + k);
 					}
 					Assert(flipPrizeId > 0u && flipPrizeId <= 65535u && flipPrizeQty == 1,
-						"90b Flip #4 emitted S->C 71,16,4,itemId(4),qty(1) (itemId=" + flipPrizeId + ")");
+						"90b Flip #" + step + " emitted S->C 71,16,4,itemId(4),qty(1) (itemId=" + flipPrizeId + ")");
 					Assert(AC71.IsValidDatItem((ushort)flipPrizeId)
 						&& CountItem(p1, (ushort)flipPrizeId) == 1
 						&& HasAC23AddItem(stepOut, (ushort)flipPrizeId, 1),
 						"90b FlipCard prize exists in Item.dat and matches inventory & AC 23,6");
+					break;
 				}
 			}
 
