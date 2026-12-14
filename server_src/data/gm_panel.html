@@ -371,6 +371,59 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
 .quest-card.open .quest-detail { display: block; }
 .quest-meta-row { margin-bottom: 5px; }
 .quest-meta-row b { color: #93c5fd; }
+.wiki-sub-chips {
+  display: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.wiki-sub-chips.visible { display: flex; }
+.chip-btn .chip-cnt {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  font-size: 11px;
+}
+.chip-btn.active .chip-cnt {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+.quest-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.quest-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.quest-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+.quest-check.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.q-status-done { background: rgba(34, 197, 94, 0.18); color: #4ade80; border-color: rgba(34, 197, 94, 0.4); }
+.q-status-prog { background: rgba(234, 179, 8, 0.18); color: #facc15; border-color: rgba(234, 179, 8, 0.4); }
+.q-status-none { background: rgba(148, 163, 184, 0.14); color: #94a3b8; border-color: rgba(148, 163, 184, 0.3); }
+.q-badge-misc { background: rgba(168, 85, 247, 0.18); color: #c084fc; border-color: rgba(168, 85, 247, 0.4); }
+.q-badge-region { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
 </style>
 </head>
 <body>
@@ -766,23 +819,36 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     </div>
   </section>
 
-  <!-- TAB 8: Quest Walkthrough (Wave 6B) -->
+  <!-- TAB 8: Quest Walkthrough (2-Level Tabs + Live Status) -->
   <section id="tab-wiki-quests" class="tab-panel">
     <div class="card">
       <h3>
         <span>🗺️ 任務與夥伴攻略（支援一鍵傳送至任務地圖與座標）</span>
         <span class="badge green" id="wikiQuestsTotalBadge">載入中...</span>
       </h3>
-      <div class="wiki-chips" id="wikiQuestParts">
-        <button class="chip-btn active" data-part="all">全部</button>
-        <button class="chip-btn" data-part="1">新手與北島</button>
-        <button class="chip-btn" data-part="2">南島與海域</button>
-        <button class="chip-btn" data-part="3">世界與副本</button>
-        <button class="chip-btn" data-part="4">夥伴轉生與設施</button>
+      <div class="wiki-chips" id="wikiQuestMajors">
+        <button class="chip-btn active" data-major="all">全部 <span class="chip-cnt" data-cnt-major="all">-</span></button>
+        <button class="chip-btn" data-major="starter_islands">初期島嶼 <span class="chip-cnt" data-cnt-major="starter_islands">-</span></button>
+        <button class="chip-btn" data-major="east_se_asia">東亞與東南亞 <span class="chip-cnt" data-cnt-major="east_se_asia">-</span></button>
+        <button class="chip-btn" data-major="sea_americas">海洋與美洲／南極 <span class="chip-cnt" data-cnt-major="sea_americas">-</span></button>
+        <button class="chip-btn" data-major="europe_mideast">歐洲與中東 <span class="chip-cnt" data-cnt-major="europe_mideast">-</span></button>
+        <button class="chip-btn" data-major="endgame">後期海域／天空／副本 <span class="chip-cnt" data-cnt-major="endgame">-</span></button>
+        <button class="chip-btn" data-major="systems">夥伴／轉職／系統 <span class="chip-cnt" data-cnt-major="systems">-</span></button>
       </div>
+      <div class="wiki-sub-chips" id="wikiQuestSubs"></div>
       <div class="form-row">
-        <input type="text" id="wikiQuestQuery" placeholder="即時搜尋：任務名、繁中地名、MapID、NPC 或獎勵道具（如：克蘭村、蘿卡、羽毛）" style="flex:1; min-width:240px;">
+        <input type="text" id="wikiQuestQuery" placeholder="即時搜尋：任務名、繁中地名、MapID、NPC、獎勵道具或 MarkID（如：克蘭村、蘿卡、10020）" style="flex:1; min-width:240px;">
         <button class="btn" id="btnWikiQuestSearch">搜尋</button>
+      </div>
+      <div class="quest-filters">
+        <label class="quest-check" id="lblHideDone">
+          <input type="checkbox" id="chkWikiHideDone">
+          <span>只看未完成</span>
+        </label>
+        <label class="quest-check">
+          <input type="checkbox" id="chkWikiIncludeMisc">
+          <span>顯示寶箱／節日與雜項事件</span>
+        </label>
       </div>
       <div id="wikiQuestsList" class="quest-list">
         <div class="sub-note">切換至此分頁自動載入任務攻略...</div>
@@ -813,11 +879,14 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     wikiItemLimit: 50,
     wikiItemTotal: 0,
     wikiItemLoaded: false,
-    wikiQuestPart: "all",
-    wikiQuestOffset: 0,
-    wikiQuestLimit: 30,
+    wikiQuestMajor: "all",
+    wikiQuestSub: "all",
+    wikiQuestPage: 1,
+    wikiQuestPageSize: 30,
     wikiQuestTotal: 0,
-    wikiQuestLoaded: false
+    wikiQuestLoaded: false,
+    wikiQuestHideDone: false,
+    wikiQuestIncludeMisc: false
   };
 
   function $(id) { return document.getElementById(id); }
@@ -926,6 +995,8 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
       }
       state.charDetail = res.character;
       renderCharDetail(res.character);
+      syncWikiQuestCharState();
+      if (state.wikiQuestLoaded) loadWikiQuests(false);
     });
   }
 
@@ -1064,7 +1135,9 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
   // Event bindings
   $("charSelect").addEventListener("change", function () {
     state.selectedCharId = parseInt(this.value, 10) || 0;
+    syncWikiQuestCharState();
     loadCharDetail(state.selectedCharId);
+    if (state.wikiQuestLoaded) loadWikiQuests(true);
   });
   $("btnRefreshAll").addEventListener("click", function () {
     loadCharacters(true).then(function () { toast("已刷新最新狀態"); });
@@ -1574,15 +1647,172 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     }
   });
 
-  // Tab 8 actions - Wiki Quests
+  // Tab 8 actions - Wiki Quests (2-Level Tabs + Live Status)
+  var WIKI_QUEST_TAXONOMY = {
+    starter_islands: {
+      label: "初期島嶼",
+      subs: [
+        { id: "boat_beach", label: "新手島與遊艇" },
+        { id: "welling", label: "威靈村" },
+        { id: "kelan", label: "克蘭村" },
+        { id: "north_wild", label: "北島野外與山洞" },
+        { id: "christ", label: "基督村" },
+        { id: "south_wild", label: "南島野外與柯克" }
+      ]
+    },
+    east_se_asia: {
+      label: "東亞與東南亞",
+      subs: [
+        { id: "taiwan", label: "台灣" },
+        { id: "japan", label: "日本" },
+        { id: "yamatai", label: "邪馬台" },
+        { id: "china", label: "中國" },
+        { id: "korea", label: "韓國" },
+        { id: "se_asia_india", label: "東南亞與印度" }
+      ]
+    },
+    sea_americas: {
+      label: "海洋與美洲／南極",
+      subs: [
+        { id: "sea_dino", label: "海域與恐龍島" },
+        { id: "hawaii_au", label: "夏威夷與澳洲" },
+        { id: "easter", label: "復活節島" },
+        { id: "maya", label: "瑪雅" },
+        { id: "inca", label: "印加" },
+        { id: "antarctica", label: "南極" }
+      ]
+    },
+    europe_mideast: {
+      label: "歐洲與中東",
+      subs: [
+        { id: "egypt", label: "埃及" },
+        { id: "persia", label: "波斯與巴比倫" },
+        { id: "greece", label: "希臘" },
+        { id: "rome", label: "羅馬" },
+        { id: "uk", label: "英國" },
+        { id: "france", label: "法國" }
+      ]
+    },
+    endgame: {
+      label: "後期海域／天空／副本",
+      subs: [
+        { id: "rhodes", label: "羅得島" },
+        { id: "sky_city", label: "天空之城" },
+        { id: "space", label: "太空與月球" },
+        { id: "dungeons", label: "十二宮與迷宮副本" }
+      ]
+    },
+    systems: {
+      label: "夥伴／轉職／系統",
+      subs: [
+        { id: "comp_join", label: "夥伴入隊" },
+        { id: "comp_reborn_death", label: "夥伴轉生與死亡" },
+        { id: "job_skill", label: "轉職與特殊技能" },
+        { id: "ocean_vehicle_other", label: "海洋之心／載具與其他" }
+      ]
+    }
+  };
+
+  function getQuestRegionLabel(major, sub) {
+    var m = WIKI_QUEST_TAXONOMY[major];
+    if (!m) return major || "";
+    var subLabel = sub || "";
+    for (var i = 0; i < m.subs.length; i++) {
+      if (m.subs[i].id === sub) {
+        subLabel = m.subs[i].label;
+        break;
+      }
+    }
+    return m.label + "・" + subLabel;
+  }
+
+  function formatMarkBadge(qx) {
+    var mids = qx.markIds || [];
+    if (mids.length > 1) {
+      return '<span class="badge">Mark #' + mids[0] + '~' + mids[mids.length - 1] + '</span>';
+    }
+    if (mids.length === 1 && mids[0] > 0) {
+      return '<span class="badge">Mark #' + mids[0] + '</span>';
+    }
+    if (qx.markId) {
+      return '<span class="badge">Mark #' + qx.markId + '</span>';
+    }
+    return "";
+  }
+
+  function formatStatusBadge(status) {
+    if (status === "done") return '<span class="badge q-status-done">✅ 已完成</span>';
+    if (status === "in_progress") return '<span class="badge q-status-prog">🔄 進行中</span>';
+    if (status === "not_started") return '<span class="badge q-status-none">⬜ 未接取</span>';
+    return "";
+  }
+
+  function syncWikiQuestCharState() {
+    var chk = $("chkWikiHideDone");
+    var lbl = $("lblHideDone");
+    if (!chk || !lbl) return;
+    if (state.selectedCharId > 0) {
+      chk.disabled = false;
+      lbl.classList.remove("disabled");
+    } else {
+      chk.disabled = true;
+      chk.checked = false;
+      state.wikiQuestHideDone = false;
+      lbl.classList.add("disabled");
+    }
+  }
+
+  function renderWikiQuestSubChips(subCounts) {
+    var wrap = $("wikiQuestSubs");
+    if (!wrap) return;
+    if (state.wikiQuestMajor === "all" || !WIKI_QUEST_TAXONOMY[state.wikiQuestMajor]) {
+      wrap.classList.remove("visible");
+      wrap.innerHTML = "";
+      return;
+    }
+    var m = WIKI_QUEST_TAXONOMY[state.wikiQuestMajor];
+    var sc = subCounts || {};
+    var html = '<button class="chip-btn' + (state.wikiQuestSub === "all" ? " active" : "") + '" data-sub="all">全部 <span class="chip-cnt">' + (sc.all || 0) + '</span></button>';
+    for (var i = 0; i < m.subs.length; i++) {
+      var sb = m.subs[i];
+      var cnt = sc[sb.id] || 0;
+      html += '<button class="chip-btn' + (state.wikiQuestSub === sb.id ? " active" : "") + '" data-sub="' + sb.id + '">' + escHtml(sb.label) + ' <span class="chip-cnt">' + cnt + '</span></button>';
+    }
+    wrap.innerHTML = html;
+    wrap.classList.add("visible");
+    var btns = wrap.querySelectorAll(".chip-btn");
+    for (var b = 0; b < btns.length; b++) {
+      btns[b].addEventListener("click", function () {
+        state.wikiQuestSub = this.getAttribute("data-sub") || "all";
+        loadWikiQuests(true);
+      });
+    }
+  }
+
+  function updateMajorCountBadges(majorCounts) {
+    var mc = majorCounts || {};
+    var spans = $("wikiQuestMajors").querySelectorAll("[data-cnt-major]");
+    for (var i = 0; i < spans.length; i++) {
+      var key = spans[i].getAttribute("data-cnt-major");
+      spans[i].textContent = String(mc[key] || 0);
+    }
+  }
+
   var wikiQuestTimer = null;
-  function loadWikiQuests(resetOffset) {
-    if (resetOffset) state.wikiQuestOffset = 0;
+  function loadWikiQuests(resetPage) {
+    if (resetPage) state.wikiQuestPage = 1;
+    syncWikiQuestCharState();
     var q = $("wikiQuestQuery").value.trim();
-    var url = "/api/wiki/quests?part=" + encodeURIComponent(state.wikiQuestPart) +
+    var url = "/api/wiki/quests?major=" + encodeURIComponent(state.wikiQuestMajor) +
+      "&sub=" + encodeURIComponent(state.wikiQuestSub) +
       "&q=" + encodeURIComponent(q) +
-      "&limit=" + state.wikiQuestLimit +
-      "&offset=" + state.wikiQuestOffset;
+      "&includeMisc=" + (state.wikiQuestIncludeMisc ? "1" : "0") +
+      "&hideDone=" + (state.wikiQuestHideDone ? "1" : "0") +
+      "&page=" + state.wikiQuestPage +
+      "&pageSize=" + state.wikiQuestPageSize;
+    if (state.selectedCharId > 0) {
+      url += "&charId=" + encodeURIComponent(state.selectedCharId);
+    }
     apiGet(url).then(function (r) {
       if (!r.ok) {
         $("wikiQuestsList").innerHTML = '<div class="sub-note">' + escHtml(r.error || "讀取任務攻略失敗") + '</div>';
@@ -1591,16 +1821,21 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
       }
       state.wikiQuestLoaded = true;
       state.wikiQuestTotal = r.total || 0;
-      var quests = r.quests || [];
+      updateMajorCountBadges(r.majorCounts);
+      renderWikiQuestSubChips(r.subCounts);
+      var quests = r.items || r.quests || [];
       $("wikiQuestsTotalBadge").textContent = "共 " + state.wikiQuestTotal.toLocaleString() + " 筆";
       var wrap = $("wikiQuestsList");
       if (quests.length === 0) {
-        wrap.innerHTML = '<div class="sub-note">查無符合任務或夥伴事件</div>';
+        wrap.innerHTML = '<div class="sub-note">查無符合條件的任務或夥伴事件</div>';
       } else {
         var html = "";
         for (var i = 0; i < quests.length; i++) {
           var qx = quests[i];
-          var markBadge = qx.markId ? ('<span class="badge">Mark #' + qx.markId + '</span>') : "";
+          var statusBadge = formatStatusBadge(qx.status);
+          var miscBadge = qx.isMisc ? '<span class="badge q-badge-misc">雜項</span>' : "";
+          var regionBadge = '<span class="badge q-badge-region">' + escHtml(getQuestRegionLabel(qx.major, qx.sub)) + '</span>';
+          var markBadge = formatMarkBadge(qx);
           var mapBadge = qx.primaryMap ? ('<span class="badge green">🗺️ ' + escHtml(qx.primaryMap) + '</span>') : "";
           var coordTxt = (qx.x || qx.y) ? ("(" + qx.x + "," + qx.y + ")") : "(自動座標)";
           var warpBtn = qx.primaryMapId > 0
@@ -1609,8 +1844,9 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
           html += '<div class="quest-card" id="qcard_' + i + '">' +
             '<div class="quest-head">' +
               '<div class="quest-title-wrap" onclick="toggleQuestCard(' + i + ')">' +
+                statusBadge +
                 '<span class="quest-title">▸ ' + escHtml(qx.title || "(未命名)") + '</span>' +
-                mapBadge + markBadge +
+                miscBadge + regionBadge + mapBadge + markBadge +
               '</div>' +
               '<div style="display:flex; gap:6px; align-items:center;">' +
                 '<button class="btn btn-secondary btn-sm" onclick="toggleQuestCard(' + i + ')">展開詳情</button>' +
@@ -1631,11 +1867,13 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
         }
         wrap.innerHTML = html;
       }
-      var fromIdx = state.wikiQuestTotal === 0 ? 0 : (state.wikiQuestOffset + 1);
-      var toIdx = Math.min(state.wikiQuestOffset + quests.length, state.wikiQuestTotal);
-      $("wikiQuestsPageInfo").textContent = "顯示第 " + fromIdx + " - " + toIdx + " 筆 / 共 " + state.wikiQuestTotal + " 筆";
-      $("btnWikiQuestsPrev").disabled = state.wikiQuestOffset <= 0;
-      $("btnWikiQuestsNext").disabled = (state.wikiQuestOffset + state.wikiQuestLimit) >= state.wikiQuestTotal;
+      var offset = (state.wikiQuestPage - 1) * state.wikiQuestPageSize;
+      var fromIdx = state.wikiQuestTotal === 0 ? 0 : (offset + 1);
+      var toIdx = Math.min(offset + quests.length, state.wikiQuestTotal);
+      var totalPages = Math.max(1, Math.ceil(state.wikiQuestTotal / state.wikiQuestPageSize));
+      $("wikiQuestsPageInfo").textContent = "第 " + state.wikiQuestPage + " / " + totalPages + " 頁（顯示 " + fromIdx + " - " + toIdx + " / 共 " + state.wikiQuestTotal + " 筆）";
+      $("btnWikiQuestsPrev").disabled = state.wikiQuestPage <= 1;
+      $("btnWikiQuestsNext").disabled = (offset + state.wikiQuestPageSize) >= state.wikiQuestTotal;
     }).catch(function (e) {
       toast("讀取任務攻略失敗: " + e.message, true);
     });
@@ -1655,15 +1893,24 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     });
   };
 
-  var partChips = $("wikiQuestParts").querySelectorAll(".chip-btn");
-  for (var pi = 0; pi < partChips.length; pi++) {
-    partChips[pi].addEventListener("click", function () {
-      for (var pj = 0; pj < partChips.length; pj++) partChips[pj].classList.remove("active");
+  var majorChips = $("wikiQuestMajors").querySelectorAll(".chip-btn");
+  for (var mi = 0; mi < majorChips.length; mi++) {
+    majorChips[mi].addEventListener("click", function () {
+      for (var mj = 0; mj < majorChips.length; mj++) majorChips[mj].classList.remove("active");
       this.classList.add("active");
-      state.wikiQuestPart = this.getAttribute("data-part") || "all";
+      state.wikiQuestMajor = this.getAttribute("data-major") || "all";
+      state.wikiQuestSub = "all";
       loadWikiQuests(true);
     });
   }
+  $("chkWikiHideDone").addEventListener("change", function () {
+    state.wikiQuestHideDone = !!this.checked;
+    loadWikiQuests(true);
+  });
+  $("chkWikiIncludeMisc").addEventListener("change", function () {
+    state.wikiQuestIncludeMisc = !!this.checked;
+    loadWikiQuests(true);
+  });
   $("btnWikiQuestSearch").addEventListener("click", function () { loadWikiQuests(true); });
   $("wikiQuestQuery").addEventListener("input", function () {
     clearTimeout(wikiQuestTimer);
@@ -1673,15 +1920,18 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     if (e.key === "Enter") { clearTimeout(wikiQuestTimer); loadWikiQuests(true); }
   });
   $("btnWikiQuestsPrev").addEventListener("click", function () {
-    state.wikiQuestOffset = Math.max(0, state.wikiQuestOffset - state.wikiQuestLimit);
-    loadWikiQuests(false);
-  });
-  $("btnWikiQuestsNext").addEventListener("click", function () {
-    if (state.wikiQuestOffset + state.wikiQuestLimit < state.wikiQuestTotal) {
-      state.wikiQuestOffset += state.wikiQuestLimit;
+    if (state.wikiQuestPage > 1) {
+      state.wikiQuestPage--;
       loadWikiQuests(false);
     }
   });
+  $("btnWikiQuestsNext").addEventListener("click", function () {
+    if (state.wikiQuestPage * state.wikiQuestPageSize < state.wikiQuestTotal) {
+      state.wikiQuestPage++;
+      loadWikiQuests(false);
+    }
+  });
+  syncWikiQuestCharState();
 
   // Initial load
   loadCharacters(false);

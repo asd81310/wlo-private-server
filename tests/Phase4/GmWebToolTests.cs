@@ -445,4 +445,153 @@ static partial class Phase4Tests
 		Assert(page2.Body.IndexOf("\"offset\":5", StringComparison.Ordinal) >= 0, "Page 2 reflects offset=5");
 		Assert(!string.Equals(page1.Body, page2.Body, StringComparison.Ordinal), "Page 1 and Page 2 return distinct slices");
 	}
+
+	private static int ParseTotalFromJson(string body)
+	{
+		Match m = Regex.Match(body ?? "", "\"total\":(\\d+)");
+		return m.Success ? int.Parse(m.Groups[1].Value) : -1;
+	}
+
+	/// <summary>T173: /api/wiki/quests 雜項預設隱藏 (includeMisc=0/1) 與同任務多階段 Mark 合併驗證</summary>
+	public static void T173_GmWeb_WikiQuestsMiscFilteringAndMarkMerge(Phase4Ctx c)
+	{
+		// 1. Default (includeMisc=0) hides gathering, minigames, chests, and expired festivals
+		string[] miscQueries = new string[]
+		{
+			"採集11042礦物",
+			"採集澳洲11047原油",
+			"採集用時間標記",
+			"打地鼠",
+			"木箱一",
+			"97農曆新年"
+		};
+		for (int i = 0; i < miscQueries.Length; i++)
+		{
+			string qEnc = Uri.EscapeDataString(miscQueries[i]);
+			GmApiResponse defResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=" + qEnc, null);
+			Assert(defResp != null && defResp.StatusCode == 200, "Default query status 200 for " + miscQueries[i]);
+			Assert(ParseTotalFromJson(defResp.Body) == 0, "Default includeMisc=0 hides misc item: " + miscQueries[i]);
+
+			GmApiResponse miscResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?includeMisc=1&q=" + qEnc, null);
+			Assert(miscResp != null && miscResp.StatusCode == 200, "includeMisc=1 query status 200 for " + miscQueries[i]);
+			Assert(ParseTotalFromJson(miscResp.Body) >= 1, "includeMisc=1 exposes misc item: " + miscQueries[i]);
+			Assert(miscResp.Body.IndexOf("\"isMisc\":true", StringComparison.Ordinal) >= 0, "Misc item flagged isMisc=true: " + miscQueries[i]);
+		}
+
+		// 2. Merged multi-stage quests appear only once with consolidated markIds
+		GmApiResponse stResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=" + Uri.EscapeDataString("司徒華的警告"), null);
+		Assert(stResp != null && stResp.StatusCode == 200, "Query 司徒華的警告 status 200");
+		Assert(ParseTotalFromJson(stResp.Body) == 1, "司徒華的警告 merged into 1 entry");
+		Assert(stResp.Body.IndexOf("\"markIds\":[10020,10021]", StringComparison.Ordinal) >= 0, "司徒華的警告 has markIds [10020,10021]");
+
+		GmApiResponse slResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=" + Uri.EscapeDataString("聖靈守護者"), null);
+		Assert(slResp != null && slResp.StatusCode == 200, "Query 聖靈守護者 status 200");
+		Assert(ParseTotalFromJson(slResp.Body) == 1, "聖靈守護者 merged into 1 entry");
+		Assert(slResp.Body.IndexOf("\"markIds\":[10024,10025]", StringComparison.Ordinal) >= 0, "聖靈守護者 has markIds [10024,10025]");
+
+		GmApiResponse frogResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=" + Uri.EscapeDataString("青蛙王子"), null);
+		Assert(frogResp != null && frogResp.StatusCode == 200, "Query 青蛙王子 status 200");
+		Assert(ParseTotalFromJson(frogResp.Body) == 1, "青蛙王子 merged into 1 entry");
+		Assert(frogResp.Body.IndexOf("\"markIds\":[10030,10031,10032]", StringComparison.Ordinal) >= 0, "青蛙王子 has markIds [10030,10031,10032]");
+	}
+
+	/// <summary>T174: /api/wiki/quests 兩層分頁 (6 大分頁 + 子地區) 篩選與新手開局進度排序驗證</summary>
+	public static void T174_GmWeb_WikiQuestsTwoLevelTabsAndProgressOrder(Phase4Ctx c)
+	{
+		string[] majors = new string[]
+		{
+			"starter_islands",
+			"east_se_asia",
+			"sea_americas",
+			"europe_mideast",
+			"endgame",
+			"systems"
+		};
+		for (int i = 0; i < majors.Length; i++)
+		{
+			GmApiResponse r = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=" + majors[i], null);
+			Assert(r != null && r.StatusCode == 200, "GET major=" + majors[i] + " status 200");
+			Assert(ParseTotalFromJson(r.Body) > 0, "Major tab has quests: " + majors[i]);
+			Assert(r.Body.IndexOf("\"majorCounts\":{", StringComparison.Ordinal) >= 0, "Response includes majorCounts");
+			Assert(r.Body.IndexOf("\"subCounts\":{", StringComparison.Ordinal) >= 0, "Response includes subCounts");
+		}
+
+		// Verify newly covered global sub-regions
+		string[,] subChecks = new string[,]
+		{
+			{ "east_se_asia", "korea", "仁川" },
+			{ "europe_mideast", "france", "棟雷米" },
+			{ "europe_mideast", "uk", "康沃爾" },
+			{ "europe_mideast", "persia", "波斯" },
+			{ "sea_americas", "antarctica", "企鵝村" }
+		};
+		for (int i = 0; i < subChecks.GetLength(0); i++)
+		{
+			string maj = subChecks[i, 0];
+			string sub = subChecks[i, 1];
+			string expected = subChecks[i, 2];
+			GmApiResponse sr = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=" + maj + "&sub=" + sub, null);
+			Assert(sr != null && sr.StatusCode == 200, "GET sub=" + sub + " status 200");
+			Assert(ParseTotalFromJson(sr.Body) > 0, "Sub tab has quests: " + maj + "/" + sub);
+			Assert(sr.Body.IndexOf(expected, StringComparison.Ordinal) >= 0, "Sub tab " + sub + " contains " + expected);
+		}
+
+		// Verify starter_islands / boat_beach progression ordering (starter boat/island first, not 11038 or 12150)
+		GmApiResponse bb = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=starter_islands&sub=boat_beach&page=1&pageSize=10", null);
+		Assert(bb != null && bb.StatusCode == 200, "GET starter_islands/boat_beach status 200");
+		Assert(ParseTotalFromJson(bb.Body) > 0, "starter_islands/boat_beach has formal quests");
+		Match firstMap = Regex.Match(bb.Body, "\"primaryMapId\":(\\d+)");
+		Assert(firstMap.Success, "First boat_beach quest includes primaryMapId");
+		int firstMapId = int.Parse(firstMap.Groups[1].Value);
+		Assert(firstMapId >= 10001 && firstMapId <= 10006, "First boat_beach quest is starter yacht/island (10001..10006), got " + firstMapId);
+		Assert(firstMapId != 11038 && firstMapId != 12150, "First boat_beach quest is not 11038 or 12150");
+	}
+
+	/// <summary>T175: /api/wiki/quests 整合 charId 即時任務狀態 (not_started/in_progress/done) 與 hideDone=1 後端篩選驗證</summary>
+	public static void T175_GmWeb_WikiQuestsCharStatusAndHideDone(Phase4Ctx c)
+	{
+		object prevCdb = GetGlobalField("gCharacterDataBase");
+		try
+		{
+			SetGlobalField("gCharacterDataBase", c.Cdb);
+			string qEnc = Uri.EscapeDataString("司徒華的警告");
+
+			// 1. Not started
+			c.P1.SetQuestFlag(10020, 0);
+			c.P1.SetQuestFlag(10021, 0);
+			GmApiResponse r0 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?charId=" + c.Cid1 + "&q=" + qEnc, null);
+			Assert(r0 != null && r0.StatusCode == 200, "charId query (not_started) status 200");
+			Assert(r0.Body.IndexOf("\"status\":\"not_started\"", StringComparison.Ordinal) >= 0, "Status is not_started before flags set");
+
+			// Baseline count in starter_islands/christ with hideDone=1
+			GmApiResponse christBefore = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=starter_islands&sub=christ&charId=" + c.Cid1 + "&hideDone=1", null);
+			int totalBefore = ParseTotalFromJson(christBefore.Body);
+			Assert(totalBefore > 0, "starter_islands/christ has undone quests before completion");
+
+			// 2. In progress (progressMarkId = 10020)
+			c.P1.SetQuestFlag(10020, 1);
+			GmApiResponse r1 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?charId=" + c.Cid1 + "&q=" + qEnc, null);
+			Assert(r1 != null && r1.StatusCode == 200, "charId query (in_progress) status 200");
+			Assert(r1.Body.IndexOf("\"status\":\"in_progress\"", StringComparison.Ordinal) >= 0, "Status is in_progress when progressMarkId=10020 > 0");
+
+			// 3. Done (doneMarkId = 10021)
+			c.P1.SetQuestFlag(10021, 1);
+			GmApiResponse r2 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?charId=" + c.Cid1 + "&q=" + qEnc, null);
+			Assert(r2 != null && r2.StatusCode == 200, "charId query (done) status 200");
+			Assert(r2.Body.IndexOf("\"status\":\"done\"", StringComparison.Ordinal) >= 0, "Status is done when doneMarkId=10021 > 0");
+
+			// 4. hideDone=1 filters out done quest and decrements total
+			GmApiResponse rHidden = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?charId=" + c.Cid1 + "&hideDone=1&q=" + qEnc, null);
+			Assert(rHidden != null && rHidden.StatusCode == 200, "hideDone=1 query status 200");
+			Assert(ParseTotalFromJson(rHidden.Body) == 0, "hideDone=1 filters out completed 司徒華的警告");
+
+			GmApiResponse christAfter = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=starter_islands&sub=christ&charId=" + c.Cid1 + "&hideDone=1", null);
+			int totalAfter = ParseTotalFromJson(christAfter.Body);
+			Assert(totalAfter == totalBefore - 1, "hideDone=1 decremented starter_islands/christ total by 1");
+		}
+		finally
+		{
+			SetGlobalField("gCharacterDataBase", prevCdb);
+		}
+	}
 }

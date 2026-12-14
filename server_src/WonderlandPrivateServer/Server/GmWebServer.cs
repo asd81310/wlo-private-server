@@ -2130,7 +2130,15 @@ namespace Server
 		{
 			public int Part;
 			public string Region;
+			public string Major;
+			public string Sub;
+			public int Order;
+			public bool IsMisc;
 			public int MarkId;
+			public ushort[] MarkIds;
+			public int ProgressMarkId;
+			public int DoneMarkId;
+			public int CompanionNpcId;
 			public int BitIndex;
 			public string Title;
 			public string Desc;
@@ -2354,7 +2362,50 @@ namespace Server
 				{
 				}
 			}
+			list.Sort(delegate(WikiQuestEntry a, WikiQuestEntry b)
+			{
+				int cmp = a.Order.CompareTo(b.Order);
+				if (cmp != 0) return cmp;
+				cmp = a.PrimaryMapId.CompareTo(b.PrimaryMapId);
+				if (cmp != 0) return cmp;
+				return a.MarkId.CompareTo(b.MarkId);
+			});
 			return list;
+		}
+
+		private static ushort[] ParseUShortArray(List<object> arr, int fallbackMarkId)
+		{
+			List<ushort> ids = new List<ushort>();
+			if (arr != null)
+			{
+				for (int i = 0; i < arr.Count; i++)
+				{
+					if (arr[i] == null) continue;
+					int v;
+					if (int.TryParse(arr[i].ToString(), out v) && v > 0 && v <= 65535)
+					{
+						ushort uv = (ushort)v;
+						if (!ids.Contains(uv)) ids.Add(uv);
+					}
+				}
+			}
+			if (ids.Count == 0 && fallbackMarkId > 0 && fallbackMarkId <= 65535)
+			{
+				ids.Add((ushort)fallbackMarkId);
+			}
+			return ids.ToArray();
+		}
+
+		private static string JoinMarkIdsForSearch(ushort[] markIds)
+		{
+			if (markIds == null || markIds.Length == 0) return "";
+			StringBuilder sb = new StringBuilder();
+			for (int i = 0; i < markIds.Length; i++)
+			{
+				if (i > 0) sb.Append(' ');
+				sb.Append(markIds[i].ToString(CultureInfo.InvariantCulture));
+			}
+			return sb.ToString();
 		}
 
 		private static WikiQuestEntry ParseWikiQuestObject(int partNum, string region, Dictionary<string, object> obj)
@@ -2362,12 +2413,22 @@ namespace Server
 			WikiQuestEntry qe = new WikiQuestEntry();
 			qe.Part = partNum;
 			qe.Region = region;
+			qe.Major = GetString(obj, "major", "systems");
+			qe.Sub = GetString(obj, "sub", "ocean_vehicle_other");
+			qe.Order = GetInt(obj, "order", 999999);
+			qe.IsMisc = GetBool(obj, "isMisc", false);
 			qe.MarkId = GetInt(obj, "markId", 0);
+			qe.MarkIds = ParseUShortArray(GetArray(obj, "markIds"), qe.MarkId);
+			qe.ProgressMarkId = GetInt(obj, "progressMarkId", 0);
+			qe.DoneMarkId = GetInt(obj, "doneMarkId", qe.MarkId);
+			qe.CompanionNpcId = GetInt(obj, "companionNpcId", 0);
 			qe.BitIndex = GetInt(obj, "bitIndex", 0);
 			qe.Title = GetString(obj, "title", "");
 			qe.Desc = GetString(obj, "desc", "");
 			qe.PrimaryMap = GetString(obj, "primaryMap", "");
 			qe.PrimaryMapId = GetInt(obj, "primaryMapId", 0);
+			qe.X = GetInt(obj, "x", 0);
+			qe.Y = GetInt(obj, "y", 0);
 
 			List<string> npcList = new List<string>();
 			List<string> reqList = new List<string>();
@@ -2423,7 +2484,8 @@ namespace Server
 			qe.Battles = string.Join("、", battleList.ToArray());
 			qe.WarpsTo = string.Join("、", warpList.ToArray());
 			qe.Companions = string.Join("、", compList.ToArray());
-			qe.SearchText = qe.MarkId.ToString(CultureInfo.InvariantCulture) + " " +
+			qe.SearchText = JoinMarkIdsForSearch(qe.MarkIds) + " " +
+				qe.MarkId.ToString(CultureInfo.InvariantCulture) + " " +
 				qe.PrimaryMapId.ToString(CultureInfo.InvariantCulture) + " " +
 				(qe.Title ?? "") + " " + (qe.PrimaryMap ?? "") + " " +
 				(qe.Npcs ?? "") + " " + (qe.Rewards ?? "") + " " +
@@ -2436,15 +2498,27 @@ namespace Server
 			WikiQuestEntry qe = new WikiQuestEntry();
 			qe.Part = partNum;
 			qe.Region = region;
+			qe.Major = GetString(obj, "major", "systems");
+			qe.Sub = GetString(obj, "sub", "comp_join");
+			qe.Order = GetInt(obj, "order", 615000);
+			qe.IsMisc = GetBool(obj, "isMisc", false);
 			int petNpcId = GetInt(obj, "petNpcId", 0);
+			qe.CompanionNpcId = petNpcId;
 			string petName = GetString(obj, "petName", "");
 			int evId = GetInt(obj, "evId", 0);
 			qe.PrimaryMap = GetString(obj, "map", "");
 			qe.PrimaryMapId = GetInt(obj, "mapId", 0);
+			qe.X = GetInt(obj, "x", 0);
+			qe.Y = GetInt(obj, "y", 0);
 			qe.Title = "夥伴入隊：" + petName + " (NpcID:" + petNpcId + ")";
 
-			List<object> marksArr = GetArray(obj, "marks");
-			if (marksArr != null && marksArr.Count > 0)
+			List<object> marksArr = GetArray(obj, "markIds");
+			if (marksArr == null || marksArr.Count == 0)
+			{
+				marksArr = GetArray(obj, "marks");
+			}
+			qe.MarkId = GetInt(obj, "markId", 0);
+			if (qe.MarkId == 0 && marksArr != null && marksArr.Count > 0)
 			{
 				int firstMark;
 				if (int.TryParse(marksArr[0].ToString(), out firstMark))
@@ -2452,6 +2526,9 @@ namespace Server
 					qe.MarkId = firstMark;
 				}
 			}
+			qe.MarkIds = ParseUShortArray(marksArr, qe.MarkId);
+			qe.ProgressMarkId = GetInt(obj, "progressMarkId", 0);
+			qe.DoneMarkId = GetInt(obj, "doneMarkId", qe.MarkId);
 			string marksTxt = JoinJsonStringArray(marksArr, ", ", 8);
 			qe.Desc = "觸發事件 ev#" + evId + (string.IsNullOrEmpty(marksTxt) ? "" : ("；關聯 MarkID: " + marksTxt));
 
@@ -2480,7 +2557,8 @@ namespace Server
 			qe.Battles = "";
 			qe.WarpsTo = "";
 			qe.Companions = petName;
-			qe.SearchText = qe.PrimaryMapId.ToString(CultureInfo.InvariantCulture) + " " +
+			qe.SearchText = JoinMarkIdsForSearch(qe.MarkIds) + " " +
+				qe.PrimaryMapId.ToString(CultureInfo.InvariantCulture) + " " +
 				petNpcId.ToString(CultureInfo.InvariantCulture) + " " +
 				qe.Title + " " + qe.PrimaryMap + " " + qe.Npcs + " " + qe.Rewards + " " + qe.Desc;
 			return qe;
@@ -2596,6 +2674,206 @@ namespace Server
 			return GmApiResponse.Ok(sb.ToString());
 		}
 
+		private static string NormalizeMajorQuery(string raw)
+		{
+			if (string.IsNullOrEmpty(raw)) return "all";
+			string v = raw.Trim().ToLowerInvariant();
+			if (v == "all" || v == "0") return "all";
+			if (v == "1") return "starter_islands";
+			if (v == "2") return "east_se_asia";
+			if (v == "3") return "sea_americas";
+			if (v == "4") return "europe_mideast";
+			if (v == "5") return "endgame";
+			if (v == "6") return "systems";
+			return v;
+		}
+
+		private static bool ParseBoolQuery(Dictionary<string, string> query, string key)
+		{
+			string raw = GetQuery(query, key, "0").Trim().ToLowerInvariant();
+			return raw == "1" || raw == "true" || raw == "yes";
+		}
+
+		private static bool LoadCharacterQuestState(uint charId, out Dictionary<ushort, int> questFlags, out HashSet<uint> ownedPets)
+		{
+			questFlags = new Dictionary<ushort, int>();
+			ownedPets = new HashSet<uint>();
+			if (charId == 0) return false;
+
+			CharacterDataBase cdb = global::System.cGlobal.gCharacterDataBase;
+			Player p = (cdb != null) ? GetOnlinePlayerSafe(cdb, charId) : null;
+			if (p != null)
+			{
+				List<KeyValuePair<ushort, int>> qfs = p.GetQuestFlagsSnapshot();
+				if (qfs != null)
+				{
+					for (int i = 0; i < qfs.Count; i++)
+					{
+						questFlags[qfs[i].Key] = qfs[i].Value;
+					}
+				}
+				List<PetData> pets = p.GetPetsSnapshot();
+				if (pets != null)
+				{
+					for (int i = 0; i < pets.Count; i++)
+					{
+						if (pets[i] != null && pets[i].NpcID > 0)
+						{
+							ownedPets.Add(pets[i].NpcID);
+						}
+					}
+				}
+				return true;
+			}
+
+			if (cdb != null)
+			{
+				try
+				{
+					DataTable cdt = cdb.GetDataTable("SELECT charID FROM characters WHERE charID = @cid",
+						new DbParam("@cid", charId));
+					if (cdt == null || cdt.Rows.Count == 0) return false;
+
+					DataTable qdt = cdb.GetDataTable("SELECT quest_started, quest_pos FROM charquest WHERE charID = @cid",
+						new DbParam("@cid", charId));
+					if (qdt != null)
+					{
+						for (int i = 0; i < qdt.Rows.Count; i++)
+						{
+							uint qid = ReadUInt(qdt.Rows[i], "quest_started");
+							int qpos = (int)ReadUInt(qdt.Rows[i], "quest_pos");
+							if (qid > 0 && qid <= 65535)
+							{
+								questFlags[(ushort)qid] = qpos;
+							}
+						}
+					}
+
+					DataTable pdt = cdb.GetDataTable("SELECT npcID FROM charpets WHERE charID = @cid",
+						new DbParam("@cid", charId));
+					if (pdt != null)
+					{
+						for (int i = 0; i < pdt.Rows.Count; i++)
+						{
+							uint nid = ReadUInt(pdt.Rows[i], "npcID");
+							if (nid > 0) ownedPets.Add(nid);
+						}
+					}
+
+					DataTable psdt = cdb.GetDataTable("SELECT npcID FROM charpetstorage WHERE charID = @cid",
+						new DbParam("@cid", charId));
+					if (psdt != null)
+					{
+						for (int i = 0; i < psdt.Rows.Count; i++)
+						{
+							uint nid = ReadUInt(psdt.Rows[i], "npcID");
+							if (nid > 0) ownedPets.Add(nid);
+						}
+					}
+					return true;
+				}
+				catch
+				{
+				}
+			}
+			return false;
+		}
+
+		private static int GetFlagValue(Dictionary<ushort, int> flags, int markId)
+		{
+			if (flags == null || markId <= 0 || markId > 65535) return 0;
+			int v;
+			return flags.TryGetValue((ushort)markId, out v) ? v : 0;
+		}
+
+		private static string ComputeQuestStatus(WikiQuestEntry qe, bool hasChar, Dictionary<ushort, int> questFlags, HashSet<uint> ownedPets)
+		{
+			if (!hasChar) return "unknown";
+			if (qe.CompanionNpcId > 0 && ownedPets != null && ownedPets.Contains((uint)qe.CompanionNpcId))
+			{
+				return "done";
+			}
+			if (qe.DoneMarkId > 0 && GetFlagValue(questFlags, qe.DoneMarkId) > 0)
+			{
+				return "done";
+			}
+			if (qe.ProgressMarkId > 0 && GetFlagValue(questFlags, qe.ProgressMarkId) > 0)
+			{
+				return "in_progress";
+			}
+			if (qe.MarkIds != null)
+			{
+				for (int i = 0; i < qe.MarkIds.Length; i++)
+				{
+					if (GetFlagValue(questFlags, qe.MarkIds[i]) > 0)
+					{
+						return "in_progress";
+					}
+				}
+			}
+			return "not_started";
+		}
+
+		private static void IncrementCount(Dictionary<string, int> dict, string key)
+		{
+			if (string.IsNullOrEmpty(key)) return;
+			int cur;
+			if (dict.TryGetValue(key, out cur)) dict[key] = cur + 1;
+			else dict[key] = 1;
+		}
+
+		private static void AppendQuestEntryJson(StringBuilder sb, WikiQuestEntry qe, string status)
+		{
+			sb.Append('{');
+			AppendKV(sb, "part", qe.Part, true);
+			AppendKVStr(sb, "region", qe.Region, false);
+			AppendKVStr(sb, "major", qe.Major, false);
+			AppendKVStr(sb, "sub", qe.Sub, false);
+			AppendKV(sb, "order", qe.Order, false);
+			AppendKVBool(sb, "isMisc", qe.IsMisc, false);
+			AppendKVStr(sb, "status", status, false);
+			AppendKV(sb, "markId", qe.MarkId, false);
+			sb.Append(",\"markIds\":[");
+			if (qe.MarkIds != null)
+			{
+				for (int m = 0; m < qe.MarkIds.Length; m++)
+				{
+					if (m > 0) sb.Append(',');
+					sb.Append(qe.MarkIds[m]);
+				}
+			}
+			sb.Append(']');
+			AppendKV(sb, "progressMarkId", qe.ProgressMarkId, false);
+			AppendKV(sb, "doneMarkId", qe.DoneMarkId, false);
+			AppendKV(sb, "companionNpcId", qe.CompanionNpcId, false);
+			AppendKV(sb, "bitIndex", qe.BitIndex, false);
+			AppendKVStr(sb, "title", qe.Title, false);
+			AppendKVStr(sb, "desc", qe.Desc, false);
+			AppendKVStr(sb, "primaryMap", qe.PrimaryMap, false);
+			AppendKV(sb, "primaryMapId", qe.PrimaryMapId, false);
+			AppendKV(sb, "x", qe.X, false);
+			AppendKV(sb, "y", qe.Y, false);
+			AppendKVStr(sb, "npcs", qe.Npcs, false);
+			AppendKVStr(sb, "requirements", qe.Requirements, false);
+			AppendKVStr(sb, "rewards", qe.Rewards, false);
+			AppendKVStr(sb, "battles", qe.Battles, false);
+			AppendKVStr(sb, "warpsTo", qe.WarpsTo, false);
+			AppendKVStr(sb, "companions", qe.Companions, false);
+			sb.Append('}');
+		}
+
+		private static void AppendCountDictJson(StringBuilder sb, Dictionary<string, int> dict)
+		{
+			sb.Append('{');
+			bool first = true;
+			foreach (KeyValuePair<string, int> kv in dict)
+			{
+				AppendKV(sb, kv.Key, kv.Value, first);
+				first = false;
+			}
+			sb.Append('}');
+		}
+
 		private static GmApiResponse HandleWikiQuests(Dictionary<string, string> query)
 		{
 			string docsDir;
@@ -2615,58 +2893,126 @@ namespace Server
 				}
 			}
 
+			string filterMajor = NormalizeMajorQuery(GetQuery(query, "major", "all"));
+			string filterSub = GetQuery(query, "sub", "all").Trim().ToLowerInvariant();
+			if (string.IsNullOrEmpty(filterSub)) filterSub = "all";
+
+			bool includeMisc = ParseBoolQuery(query, "includeMisc");
+			bool hideDone = ParseBoolQuery(query, "hideDone");
+			uint charId = ParseUIntQuery(query, "charId", 0u);
 			string q = GetQuery(query, "q", "").Trim();
-			int limit = ClampInt(ParseIntQuery(query, "limit", 50), 1, 200);
-			int offset = Math.Max(0, ParseIntQuery(query, "offset", 0));
+
+			int pageSize;
+			if (query != null && query.ContainsKey("pageSize"))
+			{
+				pageSize = ClampInt(ParseIntQuery(query, "pageSize", 30), 1, 200);
+			}
+			else if (query != null && query.ContainsKey("limit"))
+			{
+				pageSize = ClampInt(ParseIntQuery(query, "limit", 30), 1, 200);
+			}
+			else
+			{
+				pageSize = 30;
+			}
+
+			int page;
+			int offset;
+			if (query != null && query.ContainsKey("page"))
+			{
+				page = Math.Max(1, ParseIntQuery(query, "page", 1));
+				offset = (page - 1) * pageSize;
+			}
+			else
+			{
+				offset = Math.Max(0, ParseIntQuery(query, "offset", 0));
+				page = (offset / pageSize) + 1;
+			}
+
+			Dictionary<ushort, int> questFlags;
+			HashSet<uint> ownedPets;
+			bool hasChar = LoadCharacterQuestState(charId, out questFlags, out ownedPets);
 
 			List<WikiQuestEntry> all = _wikiQuestsCache ?? new List<WikiQuestEntry>();
+			Dictionary<string, int> majorCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+			majorCounts["all"] = 0;
+			majorCounts["starter_islands"] = 0;
+			majorCounts["east_se_asia"] = 0;
+			majorCounts["sea_americas"] = 0;
+			majorCounts["europe_mideast"] = 0;
+			majorCounts["endgame"] = 0;
+			majorCounts["systems"] = 0;
+
+			Dictionary<string, int> subCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+			subCounts["all"] = 0;
+
 			List<WikiQuestEntry> matched = new List<WikiQuestEntry>();
+			List<string> matchedStatuses = new List<string>();
+
 			for (int i = 0; i < all.Count; i++)
 			{
 				WikiQuestEntry qe = all[i];
+				if (!includeMisc && qe.IsMisc) continue;
 				if (filterPart > 0 && qe.Part != filterPart) continue;
 				if (!string.IsNullOrEmpty(q) &&
 					qe.SearchText.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
 				{
 					continue;
 				}
+
+				string status = ComputeQuestStatus(qe, hasChar, questFlags, ownedPets);
+				if (hideDone && hasChar && status == "done") continue;
+
+				IncrementCount(majorCounts, "all");
+				IncrementCount(majorCounts, qe.Major);
+
+				if (filterMajor != "all" && !string.Equals(qe.Major, filterMajor, StringComparison.OrdinalIgnoreCase))
+				{
+					continue;
+				}
+
+				IncrementCount(subCounts, "all");
+				IncrementCount(subCounts, qe.Sub);
+
+				if (filterSub != "all" && !string.Equals(qe.Sub, filterSub, StringComparison.OrdinalIgnoreCase))
+				{
+					continue;
+				}
+
 				matched.Add(qe);
+				matchedStatuses.Add(status);
 			}
 
 			int total = matched.Count;
+			StringBuilder itemsBuf = new StringBuilder();
+			itemsBuf.Append('[');
+			bool first = true;
+			int end = Math.Min(total, offset + pageSize);
+			for (int i = offset; i < end; i++)
+			{
+				if (!first) itemsBuf.Append(',');
+				first = false;
+				AppendQuestEntryJson(itemsBuf, matched[i], matchedStatuses[i]);
+			}
+			itemsBuf.Append(']');
+			string itemsJson = itemsBuf.ToString();
+
 			StringBuilder sb = new StringBuilder();
 			sb.Append("{\"ok\":true");
 			AppendKV(sb, "total", total, false);
-			AppendKV(sb, "limit", limit, false);
+			AppendKV(sb, "page", page, false);
+			AppendKV(sb, "pageSize", pageSize, false);
+			AppendKV(sb, "limit", pageSize, false);
 			AppendKV(sb, "offset", offset, false);
-			sb.Append(",\"quests\":[");
-			bool first = true;
-			int end = Math.Min(total, offset + limit);
-			for (int i = offset; i < end; i++)
-			{
-				WikiQuestEntry qe = matched[i];
-				if (!first) sb.Append(',');
-				first = false;
-				sb.Append('{');
-				AppendKV(sb, "part", qe.Part, true);
-				AppendKVStr(sb, "region", qe.Region, false);
-				AppendKV(sb, "markId", qe.MarkId, false);
-				AppendKV(sb, "bitIndex", qe.BitIndex, false);
-				AppendKVStr(sb, "title", qe.Title, false);
-				AppendKVStr(sb, "desc", qe.Desc, false);
-				AppendKVStr(sb, "primaryMap", qe.PrimaryMap, false);
-				AppendKV(sb, "primaryMapId", qe.PrimaryMapId, false);
-				AppendKV(sb, "x", qe.X, false);
-				AppendKV(sb, "y", qe.Y, false);
-				AppendKVStr(sb, "npcs", qe.Npcs, false);
-				AppendKVStr(sb, "requirements", qe.Requirements, false);
-				AppendKVStr(sb, "rewards", qe.Rewards, false);
-				AppendKVStr(sb, "battles", qe.Battles, false);
-				AppendKVStr(sb, "warpsTo", qe.WarpsTo, false);
-				AppendKVStr(sb, "companions", qe.Companions, false);
-				sb.Append('}');
-			}
-			sb.Append("]}");
+			sb.Append(",\"majorCounts\":");
+			AppendCountDictJson(sb, majorCounts);
+			sb.Append(",\"subCounts\":");
+			AppendCountDictJson(sb, subCounts);
+			sb.Append(",\"items\":");
+			sb.Append(itemsJson);
+			sb.Append(",\"quests\":");
+			sb.Append(itemsJson);
+			sb.Append('}');
 			return GmApiResponse.Ok(sb.ToString());
 		}
 
