@@ -2013,6 +2013,216 @@ namespace Server
 			return true;
 		}
 
+		private static readonly Dictionary<ushort, BoxReward[]> _choiceCardMenus = new Dictionary<ushort, BoxReward[]>
+		{
+			// 51142 琉璃石兌換卡 -> 地/水/火/風 琉璃
+			{
+				51142,
+				new BoxReward[]
+				{
+					new BoxReward(33040, 1), // 地琉璃
+					new BoxReward(33041, 1), // 水琉璃
+					new BoxReward(33042, 1), // 火琉璃
+					new BoxReward(33043, 1)  // 風琉璃
+				}
+			}
+		};
+
+		public static BoxReward[] ResolveChoiceCardMenu(ushort cardItemId)
+		{
+			BoxReward[] explicitMenu;
+			if (_choiceCardMenus.TryGetValue(cardItemId, out explicitMenu) && explicitMenu != null && explicitMenu.Length > 0)
+			{
+				return explicitMenu;
+			}
+
+			List<BoxReward> list = new List<BoxReward>();
+			HashSet<ushort> seen = new HashSet<ushort>();
+			ItemPriceInfo info = ItemDatLoader.Get(cardItemId);
+			string desc = (info != null && !string.IsNullOrEmpty(info.Description)) ? info.Description : "";
+			string name = (info != null && !string.IsNullOrEmpty(info.Name)) ? info.Name.Trim() : "";
+
+			// Parse candidate item names from description (e.g. "雙點後可自行選擇兌換A、B或C等優質物品")
+			if (!string.IsNullOrEmpty(desc))
+			{
+				string clean = desc;
+				int idx = clean.IndexOf("兌換", StringComparison.Ordinal);
+				if (idx >= 0) clean = clean.Substring(idx + 2);
+				int endIdx = clean.IndexOf("等", StringComparison.Ordinal);
+				if (endIdx > 0) clean = clean.Substring(0, endIdx);
+				string[] tokens = clean.Split(new char[] { '、', '，', ',', '或', '與', '及', '/', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+				for (int i = 0; i < tokens.Length; i++)
+				{
+					string tok = tokens[i].Trim();
+					if (tok.Length < 2) continue;
+					ushort found = ItemDatLoader.FindByName(tok);
+					if (found > 0 && found != cardItemId && seen.Add(found))
+					{
+						list.Add(new BoxReward(found, 1));
+					}
+				}
+			}
+
+			// Fallback: single-item lookup via cardBase or pool
+			if (list.Count == 0 && !string.IsNullOrEmpty(name))
+			{
+				string cardBase = name.EndsWith("兌換卡", StringComparison.Ordinal)
+					? name.Substring(0, name.Length - 3).Trim()
+					: name;
+				ushort cand = 0;
+				if (!string.IsNullOrEmpty(cardBase))
+				{
+					cand = ItemDatLoader.FindByName(cardBase);
+					if (cand == 0 || cand == cardItemId) cand = ItemDatLoader.FindByName(cardBase + "禮盒");
+					if (cand == 0 || cand == cardItemId) cand = ItemDatLoader.FindByName(cardBase + "福袋");
+				}
+				if (cand > 0 && cand != cardItemId && seen.Add(cand))
+				{
+					list.Add(new BoxReward(cand, 1));
+				}
+			}
+			if (list.Count == 0)
+			{
+				ushort fb = ResolveExchangeCardFallback(name);
+				if (fb > 0 && fb != cardItemId && seen.Add(fb))
+				{
+					list.Add(new BoxReward(fb, 1));
+				}
+			}
+			return list.ToArray();
+		}
+
+		/// <summary>
+		/// Handles C->S AC 23, sub=133 (Type-40 Choice Card UI, verified via aLogin.exe FUN_005e1f8c / 0x005e26e1 / FUN_005e2894):
+		/// - mode=1: [bagSlot(1), cardItemId(2), cachedVer(1)] -> sends S->C AC 23,108,2 (choices) + S->C AC 23,108,4 (open UI)
+		/// - mode=2: [bagSlot(1), useQty(1), choiceIdx(1), rewardItemId(2)] -> swaps cards for chosen item + sends S->C AC 23,108,3 toast
+		/// </summary>
+		public static bool HandleChoiceCardPacket(Player r, byte mode, byte bagSlot, byte useQty, byte choiceIdx, ushort itemIdArg)
+		{
+			if (r == null || r.Inv == null || bagSlot < 1 || bagSlot > 50)
+			{
+				return false;
+			}
+			if (RejectIfBusy(r, "[兌換]"))
+			{
+				return true;
+			}
+			InvItem src = r.Inv[bagSlot];
+			if (src == null || src.ItemID == 0 || src.Ammt == 0)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+			ushort cardItemId = src.ItemID;
+			BoxReward[] choices = ResolveChoiceCardMenu(cardItemId);
+			if (choices == null || choices.Length == 0)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[兌換] 此兌換卡尚未設定可選項目！");
+				return true;
+			}
+
+			if (mode == 1)
+			{
+				// S->C AC 23, 108, 2: cardCount(2), cardItemId(2), version(1), choiceCount(1), [rewardId(2), qty(1)]*
+				SendPacket defPkt = new SendPacket(17652);
+				defPkt.Pack8(23);
+				defPkt.Pack8(108);
+				defPkt.Pack8(2);
+				defPkt.Pack16(1);
+				defPkt.Pack16(cardItemId);
+				defPkt.Pack8(1);
+				byte count = (byte)Math.Min(255, choices.Length);
+				defPkt.Pack8(count);
+				for (int i = 0; i < count; i++)
+				{
+					defPkt.Pack16(choices[i].ItemID);
+					defPkt.Pack8((choices[i].Qty > 0) ? choices[i].Qty : (byte)1);
+				}
+				r.Send(defPkt);
+
+				// S->C AC 23, 108, 4: bagSlot(1) -> opens official client choice popup
+				r.Send(Tools.FromFormat("bbbb", 23, 108, 4, bagSlot));
+				return true;
+			}
+
+			if (mode == 2)
+			{
+				if (useQty == 0 || useQty > src.Ammt)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 兌換數量不足！");
+					return true;
+				}
+				if (choiceIdx < 1 || choiceIdx > choices.Length)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 無效的兌換選項！");
+					return true;
+				}
+				BoxReward picked = choices[choiceIdx - 1];
+				ushort rewardId = picked.ItemID;
+				byte rewardQtyPerCard = (picked.Qty > 0) ? picked.Qty : (byte)1;
+				if (itemIdArg != 0 && itemIdArg != rewardId)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 選項資料不符，請重新開啟兌換卡！");
+					return true;
+				}
+				int totalGrant = (int)rewardQtyPerCard * (int)useQty;
+				List<KeyValuePair<ushort, int>> batch = new List<KeyValuePair<ushort, int>>(1);
+				batch.Add(new KeyValuePair<ushort, int>(rewardId, totalGrant));
+				bool canFit = r.Inv.CanAddBatch(batch);
+				if (!canFit && useQty == src.Ammt && totalGrant == 1)
+				{
+					ItemPriceInfo tgtInfo = ItemDatLoader.Get(rewardId);
+					if (tgtInfo != null)
+					{
+						byte cw = (tgtInfo.CellWidth > 0) ? tgtInfo.CellWidth : (byte)1;
+						byte ch = (tgtInfo.CellHeight > 0) ? tgtInfo.CellHeight : (byte)1;
+						if (cw == 1 && ch == 1) canFit = true;
+					}
+				}
+				if (!canFit)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[兌換] 背包空間不足，無法兌換！");
+					return true;
+				}
+				InvItem removed = r.Inv.RemoveItem(bagSlot, useQty, true);
+				if (removed == null || removed.Ammt != useQty)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				int rem = totalGrant;
+				while (rem > 0)
+				{
+					byte chunk = (byte)Math.Min(50, rem);
+					r.Inv.AddItem(rewardId, chunk);
+					rem -= chunk;
+				}
+				// S->C AC 23, 108, 3: cardItemId(2), useQty(1), rewardId(2), rewardQtyPerCard(1)
+				SendPacket donePkt = new SendPacket(17652);
+				donePkt.Pack8(23);
+				donePkt.Pack8(108);
+				donePkt.Pack8(3);
+				donePkt.Pack16(cardItemId);
+				donePkt.Pack8(useQty);
+				donePkt.Pack16(rewardId);
+				donePkt.Pack8(rewardQtyPerCard);
+				r.Send(donePkt);
+				if (Player.OnPlayerDirty != null && r.CharID > 0)
+				{
+					Player.OnPlayerDirty(r.CharID, r);
+				}
+				return true;
+			}
+
+			r.Send(Tools.FromFormat("bb", 23, 15));
+			return true;
+		}
+
 		private static ushort ResolveExchangeCardFallback(string cardName)
 		{
 			string name = cardName ?? "";

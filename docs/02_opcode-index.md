@@ -27,7 +27,7 @@
 | **19** | `0x13` | C↔S | 寵物出戰(`1`) / 休息(`2`) 同步 | `0x006d76f9` | `0x006bb8be` | `ActionCodes/AC19.cs` |
 | **20** | `0x14` | C↔S | **NPC 互動與任務對話**（C→S：`1`點擊NPC、`6`對話下一頁、`8`踩門/觸發、`9`選單選擇；S→C：`1..6`對話/選單、`7`傳送鎖定、`8`結束解鎖） | `0x006d788a` | `0x006bba84` | `ActionCodes/AC20.cs`、`QuestEventEngine.cs` |
 | **22** | `0x16` | S→C | **地圖 NPC/物件狀態控制**（詳見下方第 2 節：`1`鎖定影格 `0x11f`、`2`NPC移動、`4`批次狀態、`6`設 `0x1eec`、`10`隱藏、`11`顯示） | `0x006d91a0` | `0x006bbf96` | `QuestEventEngine.cs`、`GenericMap.cs` |
-| **23** | `0x17` | C↔S | **背包/裝備/合成/撿取/過圖標記**（`2`撿物、`4`地上物、`9/15`扣物/更新、`13/14`合成、`17/18/22/23/24`寵物裝備、`32/76/102/112/122/132/138`過圖控制、`54/87/115`消耗/裝備） | `0x006d960e` | `0x006bc093` | `ActionCodes/AC23.cs`、`Inventory.cs`、`GameMap.cs` |
+| **23** | `0x17` | C↔S | **背包/裝備/合成/撿取/過圖標記/兌換卡自選**（`2`撿物、`4`地上物、`9/15`扣物/更新、`13/14`合成、`17/18/22/23/24`寵物裝備、`32/76/102/112/122/132/138`過圖控制、`54/87/115`消耗/裝備、`108`↔`133` Type-40 兌換卡自選介面） | `0x006d960e` | `0x006bc093` | `ActionCodes/AC23.cs`、`Inventory.cs`、`GameMap.cs`、`MallBoxHelper.cs` |
 | **24** | `0x18` | S→C | **任務記事本（`Mark.dat`）**（`1`進度+、`2`進度-、`4`清除、`5`完成bit、`6`登入批次進行中、`7`登入批次已完成bit） | `0x006dc8c7` | `0x006c350e` | `MissionHelper.cs`、`MarkDatLoader.cs` |
 | **25** | `0x19` | C↔S | 玩家交易（`1`申請、`2`同意、`3`放物、`4`放金幣、`10`確認、`11`取消、`23`完成） | `0x006dce03` | `0x006c3987` | `ActionCodes/AC25.cs`、`TradeManager.cs` |
 | **27** | `0x1b` | C↔S | 商店買賣（`1`買、`2`賣） | `0x006dd6c7` | `0x006c44a6` | `ActionCodes/AC27.cs` |
@@ -207,6 +207,14 @@
 | **`20`** | `[14]` | `[0x008b4434]` **戳戳樂**（`FUN_00556fdc`） | `0x006e20ee` (`sub2=1..4`) | `0x006ce44b` | C→S `71, 20, payMode(1)` → S→C 失敗 `71, 20, 2`（`RE_00557778`），成功發獎 `71, 20, 3, itemId(uint32 LE), qty(1)`（`RE_00557840` 標記格位已戳開並顯示道具名稱與數量）✅ |
 | **`21`** | `[15]` | `[0x008b4cf8]` 20 格大轉盤 (`RE_0053e304` / `RE_0053e52c`) | `0x006e2167` (`sub2=2,3`) | `0x006ce51b` | C→S `71, 21, payMode(1)`；S→C 失敗 `71, 21, 2`（`RE_0053e52c`）、成功 `71, 21, 3, prizeIdx(1..20), qty(1)`（`RE_0053e304`） |
 | **`22`** | `[16]` | `[0x008b4be0]` 轉蛋機 2 代（`Gacha2`） | `0x006e1b9c` (`sub2=1,2`) | `0x006cdd36` | C→S `71, 22, payMode(1)`；S→C 成功 `71, 22, 1, prizeIdx(1..10), 0`（`RE_00563a24`，`byte[3]`→`form+0x43`）、失敗 `71, 22, 2`；獎池 `0x8a0c80`（`1..10`）✅ |
+> **商城遊戲屋 `payMode=0` 備註**：從商城遊戲屋（`AC 75, 4`）直接開啟機台會跳過實體遊樂場的付費視窗 `[0x008b447c]`，導致 client 送出 `payMode=0`（如 `71, 10, 0`）；`AC71.cs` 須將 `payMode=0` 正規化為 `payMode=1`（扣點數）。
+
+### `AC = 23` Type-40 兌換卡自選介面（`sub=133` ↔ `sub=108`，如 `51142 琉璃石兌換卡`）
+- **雙擊卡片開窗（C→S `23, 133, 1, bagSlot(1), cardItemId(2 LE), cachedVer(1)`，`FUN_005e1f8c`）**：
+  - S→C `23, 108, 2, cardCount(2)=1, cardItemId(2), version(1)=1, choiceCount(1), [rewardItemId(2), rewardQty(1)]*N`（`FUN_005e2894` 寫入 `Data\Gec.Dat` 選單）
+  - S→C `23, 108, 4, bagSlot(1)`（開啟官方自選視窗）
+- **確認兌換（C→S `23, 133, 2, bagSlot(1), useQty(1), choiceIdx(1), rewardItemId(2 LE)`，`0x005e26e1`）**：
+  - 扣 `useQty` 張兌換卡、發放 `rewardItemId × (rewardQty × useQty)`，回送 S→C `23, 108, 3, cardItemId(2), useQty(1), rewardItemId(2), rewardQtyPerCard(1)`（顯示兌換完成訊息）。
 
 ### `AC = 89` & `AC = 92` 登入固定封包（`client_re/ac_handlers/AC89.txt` / `AC92.txt`）
 - **`AC = 89`（`0x59`，SEND `0x006d069c` / RECV `0x006e305b`）**：

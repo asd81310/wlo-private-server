@@ -3933,4 +3933,126 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T171_Mall_ChoiceCardAC23_133_AndGameRoomPayModeZero(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		AC23 ac23 = new AC23();
+		AC71 ac71 = new AC71();
+
+		Type cGlobalType = typeof(ServerBootstrap).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+		int prevIm = (p1.UserAcc != null) ? p1.UserAcc.IM : 0;
+
+		try
+		{
+			// 171a. Type-40 Choice Card 51142 (琉璃石兌換卡): AC 23,133 mode=1 -> 23,108,2 + 23,108,4; mode=2 -> swaps & emits 23,108,3
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)51142, 4);
+			byte cardSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s] != null && p1.Inv[s].ItemID == 51142) { cardSlot = s; break; }
+			}
+			Assert(cardSlot >= 1, "171a Added 4x 51142 (琉璃石兌換卡) to bag");
+
+			DrainOutgoingPackets(p1);
+			// C->S 23, 133, 1, cardSlot, 51142 (LE), 0
+			RecievePacket openPkt = new RecievePacket(new byte[]
+			{
+				244, 68, 7, 0, 23, 133, 1, cardSlot, (byte)(51142 & 0xFF), (byte)((51142 >> 8) & 0xFF), 0
+			});
+			openPkt.SetPtr(5);
+			ac23.ProcessPkt(p1, openPkt);
+			List<byte[]> openReplies = DrainOutgoingPackets(p1);
+			bool hasDef2 = false;
+			bool hasOpen4 = false;
+			for (int i = 0; i < openReplies.Count; i++)
+			{
+				byte[] raw = openReplies[i];
+				if (raw != null && raw.Length >= 7 && raw[4] == 23 && raw[5] == 108 && raw[6] == 2) hasDef2 = true;
+				if (raw != null && raw.Length >= 8 && raw[4] == 23 && raw[5] == 108 && raw[6] == 4 && raw[7] == cardSlot) hasOpen4 = true;
+			}
+			Assert(hasDef2 && hasOpen4, "171a AC 23,133 mode=1 emitted S->C 23,108,2 (4 choices) and 23,108,4 (open UI)");
+
+			// Confirm choice #3 (火琉璃 33042) x2: C->S 23, 133, 2, cardSlot, qty=2, choiceIdx=3, rewardId=33042 (LE)
+			DrainOutgoingPackets(p1);
+			RecievePacket confirmPkt = new RecievePacket(new byte[]
+			{
+				244, 68, 8, 0, 23, 133, 2, cardSlot, 2, 3, (byte)(33042 & 0xFF), (byte)((33042 >> 8) & 0xFF)
+			});
+			confirmPkt.SetPtr(5);
+			ac23.ProcessPkt(p1, confirmPkt);
+			List<byte[]> confirmReplies = DrainOutgoingPackets(p1);
+			bool hasDone3 = false;
+			for (int i = 0; i < confirmReplies.Count; i++)
+			{
+				byte[] raw = confirmReplies[i];
+				if (raw != null && raw.Length >= 12 && raw[4] == 23 && raw[5] == 108 && raw[6] == 3) hasDone3 = true;
+			}
+			int fireGlassQty = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s] != null && p1.Inv[s].ItemID == 33042) fireGlassQty += p1.Inv[s].Ammt;
+			}
+			Assert(hasDone3 && p1.Inv[cardSlot] != null && p1.Inv[cardSlot].Ammt == 2 && fireGlassQty == 2,
+				"171a AC 23,133 mode=2 consumed 2x 51142, granted 2x 33042 (火琉璃), emitted S->C 23,108,3");
+
+			// 171b. Mall Game Room payMode=0 (e.g. AC 71, 10, 0) normalized to payMode=1 (IM points)
+			UserDataBase udb = new UserDataBase();
+			TestEnv.ConfigureDb(udb);
+			fiUdb.SetValue(null, udb);
+			uint testUid = p1.CharID - 10000u;
+			udb.UpdateUser(testUid, null, 200);
+			User testUsr = new User();
+			testUsr.DataBaseID = testUid;
+			testUsr.IM = 200;
+			fiUa.SetValue(p1, testUsr);
+			p1.Slot = 1;
+
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 10, 0 });
+			List<byte[]> slotReplies = DrainOutgoingPackets(p1);
+			bool hasSlotWin = false;
+			for (int i = 0; i < slotReplies.Count; i++)
+			{
+				byte[] raw = slotReplies[i];
+				if (raw != null && raw.Length >= 12 && raw[4] == 71 && raw[5] == 10 && raw[6] == 1) hasSlotWin = true;
+			}
+			Assert(hasSlotWin && p1.UserAcc.IM == 190 && p1.Inv.unFilledCount == 49,
+				"171b AC 71,10,0 (Mall Game Room payMode=0) succeeded using IM (200 -> 190) and awarded prize");
+
+			// 171c. Send8_1 emits Con(29) before EquippedMaxHP(207) and FullHP(205)
+			DrainOutgoingPackets(p1);
+			p1.Send8_1(false);
+			List<byte[]> statPkts = DrainOutgoingPackets(p1);
+			int idxCon = -1, idxEqHp = -1, idxFullHp = -1;
+			for (int i = 0; i < statPkts.Count; i++)
+			{
+				byte[] raw = statPkts[i];
+				if (raw != null && raw.Length >= 8 && raw[4] == 8 && raw[5] == 1)
+				{
+					if (raw[6] == 29 && idxCon < 0) idxCon = i;
+					if (raw[6] == 207 && idxEqHp < 0) idxEqHp = i;
+					if (raw[6] == 205 && idxFullHp < 0) idxFullHp = i;
+				}
+			}
+			Assert(idxCon >= 0 && idxEqHp > idxCon && idxFullHp > idxEqHp,
+				"171c Send8_1 sends Con(29) before EquippedMaxHP(207) and FullHP(205)");
+		}
+		finally
+		{
+			ClearBag(p1);
+			if (p1.UserAcc != null) p1.UserAcc.IM = prevIm;
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

@@ -483,7 +483,7 @@ namespace Server
 			int im = (src.UserAcc != null) ? src.UserAcc.IM : 0;
 			src.Send(AC75.BalancePacket(3, im));
 			src.Send(AC75.BalancePacket(9, im));
-			src.Send(Tools.FromFormat("bbw", 75, 8, 0));
+			src.Send(Tools.FromFormat("bbw", 75, 8, (ushort)Math.Min((int)ushort.MaxValue, Math.Max(0, im))));
 			SendPacket src2 = new SendPacket(new byte[45]
 			{
 				244, 68, 41, 0, 104, 1, 1, 0, 12, 44,
@@ -524,6 +524,7 @@ namespace Server
 				if (ac23_5 != null) src.Send(new SendPacket(ac23_5));
 			}
 			if (src._23_11Data != null) src.Send(new SendPacket(src._23_11Data));
+			src.Send8_1(false);
 			src.Send(Tools.FromFormat("bbd", 26, 4, src.Gold));
 			try { AC29.SendBankBalance(src); } catch { }
 			if (src.Settings != null) src.Send(new SendPacket(src.Settings.ToArray()));

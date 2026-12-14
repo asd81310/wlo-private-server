@@ -1715,27 +1715,27 @@ namespace Game.Code
 					CurHP = FullHP;
 					CurSP = FullSP;
 				}
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 28, 1, Str, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 29, 1, Con, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 30, 1, Agi, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 27, 1, Int, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 33, 1, Wis, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 207, 1, EquippedMaxHP + SaddleMaxHP, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 205, 1, FullHP, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 25, 1, (CurHP > FullHP) ? FullHP : CurHP, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 208, 1, EquippedMaxSP, 0));
+				Send(Tools.FromFormat("bbbbdd", 8, 1, 206, 1, FullSP, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 26, 1, (CurSP > FullSP) ? FullSP : CurSP, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 210, 1, EquippedATK + SaddleAtk, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 41, 1, FullAtk, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 28, 1, Str, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 211, 1, EquippedDEF + SaddleDef, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 42, 1, FullDef, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 205, 1, FullHP, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 29, 1, Con, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 214, 1, EquippedSPD + SaddleSpd, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 45, 1, FullSpd, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 30, 1, Agi, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 215, 1, EquippedMAT + SaddleMatk, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 43, 1, FullMatk, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 27, 1, Int, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 216, 1, EquippedMDF + SaddleMdef, 0));
 				Send(Tools.FromFormat("bbbbdd", 8, 1, 44, 1, FullMdef, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 206, 1, FullSP, 0));
-				Send(Tools.FromFormat("bbbbdd", 8, 1, 33, 1, Wis, 0));
 			}
 		}
 

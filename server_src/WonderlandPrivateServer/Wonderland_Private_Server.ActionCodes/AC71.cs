@@ -432,6 +432,13 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				payMode = p.Unpack8();
 			}
+			// Machines launched directly from Mall Game Room (AC 75,4) skip the physical
+			// playground payment-mode dialog ([0x008b447c]), leaving payMode byte == 0.
+			// Treat 0 as IM points (payMode=1).
+			if (payMode == 0)
+			{
+				payMode = 1;
+			}
 			LogDebug(string.Format("AC71 char={0} sub={1} payMode={2} raw={3}", r.CharID, sub, payMode, rawHex));
 
 			if (r.Inv == null || IsPlayerBusy(r) || (payMode != 1 && payMode != 2))

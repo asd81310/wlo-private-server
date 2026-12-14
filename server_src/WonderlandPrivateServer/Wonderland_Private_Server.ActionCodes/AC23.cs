@@ -254,6 +254,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 126:
 				RecvUsePotentialPill(r, p);
 				break;
+			case 133:
+				RecvChoiceCard(r, p);
+				break;
 			}
 		}
 
@@ -1391,6 +1394,45 @@ namespace Wonderland_Private_Server.ActionCodes
 					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, target, iid));
 				SendUnlock15(r);
 			}
+		}
+
+		private void RecvChoiceCard(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 2))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			byte mode = p.Unpack8();
+			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			if (mode == 1)
+			{
+				ushort cardId = HasBytes(p, 2) ? p.Unpack16() : (ushort)0;
+				if (HasBytes(p, 1)) p.Unpack8(); // cachedVersion
+				if (!MallBoxHelper.HandleChoiceCardPacket(r, 1, slot, 0, 0, cardId))
+				{
+					SendUnlock15(r);
+				}
+				return;
+			}
+			if (mode == 2)
+			{
+				if (!HasBytes(p, 4))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte useQty = p.Unpack8();
+				byte choiceIdx = p.Unpack8();
+				ushort rewardId = p.Unpack16();
+				if (!MallBoxHelper.HandleChoiceCardPacket(r, 2, slot, useQty, choiceIdx, rewardId))
+				{
+					SendUnlock15(r);
+				}
+				return;
+			}
+			SendUnlock15(r);
 		}
 
 		private static void SendChatNotice(Player p, string msg)
