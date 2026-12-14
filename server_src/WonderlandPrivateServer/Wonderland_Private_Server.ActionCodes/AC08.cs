@@ -74,12 +74,12 @@ namespace Wonderland_Private_Server.ActionCodes
 					}
 					deltas.Add(statId, (ushort)addPts);
 				}
+				if (p.MyBattle != null || BattleManager.IsInBattle(p.CharID))
+				{
+					return;
+				}
 				if (target >= 1 && target <= 4)
 				{
-					if (p.MyBattle != null || BattleManager.IsInBattle(p.CharID))
-					{
-						return;
-					}
 					PetData pet = p.GetPet(target);
 					long totalAdd = 0L;
 					foreach (KeyValuePair<byte, ushort> kv in deltas) totalAdd += (long)kv.Value;

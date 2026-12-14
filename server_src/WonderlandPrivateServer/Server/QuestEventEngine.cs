@@ -1217,6 +1217,79 @@ namespace Server
 			}
 		}
 
+		private static void SendQuestChatNotice(Player p, string msg)
+		{
+			if (p == null || string.IsNullOrEmpty(msg)) return;
+			try
+			{
+				SendPacket sp = new SendPacket(17652);
+				sp.Pack8(2);
+				sp.Pack8(2);
+				sp.Pack32(0);
+				byte[] bytes = global::System.Text.Encoding.GetEncoding(950).GetBytes(msg);
+				if (bytes.Length > 0) sp.PackArray(bytes);
+				p.Send(sp);
+			}
+			catch
+			{
+			}
+		}
+
+		private static Dictionary<ushort, int> CollectPendingRewardItems(Player p, List<EvSubSub> actions, int startIndex)
+		{
+			Dictionary<ushort, int> rewards = new Dictionary<ushort, int>();
+			if (p == null || actions == null) return rewards;
+			bool hasExplicitStar = BranchGrantsItem(actions, 30025);
+			for (int i = startIndex; i < actions.Count; i++)
+			{
+				EvSubSub a = actions[i];
+				if (a == null) continue;
+				if (a.dialogPtr == 4 || a.dialogPtr == 7) break;
+				if (a.dialogPtr == 1 && a.d1 == 3) break;
+				if (a.dialogPtr == 1 && a.d1 == 4 && a.d2 > 0) break;
+				if (a.dialogPtr == 2 && a.d2 == 6 && a.d3 > 0) break;
+				if (a.dialogPtr == 1 && a.d1 == 1)
+				{
+					int delta = ((short)a.d4) >> 8;
+					if (delta == 0) delta = (a.d2 > 0 && a.d2 <= 99) ? a.d2 : 1;
+					if (delta > 0 && a.d3 > 0)
+					{
+						int qty = Math.Min(255, delta);
+						int cur;
+						rewards[a.d3] = rewards.TryGetValue(a.d3, out cur) ? (cur + qty) : qty;
+					}
+				}
+				else if (a.dialogPtr == 1 && a.d1 == 11 && a.d2 > 0)
+				{
+					int cur;
+					rewards[a.d2] = rewards.TryGetValue(a.d2, out cur) ? (cur + 1) : 1;
+				}
+				else if (a.dialogPtr == 5 && !hasExplicitStar)
+				{
+					int newVal = 0;
+					if (a.d2 == 2) newVal = 0;
+					else if (a.d2 == 1)
+					{
+						int step = ((short)a.d4) >> 8;
+						if (step == 0) step = 1;
+						long sum = (long)p.GetQuestFlag(a.d1) + (long)step;
+						newVal = (sum < 0) ? 0 : ((sum > int.MaxValue) ? int.MaxValue : (int)sum);
+					}
+					else newVal = (a.d3 > 0) ? a.d3 : 1;
+					if (p.GetQuestFlag(a.d1) == 0 && newVal > 0)
+					{
+						byte bonusStars = GetSupplementalStarReward(a.d1);
+						if (bonusStars > 0)
+						{
+							int cur;
+							rewards[30025] = rewards.TryGetValue(30025, out cur) ? (cur + bonusStars) : (int)bonusStars;
+						}
+					}
+				}
+			}
+			return rewards;
+		}
+
 		private static void AdvanceSession(Player p, EventSession session)
 		{
 			if (p == null) return;
@@ -1230,6 +1303,18 @@ namespace Server
 			{
 			if (session.ActionIndex < 0) session.ActionIndex = 0;
 			List<EvSubSub> actions = session.ActiveBranch.Actions;
+			if (p.Inv != null && session.ActionIndex < actions.Count)
+			{
+				Dictionary<ushort, int> pendingRewards = CollectPendingRewardItems(p, actions, session.ActionIndex);
+				if (pendingRewards.Count > 0 && !p.Inv.CanAddBatch(pendingRewards))
+				{
+					Log(string.Format("[WARN] RewardBagFull char={0} map={1} click={2} rewardTypes={3} -> abort before side effects",
+						p.CharID, session.MapId, session.ClickId, pendingRewards.Count));
+					SendQuestChatNotice(p, "[任務] 背包空間不足，請先清理背包後再領取任務獎勵！");
+					SafeUnlockDialog(p);
+					return;
+				}
+			}
 			while (session.ActionIndex < actions.Count)
 			{
 				EvSubSub ss = actions[session.ActionIndex];
@@ -1271,6 +1356,10 @@ namespace Server
 						if (bonusStars > 0 && !BranchGrantsItem(actions, 30025))
 						{
 							int addedStars = p.Inv.AddItem(30025, bonusStars);
+							if (addedStars < bonusStars)
+							{
+								Log(string.Format("[WARN] BonusStar partial/failed char={0} flag={1} qty={2} added={3}", p.CharID, ss.d1, bonusStars, addedStars));
+							}
 							Log(string.Format("BonusStar char={0} flag={1} qty={2} added={3}", p.CharID, ss.d1, bonusStars, addedStars));
 						}
 					}
@@ -1286,6 +1375,10 @@ namespace Server
 					{
 						byte qty = (byte)Math.Min(255, delta);
 						int added = p.Inv.AddItem(ss.d3, qty);
+						if (added < qty)
+						{
+							Log(string.Format("[WARN] GiveItem partial/failed char={0} item={1} qty={2} added={3}", p.CharID, ss.d3, qty, added));
+						}
 						RecordUnlockIfNeeded(p, session);
 						Log(string.Format("GiveItem char={0} item={1} qty={2} added={3}", p.CharID, ss.d3, qty, added));
 					}
@@ -1369,6 +1462,10 @@ namespace Server
 				if (ss.dialogPtr == 1 && ss.d1 == 11 && ss.d2 > 0 && p.Inv != null)
 				{
 					int added = p.Inv.AddItem(ss.d2, 1);
+					if (added <= 0)
+					{
+						Log(string.Format("[WARN] GiveEquip failed char={0} item={1} added={2}", p.CharID, ss.d2, added));
+					}
 					RecordUnlockIfNeeded(p, session);
 					Log(string.Format("GiveEquip char={0} item={1} added={2}", p.CharID, ss.d2, added));
 					continue;

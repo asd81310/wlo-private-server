@@ -263,7 +263,7 @@ namespace Wonderland_Private_Server.ActionCodes
 		private void GuardDropItem(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
-			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 2))
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 3))
 			{
 				SuppressDownstream(p);
 				SendUnlock15(r);
@@ -283,7 +283,7 @@ namespace Wonderland_Private_Server.ActionCodes
 		private void GuardUseItem(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
-			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 3))
 			{
 				SuppressDownstream(p);
 				SendUnlock15(r);
@@ -1127,15 +1127,35 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendUnlock15(p);
 				return false;
 			}
-			if (petSlot < 1 || petSlot > 4 || bagSlot < 1 || bagSlot > 50) return false;
+			if (petSlot < 1 || petSlot > 4 || bagSlot < 1 || bagSlot > 50)
+			{
+				SendUnlock15(p);
+				return false;
+			}
 			PetData pet = p.GetPet(petSlot);
-			if (pet == null || pet.NpcID == 0) return false;
+			if (pet == null || pet.NpcID == 0)
+			{
+				SendUnlock15(p);
+				return false;
+			}
 			bagSlot = ResolveAnchorSlot(p.Inv, bagSlot);
-			if (bagSlot < 1 || bagSlot > 50 || IsMountedVehicleSlot(p, bagSlot)) return false;
+			if (bagSlot < 1 || bagSlot > 50 || IsMountedVehicleSlot(p, bagSlot))
+			{
+				SendUnlock15(p);
+				return false;
+			}
 			InvItem bagItem = p.Inv[bagSlot];
-			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0) return false;
+			if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0)
+			{
+				SendUnlock15(p);
+				return false;
+			}
 			byte wearAt = (byte)bagItem.Wear_At;
-			if (wearAt < 1 || wearAt > 6) return false;
+			if (wearAt < 1 || wearAt > 6)
+			{
+				SendUnlock15(p);
+				return false;
+			}
 
 			ushort newId = bagItem.ItemID;
 			byte newDmg = bagItem.Damage;
@@ -1144,7 +1164,11 @@ namespace Wonderland_Private_Server.ActionCodes
 			ushort newSocketId = bagItem.SocketID;
 			ushort newSewId = bagItem.SewID;
 			InvItem removed = p.Inv.RemoveItem(bagSlot, 1, false);
-			if (removed == null || removed.ItemID == 0) return false;
+			if (removed == null || removed.ItemID == 0)
+			{
+				SendUnlock15(p);
+				return false;
+			}
 
 			pet.EnsureArrays();
 			ushort oldId = pet.EquipIds[wearAt - 1];
@@ -1159,6 +1183,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (p.Inv.AddItem(oldInv, bagSlot, false) <= 0)
 				{
 					p.Inv.AddItem(removed, bagSlot, false);
+					SendUnlock15(p);
 					return false;
 				}
 			}
@@ -1210,6 +1235,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (petSlot < 1 || petSlot > 4 || eqSlot < 1 || eqSlot > 6 || bagSlot < 1 || bagSlot > 50)
 			{
+				SendUnlock15(p);
 				Log(string.Format("[{0}] PetUnequip FAIL invalid args char={1} petSlot={2} eqSlot={3} bagSlot={4}",
 					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, eqSlot, bagSlot));
 				return false;
@@ -1217,6 +1243,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			PetData pet = p.GetPet(petSlot);
 			if (pet == null || pet.NpcID == 0 || pet.EquipIds == null || pet.EquipIds.Length < eqSlot)
 			{
+				SendUnlock15(p);
 				Log(string.Format("[{0}] PetUnequip FAIL pet null char={1} petSlot={2}",
 					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot));
 				return false;
@@ -1230,6 +1257,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			ushort eqSewId = pet.EquipSewIds[eqSlot - 1];
 			if (eqId == 0)
 			{
+				SendUnlock15(p);
 				Log(string.Format("[{0}] PetUnequip FAIL eqId=0 char={1} petSlot={2} eqSlot={3}",
 					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, eqSlot));
 				return false;
@@ -1255,6 +1283,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (dstSlot == 0)
 			{
 				SendChatNotice(p, "[寵物] 背包空間不足，無法卸下裝備");
+				SendUnlock15(p);
 				Log(string.Format("[{0}] PetUnequip FAIL bag full char={1} petSlot={2} eqSlot={3} reqSlot={4}",
 					DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, eqSlot, bagSlot));
 				return false;
@@ -1263,6 +1292,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			int placed = p.Inv.AddItem(eqInv, dstSlot, false);
 			if (placed <= 0)
 			{
+				SendUnlock15(p);
 				Log(string.Format("[{0}] PetUnequip FAIL AddItem placed=0 char={1} dstSlot={2} eqId={3}",
 					DateTime.Now.ToString("HH:mm:ss"), p.CharID, dstSlot, eqId));
 				return false;

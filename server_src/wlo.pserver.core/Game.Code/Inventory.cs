@@ -757,6 +757,15 @@ namespace Game.Code
 			{
 				return;
 			}
+			if (b2 != 3 && b2 != 10 && b2 != 15 && b2 != 124)
+			{
+				return;
+			}
+			if (owner != null && (owner.IsInActiveBattle() || owner.IsInActiveTrade()))
+			{
+				owner.Send(Tools.FromFormat("bb", 23, 15));
+				return;
+			}
 			switch (b2)
 			{
 			case 10:
@@ -958,8 +967,13 @@ namespace Game.Code
 
 		public void onItemUsed(byte slot, byte tgrt, byte ammt)
 		{
-			if (slot < 1 || slot > 50 || owner == null)
+			if (owner == null)
 			{
+				return;
+			}
+			if (slot < 1 || slot > 50)
+			{
+				owner.Send(Tools.FromFormat("bb", 23, 15));
 				return;
 			}
 			if (ammt == 0) ammt = 1;
@@ -975,6 +989,7 @@ namespace Game.Code
 				src = this[slot];
 				if (src == null || src.ItemID == 0 || src.Ammt == 0)
 				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
 					return;
 				}
 				if (src.Type == eItemType.Tent)
@@ -1017,6 +1032,10 @@ namespace Game.Code
 					else
 						owner.Tent.Close();
 				}
+				else
+				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
+				}
 				return;
 			}
 			if (specialCandidateId != 0)
@@ -1041,6 +1060,7 @@ namespace Game.Code
 				src = this[slot];
 				if (src == null || src.ItemID == 0 || src.Ammt == 0)
 				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
 					return;
 				}
 				int hpPer = src.RestoreHP;
@@ -1053,6 +1073,7 @@ namespace Game.Code
 					 src.Type == eItemType.Pet_Fruit);
 				if (!isConsumable)
 				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
 					return;
 				}
 				if (tgrt >= 1 && tgrt <= 4)
@@ -1060,23 +1081,28 @@ namespace Game.Code
 					PetData pet = owner.GetPet(tgrt);
 					if (pet == null)
 					{
+						owner.Send(Tools.FromFormat("bb", 23, 15));
 						return;
 					}
 					if (pet.CurHP >= pet.FullHP && hpPer > 0 && spPer == 0)
 					{
+						owner.Send(Tools.FromFormat("bb", 23, 15));
 						return;
 					}
 					if (pet.CurSP >= pet.FullSP && spPer > 0 && hpPer == 0)
 					{
+						owner.Send(Tools.FromFormat("bb", 23, 15));
 						return;
 					}
 					if (pet.CurHP >= pet.FullHP && pet.CurSP >= pet.FullSP)
 					{
+						owner.Send(Tools.FromFormat("bb", 23, 15));
 						return;
 					}
 					InvItem usedPet = RemoveItem(slot, ammt, true);
 					if (usedPet == null || usedPet.Ammt == 0)
 					{
+						owner.Send(Tools.FromFormat("bb", 23, 15));
 						return;
 					}
 					if (hpPer > 0)
@@ -1095,23 +1121,28 @@ namespace Game.Code
 				}
 				if (tgrt != 0)
 				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
 					return;
 				}
 				if (owner.CurHP >= owner.FullHP && hpPer > 0 && spPer == 0)
 				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
 					return;
 				}
 				if (owner.CurSP >= owner.FullSP && spPer > 0 && hpPer == 0)
 				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
 					return;
 				}
 				if (owner.CurHP >= owner.FullHP && owner.CurSP >= owner.FullSP)
 				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
 					return;
 				}
 				InvItem used = RemoveItem(slot, ammt, true);
 				if (used == null || used.Ammt == 0)
 				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
 					return;
 				}
 				if (hpPer > 0)

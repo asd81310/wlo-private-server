@@ -4396,4 +4396,213 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T177_Mall_Batch1_TargetRoutingAndUnlockGuards(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 177] Batch 1: Target Routing (B-03/B-04) & Unlock/Battle/Trade Guards (D-01/D-02/D-03)");
+		Func<Player, byte, byte, ushort, bool> prevTargetHook = Player.OnSpecialItemUsedWithTarget;
+		Func<Player, byte, ushort, bool> prevHook = Player.OnSpecialItemUsed;
+		Func<uint, bool> prevBattleChecker = Player.IsInBattleChecker;
+		Func<uint, bool> prevTradeChecker = Player.IsInTradeChecker;
+		ushort prevPotential = p1.Potential;
+		int prevHp = p1.CurHP;
+		int prevSp = p1.CurSP;
+		byte prevActivePet = p1.ActivePetSlot;
+
+		Player.OnSpecialItemUsed = MallBoxHelper.TryOpenBox;
+		Player.OnSpecialItemUsedWithTarget = MallBoxHelper.TryOpenBoxWithTarget;
+		Player.IsInBattleChecker = null;
+		Player.IsInTradeChecker = null;
+
+		try
+		{
+			ClearBag(p1);
+			for (byte eqs = 1; eqs <= 6; eqs++) p1.Eqs[eqs].Clear();
+			p1.RemovePetByNpcId(14162, false);
+			p1.RemovePetByNpcId(14081, false);
+
+			// 177a. [B-03] Potential pills (34269 / 34351) via AC 23,15 target pet without mutating player Potential
+			p1.Potential = 3;
+			PetData pet1 = new PetData
+			{
+				Slot = 1,
+				NpcID = 14162,
+				Name = "蘿卡",
+				Level = 20,
+				Potential = 0,
+				Str = 40,
+				Con = 20,
+				Int = 20,
+				Wis = 20,
+				Agi = 20
+			};
+			p1.AddPet(pet1, false);
+			p1.SetActivePet(pet1.Slot, false);
+
+			p1.Inv.AddItem((ushort)34269, 1);
+			p1.Inv.AddItem((ushort)34351, 1);
+			byte s34269 = FindSlot(p1, 34269);
+			byte s34351 = FindSlot(p1, 34351);
+			Assert(s34269 >= 1 && s34351 >= 1, "177a Added 34269 and 34351 to bag");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(s34269, pet1.Slot, 1);
+			Assert(pet1.Potential == 1 && p1.Potential == 3 && CountItem(p1, 34269) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177a [B-03] 34269 via onItemUsed(useTarget=pet1.Slot) raised pet1.Potential 0->1 and left player Potential=3 untouched");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(s34351, pet1.Slot, 1);
+			Assert(pet1.Potential == 0 && p1.Potential == 3 && CountItem(p1, 34351) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177a [B-03] 34351 via onItemUsed(useTarget=pet1.Slot) reset pet1.Potential 1->0 and left player Potential=3 untouched");
+
+			// 177b. [B-04] 34137 / 34139 prioritize useTarget (non-active slot 2 pet) over active slot 1 pet
+			pet1.Str = 40; pet1.Con = 20; pet1.Int = 20; pet1.Wis = 20; pet1.Agi = 20;
+			PetData pet2 = new PetData
+			{
+				Slot = 2,
+				NpcID = 14081,
+				Name = "妮絲",
+				Level = 20,
+				Potential = 0,
+				Str = 50,
+				Con = 15,
+				Int = 12,
+				Wis = 18,
+				Agi = 20
+			};
+			p1.AddPet(pet2, false);
+			Assert(p1.ActivePetSlot == pet1.Slot && pet2.Slot != p1.ActivePetSlot, "177b pet1 is active, pet2 is non-active slot 2");
+
+			p1.Inv.AddItem((ushort)34137, 1);
+			p1.Inv.AddItem((ushort)34139, 1);
+			byte s34137 = FindSlot(p1, 34137);
+			byte s34139 = FindSlot(p1, 34139);
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(s34137, pet2.Slot, 1);
+			int pet2SumAfter34137 = pet2.Str + pet2.Con + pet2.Int + pet2.Wis + pet2.Agi;
+			Assert(pet2.Str == 49 && pet2SumAfter34137 == 115
+				&& pet1.Str == 40 && pet1.Con == 20 && pet1.Int == 20 && pet1.Wis == 20 && pet1.Agi == 20
+				&& CountItem(p1, 34137) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177b [B-04] 34137 targeted non-active pet2 without touching active pet1");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(s34139, pet2.Slot, 1);
+			int pet2SumAfter34139 = pet2.Str + pet2.Con + pet2.Int + pet2.Wis + pet2.Agi;
+			Assert(pet2.Str == 50 && pet2SumAfter34139 == 115
+				&& pet1.Str == 40 && pet1.Con == 20 && pet1.Int == 20 && pet1.Wis == 20 && pet1.Agi == 20
+				&& CountItem(p1, 34139) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177b [B-04] 34139 targeted non-active pet2 without touching active pet1");
+
+			// 177c. [D-01] Full-bag unequip failure emits AC 23,15 unlock
+			ClearBag(p1);
+			Item wornEq = new Item(c.ItemDat.GetItemByID(10002));
+			p1.Eqs.Wear(wornEq);
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem filler = new InvItem();
+				filler.CopyFrom(c.ItemDat.GetItemByID(34163));
+				filler.Ammt = 1;
+				p1.Inv.AddItem(filler, s, false);
+			}
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpUnwear = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 12, 3, 1 });
+				rpUnwear.Unpack8();
+				p1.Eqs.ProcessSocket(p1, rpUnwear);
+			}
+			Assert(p1[3].ItemID == 10002 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177c [D-01] Full-bag player unequip emitted AC 23,15 unlock and preserved worn item");
+
+			// 177d. [D-02] IsInBattleChecker & IsInTradeChecker intercept EquipManager & Inventory with AC 23,15 unlock
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)34163, 2);
+			byte itemSlot = FindSlot(p1, 34163);
+
+			Player.IsInBattleChecker = delegate(uint cid) { return cid == p1.CharID; };
+			Assert(p1.IsInActiveBattle(), "177d IsInActiveBattle() true via IsInBattleChecker");
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpEq = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 12, 3, 5 });
+				rpEq.Unpack8();
+				p1.Eqs.ProcessSocket(p1, rpEq);
+			}
+			Assert(p1[3].ItemID == 10002 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177d [D-02] IsInBattleChecker blocked EquipManager AC 23,12 with AC 23,15 unlock");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDrop = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 3, itemSlot, 1, 0 });
+				rpDrop.Unpack8();
+				p1.Inv.ProcessSocket(rpDrop);
+			}
+			Assert(CountItem(p1, 34163) == 2 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177d [D-02] IsInBattleChecker blocked Inventory AC 23,3 drop with AC 23,15 unlock");
+
+			Player.IsInBattleChecker = null;
+			Player.IsInTradeChecker = delegate(uint cid) { return cid == p1.CharID; };
+			Assert(p1.IsInActiveTrade(), "177d IsInActiveTrade() true via IsInTradeChecker");
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpMove = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 10, itemSlot, 1, 5 });
+				rpMove.Unpack8();
+				p1.Inv.ProcessSocket(rpMove);
+			}
+			Assert(p1.Inv[itemSlot].ItemID == 34163 && p1.Inv[5].ItemID == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177d [D-02] IsInTradeChecker blocked Inventory AC 23,10 move with AC 23,15 unlock");
+			Player.IsInTradeChecker = null;
+
+			// 177e. [D-03] Inventory.onItemUsed early return (non-consumable) & AC23 GuardDropItem/GuardUseItem 3B guard emit AC 23,15
+			ClearBag(p1);
+			p1.CurHP = p1.FullHP;
+			p1.CurSP = p1.FullSP;
+			p1.Inv.AddItem((ushort)10003, 1);
+			byte eqBagSlot = FindSlot(p1, 10003);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(eqBagSlot, 0, 1);
+			Assert(CountItem(p1, 10003) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177e [D-03] Inventory.onItemUsed on non-consumable emitted AC 23,15 unlock without consuming");
+
+			Wonderland_Private_Server.ActionCodes.AC23 ac23 = new Wonderland_Private_Server.ActionCodes.AC23();
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpTruncUse = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 15, eqBagSlot });
+				rpTruncUse.Unpack8();
+				ac23.ProcessPkt(p1, rpTruncUse);
+				Assert(rpTruncUse.Buffer[4] == 0, "177e [D-03] AC23 GuardUseItem suppressed truncated 1B payload");
+			}
+			Assert(HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177e [D-03] AC23 GuardUseItem emitted AC 23,15 unlock on truncated payload");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpTruncDrop = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 3, eqBagSlot, 1 });
+				rpTruncDrop.Unpack8();
+				ac23.ProcessPkt(p1, rpTruncDrop);
+				Assert(rpTruncDrop.Buffer[4] == 0, "177e [D-03] AC23 GuardDropItem suppressed truncated 2B payload");
+			}
+			Assert(HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"177e [D-03] AC23 GuardDropItem emitted AC 23,15 unlock on truncated payload");
+		}
+		finally
+		{
+			Player.OnSpecialItemUsedWithTarget = prevTargetHook;
+			Player.OnSpecialItemUsed = prevHook;
+			Player.IsInBattleChecker = prevBattleChecker;
+			Player.IsInTradeChecker = prevTradeChecker;
+			ClearBag(p1);
+			for (byte eqs = 1; eqs <= 6; eqs++) p1.Eqs[eqs].Clear();
+			p1.RemovePetByNpcId(14162, false);
+			p1.RemovePetByNpcId(14081, false);
+			p1.Potential = prevPotential;
+			p1.CurHP = prevHp;
+			p1.CurSP = prevSp;
+			if (prevActivePet >= 1 && prevActivePet <= 4 && p1.GetPet(prevActivePet) != null)
+			{
+				p1.SetActivePet(prevActivePet, false);
+			}
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

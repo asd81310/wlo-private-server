@@ -1525,6 +1525,14 @@ namespace Game.Code
 			return false;
 		}
 
+		private void SendUnlock15()
+		{
+			if (Send != null)
+			{
+				Send(Tools.FromFormat("bb", 23, 15));
+			}
+		}
+
 		public virtual void ProcessSocket(Player src, RecievePacket p)
 		{
 			if (src == null || p == null)
@@ -1543,8 +1551,13 @@ namespace Game.Code
 			{
 				return;
 			}
-			if (src.MyBattle != null)
+			if (b2 != 11 && b2 != 12)
 			{
+				return;
+			}
+			if (src.IsInActiveBattle() || src.IsInActiveTrade())
+			{
+				SendUnlock15();
 				return;
 			}
 			switch (b2)
@@ -1556,8 +1569,13 @@ namespace Game.Code
 					break;
 				}
 				byte b4 = p.Unpack8();
-				if (b4 < 1 || b4 > 50 || onWearEquip == null || onEquip_Remove == null)
+				if (b4 < 1 || b4 > 50)
 				{
+					break;
+				}
+				if (onWearEquip == null || onEquip_Remove == null)
+				{
+					SendUnlock15();
 					break;
 				}
 				if (src.Inv != null && src.Inv[b4] != null && src.Inv[b4].ItemID == 0 && src.Inv[b4].Parent >= 1 && src.Inv[b4].Parent <= 50)
@@ -1567,6 +1585,7 @@ namespace Game.Code
 				Item item2 = onWearEquip(b4);
 				if (item2 == null || item2.ItemID == 0)
 				{
+					SendUnlock15();
 					break;
 				}
 				if (item2.Ammt == 0)
@@ -1577,6 +1596,7 @@ namespace Game.Code
 				if (wearAt < 1 || wearAt > 6)
 				{
 					RestoreItemToBag(src, item2, b4);
+					SendUnlock15();
 					break;
 				}
 				Item oldEq = Wear(wearAt, item2);
@@ -1607,6 +1627,7 @@ namespace Game.Code
 					{
 						Wear(wearAt, oldEq);
 						RestoreItemToBag(src, item2, b4);
+						SendUnlock15();
 						break;
 					}
 					dstSlot = s;
@@ -1641,59 +1662,67 @@ namespace Game.Code
 				}
 				byte b4 = p.Unpack8();
 				byte b5 = p.Unpack8();
-				if (b4 < 1 || b4 > 6 || b5 < 1 || b5 > 50 || onEquip_Remove == null)
+				if (b4 < 1 || b4 > 6 || b5 < 1 || b5 > 50)
 				{
 					break;
 				}
-				Item item = unWear(b4);
-				if (item != null && item.ItemID > 0)
+				if (onEquip_Remove == null)
 				{
-					if (item.Ammt == 0)
+					SendUnlock15();
+					break;
+				}
+				Item item = unWear(b4);
+				if (item == null || item.ItemID == 0)
+				{
+					SendUnlock15();
+					break;
+				}
+				if (item.Ammt == 0)
+				{
+					item.Ammt = 1;
+				}
+				byte dstSlot = b5;
+				bool placed = onEquip_Remove(item, dstSlot, false);
+				if (!placed && src.Inv != null)
+				{
+					for (byte s = 1; s <= 50; s++)
 					{
-						item.Ammt = 1;
-					}
-					byte dstSlot = b5;
-					bool placed = onEquip_Remove(item, dstSlot, false);
-					if (!placed && src.Inv != null)
-					{
-						for (byte s = 1; s <= 50; s++)
+						if (src.Inv[s] != null && src.Inv[s].ItemID == 0 && src.Inv[s].Parent == 0)
 						{
-							if (src.Inv[s] != null && src.Inv[s].ItemID == 0 && src.Inv[s].Parent == 0)
+							placed = onEquip_Remove(item, s, false);
+							if (placed)
 							{
-								placed = onEquip_Remove(item, s, false);
-								if (placed)
-								{
-									dstSlot = s;
-									break;
-								}
+								dstSlot = s;
+								break;
 							}
 						}
 					}
-					if (!placed)
-					{
-						Wear(b4, item);
-						break;
-					}
-					Send8_1();
-					SendPacket ackPkt = new SendPacket(17652);
-					ackPkt.Pack8(23);
-					ackPkt.Pack8(16);
-					ackPkt.Pack8(b4);
-					ackPkt.Pack8(dstSlot);
-					if (Send != null) Send(ackPkt);
-					if (src.CurMap != null)
-					{
-						SendPacket eqPkt = new SendPacket(17652);
-						eqPkt.Pack8(5);
-						eqPkt.Pack8(1);
-						eqPkt.Pack32(src.CharID);
-						eqPkt.Pack16(item.ItemID);
-						src.CurMap.Broadcast(eqPkt, "Ex", src.CharID);
-					}
-					if (Player.OnPlayerDirty != null)
-					{
-						try { Player.OnPlayerDirty(src.CharID, src); } catch { }
-					}
+				}
+				if (!placed)
+				{
+					Wear(b4, item);
+					SendUnlock15();
+					break;
+				}
+				Send8_1();
+				SendPacket ackPkt = new SendPacket(17652);
+				ackPkt.Pack8(23);
+				ackPkt.Pack8(16);
+				ackPkt.Pack8(b4);
+				ackPkt.Pack8(dstSlot);
+				if (Send != null) Send(ackPkt);
+				if (src.CurMap != null)
+				{
+					SendPacket eqPkt = new SendPacket(17652);
+					eqPkt.Pack8(5);
+					eqPkt.Pack8(1);
+					eqPkt.Pack32(src.CharID);
+					eqPkt.Pack16(item.ItemID);
+					src.CurMap.Broadcast(eqPkt, "Ex", src.CharID);
+				}
+				if (Player.OnPlayerDirty != null)
+				{
+					try { Player.OnPlayerDirty(src.CharID, src); } catch { }
 				}
 				break;
 			}

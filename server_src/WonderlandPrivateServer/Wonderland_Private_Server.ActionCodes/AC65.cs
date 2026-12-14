@@ -164,23 +164,39 @@ namespace Wonderland_Private_Server.ActionCodes
 					}
 					bool enlarge = HasRemaining(p, 1) ? (p.Unpack8() != 0) : true;
 					bool consumedContract = false;
-					if (enlarge && !targetTent.Enlarged && r.Inv != null)
+					ushort consumedItemId = 0;
+					if (enlarge && !targetTent.Enlarged)
 					{
-						for (byte s = 1; s <= 50; s++)
+						if (r.Inv != null)
 						{
-							InvItem inv = r.Inv[s];
-							if (inv != null && inv.ItemID == 34133 && inv.Ammt > 0)
+							for (byte s = 1; s <= 50; s++)
 							{
-								if (r.Inv.RemoveItem(s, 1, true) != null)
+								InvItem inv = r.Inv[s];
+								if (inv != null && (inv.ItemID == 34133 || inv.ItemID == 34148) && inv.Ammt > 0)
 								{
-									consumedContract = true;
+									ushort candidateId = inv.ItemID;
+									if (r.Inv.RemoveItem(s, 1, true) != null)
+									{
+										consumedContract = true;
+										consumedItemId = candidateId;
+									}
+									break;
 								}
-								break;
 							}
+						}
+						if (!consumedContract)
+						{
+							SendNotice(r, "[帳篷] 需要「空間契約」才能擴建二樓！");
+							SendUnlock(r);
+							return;
 						}
 					}
 					if (!targetTent.SetEnlarged(enlarge))
 					{
+						if (consumedContract && consumedItemId > 0 && r.Inv != null)
+						{
+							r.Inv.AddItem(consumedItemId, 1);
+						}
 						SendNotice(r, "[小屋] 二樓仍有家具，無法取消二樓擴建");
 						SendUnlock(r);
 					}

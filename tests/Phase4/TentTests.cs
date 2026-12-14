@@ -477,7 +477,8 @@ static partial class Phase4Tests
 		Assert(!p1.Tent.HasItem(38007) && p1.Inv[sawSlot].ItemID == 38007, "49a 2F placement blocked before enlargement");
 		Assert(blockedPl2f.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "49a Blocked 2F placement emitted AC 20,8");
 
-		// 49b. Enlarge via AC 65,12 (1) -> broadcasts 65,12 + 62,19 + 62,20
+		// 49b. Enlarge via AC 65,12 (1) with space contract 34133 -> broadcasts 65,12 + 62,19 + 62,20
+		p1.Inv.AddItem((ushort)34133, 1);
 		DrainOutgoingPackets(p1);
 		{
 			RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 12, 1 });
@@ -700,7 +701,8 @@ static partial class Phase4Tests
 		Wonderland_Private_Server.ActionCodes.AC64 ac64 = new Wonderland_Private_Server.ActionCodes.AC64();
 		Wonderland_Private_Server.ActionCodes.AC65 ac65 = new Wonderland_Private_Server.ActionCodes.AC65();
 
-		// 60a. Enlarge to 2F, place workbench 38007 & 38049 on floor 1, attach 38058 to 2F 38049
+		// 60a. Enlarge to 2F (requires space contract 34133), place workbench 38007 & 38049 on floor 1, attach 38058 to 2F 38049
+		p1.Inv.AddItem((ushort)34133, 1);
 		{
 			RecievePacket rpEn = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 12, 1 });
 			rpEn.Unpack8();

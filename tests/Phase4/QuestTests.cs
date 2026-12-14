@@ -2300,4 +2300,117 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T178_Quest_Batch1_FullBagRewardGuardAndTentContract(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 178] Batch 1: Quest Full-Bag Reward Guard (F-01) & Tent 2F Space Contract Guard (F-02)");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		bool origEnlarged = (p1.Tent != null) && p1.Tent.Enlarged;
+		try
+		{
+			// 178a. [F-01] Full bag (50/50) aborts quest reward branch before deducting material or setting flag
+			QuestEventEngine.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(19978, 0);
+
+			for (byte s = 1; s <= 49; s++)
+			{
+				InvItem filler = new InvItem();
+				filler.CopyFrom(c.ItemDat.GetItemByID(34163));
+				filler.Ammt = 1;
+				p1.Inv.AddItem(filler, s, false);
+			}
+			InvItem mat = new InvItem();
+			mat.CopyFrom(c.ItemDat.GetItemByID(41001));
+			mat.Ammt = 2;
+			p1.Inv.AddItem(mat, 50, false);
+			Assert(p1.Inv.FindFirstEmptySlot() == 0, "178a Bag is 50/50 full before quest trigger");
+
+			EvMap synMap = new EvMap();
+			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			// Deduct 1x 41001, give 1x non-stackable 10002 (dp=1, d1=1: d2=qty, d3=itemId), set quest flag 19978=1
+			sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 12, d1 = 41001, d2 = 1 });
+			sub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 1, d2 = 1, d3 = 10002 });
+			sub.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 5, d1 = 19978, d2 = 0, d3 = 1 });
+			synEv.subs.Add(sub);
+			synMap.events[1] = synEv;
+			mapsDict[65478] = synMap;
+
+			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 9978 };
+			synNpc.ev.Add((byte)1);
+
+			DrainOutgoingPackets(p1);
+			QuestEventEngine.StartNpcInteraction(p1, 65478, 1, synNpc);
+			List<byte[]> blockedPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[50].ItemID == 41001 && p1.Inv[50].Ammt == 2,
+				"178a [F-01] Full bag aborted before deducting material 41001");
+			Assert(!p1.Inv.ContainsItem(10002) && p1.GetQuestFlag(19978) == 0,
+				"178a [F-01] Full bag did not grant 10002 or advance quest flag 19978");
+			Assert(blockedPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"178a [F-01] Full bag emitted AC 20,8 dialog unlock");
+			Assert(blockedPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 2 && b[5] == 2; }),
+				"178a [F-01] Full bag emitted chat notice");
+
+			// Free enough slots for 1x2 weapon (10002 -> slots 1 & 6) + bonus star (30025 -> slot 2) and retry -> succeeds cleanly
+			p1.Inv[1].Clear();
+			p1.Inv[6].Clear();
+			p1.Inv[2].Clear();
+			DrainOutgoingPackets(p1);
+			QuestEventEngine.StartNpcInteraction(p1, 65478, 1, synNpc);
+			DrainOutgoingPackets(p1);
+			Assert(p1.Inv[50].ItemID == 41001 && p1.Inv[50].Ammt == 1
+				&& p1.Inv.ContainsItem(10002) && p1.GetQuestFlag(19978) == 1,
+				"178a [F-01] After freeing 1 slot, quest deducted material, granted 10002, and set flag 19978=1");
+
+			// 178b. [F-02] Tent 2F enlargement (AC 65,12,1) requires and consumes 34133 or 34148
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			GenericMap gm12000 = new GenericMap(12000);
+			gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+			p1.Tent.Open();
+			gm12000.onEnterTent(cid1, p1);
+			p1.Tent.SetEnlarged(false);
+			Wonderland_Private_Server.ActionCodes.AC65 ac65 = new Wonderland_Private_Server.ActionCodes.AC65();
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpNoContract = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 12, 1 });
+				rpNoContract.Unpack8();
+				ac65.ProcessPkt(p1, rpNoContract);
+			}
+			List<byte[]> noContractPkts = DrainOutgoingPackets(p1);
+			Assert(!p1.Tent.Enlarged, "178b [F-02] Rejected tent 2F enlargement without 34133/34148");
+			Assert(noContractPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"178b [F-02] Missing space contract emitted AC 20,8 unlock");
+			Assert(noContractPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 2 && b[5] == 2; }),
+				"178b [F-02] Missing space contract emitted chat notice");
+
+			// Provide 34148 (空間合約) -> consumes 1 and enlarges tent
+			p1.Inv.AddItem((ushort)34148, 1);
+			Assert(p1.Inv.ContainsItem(34148), "178b Added 34148 space contract");
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpWithContract = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 12, 1 });
+				rpWithContract.Unpack8();
+				ac65.ProcessPkt(p1, rpWithContract);
+			}
+			List<byte[]> withContractPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Tent.Enlarged && !p1.Inv.ContainsItem(34148),
+				"178b [F-02] Consumed 1x 34148 and enabled Tent.Enlarged");
+			Assert(withContractPkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 12 && b[6] == 1; }),
+				"178b [F-02] Emitted S->C AC 65,12 (1) after consuming 34148");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(19978, 0);
+			mapsDict.Remove(65478);
+			QuestEventEngine.ClearPlayerState(cid1);
+			if (p1.Tent != null) p1.Tent.SetEnlarged(origEnlarged);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

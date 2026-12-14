@@ -593,12 +593,12 @@ static partial class Phase4Tests
 			Assert(HasAC50SkillId(sealPkts, 10001), "Sealed player fell back to basic attack 10001");
 			stClear.Invoke(playerStatus, null);
 
-			// 49f. Confuse forces random basic attack 10001 with EffectCodeConfuse (203)
+			// 49f. Confuse forces random basic attack 10001 WITHOUT attaching EffectCodeConfuse (203) to victim [F-04]
 			stApply.Invoke(playerStatus, new object[] { BattleStatusType.Confuse, 2 });
 			dispatchSingle(atkTurn);
 			List<byte[]> confPkts = DrainOutgoingPackets(p1);
-			Assert(HasAC50EffectCode(confPkts, BattleManager.EffectCodeConfuse) && HasAC50SkillId(confPkts, 10001),
-				"Confused player executed basic attack with EffectCodeConfuse (203)");
+			Assert(!HasAC50EffectCode(confPkts, BattleManager.EffectCodeConfuse) && HasAC50SkillId(confPkts, 10001),
+				"Confused player executed basic attack 10001 without wrongly attaching EffectCodeConfuse to target");
 			stClear.Invoke(playerStatus, null);
 
 			// 49g. Poison per-round HP damage & turn decrement (2 -> 1 -> 0) via ProcessRoundStartStatuses
@@ -2457,9 +2457,10 @@ static partial class Phase4Tests
 			BattleManager.ForceClear(cid1);
 			p1.CurMap = sharedMap;
 			p1.SetActivePet(0, false);
+			p1.SetBaseStat((byte)29, (ushort)80);
+			p1.SetBaseStat((byte)30, (ushort)80);
 			p1.FillHP();
 			p1.FillSP();
-			p1.SetBaseStat((byte)30, (ushort)80);
 			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
 			p1.Inv.AddItem((ushort)33052, 2); // 制式手榴彈 x2
 			p1.Inv.AddItem((ushort)33055, 1); // 強力保齡球 x1
@@ -2467,10 +2468,14 @@ static partial class Phase4Tests
 
 			NpcInfo mobInfo = new NpcInfo();
 			mobInfo.NpcID = 17001; mobInfo.Name = "ThrowableDummy"; mobInfo.Level = 5;
-			mobInfo.HP = 15000; mobInfo.SP = 10; mobInfo.STR = 5; mobInfo.CON = 1; mobInfo.AGI = 1;
+			mobInfo.HP = 15000; mobInfo.SP = 10; mobInfo.STR = 80; mobInfo.CON = 1; mobInfo.AGI = 1;
+			NpcInfo mobInfo2 = new NpcInfo();
+			mobInfo2.NpcID = 17002; mobInfo2.Name = "ThrowableDummy2"; mobInfo2.Level = 5;
+			mobInfo2.HP = 5000; mobInfo2.SP = 10; mobInfo2.STR = 5; mobInfo2.CON = 1; mobInfo2.AGI = 1;
 			List<NpcInfo> mobs = new List<NpcInfo>();
 			mobs.Add(mobInfo);
-			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "95a: Started throwable test battle");
+			mobs.Add(mobInfo2);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "95a: Started 2-mob throwable test battle");
 			DrainOutgoingPackets(p1);
 
 			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
@@ -2501,7 +2506,8 @@ static partial class Phase4Tests
 				skOut == 10024 && hitOut == 1 && atkTypeOut == 0 && dmgTypeOut == 25 && amtOut == 9999 && signOut == 1,
 				"95b: 33052 emitted AC 50,1 skill=10024, hit=1, atkType=0, dmgType=25, amt=9999, sign=1");
 
-			// 95c. 33055 強力保齡球 -> 3000 fixed damage (5001 -> 2001)
+			// 95c. 33055 強力保齡球 -> AoE 3000 fixed damage to ALL living mobs (mob0: 5001->2001, mob1: 5000->2000)
+			Game.Battle.MobFighter mob1 = (Game.Battle.MobFighter)sessMobs[1];
 			tqClear.Invoke(tqObj, null);
 			sessType.GetField("WaitingForAnim").SetValue(sess, false);
 			sessType.GetField("WaitingForAction").SetValue(sess, true);
@@ -2514,13 +2520,14 @@ static partial class Phase4Tests
 			AdvanceBattleQueueToAction(sess, p1, ref guard);
 			List<byte[]> bowlPkts = DrainOutgoingPackets(p1);
 			int hpAfterBowl = mob0.CurHP;
-			Assert(CountItem(p1, 33055) == 0 && hpAfterBowl == 2001,
-				"95c: 33055 dealt 3000 dmg (mobHP=" + hpAfterBowl + ")");
+			int hp1AfterBowl = mob1.CurHP;
+			Assert(CountItem(p1, 33055) == 0 && hpAfterBowl == 2001 && hp1AfterBowl == 2000,
+				"95c: 33055 dealt 3000 AoE dmg to all mobs (mob0=" + hpAfterBowl + ", mob1=" + hp1AfterBowl + ")");
 			Assert(FindAC50ActionBlock(bowlPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
 				skOut == 10024 && hitOut == 1 && atkTypeOut == 0 && dmgTypeOut == 25 && amtOut == 3000 && signOut == 1,
 				"95c: 33055 emitted AC 50,1 skill=10024, hit=1, atkType=0, dmgType=25, amt=3000, sign=1");
 
-			// 95d. 33054 好孩子棒棒糖 -> Sleep 2 turns (EffectCodeSleep = 204)
+			// 95d. 33054 好孩子棒棒糖 -> 5-turn DamageToOne debuff (NOT Sleep); mob attack deals exactly 1 dmg
 			tqClear.Invoke(tqObj, null);
 			sessType.GetField("WaitingForAnim").SetValue(sess, false);
 			sessType.GetField("WaitingForAction").SetValue(sess, true);
@@ -2531,11 +2538,22 @@ static partial class Phase4Tests
 			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, mobX, mobY, (byte)(33054 & 0xFF), (byte)(33054 >> 8), 0, 0, sLolli }));
 			guard = 5;
 			AdvanceBattleQueueToAction(sess, p1, ref guard);
-			List<byte[]> sleepPkts = DrainOutgoingPackets(p1);
-			Assert(CountItem(p1, 33054) == 0 && HasAC50EffectCode(sleepPkts, BattleManager.EffectCodeSleep),
-				"95d: 33054 consumed and emitted EffectCodeSleep (204)");
+			List<byte[]> lolliPkts = DrainOutgoingPackets(p1);
+			MethodInfo getMobStMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			object mob0St = getMobStMi.Invoke(null, new object[] { sess, mob0 });
+			int d2oTurns = (int)mob0St.GetType().GetField("DamageToOneTurns").GetValue(mob0St);
+			bool hasSleep = (bool)mob0St.GetType().GetMethod("Has").Invoke(mob0St, new object[] { BattleStatusType.Sleep });
+			Assert(CountItem(p1, 33054) == 0 && d2oTurns == 5 && !hasSleep && !HasAC50EffectCode(lolliPkts, BattleManager.EffectCodeSleep),
+				"95d: 33054 applied DamageToOneTurns=5 without Sleep (turns=" + d2oTurns + ")");
+			MethodInfo execMobMi = typeof(BattleManager).GetMethod("ExecuteMobTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			p1.FillHP();
+			int p1HpBeforeMob = p1.CurHP;
+			execMobMi.Invoke(null, new object[] { sess, mob0 });
+			int p1DmgTaken = p1HpBeforeMob - p1.CurHP;
+			Assert(p1DmgTaken == 1, "95d: Mob under 33054 DamageToOne dealt exactly 1 damage (got " + p1DmgTaken + ")");
 
-			// 95e. Second 33052 finishes remaining 2001 HP -> triggers victory finish on anim done
+			// 95e. Second 33052 finishes remaining mob0 2001 HP (with mob1 cleared) -> triggers victory finish on anim done
+			mob1.CurHP = 0;
 			tqClear.Invoke(tqObj, null);
 			sessType.GetField("WaitingForAnim").SetValue(sess, false);
 			sessType.GetField("WaitingForAction").SetValue(sess, true);
@@ -4946,6 +4964,409 @@ static partial class Phase4Tests
 			p2.Job = p2PrevJob;
 			p2.TotalExp = p2PrevExp;
 			p2.SkillPoints = p2PrevSp;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T179_Battle_Batch2_CombatItemsReviveCureAndMallThrowables(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 179] Batch 2: Combat Items (Revive/Cure/Glaze/Scalding/Pre-Consume) & Mall Throwables [B-01][A-05][A-06]");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		GameMap sharedMap = c.Map;
+		byte prevPet1 = p1.ActivePetSlot;
+		byte prevPet2 = p2.ActivePetSlot;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			p1.CurMap = sharedMap;
+			p2.CurMap = sharedMap;
+			p1.SetActivePet(0, false);
+			p2.SetActivePet(0, false);
+			p1.FillHP(); p1.FillSP();
+			p2.FillHP(); p2.FillSP();
+			for (byte s = 1; s <= 50; s++) { p1.Inv[s].Clear(); p2.Inv[s].Clear(); }
+
+			string pMsg;
+			Assert(PartyManager.Invite(p1, p2, out pMsg) && PartyManager.AcceptInvite(p2, cid1, out pMsg),
+				"179a: Formed 2-player party");
+
+			// Add combat items to p1
+			p1.Inv.AddItem((ushort)46004, 1); // 鳳凰羽毛 (50% HP revive)
+			p1.Inv.AddItem((ushort)33031, 1); // 鳳凰血 (100% HP/SP revive)
+			p1.Inv.AddItem((ushort)33018, 1); // 解毒藥水
+			p1.Inv.AddItem((ushort)33019, 1); // 痊癒藥水
+			p1.Inv.AddItem((ushort)33042, 1); // 火琉璃 (Fire elemental magic)
+			p1.Inv.AddItem((ushort)33029, 1); // 燙手年糕 (half HP)
+			p1.Inv.AddItem((ushort)33053, 2); // 韓國辣年糕 (half HP, reject ally)
+			p1.Inv.AddItem((ushort)33054, 1); // 好孩子棒棒糖 (DamageToOne 5 turns)
+			p1.Inv.AddItem((ushort)33055, 1); // 強力保齡球 (AoE 3000)
+
+			// Add a real stackable HP food item (32001, Apple) to test pre-consume fullness check
+			p1.Inv.AddItem((ushort)32001, 2);
+			byte hpPotSlot = FindSlot(p1, 32001);
+			Assert(hpPotSlot >= 1 && p1.Inv[hpPotSlot].Ammt == 2, "179a: Added stackable HP food 32001 x2");
+
+			NpcInfo windMob = new NpcInfo();
+			windMob.NpcID = 17179; windMob.Name = "WindDummy"; windMob.Level = 10;
+			windMob.HP = 10000; windMob.SP = 500; windMob.STR = 80; windMob.CON = 1; windMob.AGI = 1;
+			windMob.Element = 4; // Wind (weak to Fire 33042 -> 1.5x)
+			NpcInfo mob2 = new NpcInfo();
+			mob2.NpcID = 17180; mob2.Name = "Dummy2"; mob2.Level = 10;
+			mob2.HP = 5000; mob2.SP = 100; mob2.STR = 10; mob2.CON = 1; mob2.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(windMob);
+			mobs.Add(mob2);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "179a: Started 2-player 2-mob battle");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "179a: Got session");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			Assert(parts.Count == 2, "179a: Session has 2 participants");
+			object part0 = parts[0];
+			object part1 = parts[1];
+			byte p2X = (byte)part1.GetType().GetField("GridX").GetValue(part1);
+			byte p2Y = (byte)part1.GetType().GetField("GridY").GetValue(part1);
+			System.Collections.IList sessMobs = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter m0 = (Game.Battle.MobFighter)sessMobs[0];
+			Game.Battle.MobFighter m1 = (Game.Battle.MobFighter)sessMobs[1];
+
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			MethodInfo execItemMi = typeof(BattleManager).GetMethod("ExecuteParticipantItemTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo getMobStMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execMobMi = typeof(BattleManager).GetMethod("ExecuteMobTurn", BindingFlags.NonPublic | BindingFlags.Static);
+
+			Action<ushort, byte, byte, byte> useItem = delegate(ushort itemId, byte slot, byte dx, byte dy)
+			{
+				object turn = Activator.CreateInstance(pendingTurnType);
+				pendingTurnType.GetField("ActorIndex").SetValue(turn, 0);
+				pendingTurnType.GetField("ParticipantIndex").SetValue(turn, 0);
+				pendingTurnType.GetField("IsItemUse").SetValue(turn, true);
+				pendingTurnType.GetField("ItemId").SetValue(turn, itemId);
+				pendingTurnType.GetField("InvSlot").SetValue(turn, slot);
+				pendingTurnType.GetField("DstX").SetValue(turn, dx);
+				pendingTurnType.GetField("DstY").SetValue(turn, dy);
+				execItemMi.Invoke(null, new object[] { sess, part0, turn });
+			};
+
+			// 179b. Revive dead teammate p2 with 46004 (50% HP) and 33031 (100% HP/SP)
+			p2.CurHP = 0;
+			useItem(46004, FindSlot(p1, 46004), p2X, p2Y);
+			Assert(CountItem(p1, 46004) == 0 && p2.CurHP > 0 && p2.CurHP <= p2.FullHP,
+				"179b: 46004 revived dead teammate p2 (hp=" + p2.CurHP + "/" + p2.FullHP + ")");
+
+			p2.CurHP = 0;
+			p2.CurSP = 0;
+			useItem(33031, FindSlot(p1, 33031), p2X, p2Y);
+			Assert(CountItem(p1, 33031) == 0 && p2.CurHP == p2.FullHP && p2.CurSP == p2.FullSP,
+				"179b: 33031 revived dead teammate p2 to 100% HP/SP");
+
+			// 179c. Cure poisoned/confused teammate p2 with 33018 & 33019
+			object p2Status = part1.GetType().GetField("PlayerStatus").GetValue(part1);
+			MethodInfo stApply = p2Status.GetType().GetMethod("Apply");
+			MethodInfo stHas = p2Status.GetType().GetMethod("Has");
+			stApply.Invoke(p2Status, new object[] { BattleStatusType.Poison, 3 });
+			useItem(33018, FindSlot(p1, 33018), p2X, p2Y);
+			Assert(CountItem(p1, 33018) == 0 && !(bool)stHas.Invoke(p2Status, new object[] { BattleStatusType.Poison }),
+				"179c: 33018 cured teammate Poison");
+
+			stApply.Invoke(p2Status, new object[] { BattleStatusType.Confuse, 3 });
+			stApply.Invoke(p2Status, new object[] { BattleStatusType.Sleep, 2 });
+			useItem(33019, FindSlot(p1, 33019), p2X, p2Y);
+			Assert(CountItem(p1, 33019) == 0 &&
+				!(bool)stHas.Invoke(p2Status, new object[] { BattleStatusType.Confuse }) &&
+				!(bool)stHas.Invoke(p2Status, new object[] { BattleStatusType.Sleep }),
+				"179c: 33019 cured all negative statuses on teammate");
+
+			// 179d. Full-HP ally using normal HP potion must NOT consume item
+			p2.FillHP(); p2.FillSP();
+			useItem(32001, hpPotSlot, p2X, p2Y);
+			Assert(p1.Inv[hpPotSlot].Ammt == 2, "179d: Normal HP potion NOT consumed on full-HP teammate (ammt=" + p1.Inv[hpPotSlot].Ammt + ")");
+
+			// 179e. Glaze 33042 (Fire) vs Wind mob (1.5x -> 675 dmg) & 33029 Scalding Rice Cake (half HP)
+			int hpBeforeGlaze = m0.CurHP; // 10000
+			useItem(33042, FindSlot(p1, 33042), m0.GridX, m0.GridY);
+			int glazeDmg = hpBeforeGlaze - m0.CurHP;
+			Assert(CountItem(p1, 33042) == 0 && glazeDmg == 675,
+				"179e: 33042 Fire Glaze dealt 1.5x elemental dmg to Wind mob (dmg=" + glazeDmg + ")");
+
+			int hpBeforeScald = m0.CurHP; // 9325
+			useItem(33029, FindSlot(p1, 33029), m0.GridX, m0.GridY);
+			int expectedScaldDmg = hpBeforeScald / 2;
+			Assert(CountItem(p1, 33029) == 0 && (hpBeforeScald - m0.CurHP) == expectedScaldDmg,
+				"179e: 33029 Scalding Rice Cake halved mob HP (dmg=" + (hpBeforeScald - m0.CurHP) + ")");
+
+			// 179f. [A-06] 33053 rejects ally tile without consuming; halves enemy HP on mob tile
+			int m0HpBefore33053 = m0.CurHP;
+			useItem(33053, FindSlot(p1, 33053), p2X, p2Y);
+			Assert(CountItem(p1, 33053) == 2 && m0.CurHP == m0HpBefore33053,
+				"179f: 33053 targeting ally tile did not consume item or attack mob");
+			useItem(33053, FindSlot(p1, 33053), m0.GridX, m0.GridY);
+			Assert(CountItem(p1, 33053) == 1 && (m0HpBefore33053 - m0.CurHP) == (m0HpBefore33053 / 2),
+				"179f: 33053 on mob halved current HP");
+
+			// 179g. [A-06] 33054 sets DamageToOneTurns=5 and clamps mob attack dmg to 1
+			useItem(33054, FindSlot(p1, 33054), m0.GridX, m0.GridY);
+			object m0St = getMobStMi.Invoke(null, new object[] { sess, m0 });
+			int d2o = (int)m0St.GetType().GetField("DamageToOneTurns").GetValue(m0St);
+			Assert(CountItem(p1, 33054) == 0 && d2o == 5, "179g: 33054 set DamageToOneTurns=5 (got " + d2o + ")");
+			p1.FillHP(); p2.FillHP();
+			int sumHpBefore = p1.CurHP + p2.CurHP;
+			execMobMi.Invoke(null, new object[] { sess, m0 });
+			int totalMobDmg = sumHpBefore - (p1.CurHP + p2.CurHP);
+			Assert(totalMobDmg == 1, "179g: Mob under 33054 dealt exactly 1 damage (got " + totalMobDmg + ")");
+
+			// 179h. [A-06] 33055 deals 3000 AoE damage to ALL living mobs
+			m0.CurHP = 4500;
+			m1.CurHP = 4200;
+			useItem(33055, FindSlot(p1, 33055), m0.GridX, m0.GridY);
+			Assert(CountItem(p1, 33055) == 0 && m0.CurHP == 1500 && m1.CurHP == 1200,
+				"179h: 33055 dealt 3000 AoE damage to all living mobs (m0=" + m0.CurHP + ", m1=" + m1.CurHP + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			p1.SetActivePet(prevPet1, false);
+			p2.SetActivePet(prevPet2, false);
+			p1.FillHP(); p1.FillSP();
+			p2.FillHP(); p2.FillSP();
+			for (byte s = 1; s <= 50; s++) { p1.Inv[s].Clear(); p2.Inv[s].Clear(); }
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T180_Battle_Batch2_DeadPlayerPetActsQuestCtxAndAsymmetry(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 180] Batch 2: DeadPlayer+LivingPet [B-02], MobAI [F-05], ComboCounterOrder [F-08], ArmorCrit [F-09], PetExp/DeadPetSave/AC08 [B-05][B-06][B-11]");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		GameMap sharedMap = c.Map;
+		byte prevPet1 = p1.ActivePetSlot;
+		bool prevReborn = p1.Reborn;
+		RebornJob prevJob = p1.Job;
+		ushort prevPot = p1.Potential;
+		PetData addedPet = null;
+
+		FieldInfo itemDictFi = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemDictFi.GetValue(null);
+		const ushort idPetExp = 65180;
+		bool hadPrevExpItem = itemDict.ContainsKey(idPetExp);
+		ItemPriceInfo prevExpItem = hadPrevExpItem ? itemDict[idPetExp] : null;
+
+		FieldInfo skDictFi = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skDict = (Dictionary<ushort, SkillInfo>)skDictFi.GetValue(null);
+		const ushort idSpHealSk = 65181;
+		bool hadPrevSk = skDict.ContainsKey(idSpHealSk);
+		SkillInfo prevSk = hadPrevSk ? skDict[idSpHealSk] : null;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			p1.CurMap = sharedMap;
+			p2.CurMap = sharedMap;
+			p1.FillHP(); p1.FillSP();
+			p2.FillHP(); p2.FillSP();
+
+			// Ensure p1 has an active pet
+			addedPet = PetHelper.CreateByNpcId(14162);
+			addedPet.Level = 20;
+			addedPet.FullRestore();
+			addedPet.Potential = 5;
+			p1.AddPet(addedPet, false);
+			p1.SetActivePet(addedPet.Slot, false);
+
+			// 180a. [B-02] Dead player (HP=0) with living pet -> pet still submits action & attacks mob
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17181; mobInfo.Name = "B02Dummy"; mobInfo.Level = 5;
+			mobInfo.HP = 5000; mobInfo.SP = 500; mobInfo.STR = 5; mobInfo.CON = 1; mobInfo.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "180a: Started battle with active pet");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "180a: Got session");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			byte petX = (byte)part0.GetType().GetField("PetGridX").GetValue(part0);
+			byte petY = (byte)part0.GetType().GetField("PetGridY").GetValue(part0);
+			System.Collections.IList sessMobs = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
+
+			p1.CurHP = 0; // Player is dead, pet is alive
+			int mobHpBeforePet = mob0.CurHP;
+			BattleManager.OnPlayerAction(p1, petX, petY, mob0.GridX, mob0.GridY, 10001);
+			int guard = 6;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+			Assert(mob0.CurHP < mobHpBeforePet && BattleManager.IsInBattle(cid1),
+				"180a: Living pet acted and damaged mob while player HP=0 (mobHP=" + mob0.CurHP + "/" + mobHpBeforePet + ")");
+
+			// 180b. [B-11] AC08 stat allocation blocked in battle for BOTH player (target=0) AND pet (target=1)
+			p1.Potential = 5;
+			addedPet.Potential = 5;
+			Wonderland_Private_Server.ActionCodes.AC08 ac08 = new Wonderland_Private_Server.ActionCodes.AC08();
+			ac08.ProcessPkt(p1, BuildPacketForHandler(8, new byte[] { 1, 0, 28, 1, 0 })); // player STR +1
+			ac08.ProcessPkt(p1, BuildPacketForHandler(8, new byte[] { 1, addedPet.Slot, 28, 1, 0 })); // pet STR +1
+			Assert(p1.Potential == 5 && addedPet.Potential == 5,
+				"180b: AC08 blocked stat allocation in battle for both player (pot=" + p1.Potential + ") and pet (pot=" + addedPet.Potential + ")");
+
+			// 180c. [F-05] Low-HP mob AI must NOT cast EffectType==6 (SP restore) when looking for HP heal
+			SkillInfo spHealSk = new SkillInfo();
+			spHealSk.SkillID = idSpHealSk;
+			spHealSk.Name = "TestSpRestore";
+			spHealSk.EffectType = 6; // SP restore (NOT HP heal == 7)
+			spHealSk.SpCost = 5;
+			spHealSk.Power = 1.0;
+			skDict[idSpHealSk] = spHealSk;
+			mob0.CurHP = 100; // < 35% of 5000
+			mob0.CurSP = 200;
+			mob0.SkillIDs = new ushort[] { idSpHealSk };
+			p1.CurHP = p1.FullHP;
+			DrainOutgoingPackets(p1);
+			MethodInfo execMobMi = typeof(BattleManager).GetMethod("ExecuteMobTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			execMobMi.Invoke(null, new object[] { sess, mob0 });
+			List<byte[]> mobAiPkts = DrainOutgoingPackets(p1);
+			Assert(!HasAC50SkillId(mobAiPkts, idSpHealSk),
+				"180c: Low-HP mob AI did not waste turn casting EffectType==6 SP skill");
+
+			// 180d. [B-05] & [B-06] Pet EXP equip multiplier (1.5x) & dead pet victory persistence (CurHP == 0)
+			ItemPriceInfo expInfo = new ItemPriceInfo();
+			expInfo.ItemID = idPetExp; expInfo.Name = "TestPetMudBodhisattva"; expInfo.SpecialStatus = 127;
+			itemDict[idPetExp] = expInfo;
+			EquipmentPassiveHelper.ClearCache();
+			addedPet.EquipIds[5] = idPetExp;
+			addedPet.EquipDamages[5] = 10;
+			int petEqIdx;
+			double petExpMult = EquipmentPassiveHelper.GetPetEquipExpMultiplier(addedPet, out petEqIdx);
+			Assert(Math.Abs(petExpMult - 1.5) < 1e-6 && petEqIdx == 5,
+				"180d: GetPetEquipExpMultiplier returned 1.5x at equipIdx=5 (got " + petExpMult + ", idx=" + petEqIdx + ")");
+
+			// Dead pet on victory: FinishBattle must sync/save 0 HP without throwing
+			addedPet.CurHP = 0;
+			p1.CurHP = p1.FullHP;
+			DrainOutgoingPackets(p1);
+			MethodInfo finishMi = typeof(BattleManager).GetMethod("FinishBattle", BindingFlags.NonPublic | BindingFlags.Static);
+			finishMi.Invoke(null, new object[] { sess, true, false });
+			Assert(!BattleManager.IsInBattle(cid1) && addedPet.CurHP == 0,
+				"180d: Dead pet preserved CurHP=0 cleanly through victory FinishBattle");
+
+			// 180e. [F-09] Reborn job innate crit + crit-damage armor without crit weapon
+			for (byte slot = 1; slot <= 6; slot++) SetTestEquipSlot(p1, slot, 0, 0);
+			PhxItemInfo info21410 = c.ItemDat.GetItemByID(21410);
+			if (info21410 != null) p1.Wear(2, new Item(info21410));
+			p1.Reborn = true;
+			p1.Job = RebornJob.Killer;
+			MethodInfo resPassivesMi = typeof(BattleManager).GetMethod("ResolvePlayerAttackPassives", BindingFlags.NonPublic | BindingFlags.Static);
+			object epObj = resPassivesMi.Invoke(null, new object[] { p1 });
+			double epCritChance = (double)epObj.GetType().GetField("CritChance").GetValue(epObj);
+			double epCritMult = (double)epObj.GetType().GetField("CritMult").GetValue(epObj);
+			Assert(epCritChance == 0.0 && epCritMult > 1.0,
+				"180e: Armor crit damage bonus retained even when weapon CritChance==0 (mult=" + epCritMult + ")");
+
+			// 180f. [F-08] Combo counterattack packet emitted AFTER combo packet
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2); PartyManager.Leave(p1);
+			p1.SetActivePet(0, false);
+			p2.SetActivePet(0, false);
+			p1.FillHP(); p2.FillHP();
+			string pm2;
+			Assert(PartyManager.Invite(p1, p2, out pm2) && PartyManager.AcceptInvite(p2, cid1, out pm2), "180f: Formed party for combo counter test");
+			NpcInfo counterMob = new NpcInfo();
+			counterMob.NpcID = 17182; counterMob.Name = "CounterDummy"; counterMob.Level = 5;
+			counterMob.HP = 5000; counterMob.SP = 100; counterMob.STR = 20; counterMob.CON = 1; counterMob.AGI = 1;
+			List<NpcInfo> cMobs = new List<NpcInfo>(); cMobs.Add(counterMob);
+			Assert(BattleManager.StartWildBattle(p1, cMobs, 140), "180f: Started combo counter battle");
+			DrainOutgoingPackets(p1); DrainOutgoingPackets(p2);
+
+			object[] cArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, cArgs) && cArgs[1] != null, "180f: Got combo session");
+			object cSess = cArgs[1];
+			System.Collections.IList cSessMobs = (System.Collections.IList)cSess.GetType().GetField("Mobs").GetValue(cSess);
+			Game.Battle.MobFighter cm0 = (Game.Battle.MobFighter)cSessMobs[0];
+			MethodInfo getMobStMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			object cmSt = getMobStMi.Invoke(null, new object[] { cSess, cm0 });
+			cmSt.GetType().GetMethod("ApplyCounter").Invoke(cmSt, new object[] { 2, 1.0 });
+
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			object t1 = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(t1, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(t1, 0);
+			pendingTurnType.GetField("DstX").SetValue(t1, cm0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(t1, cm0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(t1, (ushort)10001);
+			object t2 = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(t2, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(t2, 1);
+			pendingTurnType.GetField("DstX").SetValue(t2, cm0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(t2, cm0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(t2, (ushort)10001);
+
+			Type listPtType = typeof(List<>).MakeGenericType(pendingTurnType);
+			System.Collections.IList comboList = (System.Collections.IList)Activator.CreateInstance(listPtType);
+			comboList.Add(t1);
+			comboList.Add(t2);
+			MethodInfo execComboMi = typeof(BattleManager).GetMethod("ExecuteComboGroup", BindingFlags.NonPublic | BindingFlags.Static);
+			execComboMi.Invoke(null, new object[] { cSess, comboList });
+			List<byte[]> comboOut = DrainOutgoingPackets(p1);
+			int comboPktIdx = -1;
+			int counterPktIdx = -1;
+			for (int pi = 0; pi < comboOut.Count; pi++)
+			{
+				byte[] raw = comboOut[pi];
+				if (raw == null || raw.Length < 16) continue;
+				if (raw[4] == 50 && raw[5] == 1)
+				{
+					byte srcX = raw[8];
+					if (srcX == cm0.GridX && counterPktIdx < 0) counterPktIdx = pi;
+					else if (srcX != cm0.GridX && comboPktIdx < 0) comboPktIdx = pi;
+				}
+			}
+			Assert(comboPktIdx >= 0 && counterPktIdx > comboPktIdx,
+				"180f: Counterattack AC 50,1 arrived AFTER combo AC 50,1 (comboIdx=" + comboPktIdx + ", counterIdx=" + counterPktIdx + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			if (hadPrevExpItem) itemDict[idPetExp] = prevExpItem;
+			else itemDict.Remove(idPetExp);
+			if (hadPrevSk) skDict[idSpHealSk] = prevSk;
+			else skDict.Remove(idSpHealSk);
+			EquipmentPassiveHelper.ClearCache();
+			for (byte slot = 1; slot <= 6; slot++) SetTestEquipSlot(p1, slot, 0, 0);
+			p1.Reborn = prevReborn;
+			p1.Job = prevJob;
+			p1.Potential = prevPot;
+			p1.SetActivePet(prevPet1, false);
+			p1.FillHP(); p1.FillSP();
+			p2.FillHP(); p2.FillSP();
 			DrainOutgoingPackets(p1);
 			DrainOutgoingPackets(p2);
 		}

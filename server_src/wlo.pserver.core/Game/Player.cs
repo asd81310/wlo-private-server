@@ -78,6 +78,8 @@ namespace Game
 
 		public static Action<Player, byte, ushort> OnVehicleBroken;
 		public static Action<uint, Player> OnFriendsDirty;
+		public static Func<uint, bool> IsInBattleChecker;
+		public static Func<uint, bool> IsInTradeChecker;
 		private readonly object _petLock = new object();
 		private readonly PetData[] _pets = new PetData[4];
 		private byte _activePetSlot;
@@ -396,9 +398,19 @@ namespace Game
 			set { SetSitting(value); }
 		}
 
+		public bool IsInActiveBattle()
+		{
+			return MyBattle != null || (CharID > 0 && IsInBattleChecker != null && IsInBattleChecker(CharID));
+		}
+
+		public bool IsInActiveTrade()
+		{
+			return CharID > 0 && IsInTradeChecker != null && IsInTradeChecker(CharID);
+		}
+
 		public void SetSitting(bool sitting)
 		{
-			if (sitting && MyBattle == null && ActiveVehicleId == 0)
+			if (sitting && !IsInActiveBattle() && ActiveVehicleId == 0)
 			{
 				_isSitting = true;
 				_sitX = CurX;
@@ -417,7 +429,7 @@ namespace Game
 			{
 				return false;
 			}
-			if (CurX != _sitX || CurY != _sitY || MyBattle != null || ActiveVehicleId != 0)
+			if (CurX != _sitX || CurY != _sitY || IsInActiveBattle() || ActiveVehicleId != 0)
 			{
 				_isSitting = false;
 				return false;
@@ -449,7 +461,7 @@ namespace Game
 
 		public bool TickComfortSaddleRegen(DateTime utcNow)
 		{
-			if (MyBattle != null || ActiveVehicleId != 0)
+			if (IsInActiveBattle() || ActiveVehicleId != 0)
 			{
 				return false;
 			}

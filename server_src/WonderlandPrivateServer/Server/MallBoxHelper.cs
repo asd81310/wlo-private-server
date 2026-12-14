@@ -2509,11 +2509,13 @@ namespace Server
 			}
 			if (iid == 34137 || iid == 34139)
 			{
-				PetData pet = (r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4) ? r.GetPet(r.ActivePetSlot) : null;
+				PetData pet = (useTarget >= 1 && useTarget <= 4)
+					? r.GetPet(useTarget)
+					: ((r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4) ? r.GetPet(r.ActivePetSlot) : null);
 				if (pet == null || pet.NpcID == 0)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, "[洗點] 請先設定出戰夥伴！");
+					SendChatNotice(r, (useTarget >= 1 && useTarget <= 4) ? "[洗點] 找不到指定的夥伴！" : "[洗點] 請先設定出戰夥伴！");
 					return true;
 				}
 				string[] statNames = new string[5] { "STR", "CON", "INT", "WIS", "AGI" };
@@ -3754,7 +3756,7 @@ namespace Server
 			}
 
 			// 8. Potential Pills fallback
-			if (TryUsePotentialPill(r, slot, 0))
+			if (TryUsePotentialPill(r, slot, useTarget))
 			{
 				return true;
 			}

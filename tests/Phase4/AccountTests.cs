@@ -1059,7 +1059,8 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 1, 1 }));
 			List<byte[]> unwearFullPkts = DrainOutgoingPackets(p1);
-			Assert(unwearFullPkts.Count == 0 && !dirtyCalled, "Full-bag unequip emitted no ack and did not mark dirty");
+			Assert(unwearFullPkts.Count == 1 && unwearFullPkts[0].Length >= 6 && unwearFullPkts[0][4] == 23 && unwearFullPkts[0][5] == 15 && !dirtyCalled,
+				"Full-bag unequip emitted AC 23,15 unlock only and did not mark dirty");
 			Assert(p1[1].ItemID == 10002 && p1[1].Damage == 11 && p1[1].Forge == 5
 				&& p1[1].BombID == 2 && p1[1].SocketID == 61026 && p1[1].SewID == 22166,
 				"Full-bag unequip atomically restored worn 10002 with all metadata");
@@ -1071,7 +1072,8 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 			p1.ProcessSocket(p1, makeAc23Pkt(11, new byte[] { 1 }));
 			List<byte[]> swapFullPkts = DrainOutgoingPackets(p1);
-			Assert(swapFullPkts.Count == 0 && !dirtyCalled, "Full-bag 1x1/2x2 swap rollback emitted no ack and did not mark dirty");
+			Assert(swapFullPkts.Count == 1 && swapFullPkts[0].Length >= 6 && swapFullPkts[0][4] == 23 && swapFullPkts[0][5] == 15 && !dirtyCalled,
+				"Full-bag 1x1/2x2 swap rollback emitted AC 23,15 unlock only and did not mark dirty");
 			Assert(p1[1].ItemID == 10002 && p1[1].Damage == 11 && p1[1].Forge == 5
 				&& p1[1].BombID == 2 && p1[1].SocketID == 61026 && p1[1].SewID == 22166,
 				"Full-bag swap rollback restored worn 2x2 equip 10002 with all metadata");
@@ -1086,8 +1088,12 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 1, 2 }));
 			p1.ProcessSocket(p1, makeAc23Pkt(11, new byte[] { 1 }));
-			Assert(DrainOutgoingPackets(p1).Count == 0 && p1[1].ItemID == 10002 && p1.Inv[1].ItemID == 10003,
-				"MyBattle != null blocked AC 23,11 and AC 23,12 without mutating equips");
+			List<byte[]> battleBlockPkts = DrainOutgoingPackets(p1);
+			Assert(battleBlockPkts.Count == 2
+				&& battleBlockPkts[0].Length >= 6 && battleBlockPkts[0][4] == 23 && battleBlockPkts[0][5] == 15
+				&& battleBlockPkts[1].Length >= 6 && battleBlockPkts[1][4] == 23 && battleBlockPkts[1][5] == 15
+				&& p1[1].ItemID == 10002 && p1.Inv[1].ItemID == 10003,
+				"MyBattle != null blocked AC 23,11 and AC 23,12 with AC 23,15 unlock without mutating equips");
 			p1.MyBattle = null;
 
 			// 5. AllocateStatPoints: null/empty, delta==0, unknown stat, >30000 cap, >SkillPoints, and CurHP/CurSP clamp

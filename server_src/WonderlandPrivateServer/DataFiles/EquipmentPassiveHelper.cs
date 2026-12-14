@@ -764,6 +764,31 @@ namespace DataFiles
 		}
 
 		/// <summary>
+		/// Returns EXP multiplier (1.5x) and 0-based equip index (0..5) for pet equips with SpecialStatus == 127/126
+		/// (笑臉泥菩薩 / 泥菩薩) when Damage &lt; 100. Returns 1.0 and equipIdx = -1 if not equipped or broken.
+		/// </summary>
+		public static double GetPetEquipExpMultiplier(PetData pet, out int equipIdx)
+		{
+			equipIdx = -1;
+			if (pet == null || pet.EquipIds == null) return 1.0;
+			int len = Math.Min(6, pet.EquipIds.Length);
+			for (int i = 0; i < len; i++)
+			{
+				ushort iid = pet.EquipIds[i];
+				if (iid == 0) continue;
+				byte dmg = pet.GetEquipDamage(i);
+				if (dmg >= 100) continue;
+				ParsedPassive pp = GetParsed(iid);
+				if (pp != null && pp.ExpMultiplier > 1.0)
+				{
+					equipIdx = i;
+					return pp.ExpMultiplier;
+				}
+			}
+			return 1.0;
+		}
+
+		/// <summary>
 		/// Checks player equip slots 1..6 for Vacuum Cleaner (byte[47] == 117 or name containing "吸塵器") with Damage &lt; 100.
 		/// </summary>
 		public static bool HasVacuumCleaner(Player p)
