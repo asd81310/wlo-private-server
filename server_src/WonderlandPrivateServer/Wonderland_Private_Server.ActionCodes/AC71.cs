@@ -67,6 +67,64 @@ namespace Wonderland_Private_Server.ActionCodes
 			61026  // 10: 紅彩鑽
 		};
 
+		// Exact 0-based prize table from aLogin.exe .data (0x008a0d04, RE_005689fc, AC 71 sub=10 彩鑽拉霸 2)
+		public static readonly ushort[] Slot2Prizes = new ushort[11]
+		{
+			32095, // 0
+			34123, // 1
+			34116, // 2
+			34115, // 3
+			34114, // 4
+			34112, // 5
+			34111, // 6
+			34110, // 7
+			34109, // 8
+			34108, // 9
+			34107  // 10
+		};
+
+		// Exact 0-based prize table from aLogin.exe .data (0x008a0cd8, RE_0056ab44, AC 71 sub=19 拉霸機 19)
+		public static readonly ushort[] Slot19Prizes = new ushort[11]
+		{
+			30063, // 0: 彩票 (安慰獎)
+			62011, // 1
+			62010, // 2
+			62007, // 3
+			62006, // 4
+			62005, // 5
+			62004, // 6
+			62003, // 7
+			62002, // 8
+			62001, // 9
+			62000  // 10
+		};
+
+		// 20-slot wheel prize table (1-based index 1..20, AC 71 sub=21 大轉盤 RE_0053e304 / RE_0053e52c)
+		public static readonly ushort[] Wheel21Prizes = new ushort[21]
+		{
+			0,
+			32162, // 1: 披薩
+			34138, // 2: 1%經驗藥丸
+			33044, // 3: 燙手蕃薯
+			34029, // 4: 夢守丸
+			34169, // 5: 竹蜻蜓
+			32173, // 6: 豚骨拉麵
+			34007, // 7: 遊樂代幣
+			30135, // 8: 許願幣
+			34107, // 9: 1.5倍經驗藥水
+			34137, // 10: 遺忘寵卷
+			34164, // 11: 逃生按鈕
+			25604, // 12: 快遞噴射器
+			46004, // 13: 鳳凰羽毛
+			34089, // 14: 遺忘捲軸
+			51142, // 15: 琉璃石兌換卡
+			34155, // 16: 拆卸小鉗子
+			33040, // 17: 紅琉璃
+			33041, // 18: 藍琉璃
+			33042, // 19: 黃琉璃
+			33043  // 20: 綠琉璃
+		};
+
 		// Official 抓娃娃機 (mall_p3.asp): 60% 1%經驗藥丸, 20%/16%/3%/1% pet tickets
 		public static readonly ushort[] ClawTier20 = new ushort[4] { 30104, 30105, 30106, 30107 };
 		public static readonly ushort[] ClawTier16 = new ushort[3] { 30109, 30110, 30112 };
@@ -235,7 +293,8 @@ namespace Wonderland_Private_Server.ActionCodes
 		private static bool IsImplementedMachineSub(byte sub)
 		{
 			return sub == 6 || sub == 7 || sub == 8 || sub == 9
-				|| sub == 16 || sub == 20 || sub == 22;
+				|| sub == 10 || sub == 16 || sub == 19 || sub == 20
+				|| sub == 21 || sub == 22;
 		}
 
 		// Verified active entries in aLogin.exe AC71 RECV jump table (0x006e1af2, [0]..[16] -> sub=6..22)
@@ -244,8 +303,7 @@ namespace Wonderland_Private_Server.ActionCodes
 		// Note: sub=13 ([7]), 15 ([9], Map 11094 d1=15), 17 ([11]), 18 ([12]) jump to default ignore (0x006e3362 / 0x006d15cd).
 		private static bool IsStubJumpTableSub(byte sub)
 		{
-			return sub == 10 || sub == 11 || sub == 12 || sub == 14
-				|| sub == 19 || sub == 21;
+			return sub == 11 || sub == 12 || sub == 14;
 		}
 
 		public static bool IsValidDatItem(ushort itemId)
@@ -280,6 +338,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			AddUniqueNonZero(ids, seen, Gacha1Prizes);
 			AddUniqueNonZero(ids, seen, Gacha2Prizes);
 			AddUniqueNonZero(ids, seen, Slot1Prizes);
+			AddUniqueNonZero(ids, seen, Slot2Prizes);
+			AddUniqueNonZero(ids, seen, Slot19Prizes);
+			AddUniqueNonZero(ids, seen, Wheel21Prizes);
 			AddUniqueNonZero(ids, seen, ClawTier20);
 			AddUniqueNonZero(ids, seen, ClawTier16);
 			AddUniqueNonZero(ids, seen, ClawTier3);
@@ -340,6 +401,12 @@ namespace Wonderland_Private_Server.ActionCodes
 
 			if (IsStubJumpTableSub(sub))
 			{
+				if (r.Inv != null && !HasSpaceForOne(r, ResolveSafePrizeItemId(FallbackPrizeItemId)))
+				{
+					LogDebug(string.Format("AC71 [STUB-FULLBAG] char={0} sub={1} raw={2} -> 71,{1},5", r.CharID, sub, rawHex));
+					r.Send(Tools.FromFormat("bbb", 71, sub, 5));
+					return;
+				}
 				LogDebug(string.Format("AC71 [STUB-UNLOCK] char={0} sub={1} raw={2} -> 71,{1},2", r.CharID, sub, rawHex));
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
@@ -361,6 +428,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 
 			byte payMode = p.Unpack8();
+			if (sub == 19 && HasRemaining(p, 1))
+			{
+				payMode = p.Unpack8();
+			}
 			LogDebug(string.Format("AC71 char={0} sub={1} payMode={2} raw={3}", r.CharID, sub, payMode, rawHex));
 
 			if (r.Inv == null || IsPlayerBusy(r) || (payMode != 1 && payMode != 2))
@@ -380,16 +451,25 @@ namespace Wonderland_Private_Server.ActionCodes
 				HandleClaw(r, payMode);
 				return;
 			case 8:
-				HandleSlot(r, payMode);
+				HandleSlotMachine(r, 8, payMode, Slot1Prizes);
 				return;
 			case 9:
 				HandleBoxing(r, payMode);
 				return;
+			case 10:
+				HandleSlotMachine(r, 10, payMode, Slot2Prizes);
+				return;
 			case 16:
 				HandleFlipCardStart(r, payMode);
 				return;
+			case 19:
+				HandleSlotMachine(r, 19, payMode, Slot19Prizes);
+				return;
 			case 20:
 				HandlePoke(r, payMode);
+				return;
+			case 21:
+				HandleWheel21(r, payMode);
 				return;
 			}
 		}
@@ -570,48 +650,88 @@ namespace Wonderland_Private_Server.ActionCodes
 			r.Send(Tools.FromFormat("bbbbb", 71, sub, 1, prizeIdx, 0));
 		}
 
-		private static void HandleSlot(Player r, byte payMode)
+		private static void HandleSlotMachine(Player r, byte sub, byte payMode, ushort[] table)
 		{
 			byte reel1 = RollSlotSymbol();
 			byte reel2 = RollSlotSymbol();
 			byte reel3 = RollSlotSymbol();
 			byte prizeIdx = ComputeSlotPrizeIndex(reel1, reel2, reel3);
-			ushort itemId = Slot1Prizes[prizeIdx];
+			ushort itemId = table[prizeIdx];
 			if (!IsValidDatItem(itemId))
 			{
-				LogDebug(string.Format("AC71 [FALLBACK] char={0} sub=8 invalidItem={1} -> idx=0", r.CharID, itemId));
+				LogDebug(string.Format("AC71 [FALLBACK] char={0} sub={1} invalidItem={2} -> idx=0", r.CharID, sub, itemId));
 				prizeIdx = 0;
 				reel1 = 1;
 				reel2 = 2;
 				reel3 = 3;
-				itemId = ResolveSafePrizeItemId(Slot1Prizes[0]);
+				itemId = ResolveSafePrizeItemId(table[0]);
 			}
 			if (!HasSpaceForOne(r, itemId))
 			{
 				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
-				r.Send(Tools.FromFormat("bbb", 71, 8, 2));
+				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
 			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
 			{
-				r.Send(Tools.FromFormat("bbb", 71, 8, 2));
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
 			int added = TryAddPrizeItem(r, itemId);
 			if (added <= 0)
 			{
 				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
-				r.Send(Tools.FromFormat("bbb", 71, 8, 2));
+				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
 			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
 			{
 				Game.Player.OnPlayerDirty(r.CharID, r);
 			}
-			LogDebug(string.Format("AC71 [AWARD] char={0} sub=8 payMode={1} prizeIdx={2} reels={3},{4},{5} itemId={6} qty=1",
-				r.CharID, payMode, prizeIdx, reel1, reel2, reel3, itemId));
-			// RE_00567760: byte[1]=1, byte[2]=prizeIdx (0..10), byte[3..5]=reel1..3, byte[6]->form+0x84
-			r.Send(Tools.FromFormat("bbbbbbbb", 71, 8, 1, prizeIdx, reel1, reel2, reel3, 0));
+			LogDebug(string.Format("AC71 [AWARD] char={0} sub={1} payMode={2} prizeIdx={3} reels={4},{5},{6} itemId={7} qty=1",
+				r.CharID, sub, payMode, prizeIdx, reel1, reel2, reel3, itemId));
+			// RE_00567760 / RE_005689fc / RE_0056ab44: byte[1]=1, byte[2]=prizeIdx (0..10), byte[3..5]=reel1..3, byte[6]->form+0x84
+			r.Send(Tools.FromFormat("bbbbbbbb", 71, sub, 1, prizeIdx, reel1, reel2, reel3, 0));
+		}
+
+		private static void HandleWheel21(Player r, byte payMode)
+		{
+			byte prizeIdx = (byte)NextInt(1, Wheel21Prizes.Length);
+			ushort itemId = Wheel21Prizes[prizeIdx];
+			ushort safeItemId = ResolveSafePrizeItemId(itemId);
+			if (safeItemId != itemId)
+			{
+				LogDebug(string.Format("AC71 [FALLBACK] char={0} sub=21 invalidItem={1} -> item={2}", r.CharID, itemId, safeItemId));
+				itemId = safeItemId;
+			}
+			if (!HasSpaceForOne(r, itemId))
+			{
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, 21, 2));
+				return;
+			}
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			{
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, 21, 2));
+				return;
+			}
+			int added = TryAddPrizeItem(r, itemId);
+			if (added <= 0)
+			{
+				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+				r.Send(Tools.FromFormat("bbb", 71, 21, 2));
+				return;
+			}
+			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(r.CharID, r);
+			}
+			LogDebug(string.Format("AC71 [AWARD] char={0} sub=21 payMode={1} prizeIdx={2} itemId={3} qty=1",
+				r.CharID, payMode, prizeIdx, itemId));
+			// RE_0053e304 / RE_0053e52c: S->C 71, 21, 3, prizeIdx(1..20), qty(1)
+			r.Send(Tools.FromFormat("bbbbb", 71, 21, 3, prizeIdx, (byte)1));
 		}
 
 		private static void HandleClaw(Player r, byte payMode)

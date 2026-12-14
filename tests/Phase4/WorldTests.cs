@@ -2112,4 +2112,359 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T154_World_D401_FishingStartCatchStopAndGuards(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 154] D4-01 Fishing Start, Catch, Full-Bag Stop & Stop Guards (AC23 sub=53/54)");
+
+		Func<byte[], RecievePacket> makePkt = delegate(byte[] payload)
+		{
+			byte[] buf = new byte[4 + payload.Length];
+			buf[0] = 244;
+			buf[1] = 68;
+			buf[2] = (byte)(payload.Length & 0xFF);
+			buf[3] = (byte)((payload.Length >> 8) & 0xFF);
+			Buffer.BlockCopy(payload, 0, buf, 4, payload.Length);
+			RecievePacket rp = new RecievePacket(buf);
+			rp.Unpack8();
+			return rp;
+		};
+
+		Func<Player, ushort, int> countItem = delegate(Player pl, ushort itemId)
+		{
+			int total = 0;
+			if (pl == null || pl.Inv == null) return 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem ii = pl.Inv[s];
+				if (ii != null && ii.ItemID == itemId && ii.Parent == 0)
+				{
+					total += ii.Ammt;
+				}
+			}
+			return total;
+		};
+
+		Wonderland_Private_Server.ActionCodes.AC23 ac23 = new Wonderland_Private_Server.ActionCodes.AC23();
+
+		try
+		{
+			FishingManager.ClearPlayer(cid1);
+			p1.IsFishing = false;
+			p1.Inv.RemoveAll(true);
+			DrainOutgoingPackets(p1);
+
+			// 1. Without a fishing rod: AC23 sub=53 rejects and emits AC 20,8 unlock
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 53, 1, 2 }));
+			List<byte[]> noRodOut = DrainOutgoingPackets(p1);
+			bool sawUnlock20_8 = noRodOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(!FishingManager.IsFishing(cid1) && !p1.IsFishing && sawUnlock20_8,
+				"154a AC23 sub=53 rejected fishing without rod and emitted AC 20,8 unlock");
+
+			// 2. With fishing rod (37105 簡易釣具): AC23 sub=53 starts fishing
+			Assert(p1.Inv.AddItem((ushort)37105, 1) > 0, "154b Added fishing rod 37105");
+			DrainOutgoingPackets(p1);
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 53, 1, 2 }));
+			Assert(FishingManager.IsFishing(cid1) && p1.IsFishing,
+				"154b AC23 sub=53 started fishing session with rod 37105");
+
+			// 3. ResolveCatch grants a valid Item.dat seafood item to inventory
+			DrainOutgoingPackets(p1);
+			ushort caughtId = FishingManager.ResolveCatch(p1);
+			Assert(caughtId > 0 && ItemDatLoader.Get(caughtId) != null,
+				"154c ResolveCatch returned valid Item.dat seafood id=" + caughtId);
+			Assert(countItem(p1, caughtId) >= 1,
+				"154c Caught seafood item added to player inventory");
+
+			// 4. Full inventory stops fishing without losing items
+			p1.Inv.RemoveAll(true);
+			Assert(p1.Inv.AddItem((ushort)37105, 1) > 0, "154d Re-added rod 37105");
+			for (int fill = 0; fill < 50; fill++)
+			{
+				if (p1.Inv.AddItem((ushort)41001, 50) <= 0) break;
+			}
+			DrainOutgoingPackets(p1);
+			ushort fullCatch = FishingManager.ResolveCatch(p1);
+			Assert(fullCatch == 0 && !FishingManager.IsFishing(cid1) && !p1.IsFishing,
+				"154d Full inventory auto-stopped fishing and returned 0");
+			Assert(countItem(p1, 37105) == 1,
+				"154d Fishing rod preserved when inventory full");
+
+			// 5. AC23 sub=54 stops active fishing cleanly
+			p1.Inv.RemoveAll(true);
+			p1.Inv.AddItem((ushort)37011, 1);
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 53, 0, 0 }));
+			Assert(FishingManager.IsFishing(cid1) && p1.IsFishing, "154e Restarted fishing with advanced rod 37011");
+			DrainOutgoingPackets(p1);
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 54 }));
+			Assert(!FishingManager.IsFishing(cid1) && !p1.IsFishing,
+				"154e AC23 sub=54 stopped fishing cleanly");
+		}
+		finally
+		{
+			FishingManager.ClearPlayer(cid1);
+			p1.IsFishing = false;
+			p1.Inv.RemoveAll(true);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T155_World_D402_RemoteStartStopAndTimeoutClosePacket(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 155] D4-02 Remote Control Start, Tick Timeout (S->C 23,79) & Stop (AC23 sub=78/79)");
+
+		int origRemSec = p1.RemoteRemainingSec;
+		int origCloakSec = p1.RemoteCloakRemSec;
+
+		Func<byte[], RecievePacket> makePkt = delegate(byte[] payload)
+		{
+			byte[] buf = new byte[4 + payload.Length];
+			buf[0] = 244;
+			buf[1] = 68;
+			buf[2] = (byte)(payload.Length & 0xFF);
+			buf[3] = (byte)((payload.Length >> 8) & 0xFF);
+			Buffer.BlockCopy(payload, 0, buf, 4, payload.Length);
+			RecievePacket rp = new RecievePacket(buf);
+			rp.Unpack8();
+			return rp;
+		};
+
+		Wonderland_Private_Server.ActionCodes.AC23 ac23 = new Wonderland_Private_Server.ActionCodes.AC23();
+
+		try
+		{
+			RemoteControlManager.ClearPlayer(cid1);
+			p1.RemoteRemainingSec = 100;
+			p1.RemoteCloakRemSec = 0;
+			DrainOutgoingPackets(p1);
+
+			// 1. AC23 sub=78 starts remote session
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 78, 0x31, 0x30, 0x31 }));
+			Assert(RemoteControlManager.IsRemoteActive(cid1),
+				"155a AC23 sub=78 activated remote session");
+			byte[] savedCfg = RemoteControlManager.GetSavedConfig(cid1);
+			Assert(savedCfg != null && savedCfg.Length == 3,
+				"155a Uploaded remote config bytes preserved");
+
+			// 2. TickRemote deducts remaining time and closes with S->C 23,79 when reaching 0
+			DrainOutgoingPackets(p1);
+			Assert(RemoteControlManager.TickRemote(p1, 40) && p1.RemoteRemainingSec == 60 && RemoteControlManager.IsRemoteActive(cid1),
+				"155b TickRemote(40) reduced RemoteRemainingSec to 60 while keeping session active");
+
+			DrainOutgoingPackets(p1);
+			Assert(!RemoteControlManager.TickRemote(p1, 60) && p1.RemoteRemainingSec == 0 && !RemoteControlManager.IsRemoteActive(cid1),
+				"155c TickRemote(60) depleted RemoteRemainingSec to 0 and stopped remote session");
+			List<byte[]> timeoutOut = DrainOutgoingPackets(p1);
+			bool sawClose23_79 = timeoutOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 79; });
+			Assert(sawClose23_79, "155c Timeout automatically emitted S->C 23,79 close packet");
+
+			// 3. AC23 sub=79 stops active remote session
+			p1.RemoteRemainingSec = 120;
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 78, 0x41 }));
+			Assert(RemoteControlManager.IsRemoteActive(cid1), "155d Restarted remote session");
+			DrainOutgoingPackets(p1);
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 79 }));
+			Assert(!RemoteControlManager.IsRemoteActive(cid1),
+				"155d AC23 sub=79 stopped remote session cleanly");
+		}
+		finally
+		{
+			RemoteControlManager.ClearPlayer(cid1);
+			p1.RemoteRemainingSec = origRemSec;
+			p1.RemoteCloakRemSec = origCloakSec;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T156_World_D402_MallItems34166_34168_34180(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 156] D4-02 Mall Companion Items 34166 (延時鐘), 34168 (時光斗篷), 34180 (經驗碼錶)");
+
+		int origRemSec = p1.RemoteRemainingSec;
+		int origCloakSec = p1.RemoteCloakRemSec;
+		bool origSwActive = p1.ExpStopwatchActive;
+		long origSwGained = p1.ExpStopwatchGained;
+		DateTime origSwStart = p1.ExpStopwatchStartUtc;
+
+		Func<Player, ushort, byte> findSlot = delegate(Player pl, ushort itemId)
+		{
+			if (pl == null || pl.Inv == null) return 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem ii = pl.Inv[s];
+				if (ii != null && ii.ItemID == itemId && ii.Parent == 0 && ii.Ammt > 0)
+				{
+					return s;
+				}
+			}
+			return 0;
+		};
+
+		Func<Player, ushort, int> countItem = delegate(Player pl, ushort itemId)
+		{
+			int total = 0;
+			if (pl == null || pl.Inv == null) return 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem ii = pl.Inv[s];
+				if (ii != null && ii.ItemID == itemId && ii.Parent == 0)
+				{
+					total += ii.Ammt;
+				}
+			}
+			return total;
+		};
+
+		try
+		{
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34166), "156a IsKnownFunctionalItem(34166) == true");
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34168), "156a IsKnownFunctionalItem(34168) == true");
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34180), "156a IsKnownFunctionalItem(34180) == true");
+
+			p1.Inv.RemoveAll(true);
+			p1.RemoteRemainingSec = 100;
+			p1.RemoteCloakRemSec = 0;
+			p1.ExpStopwatchActive = false;
+			p1.ExpStopwatchGained = 0L;
+			p1.ExpStopwatchStartUtc = DateTime.MinValue;
+
+			// 1. 34166 (延時鐘): +3600s, consumes 1, sends AC 23,15, caps at 86400s
+			p1.Inv.AddItem((ushort)34166, 1);
+			byte s34166 = findSlot(p1, 34166);
+			Assert(s34166 >= 1, "156b Added 34166 to inventory");
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34166, 34166), "156b TryUseFunctionalItem(34166) succeeded");
+			List<byte[]> out34166 = DrainOutgoingPackets(p1);
+			bool saw15_34166 = out34166.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; });
+			Assert(countItem(p1, 34166) == 0 && p1.RemoteRemainingSec == 3700 && saw15_34166,
+				"156b 34166 consumed 1, added +3600s (100->3700) and emitted AC 23,15");
+
+			p1.RemoteRemainingSec = 85000;
+			p1.Inv.AddItem((ushort)34166, 1);
+			byte s34166Cap = findSlot(p1, 34166);
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34166Cap, 34166), "156b Cap test TryUseFunctionalItem(34166) succeeded");
+			Assert(p1.RemoteRemainingSec == 86400, "156b 34166 capped RemoteRemainingSec at 86400s");
+
+			// 2. 34168 (時光斗篷): +1800s, consumes 1, sends AC 23,15
+			p1.Inv.AddItem((ushort)34168, 1);
+			byte s34168 = findSlot(p1, 34168);
+			Assert(s34168 >= 1, "156c Added 34168 to inventory");
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34168, 34168), "156c TryUseFunctionalItem(34168) succeeded");
+			List<byte[]> out34168 = DrainOutgoingPackets(p1);
+			bool saw15_34168 = out34168.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; });
+			Assert(countItem(p1, 34168) == 0 && p1.RemoteCloakRemSec == 1800 && saw15_34168,
+				"156c 34168 consumed 1, added +1800s cloak and emitted AC 23,15");
+
+			// 3. 34180 (經驗碼錶): activates stopwatch, RecordExpGain & report work, consumes 1, sends AC 23,15
+			p1.Inv.AddItem((ushort)34180, 1);
+			byte s34180 = findSlot(p1, 34180);
+			Assert(s34180 >= 1, "156d Added 34180 to inventory");
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34180, 34180), "156d TryUseFunctionalItem(34180) succeeded");
+			List<byte[]> out34180 = DrainOutgoingPackets(p1);
+			bool saw15_34180 = out34180.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; });
+			Assert(countItem(p1, 34180) == 0 && p1.ExpStopwatchActive && p1.ExpStopwatchStartUtc > DateTime.MinValue && saw15_34180,
+				"156d 34180 consumed 1, activated ExpStopwatch and emitted AC 23,15");
+
+			RemoteControlManager.RecordExpGain(p1, 12500L);
+			string swReport = RemoteControlManager.GetExpStopwatchReport(p1);
+			Assert(p1.ExpStopwatchGained == 12500L && swReport != null && swReport.IndexOf("12500", StringComparison.Ordinal) >= 0,
+				"156d RecordExpGain accumulated 12500 EXP and GetExpStopwatchReport included gain");
+		}
+		finally
+		{
+			RemoteControlManager.ClearPlayer(cid1);
+			p1.Inv.RemoveAll(true);
+			p1.RemoteRemainingSec = origRemSec;
+			p1.RemoteCloakRemSec = origCloakSec;
+			p1.ExpStopwatchActive = origSwActive;
+			p1.ExpStopwatchGained = origSwGained;
+			p1.ExpStopwatchStartUtc = origSwStart;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T157_World_D402_RemoteZeroTimeRejectGuard(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 157] D4-02 Remote Zero-Time Reject Guard & 34166 Recovery");
+
+		int origRemSec = p1.RemoteRemainingSec;
+
+		Func<byte[], RecievePacket> makePkt = delegate(byte[] payload)
+		{
+			byte[] buf = new byte[4 + payload.Length];
+			buf[0] = 244;
+			buf[1] = 68;
+			buf[2] = (byte)(payload.Length & 0xFF);
+			buf[3] = (byte)((payload.Length >> 8) & 0xFF);
+			Buffer.BlockCopy(payload, 0, buf, 4, payload.Length);
+			RecievePacket rp = new RecievePacket(buf);
+			rp.Unpack8();
+			return rp;
+		};
+
+		Func<Player, ushort, byte> findSlot = delegate(Player pl, ushort itemId)
+		{
+			if (pl == null || pl.Inv == null) return 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem ii = pl.Inv[s];
+				if (ii != null && ii.ItemID == itemId && ii.Parent == 0 && ii.Ammt > 0)
+				{
+					return s;
+				}
+			}
+			return 0;
+		};
+
+		Wonderland_Private_Server.ActionCodes.AC23 ac23 = new Wonderland_Private_Server.ActionCodes.AC23();
+
+		try
+		{
+			RemoteControlManager.ClearPlayer(cid1);
+			p1.Inv.RemoveAll(true);
+			p1.RemoteRemainingSec = 0;
+			DrainOutgoingPackets(p1);
+
+			// 1. RemoteRemainingSec == 0 -> AC23 sub=78 rejects and emits S->C 23,79
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 78, 0x31 }));
+			List<byte[]> rejOut = DrainOutgoingPackets(p1);
+			bool sawClose23_79 = rejOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 79; });
+			Assert(!RemoteControlManager.IsRemoteActive(cid1) && sawClose23_79,
+				"157a RemoteRemainingSec==0 rejected AC23 sub=78 and emitted S->C 23,79");
+
+			// 2. Use 34166 (延時鐘) to recharge +3600s, then AC23 sub=78 succeeds
+			p1.Inv.AddItem((ushort)34166, 1);
+			byte s34166 = findSlot(p1, 34166);
+			Assert(s34166 >= 1 && MallBoxHelper.TryUseFunctionalItem(p1, s34166, 34166),
+				"157b Used 34166 to recharge remote time");
+			Assert(p1.RemoteRemainingSec == 3600, "157b RemoteRemainingSec recharged to 3600s");
+
+			DrainOutgoingPackets(p1);
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 78, 0x31 }));
+			List<byte[]> okOut = DrainOutgoingPackets(p1);
+			bool sawUnexpectedClose = okOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 79; });
+			Assert(RemoteControlManager.IsRemoteActive(cid1) && !sawUnexpectedClose,
+				"157c AC23 sub=78 succeeded after 34166 recharge without emitting S->C 23,79");
+
+			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 79 }));
+			Assert(!RemoteControlManager.IsRemoteActive(cid1), "157c Stopped remote cleanly");
+		}
+		finally
+		{
+			RemoteControlManager.ClearPlayer(cid1);
+			p1.Inv.RemoveAll(true);
+			p1.RemoteRemainingSec = origRemSec;
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

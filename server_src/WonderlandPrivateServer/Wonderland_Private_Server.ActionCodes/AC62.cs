@@ -274,6 +274,12 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendUnlock(r);
 						return;
 					}
+					if (tent.HasCabinetItems((byte)slotIdx))
+					{
+						SendNotice(r, "[小屋] 儲藏櫃內仍有物品，請先取出再收納");
+						SendUnlock(r);
+						return;
+					}
 					if (tent.PickupFurniture(r, (byte)slotIdx))
 					{
 						tent.Broadcast(tent.BuildFurnitureRemovePacket(slotIdx));
@@ -506,24 +512,117 @@ namespace Wonderland_Private_Server.ActionCodes
 					break;
 				}
 				case 7:
-				case 9:
 				{
-					// C->S 62, 7 / 62, 9: Functional furniture interaction (bed rest / storage open / recycle prompt)
-					ushort furnSlot = 0;
+					if (p.GetPtr() + 5 <= p.Count)
+					{
+						// C->S 62, 7: Deposit item from bag into independent storage cabinet: invSlot(1), cabSlot(1), qty(1), furnSlot(2)
+						if (tent.Owner != r || r.Inv == null)
+						{
+							SendUnlock(r);
+							return;
+						}
+						byte invSlot = p.Unpack8();
+						byte cabSlot = p.Unpack8();
+						byte qty = p.Unpack8();
+						ushort furnSlot = p.Unpack16();
+						if (furnSlot == 0 || furnSlot > 130 || invSlot < 1 || invSlot > 50 || cabSlot > Tent.CabinetSlotCount || qty == 0)
+						{
+							SendUnlock(r);
+							return;
+						}
+						TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+						if (target == null || target.ItemID == 0 || !IsStorageFurniture(target.ItemID))
+						{
+							SendUnlock(r);
+							return;
+						}
+						if (target.floor == 1 && !tent.Enlarged)
+						{
+							SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓儲藏櫃");
+							SendUnlock(r);
+							return;
+						}
+						invSlot = ResolveBagSlot(r, invSlot);
+						if (invSlot < 1 || invSlot > 50)
+						{
+							SendUnlock(r);
+							return;
+						}
+						InvItem bagItem = r.Inv[invSlot];
+						if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0 || bagItem.isLocked || bagItem.Type == eItemType.Tent)
+						{
+							SendUnlock(r);
+							return;
+						}
+						byte actualCabSlot;
+						InvItem stored;
+						if (tent.DepositToCabinet(r, (byte)furnSlot, invSlot, cabSlot, qty, out actualCabSlot, out stored))
+						{
+							r.Send(tent.BuildCabinetSetSlotPacket(actualCabSlot, stored));
+							MarkPlayerDirty(r);
+						}
+						else
+						{
+							SendUnlock(r);
+						}
+						break;
+					}
+					// Legacy short C->S 62, 7: Functional furniture interaction (bed rest / storage open / recycle prompt)
+					ushort legacyFurnSlot = 0;
 					if (p.GetPtr() + 2 <= p.Count)
 					{
-						furnSlot = p.Unpack16();
+						legacyFurnSlot = p.Unpack16();
 					}
 					else if (p.GetPtr() + 1 <= p.Count)
 					{
-						furnSlot = p.Unpack8();
+						legacyFurnSlot = p.Unpack8();
 					}
-					HandleFurnitureInteraction(r, tent, furnSlot);
+					HandleFurnitureInteraction(r, tent, legacyFurnSlot);
 					break;
 				}
 				case 8:
 				{
-					// C->S 62, 8: End furniture interaction / stand up from rest furniture
+					if (p.GetPtr() + 5 <= p.Count)
+					{
+						// C->S 62, 8: Move/swap item within independent storage cabinet: fromCabSlot(1), toCabSlot(1), qty(1), furnSlot(2)
+						if (tent.Owner != r)
+						{
+							SendUnlock(r);
+							return;
+						}
+						byte fromCabSlot = p.Unpack8();
+						byte toCabSlot = p.Unpack8();
+						byte qty = p.Unpack8();
+						ushort furnSlot = p.Unpack16();
+						if (furnSlot == 0 || furnSlot > 130 || fromCabSlot < 1 || fromCabSlot > Tent.CabinetSlotCount || toCabSlot < 1 || toCabSlot > Tent.CabinetSlotCount || qty == 0)
+						{
+							SendUnlock(r);
+							return;
+						}
+						TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+						if (target == null || target.ItemID == 0 || !IsStorageFurniture(target.ItemID))
+						{
+							SendUnlock(r);
+							return;
+						}
+						if (target.floor == 1 && !tent.Enlarged)
+						{
+							SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓儲藏櫃");
+							SendUnlock(r);
+							return;
+						}
+						if (tent.MoveInCabinet((byte)furnSlot, fromCabSlot, toCabSlot, qty))
+						{
+							r.Send(tent.BuildCabinetListPacket((byte)furnSlot));
+							MarkPlayerDirty(r);
+						}
+						else
+						{
+							SendUnlock(r);
+						}
+						break;
+					}
+					// Legacy short C->S 62, 8: End furniture interaction / stand up from rest furniture
 					if (p.GetPtr() + 2 <= p.Count)
 					{
 						ushort furnSlot = p.Unpack16();
@@ -553,6 +652,105 @@ namespace Wonderland_Private_Server.ActionCodes
 						}
 					}
 					SendUnlock(r);
+					break;
+				}
+				case 9:
+				{
+					if (p.GetPtr() + 5 <= p.Count)
+					{
+						// C->S 62, 9: Withdraw item from independent storage cabinet to bag: cabSlot(1), invSlot(1), qty(1), furnSlot(2)
+						if (tent.Owner != r || r.Inv == null)
+						{
+							SendUnlock(r);
+							return;
+						}
+						byte cabSlot = p.Unpack8();
+						byte invSlot = p.Unpack8();
+						byte qty = p.Unpack8();
+						ushort furnSlot = p.Unpack16();
+						if (furnSlot == 0 || furnSlot > 130 || cabSlot < 1 || cabSlot > Tent.CabinetSlotCount || invSlot > 50 || qty == 0)
+						{
+							SendUnlock(r);
+							return;
+						}
+						TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+						if (target == null || target.ItemID == 0 || !IsStorageFurniture(target.ItemID))
+						{
+							SendUnlock(r);
+							return;
+						}
+						if (target.floor == 1 && !tent.Enlarged)
+						{
+							SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓儲藏櫃");
+							SendUnlock(r);
+							return;
+						}
+						byte actualInvSlot;
+						InvItem moved;
+						if (tent.WithdrawFromCabinet(r, (byte)furnSlot, cabSlot, invSlot, qty, out actualInvSlot, out moved))
+						{
+							r.Send(tent.BuildCabinetRemoveSlotPacket(cabSlot, moved.Ammt));
+							MarkPlayerDirty(r);
+						}
+						else
+						{
+							SendUnlock(r);
+						}
+						break;
+					}
+					// Legacy short C->S 62, 9: Functional furniture interaction (bed rest / shared storage open / recycle prompt)
+					ushort legacyFurnSlot = 0;
+					if (p.GetPtr() + 2 <= p.Count)
+					{
+						legacyFurnSlot = p.Unpack16();
+					}
+					else if (p.GetPtr() + 1 <= p.Count)
+					{
+						legacyFurnSlot = p.Unpack8();
+					}
+					HandleFurnitureInteraction(r, tent, legacyFurnSlot);
+					break;
+				}
+				case 12:
+				{
+					// C->S 62, 12: Open/list independent storage cabinet -> S->C 62, 7
+					if (tent.Owner != r)
+					{
+						SendUnlock(r);
+						return;
+					}
+					ushort furnSlot = 0;
+					if (p.GetPtr() + 6 <= p.Count)
+					{
+						p.Unpack32();
+						furnSlot = p.Unpack16();
+					}
+					else if (p.GetPtr() + 2 <= p.Count)
+					{
+						furnSlot = p.Unpack16();
+					}
+					else if (p.GetPtr() + 1 <= p.Count)
+					{
+						furnSlot = p.Unpack8();
+					}
+					if (furnSlot == 0 || furnSlot > 130)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+					if (target == null || target.ItemID == 0 || !IsStorageFurniture(target.ItemID))
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓儲藏櫃");
+						SendUnlock(r);
+						return;
+					}
+					r.Send(tent.BuildCabinetListPacket((byte)furnSlot));
 					break;
 				}
 				case 14:

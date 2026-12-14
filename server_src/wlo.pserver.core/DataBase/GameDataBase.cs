@@ -34,7 +34,11 @@ namespace DataBase
 			c.LoadSkills(null);
 			c.LoadSkillExps(null);
 			c.LoadPets(null);
-			if (c.Tent != null) c.Tent.LoadItems(null);
+			if (c.Tent != null)
+			{
+				c.Tent.LoadItems(null);
+				c.Tent.ClearCabinetStorage();
+			}
 			DataTable dataTable = GetDataTable("SELECT * FROM inventory WHERE charID = @cid", new DbParam("@cid", c.CharID));
 			try
 			{
@@ -348,6 +352,59 @@ namespace DataBase
 							if (ti.ItemID > 0) tiList.Add(ti);
 						}
 						c.Tent.LoadItems(tiList);
+					}
+					try
+					{
+						DataTable csdt = GetDataTable("SELECT furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID FROM chartentstorage WHERE charID = @cid ORDER BY furnSlot ASC, cabSlot ASC", new DbParam("@cid", c.CharID));
+						Dictionary<byte, Dictionary<byte, InvItem>> cabMap = new Dictionary<byte, Dictionary<byte, InvItem>>();
+						if (csdt != null && csdt.Rows.Count > 0)
+						{
+							for (int i = 0; i < csdt.Rows.Count; i++)
+							{
+								DataRow row = csdt.Rows[i];
+								byte fSlot = 0; byte.TryParse(row["furnSlot"].ToString(), out fSlot);
+								byte cSlot = 0; byte.TryParse(row["cabSlot"].ToString(), out cSlot);
+								ushort iid = 0; ushort.TryParse(row["itemID"].ToString(), out iid);
+								byte qtyVal = 0; byte.TryParse(row["qty"].ToString(), out qtyVal);
+								if (fSlot < 1 || fSlot > 130 || cSlot < 1 || cSlot > Tent.CabinetSlotCount || iid == 0 || qtyVal == 0) continue;
+
+								PhxItemInfo cInfo = (ItemDat != null) ? ItemDat.GetItemByID(iid) : null;
+								if ((cInfo == null || cInfo.ItemID == 0) && Item.ItemResolver != null)
+								{
+									cInfo = Item.ItemResolver(iid);
+								}
+								if (cInfo == null || cInfo.ItemID == 0)
+								{
+									cInfo = new PhxItemInfo();
+									cInfo.ItemID = iid;
+								}
+								InvItem ci = new InvItem();
+								ci.CopyFrom(cInfo);
+								ci.Ammt = qtyVal;
+								byte dmgVal = 0; byte.TryParse(row["damage"].ToString(), out dmgVal);
+								byte fgVal = 0; byte.TryParse(row["forge"].ToString(), out fgVal);
+								ushort sockVal = 0; ushort.TryParse(row["socketID"].ToString(), out sockVal);
+								byte bombVal = 0; byte.TryParse(row["bombID"].ToString(), out bombVal);
+								ushort sewVal = 0; ushort.TryParse(row["sewID"].ToString(), out sewVal);
+								ci.Damage = dmgVal;
+								ci.Forge = fgVal;
+								ci.SocketID = sockVal;
+								ci.BombID = bombVal;
+								ci.SewID = sewVal;
+
+								Dictionary<byte, InvItem> cabSlots;
+								if (!cabMap.TryGetValue(fSlot, out cabSlots))
+								{
+									cabSlots = new Dictionary<byte, InvItem>();
+									cabMap[fSlot] = cabSlots;
+								}
+								cabSlots[cSlot] = ci;
+							}
+						}
+						c.Tent.LoadCabinetItems(cabMap);
+					}
+					catch
+					{
 					}
 				}
 			}

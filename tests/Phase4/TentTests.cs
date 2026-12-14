@@ -1271,4 +1271,317 @@ static partial class Phase4Tests
 		Assert(pExpired.ExpBoostUntil <= DateTime.Now, "138 Expired ExpBoostUntil inactive");
 		Assert(pExpired.PeaceRamenUntilUtc <= DateTime.UtcNow, "138 Expired PeaceRamenUntilUtc inactive");
 	}
+
+	public static void T149_Tent_D101_IndependentCabinetDepositMoveWithdraw(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 149] D1-01 Independent Tent Storage Cabinets (Deposit / Move / Withdraw / Pickup Guard)");
+		Player p1 = c.P1;
+		Game.IMap prevMap = p1.CurMap;
+		List<TentItem> prevItems = p1.Tent.GetItemsSnapshot();
+		Dictionary<byte, Dictionary<byte, InvItem>> prevCabs = p1.Tent.GetCabinetSnapshot();
+		try
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.ClearCabinetStorage();
+			Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+
+			TentItem cabA;
+			TentItem cabB;
+			Assert(p1.Tent.AddFurnitureDirect(39019, 32, 40, 1, 0, 0, out cabA) && cabA != null, "149a Placed cabinet A (39019)");
+			Assert(p1.Tent.AddFurnitureDirect(39023, 38, 40, 1, 0, 0, out cabB) && cabB != null && cabB.index != cabA.index, "149a Placed cabinet B (39023) on distinct furnSlot");
+
+			// Put two distinct items in bag
+			Assert(p1.Inv.AddItem(32162, 5) == 5, "149b Added 32162 x5 to bag");
+			Assert(p1.Inv.AddItem(46004, 3) == 3, "149b Added 46004 x3 to bag");
+			byte slotA = 0;
+			byte slotB = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s].ItemID == 32162) slotA = s;
+				else if (p1.Inv[s].ItemID == 46004) slotB = s;
+			}
+			Assert(slotA >= 1 && slotB >= 1, "149b Located both items in bag");
+
+			// Deposit 32162 x3 into cabinet A slot 2 via C->S 62,7 (5B payload: invSlot, cabSlot, qty, furnSlot(2))
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDepA = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 7, slotA, 2, 3, cabA.index, 0 });
+				rpDepA.Unpack8();
+				ac62.ProcessPkt(p1, rpDepA);
+			}
+			List<byte[]> depAPkts = DrainOutgoingPackets(p1);
+			Assert(depAPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 37 && b[4] == 62 && b[5] == 11 && b[6] == 2
+					&& BitConverter.ToUInt16(b, 7) == 32162 && b[9] == 3;
+			}), "149c Deposit to cabinet A emitted S->C 62,11 (31B item block)");
+			Assert(p1.Inv[slotA].Ammt == 2, "149c Bag 32162 deducted 5 -> 2");
+
+			// Deposit 46004 x2 into cabinet B slot 2 (same cabSlot, different furnSlot)
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDepB = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 7, slotB, 2, 2, cabB.index, 0 });
+				rpDepB.Unpack8();
+				ac62.ProcessPkt(p1, rpDepB);
+			}
+			List<byte[]> depBPkts = DrainOutgoingPackets(p1);
+			Assert(depBPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 37 && b[4] == 62 && b[5] == 11 && b[6] == 2
+					&& BitConverter.ToUInt16(b, 7) == 46004 && b[9] == 2;
+			}), "149d Deposit to cabinet B emitted S->C 62,11");
+
+			// Verify complete independence between cabA and cabB
+			InvItem[] slotsA = p1.Tent.GetCabinetSlots(cabA.index);
+			InvItem[] slotsB = p1.Tent.GetCabinetSlots(cabB.index);
+			Assert(slotsA[2].ItemID == 32162 && slotsA[2].Ammt == 3, "149d Cabinet A slot 2 holds 32162 x3");
+			Assert(slotsB[2].ItemID == 46004 && slotsB[2].Ammt == 2, "149d Cabinet B slot 2 holds 46004 x2 independently");
+
+			// Open/list cabinet A via C->S 62,12 -> S->C 62,7 (1 item * 31B + trailing furnSlot(2))
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpListA = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 12, cabA.index, 0 });
+				rpListA.Unpack8();
+				ac62.ProcessPkt(p1, rpListA);
+			}
+			List<byte[]> listAPkts = DrainOutgoingPackets(p1);
+			Assert(listAPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 39 && b[4] == 62 && b[5] == 7 && b[6] == 2
+					&& BitConverter.ToUInt16(b, 7) == 32162 && b[9] == 3
+					&& BitConverter.ToUInt16(b, 37) == cabA.index;
+			}), "149e C->S 62,12 emitted S->C 62,7 with 31B block + trailing furnSlot");
+
+			// Move inside cabinet A from slot 2 -> slot 7 via C->S 62,8 -> S->C 62,7 refresh
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpMoveA = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 8, 2, 7, 3, cabA.index, 0 });
+				rpMoveA.Unpack8();
+				ac62.ProcessPkt(p1, rpMoveA);
+			}
+			List<byte[]> moveAPkts = DrainOutgoingPackets(p1);
+			Assert(moveAPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 39 && b[4] == 62 && b[5] == 7 && b[6] == 7
+					&& BitConverter.ToUInt16(b, 7) == 32162 && b[9] == 3
+					&& BitConverter.ToUInt16(b, 37) == cabA.index;
+			}), "149f C->S 62,8 moved cabinet A slot 2 -> 7 and emitted S->C 62,7");
+			slotsA = p1.Tent.GetCabinetSlots(cabA.index);
+			Assert(slotsA[2].ItemID == 0 && slotsA[7].ItemID == 32162 && slotsA[7].Ammt == 3, "149f Cabinet A slot 2 empty, slot 7 has 32162 x3");
+
+			// Pickup guard: cabinet A with items MUST refuse PickupFurniture
+			Assert(p1.Tent.HasCabinetItems(cabA.index), "149g HasCabinetItems(cabA) is true");
+			Assert(!p1.Tent.PickupFurniture(p1, cabA.index), "149g PickupFurniture rejected non-empty cabinet A");
+			Assert(p1.Tent.GetFurnitureByIndex(cabA.index) != null, "149g Cabinet A remained placed in tent");
+
+			// Withdraw all 32162 x3 from cabinet A slot 7 to bag via C->S 62,9 (5B payload: cabSlot, invSlot, qty, furnSlot(2))
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpWithA = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 9, 7, 0, 3, cabA.index, 0 });
+				rpWithA.Unpack8();
+				ac62.ProcessPkt(p1, rpWithA);
+			}
+			List<byte[]> withAPkts = DrainOutgoingPackets(p1);
+			Assert(withAPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 8 && b[4] == 62 && b[5] == 13 && b[6] == 7 && b[7] == 3;
+			}), "149h Withdraw emitted S->C 62,13 (cabSlot=7, qty=3)");
+			Assert(!p1.Tent.HasCabinetItems(cabA.index), "149h Cabinet A now empty");
+			Assert(p1.Tent.HasCabinetItems(cabB.index), "149h Cabinet B still retains its items");
+			int total32162 = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 32162) total32162 += p1.Inv[s].Ammt; }
+			Assert(total32162 == 5, "149h Bag restored full 32162 x5 after withdraw");
+
+			// Now that cabinet A is empty, PickupFurniture succeeds
+			Assert(p1.Tent.PickupFurniture(p1, cabA.index), "149i PickupFurniture succeeded after emptying cabinet A");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.LoadItems(prevItems);
+			p1.Tent.LoadCabinetItems(prevCabs);
+			p1.CurMap = prevMap;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T150_Tent_D101_CabinetMariaDbPersistenceAndEquipMeta(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 150] D1-01 Tent Cabinet MariaDB Persistence & Equip Metadata (Forge/Socket/Bomb/Sew/Damage)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		List<TentItem> prevItems = p1.Tent.GetItemsSnapshot();
+		Dictionary<byte, Dictionary<byte, InvItem>> prevCabs = p1.Tent.GetCabinetSnapshot();
+		try
+		{
+			// Idempotent table creation
+			cdb.EnsureTentStorageTable();
+			cdb.EnsureTentStorageTable();
+
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.ClearCabinetStorage();
+
+			TentItem cab;
+			Assert(p1.Tent.AddFurnitureDirect(39019, 34, 42, 1, 0, 0, out cab) && cab != null, "150a Placed storage cabinet 39019");
+
+			// Build an equipment item with full metadata (Damage/Forge/SocketID/BombID/SewID)
+			InvItem eq = new InvItem();
+			PhxItemInfo eqInfo = itemDat.GetItemByID(22156);
+			if (eqInfo == null || eqInfo.ItemID == 0) { eqInfo = new PhxItemInfo { ItemID = 22156 }; }
+			eq.CopyFrom(eqInfo);
+			eq.Ammt = 1;
+			eq.Damage = 19;
+			eq.Forge = 7;
+			eq.SocketID = 34011;
+			eq.BombID = 3;
+			eq.SewID = 21601;
+			Assert(p1.Inv.AddItem(eq, 1, false) == 1, "150b Added equipment 22156 with full metadata to bag slot 1");
+
+			byte actualCabSlot;
+			InvItem stored;
+			Assert(p1.Tent.DepositToCabinet(p1, cab.index, 1, 5, 1, out actualCabSlot, out stored) && actualCabSlot == 5,
+				"150b Deposited equipment into cabinet slot 5");
+			Assert(cdb.SaveTent(cid1, p1.Tent), "150c SaveTent persisted chartentstorage");
+
+			DataTable dt = cdb.GetDataTable(
+				"SELECT furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID FROM chartentstorage WHERE charID = @cid;",
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			Assert(dt != null && dt.Rows.Count == 1
+				&& Convert.ToInt32(dt.Rows[0]["furnSlot"]) == cab.index
+				&& Convert.ToInt32(dt.Rows[0]["cabSlot"]) == 5
+				&& Convert.ToInt32(dt.Rows[0]["itemID"]) == 22156
+				&& Convert.ToInt32(dt.Rows[0]["damage"]) == 19
+				&& Convert.ToInt32(dt.Rows[0]["forge"]) == 7
+				&& Convert.ToInt32(dt.Rows[0]["socketID"]) == 34011
+				&& Convert.ToInt32(dt.Rows[0]["bombID"]) == 3
+				&& Convert.ToInt32(dt.Rows[0]["sewID"]) == 21601,
+				"150c chartentstorage row persisted exact equip metadata");
+
+			// Verify GameDataBase.LoadFinalData round-trip
+			Player pReload = CreateTestPlayer(cid1, "P1CabReload", itemDat);
+			gdb.LoadFinalData(pReload);
+			InvItem relEq = pReload.Tent.GetCabinetSlots(cab.index)[5];
+			Assert(relEq != null && relEq.ItemID == 22156 && relEq.Ammt == 1
+				&& relEq.Damage == 19 && relEq.Forge == 7 && relEq.SocketID == 34011
+				&& relEq.BombID == 3 && relEq.SewID == 21601,
+				"150d LoadFinalData restored cabinet equip metadata identically");
+
+			// Verify CharacterDataBase.LoadTent round-trip
+			Player pReload2 = CreateTestPlayer(cid1, "P1CabReload2", itemDat);
+			Assert(cdb.LoadTent(cid1, pReload2.Tent), "150e LoadTent succeeded");
+			InvItem relEq2 = pReload2.Tent.GetCabinetSlots(cab.index)[5];
+			Assert(relEq2 != null && relEq2.ItemID == 22156 && relEq2.Forge == 7 && relEq2.SocketID == 34011 && relEq2.SewID == 21601,
+				"150e LoadTent restored cabinet equip metadata identically");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.LoadItems(prevItems);
+			p1.Tent.LoadCabinetItems(prevCabs);
+			cdb.SaveTent(cid1, p1.Tent);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T151_Tent_D101_CabinetFullBagAndBoundsGuards(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 151] D1-01 Tent Cabinet Full-Bag, Bounds, Non-Storage, 2F & Locked-Item Guards");
+		Player p1 = c.P1;
+		bool prevEnlarged = p1.Tent.Enlarged;
+		List<TentItem> prevItems = p1.Tent.GetItemsSnapshot();
+		Dictionary<byte, Dictionary<byte, InvItem>> prevCabs = p1.Tent.GetCabinetSnapshot();
+		try
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.ClearCabinetStorage();
+			p1.Tent.Enlarged = false;
+			Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+
+			TentItem cab1F;
+			TentItem restTub;
+			TentItem cab2F;
+			Assert(p1.Tent.AddFurnitureDirect(39019, 32, 40, 1, 0, 0, out cab1F) && cab1F != null, "151a Placed 1F cabinet");
+			Assert(p1.Tent.AddFurnitureDirect(39022, 36, 40, 1, 0, 0, out restTub) && restTub != null, "151a Placed non-storage rest tub 39022");
+			Assert(p1.Tent.AddFurnitureDirect(39019, 32, 40, 1, 0, 1, out cab2F) && cab2F != null, "151a Placed 2F cabinet");
+
+			// Deposit 1 non-stackable item (34163) into 1F cabinet slot 1
+			Assert(p1.Inv.AddItem(34163, 1) == 1, "151b Added 34163 to bag");
+			byte actualCabSlot;
+			InvItem stored;
+			Assert(p1.Tent.DepositToCabinet(p1, cab1F.index, 1, 1, 1, out actualCabSlot, out stored), "151b Deposited 34163 to 1F cabinet slot 1");
+
+			// Fill bag 50/50 with non-stackable 34163 -> withdraw via C->S 62,9 MUST NOT deduct cabinet and MUST send AC 20,8
+			for (byte s = 1; s <= 50; s++) p1.Inv.AddItem(34163, 1);
+			Assert(p1.Inv.unFilledCount == 0, "151c Bag 50/50 full");
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpFull = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 9, 1, 0, 1, cab1F.index, 0 });
+				rpFull.Unpack8();
+				ac62.ProcessPkt(p1, rpFull);
+			}
+			List<byte[]> fullPkts = DrainOutgoingPackets(p1);
+			Assert(fullPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"151c Full-bag withdraw emitted AC 20,8 unlock");
+			Assert(p1.Tent.GetCabinetSlots(cab1F.index)[1].ItemID == 34163 && p1.Tent.GetCabinetSlots(cab1F.index)[1].Ammt == 1,
+				"151c Full-bag withdraw did NOT deduct cabinet item");
+
+			// Clear bag and test invalid bounds, non-storage furniture, un-enlarged 2F cabinet, locked item, and tent item
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			Assert(p1.Inv.AddItem(32162, 2) == 2, "151d Added 32162 x2 to bag slot 1");
+
+			// Non-storage furniture (39022)
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpNonStor = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 7, 1, 2, 1, restTub.index, 0 });
+				rpNonStor.Unpack8();
+				ac62.ProcessPkt(p1, rpNonStor);
+			}
+			Assert(DrainOutgoingPackets(p1).Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; })
+				&& p1.Inv[1].Ammt == 2, "151d Non-storage furniture deposit rejected with AC 20,8");
+
+			// Un-enlarged 2F cabinet
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp2F = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 7, 1, 2, 1, cab2F.index, 0 });
+				rp2F.Unpack8();
+				ac62.ProcessPkt(p1, rp2F);
+			}
+			Assert(DrainOutgoingPackets(p1).Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; })
+				&& p1.Inv[1].Ammt == 2, "151e Un-enlarged 2F cabinet deposit rejected with AC 20,8");
+
+			// Out-of-bounds cabSlot (51) and furnSlot (0)
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpOob = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 7, 1, 51, 1, cab1F.index, 0 });
+				rpOob.Unpack8();
+				ac62.ProcessPkt(p1, rpOob);
+			}
+			Assert(DrainOutgoingPackets(p1).Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; })
+				&& p1.Inv[1].Ammt == 2, "151f Out-of-bounds cabSlot=51 rejected with AC 20,8");
+
+			// Locked item guard
+			p1.Inv[1].isLocked = true;
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpLocked = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 7, 1, 3, 1, cab1F.index, 0 });
+				rpLocked.Unpack8();
+				ac62.ProcessPkt(p1, rpLocked);
+			}
+			Assert(DrainOutgoingPackets(p1).Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; })
+				&& p1.Inv[1].Ammt == 2 && p1.Tent.GetCabinetSlots(cab1F.index)[3].ItemID == 0,
+				"151g Locked item deposit rejected with AC 20,8");
+			p1.Inv[1].isLocked = false;
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.Enlarged = prevEnlarged;
+			p1.Tent.LoadItems(prevItems);
+			p1.Tent.LoadCabinetItems(prevCabs);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

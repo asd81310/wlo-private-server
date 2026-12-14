@@ -1193,6 +1193,8 @@ namespace Server
 				case 34181: case 34073: case 34164: case 34006: case 37257:
 				// Battle-only throwables (handled safely outside battle)
 				case 33052: case 33053: case 33054: case 33055:
+				// Remote control companion items (D4-02)
+				case 34166: case 34168: case 34180:
 					return true;
 				default:
 					return false;
@@ -2865,6 +2867,54 @@ namespace Server
 			{
 				r.Send(Tools.FromFormat("bb", 23, 15));
 				SendChatNotice(r, string.Format("[道具] {0} 僅限於戰鬥中使用！", ResolveItemName(iid)));
+				return true;
+			}
+
+			// 6f. 延時鐘 (34166) — +3600s (+60 min) remote control time, capped at 86400s
+			if (iid == 34166)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				int newSec = RemoteControlManager.AddRemoteSeconds(r, RemoteControlManager.ExtensionClockAddSeconds);
+				int newMins = (int)Math.Ceiling(newSec / 60.0);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[遙控器] 使用 {0}，遙控器剩餘時間增加 60 分鐘，目前共 {1} 分鐘！", ResolveItemName(iid), newMins));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 6g. 時光斗篷 (34168) — +1800s (30 min) remote protection / anti-encounter cloak
+			if (iid == 34168)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				int cloakSec = RemoteControlManager.AddCloakSeconds(r, RemoteControlManager.TimeCloakAddSeconds);
+				int cloakMins = (int)Math.Ceiling(cloakSec / 60.0);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[遙控器] 使用 {0}，獲得 30 分鐘防遇敵／遙控保護，目前剩餘 {1} 分鐘！", ResolveItemName(iid), cloakMins));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 6h. 經驗碼錶 (34180) — start or report & reset EXP stopwatch
+			if (iid == 34180)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				if (!r.ExpStopwatchActive)
+				{
+					r.ExpStopwatchActive = true;
+					r.ExpStopwatchGained = 0L;
+					r.ExpStopwatchStartUtc = DateTime.UtcNow;
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[經驗碼錶] 使用 {0}，已啟動經驗效率計時器！", ResolveItemName(iid)));
+				}
+				else
+				{
+					string report = RemoteControlManager.GetExpStopwatchReport(r);
+					r.ExpStopwatchStartUtc = DateTime.UtcNow;
+					r.ExpStopwatchGained = 0L;
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, report + " 已重新歸零計時。");
+				}
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}
 

@@ -733,6 +733,7 @@ namespace DataBase
 				EnsureSkillsTable();
 				EnsurePetsTable();
 				EnsureTentItemsTable();
+				EnsureTentStorageTable();
 				EnsureTimedBuffColumns();
 				return;
 			}
@@ -765,6 +766,52 @@ namespace DataBase
 					{
 						ExecuteNonQuery("ALTER TABLE chartentitems ADD COLUMN damage INTEGER NOT NULL DEFAULT 0;");
 					}
+				}
+			}
+			catch
+			{
+			}
+		}
+
+
+		public void EnsureTentStorageTable()
+		{
+			bool isMy = (ServType == DataBaseTypes.MySQl);
+			try
+			{
+				if (isMy)
+				{
+					ExecuteNonQuery(
+						"CREATE TABLE IF NOT EXISTS chartentstorage ("
+						+ "charID INT UNSIGNED NOT NULL, "
+						+ "furnSlot TINYINT UNSIGNED NOT NULL, "
+						+ "cabSlot TINYINT UNSIGNED NOT NULL, "
+						+ "itemID SMALLINT UNSIGNED NOT NULL, "
+						+ "qty TINYINT UNSIGNED NOT NULL DEFAULT 1, "
+						+ "damage TINYINT UNSIGNED NOT NULL DEFAULT 0, "
+						+ "forge TINYINT UNSIGNED NOT NULL DEFAULT 0, "
+						+ "socketID SMALLINT UNSIGNED NOT NULL DEFAULT 0, "
+						+ "bombID TINYINT UNSIGNED NOT NULL DEFAULT 0, "
+						+ "sewID SMALLINT UNSIGNED NOT NULL DEFAULT 0, "
+						+ "PRIMARY KEY (charID, furnSlot, cabSlot)"
+						+ ") ENGINE=InnoDB DEFAULT CHARSET=utf8;");
+				}
+				else
+				{
+					ExecuteNonQuery(
+						"CREATE TABLE IF NOT EXISTS chartentstorage ("
+						+ "charID INTEGER NOT NULL, "
+						+ "furnSlot INTEGER NOT NULL, "
+						+ "cabSlot INTEGER NOT NULL, "
+						+ "itemID INTEGER NOT NULL, "
+						+ "qty INTEGER NOT NULL DEFAULT 1, "
+						+ "damage INTEGER NOT NULL DEFAULT 0, "
+						+ "forge INTEGER NOT NULL DEFAULT 0, "
+						+ "socketID INTEGER NOT NULL DEFAULT 0, "
+						+ "bombID INTEGER NOT NULL DEFAULT 0, "
+						+ "sewID INTEGER NOT NULL DEFAULT 0, "
+						+ "PRIMARY KEY (charID, furnSlot, cabSlot)"
+						+ ");");
 				}
 			}
 			catch

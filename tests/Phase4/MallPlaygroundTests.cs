@@ -1780,7 +1780,7 @@ static partial class Phase4Tests
 			// 88e. Remaining jump-table stub machines (sub=10,11,12,14,19,21) -> safe 71,sub,2 unlock without deducting
 			//      (sub=16 Flip-Card and sub=20 Poke are now fully implemented and covered in T90)
 			//      and client default-ignored slots (sub=13,15,17,18) -> 20,8 unlock without deducting
-			byte[] stubSubs = new byte[] { 10, 11, 12, 14, 19, 21 };
+			byte[] stubSubs = new byte[] { 11, 12, 14 };
 			for (int i = 0; i < stubSubs.Length; i++)
 			{
 				byte ssub = stubSubs[i];
@@ -3627,6 +3627,213 @@ static partial class Phase4Tests
 			p1.CurSP = prevSp;
 			TaskManager.SetEventEnabled("halloween", prevHalloween);
 			TaskManager.SetEventEnabled("12houses", prev12Houses);
+		}
+	}
+
+	public static void T152_Playground_Q06_Slot10AndSlot19PrizeTables(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 152] Q-06 Playground Slot Machine sub=10 & sub=19 Prize Tables and Payment Guards");
+		Player p1 = c.P1;
+		AC71 ac71 = new AC71();
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		fiUdb.SetValue(null, udb);
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+		if (p1.UserAcc == null)
+		{
+			User u = new User();
+			u.DataBaseID = c.Cid1 - 10000u;
+			u.UserName = "phase4_t152";
+			fiUa.SetValue(p1, u);
+			p1.Slot = 1;
+		}
+		int prevIm = p1.UserAcc.IM;
+		try
+		{
+			// 152a. Verify official prize tables & GetAllConfiguredPrizeItemIds registration
+			ushort[] expSlot2 = new ushort[] { 32095, 34123, 34116, 34115, 34114, 34112, 34111, 34110, 34109, 34108, 34107 };
+			ushort[] expSlot19 = new ushort[] { 30063, 62011, 62010, 62007, 62006, 62005, 62004, 62003, 62002, 62001, 62000 };
+			Assert(AC71.Slot2Prizes.Length == 11 && AC71.Slot19Prizes.Length == 11, "152a Slot2Prizes and Slot19Prizes both have 11 entries");
+			for (int i = 0; i < 11; i++)
+			{
+				Assert(AC71.Slot2Prizes[i] == expSlot2[i], "152a Slot2Prizes[" + i + "] matches 0x008a0d04");
+				Assert(AC71.Slot19Prizes[i] == expSlot19[i], "152a Slot19Prizes[" + i + "] matches 0x008a0cd8");
+			}
+
+			// 152b. sub=10 payMode=1 (IM) -> deducts 10 IM, emits 71,10,1,idx,r1,r2,r3,0 and grants prize
+			ClearBag(p1);
+			p1.UserAcc.IM = 100;
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 10, 1 });
+			List<byte[]> s10ImOut = DrainOutgoingPackets(p1);
+			byte[] s10ImPkt = s10ImOut.Find(delegate(byte[] b) { return b != null && b.Length == 12 && b[4] == 71 && b[5] == 10 && b[6] == 1; });
+			Assert(s10ImPkt != null && s10ImPkt[7] <= 10
+				&& s10ImPkt[8] >= 1 && s10ImPkt[8] <= 8
+				&& s10ImPkt[9] >= 1 && s10ImPkt[9] <= 8
+				&& s10ImPkt[10] >= 1 && s10ImPkt[10] <= 8
+				&& s10ImPkt[11] == 0
+				&& p1.UserAcc.IM == 90,
+				"152b sub=10 payMode=1 deducted 10 IM and emitted valid 8B reply");
+			ushort expected10Prize = AC71.ResolveSafePrizeItemId(AC71.Slot2Prizes[s10ImPkt[7]]);
+			Assert(CountItem(p1, expected10Prize) == 1, "152b sub=10 awarded prize " + expected10Prize);
+
+			// 152c. sub=10 payMode=2 (token 34007) -> deducts 1 token & emits 8B reply
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 3);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 10, 2 });
+			List<byte[]> s10TokOut = DrainOutgoingPackets(p1);
+			byte[] s10TokPkt = s10TokOut.Find(delegate(byte[] b) { return b != null && b.Length == 12 && b[4] == 71 && b[5] == 10 && b[6] == 1; });
+			Assert(s10TokPkt != null && HasAC23Remove(s10TokOut, 1) && CountItem(p1, AC71.PlaygroundTokenItemId) == 2,
+				"152c sub=10 payMode=2 deducted 1 token and emitted valid 8B reply");
+
+			// 152d. sub=19 with 2-byte arg (param, payMode=1) and 1-byte arg (payMode=2)
+			ClearBag(p1);
+			p1.UserAcc.IM = 50;
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 4, 0, 71, 19, 1, 1 });
+			List<byte[]> s19ImOut = DrainOutgoingPackets(p1);
+			byte[] s19ImPkt = s19ImOut.Find(delegate(byte[] b) { return b != null && b.Length == 12 && b[4] == 71 && b[5] == 19 && b[6] == 1; });
+			Assert(s19ImPkt != null && s19ImPkt[7] <= 10
+				&& s19ImPkt[8] >= 1 && s19ImPkt[8] <= 8
+				&& s19ImPkt[9] >= 1 && s19ImPkt[9] <= 8
+				&& s19ImPkt[10] >= 1 && s19ImPkt[10] <= 8
+				&& s19ImPkt[11] == 0
+				&& p1.UserAcc.IM == 40,
+				"152d sub=19 (param+payMode=1) deducted 10 IM and emitted valid 8B reply");
+			ushort expected19Prize = AC71.ResolveSafePrizeItemId(AC71.Slot19Prizes[s19ImPkt[7]]);
+			Assert(CountItem(p1, expected19Prize) == 1, "152d sub=19 awarded prize " + expected19Prize);
+
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 2);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 19, 2 });
+			List<byte[]> s19TokOut = DrainOutgoingPackets(p1);
+			byte[] s19TokPkt = s19TokOut.Find(delegate(byte[] b) { return b != null && b.Length == 12 && b[4] == 71 && b[5] == 19 && b[6] == 1; });
+			Assert(s19TokPkt != null && HasAC23Remove(s19TokOut, 1) && CountItem(p1, AC71.PlaygroundTokenItemId) == 1,
+				"152d sub=19 (1B payMode=2) deducted 1 token and emitted valid 8B reply");
+
+			// 152e. Insufficient balance -> 71, sub, 2
+			ClearBag(p1);
+			p1.UserAcc.IM = 0;
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 10, 1 });
+			Assert(HasAC71Reply(DrainOutgoingPackets(p1), 10, 2) && p1.Inv.unFilledCount == 50,
+				"152e sub=10 insufficient IM returned 71,10,2 with no prize");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 4, 0, 71, 19, 1, 2 });
+			Assert(HasAC71Reply(DrainOutgoingPackets(p1), 19, 2) && p1.Inv.unFilledCount == 50,
+				"152e sub=19 insufficient tokens returned 71,19,2 with no prize");
+		}
+		finally
+		{
+			ClearBag(p1);
+			if (p1.UserAcc != null) p1.UserAcc.IM = prevIm;
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T153_Playground_Q06_Wheel21AndFullBagGuards(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 153] Q-06 Playground Wheel21 (sub=21) & Full-Bag Prompt Code 5 (sub=11/12/14)");
+		Player p1 = c.P1;
+		AC71 ac71 = new AC71();
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		fiUdb.SetValue(null, udb);
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+		if (p1.UserAcc == null)
+		{
+			User u = new User();
+			u.DataBaseID = c.Cid1 - 10000u;
+			u.UserName = "phase4_t153";
+			fiUa.SetValue(p1, u);
+			p1.Slot = 1;
+		}
+		int prevIm = p1.UserAcc.IM;
+		try
+		{
+			// 153a. Verify Wheel21Prizes 1..20 are all valid Item.dat entries
+			Assert(AC71.Wheel21Prizes.Length == 21, "153a Wheel21Prizes has 20 slots (1..20)");
+			for (int i = 1; i <= 20; i++)
+			{
+				Assert(AC71.IsValidDatItem(AC71.Wheel21Prizes[i]), "153a Wheel21Prizes[" + i + "]=" + AC71.Wheel21Prizes[i] + " valid in Item.dat");
+			}
+
+			// 153b. sub=21 payMode=1 (IM) -> deducts 10 IM, emits 71,21,3,idx(1..20),1 and grants prize
+			ClearBag(p1);
+			p1.UserAcc.IM = 100;
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 21, 1 });
+			List<byte[]> wImOut = DrainOutgoingPackets(p1);
+			byte[] wImPkt = wImOut.Find(delegate(byte[] b) { return b != null && b.Length == 9 && b[4] == 71 && b[5] == 21 && b[6] == 3; });
+			Assert(wImPkt != null && wImPkt[7] >= 1 && wImPkt[7] <= 20 && wImPkt[8] == 1 && p1.UserAcc.IM == 90,
+				"153b sub=21 payMode=1 deducted 10 IM and emitted 71,21,3,idx,1");
+			ushort expectedWheelItem = AC71.ResolveSafePrizeItemId(AC71.Wheel21Prizes[wImPkt[7]]);
+			Assert(CountItem(p1, expectedWheelItem) == 1, "153b sub=21 awarded wheel prize " + expectedWheelItem);
+
+			// 153c. sub=21 failure when IM insufficient -> 71,21,2
+			ClearBag(p1);
+			p1.UserAcc.IM = 0;
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 21, 1 });
+			Assert(HasAC71Reply(DrainOutgoingPackets(p1), 21, 2) && p1.Inv.unFilledCount == 50,
+				"153c sub=21 insufficient IM returned 71,21,2");
+
+			// 153d. Full bag (50/50 non-stackable 34163): sub=21 -> 71,21,2; sub=11/12/14 -> 71,sub,5
+			ClearBag(p1);
+			p1.UserAcc.IM = 100;
+			for (byte s = 1; s <= 50; s++) p1.Inv.AddItem((ushort)34163, 1);
+			Assert(p1.Inv.unFilledCount == 0, "153d Bag 50/50 full");
+
+			DrainOutgoingPackets(p1);
+			DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, 21, 1 });
+			Assert(HasAC71Reply(DrainOutgoingPackets(p1), 21, 2) && p1.UserAcc.IM == 100,
+				"153d Full bag blocked sub=21 with 71,21,2 without deducting IM");
+
+			byte[] gameSubs = new byte[] { 11, 12, 14 };
+			for (int i = 0; i < gameSubs.Length; i++)
+			{
+				byte gsub = gameSubs[i];
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, gsub, 1 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), gsub, 5) && p1.UserAcc.IM == 100,
+					"153d Full bag on sub=" + gsub + " returned official full-bag code 71," + gsub + ",5 without deducting IM");
+			}
+
+			// Non-full bag on sub=11/12/14 still returns 71,sub,2
+			ClearBag(p1);
+			for (int i = 0; i < gameSubs.Length; i++)
+			{
+				byte gsub = gameSubs[i];
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, gsub, 1 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), gsub, 2) && p1.UserAcc.IM == 100,
+					"153e Non-full bag on sub=" + gsub + " returned unlock code 71," + gsub + ",2");
+			}
+		}
+		finally
+		{
+			ClearBag(p1);
+			if (p1.UserAcc != null) p1.UserAcc.IM = prevIm;
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
+			DrainOutgoingPackets(p1);
 		}
 	}
 

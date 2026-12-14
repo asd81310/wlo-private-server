@@ -261,6 +261,18 @@ namespace Game
 		public ushort SavedWarpX { get; set; }
 		public ushort SavedWarpY { get; set; }
 
+		private int _remoteRemainingSec = 3600;
+		public int RemoteRemainingSec
+		{
+			get { return _remoteRemainingSec; }
+			set { _remoteRemainingSec = value; }
+		}
+		public int RemoteCloakRemSec { get; set; }
+		public bool ExpStopwatchActive { get; set; }
+		public long ExpStopwatchGained { get; set; }
+		public DateTime ExpStopwatchStartUtc { get; set; }
+		public bool IsFishing { get; set; }
+
 		public TimeSpan TimeIdle
 		{
 			get
@@ -619,6 +631,12 @@ namespace Game
 			SavedWarpMapId = 0;
 			SavedWarpX = 0;
 			SavedWarpY = 0;
+			RemoteRemainingSec = 3600;
+			RemoteCloakRemSec = 0;
+			ExpStopwatchActive = false;
+			ExpStopwatchGained = 0L;
+			ExpStopwatchStartUtc = DateTime.MinValue;
+			IsFishing = false;
 			QueueData = new ConcurrentQueue<SendPacket>();
 			if (UserAcc != null) UserAcc.Clear();
 			base.Clear();

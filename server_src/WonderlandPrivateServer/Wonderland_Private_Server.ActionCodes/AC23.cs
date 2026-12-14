@@ -27,6 +27,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			DateTime dDt;
 			_lastWarp.TryRemove(charId, out dDt);
 			_lastTeleport.TryRemove(charId, out dDt);
+			FishingManager.ClearPlayer(charId);
+			RemoteControlManager.ClearPlayer(charId);
 		}
 
 		private static ConcurrentDictionary<string, DateTime> _groundRespawn = new ConcurrentDictionary<string, DateTime>();
@@ -227,12 +229,21 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 18:
 				RecvPetUnequip(r, p);
 				break;
+			case 53:
+				RecvFishingStart(r, p);
+				break;
 			case 54:
-				Recv36(r, p);
+				RecvFishingStop(r, p);
 				break;
 			case 75:
 			case 128:
 				RecvOpenLuckyBag(r, p);
+				break;
+			case 78:
+				RecvRemoteStart(r, p);
+				break;
+			case 79:
+				RecvRemoteStop(r, p);
 				break;
 			case 89:
 				RecvTeleportScroll(r, p);
@@ -356,22 +367,68 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
-		private void Recv36(Player p, RecievePacket r)
+		private void RecvFishingStart(Player r, RecievePacket p)
 		{
 			try
 			{
-				if (p == null) return;
-				DateTime now = DateTime.Now;
-				DateTime value;
-				if (!_lastWarp.TryGetValue(p.CharID, out value) || !((now - value).TotalSeconds < 5.0))
-				{
-					_lastWarp[p.CharID] = now;
-					Log(string.Format("[{0}] Recv36 ignore (54=open respawn selector; teleport via AC32)", now.ToString("HH:mm:ss")));
-				}
+				if (r == null) return;
+				byte param1 = HasBytes(p, 1) ? p.Unpack8() : (byte)0;
+				byte param2 = HasBytes(p, 1) ? p.Unpack8() : (byte)0;
+				FishingManager.StartFishing(r, param1, param2);
 			}
 			catch (Exception ex)
 			{
-				Log(string.Format("[{0}] Recv36 EX: {1}\r\n{2}", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+				Log(string.Format("[{0}] RecvFishingStart EX: {1}\r\n{2}", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+			}
+		}
+
+		private void RecvFishingStop(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null) return;
+				FishingManager.StopFishing(r, true);
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("[{0}] RecvFishingStop EX: {1}\r\n{2}", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+			}
+		}
+
+		private void RecvRemoteStart(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null) return;
+				byte[] rawConfig = new byte[0];
+				if (p != null && p.Buffer != null)
+				{
+					int ptr = p.GetPtr();
+					int rem = p.Count - ptr;
+					if (rem > 0 && ptr >= 0 && ptr + rem <= p.Buffer.Length)
+					{
+						rawConfig = new byte[rem];
+						Buffer.BlockCopy(p.Buffer, ptr, rawConfig, 0, rem);
+					}
+				}
+				RemoteControlManager.StartRemote(r, rawConfig);
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("[{0}] RecvRemoteStart EX: {1}\r\n{2}", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+			}
+		}
+
+		private void RecvRemoteStop(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null) return;
+				RemoteControlManager.StopRemote(r, false);
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("[{0}] RecvRemoteStop EX: {1}\r\n{2}", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
 			}
 		}
 

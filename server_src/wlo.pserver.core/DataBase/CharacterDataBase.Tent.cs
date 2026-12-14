@@ -33,6 +33,7 @@ namespace DataBase
 							wall2Col = "floor2wallpaper";
 						}
 						EnsureTentItemsTable();
+						EnsureTentStorageTable();
 						_tentWall2Col = wall2Col;
 						_tentSchemaReady = true;
 					}
@@ -51,6 +52,7 @@ namespace DataBase
 			{
 				string wall2Col = EnsureTentSchemaOnce();
 				List<TentItem> items = tent.GetItemsSnapshot();
+				Dictionary<byte, Dictionary<byte, InvItem>> cabinets = tent.GetCabinetSnapshot();
 				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
 					int rows = ExecuteNonQueryInTx(conn, tx,
@@ -95,6 +97,34 @@ namespace DataBase
 								new DbParam("@fl", ti.floor),
 								new DbParam("@ps", ti.parentSlot),
 								new DbParam("@dmg", ti.Damage));
+						}
+					}
+					ExecuteNonQueryInTx(conn, tx, "DELETE FROM chartentstorage WHERE charID = @cid;", new DbParam("@cid", charID));
+					if (cabinets != null)
+					{
+						foreach (KeyValuePair<byte, Dictionary<byte, InvItem>> cabEntry in cabinets)
+						{
+							byte fSlot = cabEntry.Key;
+							Dictionary<byte, InvItem> cabItems = cabEntry.Value;
+							if (fSlot == 0 || fSlot > 130 || cabItems == null) continue;
+							foreach (KeyValuePair<byte, InvItem> slotEntry in cabItems)
+							{
+								byte cSlot = slotEntry.Key;
+								InvItem it = slotEntry.Value;
+								if (cSlot == 0 || cSlot > Tent.CabinetSlotCount || it == null || it.ItemID == 0 || it.Ammt == 0) continue;
+								ExecuteNonQueryInTx(conn, tx,
+									"INSERT INTO chartentstorage (charID, furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID) VALUES(@cid, @fs, @cs, @iid, @qty, @dmg, @fg, @sock, @bomb, @sew);",
+									new DbParam("@cid", charID),
+									new DbParam("@fs", fSlot),
+									new DbParam("@cs", cSlot),
+									new DbParam("@iid", it.ItemID),
+									new DbParam("@qty", it.Ammt),
+									new DbParam("@dmg", it.Damage),
+									new DbParam("@fg", it.Forge),
+									new DbParam("@sock", it.SocketID),
+									new DbParam("@bomb", it.BombID),
+									new DbParam("@sew", it.SewID));
+							}
 						}
 					}
 				});
@@ -198,6 +228,56 @@ namespace DataBase
 					}
 				}
 				tent.LoadItems(tiList);
+
+				Dictionary<byte, Dictionary<byte, InvItem>> cabMap = new Dictionary<byte, Dictionary<byte, InvItem>>();
+				DataTable csdt = GetDataTable(
+					"SELECT furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID FROM chartentstorage WHERE charID = @cid ORDER BY furnSlot ASC, cabSlot ASC",
+					new DbParam("@cid", charID));
+				if (csdt != null && csdt.Rows.Count > 0)
+				{
+					for (int i = 0; i < csdt.Rows.Count; i++)
+					{
+						DataRow row = csdt.Rows[i];
+						byte fSlot = 0; byte.TryParse(row["furnSlot"].ToString(), out fSlot);
+						byte cSlot = 0; byte.TryParse(row["cabSlot"].ToString(), out cSlot);
+						ushort iid = 0; ushort.TryParse(row["itemID"].ToString(), out iid);
+						byte qtyVal = 0; byte.TryParse(row["qty"].ToString(), out qtyVal);
+						if (fSlot < 1 || fSlot > 130 || cSlot < 1 || cSlot > Tent.CabinetSlotCount || iid == 0 || qtyVal == 0) continue;
+
+						PhxItemInfo cInfo = (ItemDat != null) ? ItemDat.GetItemByID(iid) : null;
+						if ((cInfo == null || cInfo.ItemID == 0) && Item.ItemResolver != null)
+						{
+							cInfo = Item.ItemResolver(iid);
+						}
+						if (cInfo == null || cInfo.ItemID == 0)
+						{
+							cInfo = new PhxItemInfo();
+							cInfo.ItemID = iid;
+						}
+						InvItem ci = new InvItem();
+						ci.CopyFrom(cInfo);
+						ci.Ammt = qtyVal;
+						byte dmgVal = 0; byte.TryParse(row["damage"].ToString(), out dmgVal);
+						byte fgVal = 0; byte.TryParse(row["forge"].ToString(), out fgVal);
+						ushort sockVal = 0; ushort.TryParse(row["socketID"].ToString(), out sockVal);
+						byte bombVal = 0; byte.TryParse(row["bombID"].ToString(), out bombVal);
+						ushort sewVal = 0; ushort.TryParse(row["sewID"].ToString(), out sewVal);
+						ci.Damage = dmgVal;
+						ci.Forge = fgVal;
+						ci.SocketID = sockVal;
+						ci.BombID = bombVal;
+						ci.SewID = sewVal;
+
+						Dictionary<byte, InvItem> cabSlots;
+						if (!cabMap.TryGetValue(fSlot, out cabSlots))
+						{
+							cabSlots = new Dictionary<byte, InvItem>();
+							cabMap[fSlot] = cabSlots;
+						}
+						cabSlots[cSlot] = ci;
+					}
+				}
+				tent.LoadCabinetItems(cabMap);
 				return true;
 			}
 			catch
