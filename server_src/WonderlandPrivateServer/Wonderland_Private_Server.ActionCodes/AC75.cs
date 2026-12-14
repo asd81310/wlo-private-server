@@ -332,8 +332,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				Buy(r, p);
 				return;
 			case 2:
-			case 4:
 				SendCatalogAndBalance(r);
+				return;
+			case 4:
+				OpenGameRoomMachine(r, p);
 				return;
 			case 3:
 				MallUpgrade(r, p);
@@ -741,6 +743,43 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				Player.OnPlayerDirty(r.CharID, r);
 			}
+		}
+
+		private void OpenGameRoomMachine(Player r, RecievePacket p)
+		{
+			if (r == null)
+			{
+				return;
+			}
+			if (p == null || p.Buffer == null || p.GetPtr() >= p.Count)
+			{
+				SendCatalogAndBalance(r);
+				return;
+			}
+			byte machineType = p.Unpack8();
+			if (machineType < 6 || machineType > 22)
+			{
+				SendCatalogAndBalance(r);
+				return;
+			}
+			if (IsPlayerBusy(r))
+			{
+				SendMallNotice(r, "[遊戲屋] 戰鬥中或交易中無法開啟小遊戲！");
+				r.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
+			byte prevMachine = 0;
+			if (r.CharID > 0 && AC57.HasActiveMiniGame(r.CharID, out prevMachine))
+			{
+				AC71.ClearFlipCardSession(r.CharID);
+				r.Send(Tools.FromFormat("bb", 57, 2));
+			}
+			r.Send(Tools.FromFormat("bbbWb", 57, 1, machineType, (ushort)10000, (byte)1));
+			if (r.CharID > 0)
+			{
+				AC57.TrackMiniGameOpen(r.CharID, machineType);
+			}
+			AC57.LogPlayground(string.Format("MallGameRoomOpen char={0} type={1} prev={2}", r.CharID, machineType, prevMachine));
 		}
 
 		private void Buy(Player r, RecievePacket p)
