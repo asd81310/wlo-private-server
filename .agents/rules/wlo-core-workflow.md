@@ -34,3 +34,9 @@ Before searching broadly across `server_src/` or running Ghidra / reverse-engine
 
 ## 5. Debugging Escalation & Stop-and-Confirm
 - If a bug cannot be reproduced or narrowed down from logs and initial tool/code checks after focused passes, **stop digging deeper** instead of endlessly chasing speculative scenarios. Ask the user to re-test and confirm the exact reproduction steps or capture matching logs first (see `.agents/rules/wlo-debug-and-tools.md`).
+
+## 6. Post-Fix Escape Analysis & Blind-Spot Re-Scan
+- **After fixing any new bug** (especially live-tested or user-reported bugs), always perform a brief **Escape Analysis** before closing out:
+  1. **Why wasn't this bug caught by earlier audits / regression tests?** (e.g., data-table vs. hardcoded `switch` drift, player/pet formula asymmetry, packet send-order or hardcoded placeholder fields, multi-entry opcode divergence, missing client unlock packets, persistence/sync gaps).
+  2. **Does this reveal an unchecked audit dimension or sibling blind spot?** Check if other modules could harbor the exact same class of bug.
+  3. **Feed back into audit coverage**: Record the blind-spot pattern and, whenever a genuinely new unchecked dimension is exposed, proactively offer/produce a focused **Gemini Task re-scan Prompt** targeting that specific blind-spot class across the whole codebase.
