@@ -139,6 +139,7 @@ namespace Server
 				VehicleHelper.UseVehicleItem(pl, slot, iid);
 			};
 			Game.Player.OnSpecialItemUsed = MallBoxHelper.TryOpenBox;
+			Game.Player.OnSpecialItemUsedWithTarget = MallBoxHelper.TryOpenBoxWithTarget;
 			Game.Player.OnVehicleBroken = delegate(Game.Player pl, byte slot, ushort vid)
 			{
 				VehicleHelper.OnVehicleBroken(pl, slot, vid);

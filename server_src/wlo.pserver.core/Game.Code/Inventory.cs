@@ -964,11 +964,21 @@ namespace Game.Code
 				}
 				return;
 			}
-			if (specialCandidateId != 0 && Player.OnSpecialItemUsed != null)
+			if (specialCandidateId != 0)
 			{
-				if (Player.OnSpecialItemUsed(owner, slot, specialCandidateId))
+				if (Player.OnSpecialItemUsedWithTarget != null)
 				{
-					return;
+					if (Player.OnSpecialItemUsedWithTarget(owner, slot, tgrt, specialCandidateId))
+					{
+						return;
+					}
+				}
+				else if (Player.OnSpecialItemUsed != null)
+				{
+					if (Player.OnSpecialItemUsed(owner, slot, specialCandidateId))
+					{
+						return;
+					}
 				}
 			}
 			lock (mylock)

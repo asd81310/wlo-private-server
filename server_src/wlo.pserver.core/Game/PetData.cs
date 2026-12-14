@@ -403,12 +403,24 @@ namespace Game
 
 		public int RawHP
 		{
-			get { return ApplyRebornBonus(Math.Max(20L, (long)Con * 12L + (long)Level * 18L + 30L)); }
+			get
+			{
+				int effLv = (int)Level + (Reborn ? 100 : 0);
+				double raw = Math.Pow(effLv, 0.35) * (double)Con * 2.0 + (double)effLv + (double)Con * 2.0;
+				long total = (long)Math.Round(raw) + 180L;
+				return ClampStatInt(total, 20);
+			}
 		}
 
 		public int RawSP
 		{
-			get { return ApplyRebornBonus(Math.Max(10L, (long)Wis * 6L + (long)Level * 8L + 20L)); }
+			get
+			{
+				int effLv = (int)Level + (Reborn ? 100 : 0);
+				double raw = Math.Pow(effLv, 0.30) * (double)Wis * 3.2 + (double)effLv + (double)Wis * 2.0;
+				long total = (long)Math.Round(raw) + 94L;
+				return ClampStatInt(total, 10);
+			}
 		}
 
 		public int RawAtk

@@ -3839,4 +3839,98 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T170_Mall_HpSpPotionsHealTargetPetAndFormulaMatchesClient(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Func<Player, byte, byte, ushort, bool> prevTargetHook = Player.OnSpecialItemUsedWithTarget;
+		Func<Player, byte, ushort, bool> prevHook = Player.OnSpecialItemUsed;
+		Player.OnSpecialItemUsed = MallBoxHelper.TryOpenBox;
+		Player.OnSpecialItemUsedWithTarget = MallBoxHelper.TryOpenBoxWithTarget;
+
+		try
+		{
+			// 170a. PetData RawHP / RawSP match Formula.dat (Lv 19, Con 65, Wis 59, EquipMaxHP 780 -> 1473 / 688)
+			PetData pet = new PetData
+			{
+				Slot = 1,
+				NpcID = 14162,
+				Name = "蘿卡",
+				Level = 19,
+				Con = 65,
+				Wis = 59,
+				Str = 61,
+				Int = 58,
+				Agi = 61,
+				EquipMaxHP = 780,
+				EquipMaxSP = 0
+			};
+			Assert(pet.RawHP == 693 && pet.FullHP == 1473 && pet.RawSP == 688 && pet.FullSP == 688,
+				"170a PetData RawHP/FullHP/RawSP/FullSP match Formula.dat (" + pet.RawHP + "/" + pet.FullHP + ", " + pet.RawSP + "/" + pet.FullSP + ")");
+
+			// 170b. Player at full HP/SP using Mall HP/SP potions on pet tab (target=1) heals pet instead of rejecting
+			p1.AddPet(pet, false);
+			p1.CurHP = p1.FullHP;
+			p1.CurSP = p1.FullSP;
+			pet.CurHP = 1152;
+			pet.CurSP = 202;
+
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)34281, 2); // 補血劑 (+10000 HP)
+			p1.Inv.AddItem((ushort)34282, 2); // 補魔劑 (+10000 SP)
+			byte hpSlot = 0;
+			byte spSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem it = p1.Inv[s];
+				if (it == null || it.ItemID == 0) continue;
+				if (it.ItemID == 34281 && hpSlot == 0) hpSlot = s;
+				if (it.ItemID == 34282 && spSlot == 0) spSlot = s;
+			}
+			Assert(hpSlot >= 1 && spSlot >= 1, "170b Added mall HP/SP potions to bag");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(hpSlot, 1, 1);
+			List<byte[]> hpPkts = DrainOutgoingPackets(p1);
+			bool hasHpUnlock = false;
+			bool hasPetHpStat = false;
+			for (int i = 0; i < hpPkts.Count; i++)
+			{
+				byte[] raw = hpPkts[i];
+				if (raw != null && raw.Length >= 6 && raw[4] == 23 && raw[5] == 15) hasHpUnlock = true;
+				if (raw != null && raw.Length >= 15 && raw[4] == 8 && raw[5] == 2 && raw[6] == 4 && raw[9] == 25) hasPetHpStat = true;
+			}
+			Assert(pet.CurHP == 1473, "170b Mall HP potion healed target pet to FullHP (1473), got " + pet.CurHP);
+			Assert(p1.Inv[hpSlot] != null && p1.Inv[hpSlot].Ammt == 1, "170b Mall HP potion consumed 1 item");
+			Assert(hasHpUnlock && hasPetHpStat, "170b Mall HP potion sent AC 23,15 unlock and AC 8,2 pet HP stat");
+
+			// Using again when pet HP is already full should NOT consume item
+			p1.Inv.onItemUsed(hpSlot, 1, 1);
+			DrainOutgoingPackets(p1);
+			Assert(p1.Inv[hpSlot] != null && p1.Inv[hpSlot].Ammt == 1, "170b Full pet HP rejected without consuming potion");
+
+			// Mall SP potion on target=1 heals pet SP to 688
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(spSlot, 1, 1);
+			List<byte[]> spPkts = DrainOutgoingPackets(p1);
+			bool hasSpUnlock = false;
+			bool hasPetSpStat = false;
+			for (int i = 0; i < spPkts.Count; i++)
+			{
+				byte[] raw = spPkts[i];
+				if (raw != null && raw.Length >= 6 && raw[4] == 23 && raw[5] == 15) hasSpUnlock = true;
+				if (raw != null && raw.Length >= 15 && raw[4] == 8 && raw[5] == 2 && raw[6] == 4 && raw[9] == 26) hasPetSpStat = true;
+			}
+			Assert(pet.CurSP == 688, "170b Mall SP potion healed target pet to FullSP (688), got " + pet.CurSP);
+			Assert(p1.Inv[spSlot] != null && p1.Inv[spSlot].Ammt == 1, "170b Mall SP potion consumed 1 item");
+			Assert(hasSpUnlock && hasPetSpStat, "170b Mall SP potion sent AC 23,15 unlock and AC 8,2 pet SP stat");
+		}
+		finally
+		{
+			Player.OnSpecialItemUsedWithTarget = prevTargetHook;
+			Player.OnSpecialItemUsed = prevHook;
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

@@ -1596,10 +1596,20 @@ namespace Server
 
 		public static bool TryOpenBox(Player r, byte slot, ushort expectedItemId)
 		{
-			return TryOpenBox(r, slot, expectedItemId, true);
+			return TryOpenBox(r, slot, expectedItemId, true, 0);
+		}
+
+		public static bool TryOpenBoxWithTarget(Player r, byte slot, byte target, ushort expectedItemId)
+		{
+			return TryOpenBox(r, slot, expectedItemId, true, target);
 		}
 
 		public static bool TryOpenBox(Player r, byte slot, ushort expectedItemId, bool allowFallback)
+		{
+			return TryOpenBox(r, slot, expectedItemId, allowFallback, 0);
+		}
+
+		public static bool TryOpenBox(Player r, byte slot, ushort expectedItemId, bool allowFallback, byte target)
 		{
 			if (r == null || r.Inv == null || slot < 1 || slot > 50)
 			{
@@ -1692,7 +1702,7 @@ namespace Server
 					{
 						return true;
 					}
-					return TryUseFunctionalItem(r, slot, expectedItemId);
+					return TryUseFunctionalItem(r, slot, expectedItemId, target);
 				}
 			}
 
@@ -2168,6 +2178,11 @@ namespace Server
 
 		public static bool TryUseFunctionalItem(Player r, byte slot, ushort expectedItemId)
 		{
+			return TryUseFunctionalItem(r, slot, expectedItemId, 0);
+		}
+
+		public static bool TryUseFunctionalItem(Player r, byte slot, ushort expectedItemId, byte useTarget)
+		{
 			if (r == null || r.Inv == null || slot < 1 || slot > 50)
 			{
 				return false;
@@ -2636,7 +2651,7 @@ namespace Server
 			}
 			if (amityDelta > 0)
 			{
-				PetData pet = (r.ActivePetSlot > 0) ? r.GetPet(r.ActivePetSlot) : null;
+				PetData pet = (useTarget >= 1 && useTarget <= 4) ? r.GetPet(useTarget) : ((r.ActivePetSlot > 0) ? r.GetPet(r.ActivePetSlot) : null);
 				if (pet == null || pet.NpcID == 0)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
@@ -2742,6 +2757,30 @@ namespace Server
 			}
 			if (hpRestore > 0)
 			{
+				if (useTarget >= 1 && useTarget <= 4)
+				{
+					PetData pet = r.GetPet(useTarget);
+					if (pet == null || pet.NpcID == 0)
+					{
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						SendChatNotice(r, "[道具] 找不到指定的夥伴！");
+						return true;
+					}
+					if (pet.CurHP >= pet.FullHP)
+					{
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						SendChatNotice(r, string.Format("[道具] {0} 的生命值已滿！", pet.Name));
+						return true;
+					}
+					if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+					long nextPetHp = (hpRestore == int.MaxValue) ? (long)pet.FullHP : Math.Min((long)pet.FullHP, (long)pet.CurHP + (long)hpRestore);
+					pet.CurHP = (int)nextPetHp;
+					r.SendPetStat(pet.Slot, 25, pet.CurHP, 0);
+					r.SavePetsNow();
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+					return true;
+				}
 				if (r.CurHP >= r.FullHP)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
@@ -2767,6 +2806,30 @@ namespace Server
 			}
 			if (spRestore > 0)
 			{
+				if (useTarget >= 1 && useTarget <= 4)
+				{
+					PetData pet = r.GetPet(useTarget);
+					if (pet == null || pet.NpcID == 0)
+					{
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						SendChatNotice(r, "[道具] 找不到指定的夥伴！");
+						return true;
+					}
+					if (pet.CurSP >= pet.FullSP)
+					{
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						SendChatNotice(r, string.Format("[道具] {0} 的魔力值已滿！", pet.Name));
+						return true;
+					}
+					if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+					long nextPetSp = (spRestore == int.MaxValue) ? (long)pet.FullSP : Math.Min((long)pet.FullSP, (long)pet.CurSP + (long)spRestore);
+					pet.CurSP = (int)nextPetSp;
+					r.SendPetStat(pet.Slot, 26, pet.CurSP, 0);
+					r.SavePetsNow();
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+					return true;
+				}
 				if (r.CurSP >= r.FullSP)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));

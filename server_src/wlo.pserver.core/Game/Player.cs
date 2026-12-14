@@ -74,6 +74,7 @@ namespace Game
 		public static Action<uint, Player> OnPlayerDirty;
 		public static Action<Player, byte, ushort> OnVehicleItemUsed;
 		public static Func<Player, byte, ushort, bool> OnSpecialItemUsed;
+		public static Func<Player, byte, byte, ushort, bool> OnSpecialItemUsedWithTarget;
 
 		public static Action<Player, byte, ushort> OnVehicleBroken;
 		public static Action<uint, Player> OnFriendsDirty;
