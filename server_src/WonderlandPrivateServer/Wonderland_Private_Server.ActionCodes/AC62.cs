@@ -10,6 +10,10 @@ namespace Wonderland_Private_Server.ActionCodes
 {
 	public class AC62 : AC
 	{
+		private static readonly Random _recycleRng = new Random();
+		private static readonly object _recycleRngLock = new object();
+		private static readonly ushort[] RecycleBonusMaterials = new ushort[] { 45007, 43001, 40008 }; // 柳安木、普通石塊、麻草
+
 		public override int ID
 		{
 			get { return 62; }
@@ -407,10 +411,62 @@ namespace Wonderland_Private_Server.ActionCodes
 						return;
 					}
 					byte safeQty = (qty > item.Ammt) ? item.Ammt : qty;
+					ushort recycledId = item.ItemID;
+					ItemPriceInfo recycledInfo = ItemDatLoader.Get(recycledId);
+					int itemRank = (recycledInfo != null && recycledInfo.Rank > 0) ? (int)recycledInfo.Rank : 1;
+					string recycledName = (recycledInfo != null && !string.IsNullOrEmpty(recycledInfo.Name))
+						? recycledInfo.Name
+						: (!string.IsNullOrEmpty(item.Name) ? item.Name : ("#" + recycledId));
 					InvItem removed = r.Inv.RemoveItem(invSlot, safeQty, true);
 					if (removed != null && removed.ItemID > 0)
 					{
-						SendNotice(r, "[資源回收桶] 已回收物品");
+						long rawGold = (long)itemRank * (long)safeQty * 5L;
+						int goldReward = (rawGold < 1L) ? 1 : ((rawGold > 50000L) ? 50000 : (int)rawGold);
+						bool goldAdded = r.AddGold(goldReward);
+						if (goldAdded)
+						{
+							r.SendGold();
+						}
+						ushort bonusMatId = 0;
+						string bonusMatName = "";
+						int roll;
+						lock (_recycleRngLock)
+						{
+							roll = _recycleRng.Next(100);
+						}
+						if (roll < 30 && RecycleBonusMaterials.Length > 0)
+						{
+							int matIdx;
+							lock (_recycleRngLock)
+							{
+								matIdx = _recycleRng.Next(RecycleBonusMaterials.Length);
+							}
+							ushort candidateMat = RecycleBonusMaterials[matIdx];
+							try
+							{
+								if (r.Inv.AddItem(candidateMat, 1) > 0)
+								{
+									bonusMatId = candidateMat;
+									ItemPriceInfo matInfo = ItemDatLoader.Get(candidateMat);
+									bonusMatName = (matInfo != null && !string.IsNullOrEmpty(matInfo.Name))
+										? matInfo.Name
+										: ("#" + candidateMat);
+								}
+							}
+							catch
+							{
+							}
+						}
+						if (bonusMatId != 0)
+						{
+							SendNotice(r, string.Format("[資源回收桶] 已回收 {0} x{1}，獲得 {2} 金幣並額外回收素材「{3}」x1！",
+								recycledName, safeQty, goldAdded ? goldReward : 0, bonusMatName));
+						}
+						else
+						{
+							SendNotice(r, string.Format("[資源回收桶] 已回收 {0} x{1}，獲得 {2} 金幣！",
+								recycledName, safeQty, goldAdded ? goldReward : 0));
+						}
 						MarkPlayerDirty(r);
 						SendUnlock(r);
 					}

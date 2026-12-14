@@ -157,6 +157,43 @@ namespace Wonderland_Private_Server.ActionCodes
 		/// <summary>
 		/// Sends Partner / Pet Reborn result toast (aLogin.exe 0x006e063b) via verified S-&gt;C 44,1,resultCode.
 		/// </summary>
+		private static bool HasDuplicateRebornPetInStorage(Player p, ushort origNpcId, ushort rebornNpcId)
+		{
+			if (p == null || p.CharID == 0 || rebornNpcId == 0)
+			{
+				return false;
+			}
+			try
+			{
+				DataBase.CharacterDataBase db = global::System.cGlobal.gCharacterDataBase;
+				if (db == null)
+				{
+					return false;
+				}
+				PetData[] stored = db.LoadPetStorage(p.CharID);
+				if (stored == null)
+				{
+					return false;
+				}
+				for (int i = 0; i < stored.Length; i++)
+				{
+					PetData sp = stored[i];
+					if (sp == null || sp.NpcID == 0)
+					{
+						continue;
+					}
+					if (sp.NpcID == rebornNpcId || (sp.Reborn && sp.NpcID == origNpcId))
+					{
+						return true;
+					}
+				}
+			}
+			catch
+			{
+			}
+			return false;
+		}
+
 		public static void SendPetRebornResult(Player p, byte resultCode)
 		{
 			if (p == null)
@@ -267,6 +304,14 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				LogDebug(string.Format("PetReborn REJECTED (dup in party) CharID={0} slot={1} npcId={2} rebornNpcId={3}", p.CharID, petSlot, origNpcId, rebornNpcId));
 				SendFailAndUnlock(p, ResultDupInParty);
+				return;
+			}
+
+			// 5b. D7-04: No duplicate reborn pet in inn / pet storage (charpetstorage)
+			if (HasDuplicateRebornPetInStorage(p, origNpcId, rebornNpcId))
+			{
+				LogDebug(string.Format("PetReborn REJECTED (dup in storage) CharID={0} slot={1} npcId={2} rebornNpcId={3}", p.CharID, petSlot, origNpcId, rebornNpcId));
+				SendFailAndUnlock(p, ResultDupInStorage);
 				return;
 			}
 

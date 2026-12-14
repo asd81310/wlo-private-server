@@ -18,6 +18,14 @@ namespace DataFiles
 		Seal = 7
 	}
 
+	public enum BattleDebuffKind : byte
+	{
+		None = 0,
+		Atk = 1,
+		Def = 2,
+		Spd = 3
+	}
+
 	public sealed class SkillInfo
 	{
 		public ushort SkillID;
@@ -61,8 +69,8 @@ namespace DataFiles
 			{
 				return false;
 			}
-			// EffectType == 5: cleanse/assist skills (12043 Awaken, 12048 Thaw, 15100 Antidote, 12042 Cure Confuse)
-			if (EffectType == 5 || SkillID == 12043 || SkillID == 12048 || SkillID == 15100 || SkillID == 12042)
+			// EffectType == 5: cleanse/assist skills (12043 Awaken, 12048 Thaw, 15100 Antidote, 12042 Cure Confuse, 11043 Cleanse)
+			if (EffectType == 5 || SkillID == 12043 || SkillID == 12048 || SkillID == 15100 || SkillID == 12042 || SkillID == 11043)
 			{
 				return true;
 			}
@@ -89,7 +97,7 @@ namespace DataFiles
 			}
 			return EffectType == 2 || EffectType == 3 || EffectType == 4 || EffectType == 5 || EffectType == 6 ||
 				EffectType == 7 || EffectType == 8 || EffectType == 12 || EffectType == 13 ||
-				EffectType == 19 || EffectType == 23;
+				EffectType == 15 || EffectType == 16 || EffectType == 19 || EffectType == 23;
 		}
 
 		public Affinity GetAffinity()
@@ -260,7 +268,8 @@ namespace DataFiles
 				return;
 			}
 			if (info.IsAllyTarget || info.EffectType == 4 || info.EffectType == 5 || info.EffectType == 6 ||
-				info.EffectType == 7 || info.EffectType == 8 || info.EffectType == 19 || info.IsCureSkill())
+				info.EffectType == 7 || info.EffectType == 8 || info.EffectType == 15 || info.EffectType == 16 ||
+				info.EffectType == 19 || info.IsCureSkill())
 			{
 				return;
 			}
@@ -324,6 +333,132 @@ namespace DataFiles
 					info.StatusChance = isPureStatus ? (byte)75 : (byte)35;
 				}
 			}
+		}
+
+		public static bool IsDispelWallSkill(SkillInfo sk)
+		{
+			if (sk == null) return false;
+			if (sk.EffectType == 16 || sk.SkillID == 12046)
+			{
+				return true;
+			}
+			string name = sk.Name ?? string.Empty;
+			return name.IndexOf("卸牆", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("破牆", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("驅散", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("破盾", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("卸除", StringComparison.Ordinal) >= 0;
+		}
+
+		public static BattleDebuffKind GetDebuffKind(SkillInfo sk)
+		{
+			if (sk == null || IsDispelWallSkill(sk))
+			{
+				return BattleDebuffKind.None;
+			}
+			if (sk.SkillID == 11056)
+			{
+				return BattleDebuffKind.Spd;
+			}
+			if (sk.EffectType != 15)
+			{
+				return BattleDebuffKind.None;
+			}
+			string name = sk.Name ?? string.Empty;
+			if (name.IndexOf("降敏", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("緩速", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("減速", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("遲緩", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("慢", StringComparison.Ordinal) >= 0)
+			{
+				return BattleDebuffKind.Spd;
+			}
+			if (name.IndexOf("降防", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("破防", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("破甲", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("脆化", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("脆弱", StringComparison.Ordinal) >= 0)
+			{
+				return BattleDebuffKind.Def;
+			}
+			if (name.IndexOf("降攻", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("縮水", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("虛弱", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("弱化", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("衰弱", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("萎縮", StringComparison.Ordinal) >= 0)
+			{
+				return BattleDebuffKind.Atk;
+			}
+			return BattleDebuffKind.Atk;
+		}
+
+		public static BattleStatusType GetCureTargetStatus(SkillInfo sk)
+		{
+			if (sk == null || !sk.IsCureSkill())
+			{
+				return BattleStatusType.None;
+			}
+			if (sk.SkillID == 11043)
+			{
+				return BattleStatusType.None;
+			}
+			string name = sk.Name ?? string.Empty;
+			if (name.IndexOf("淨化", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("異常解除", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("全體", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("全部", StringComparison.Ordinal) >= 0 ||
+				name.IndexOf("萬能", StringComparison.Ordinal) >= 0)
+			{
+				return BattleStatusType.None;
+			}
+			if (sk.SkillID == 15100 || name.IndexOf("解毒", StringComparison.Ordinal) >= 0)
+			{
+				return BattleStatusType.Poison;
+			}
+			if (sk.SkillID == 12048 || name.IndexOf("解凍", StringComparison.Ordinal) >= 0 || name.IndexOf("融冰", StringComparison.Ordinal) >= 0)
+			{
+				return BattleStatusType.Freeze;
+			}
+			if (sk.SkillID == 12043 || name.IndexOf("喚醒", StringComparison.Ordinal) >= 0 || name.IndexOf("清醒", StringComparison.Ordinal) >= 0 || name.IndexOf("解眠", StringComparison.Ordinal) >= 0)
+			{
+				return BattleStatusType.Sleep;
+			}
+			if (sk.SkillID == 12042 || name.IndexOf("混亂", StringComparison.Ordinal) >= 0)
+			{
+				return BattleStatusType.Confuse;
+			}
+			if (name.IndexOf("石化", StringComparison.Ordinal) >= 0)
+			{
+				return BattleStatusType.Stone;
+			}
+			if (name.IndexOf("麻痺", StringComparison.Ordinal) >= 0 || name.IndexOf("麻痹", StringComparison.Ordinal) >= 0)
+			{
+				return BattleStatusType.Paralyze;
+			}
+			if (name.IndexOf("封魔", StringComparison.Ordinal) >= 0 || name.IndexOf("解封", StringComparison.Ordinal) >= 0)
+			{
+				return BattleStatusType.Seal;
+			}
+			return BattleStatusType.None;
+		}
+
+		public static bool IsHotFireBuffSkill(SkillInfo sk)
+		{
+			if (sk == null) return false;
+			if (sk.SkillID == 11072)
+			{
+				return true;
+			}
+			if (sk.EffectType == 19 && sk.Name != null)
+			{
+				if (sk.Name.IndexOf("熱火", StringComparison.Ordinal) >= 0 ||
+					sk.Name.IndexOf("烈火", StringComparison.Ordinal) >= 0)
+				{
+					return true;
+				}
+			}
+			return false;
 		}
 
 		public static ICollection<SkillInfo> GetAll()

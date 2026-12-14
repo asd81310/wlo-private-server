@@ -3973,6 +3973,540 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T139_Battle_C04_DebuffAndDispelWall(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 139] C-04 Debuff (EffectType=15, 11056) & Dispel Wall (EffectType=16, 12046)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		ushort prevAgi = p1.Agi;
+		ushort prevWis = p1.Wis;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			p1.SetActivePet(0, false);
+			p1.SetBaseStat((byte)30, (ushort)200);
+			p1.SetBaseStat((byte)33, (ushort)100);
+			p1.SetSkill(11056, 1, false);
+			p1.SetSkill(12046, 1, false);
+			p1.FillHP();
+			p1.FillSP();
+
+			SkillInfo slowSk = SkillDatLoader.Get(11056);
+			SkillInfo dispelSk = SkillDatLoader.Get(12046);
+			Assert(slowSk != null && SkillDatLoader.GetDebuffKind(slowSk) == BattleDebuffKind.Spd,
+				"139a: 11056 classified as BattleDebuffKind.Spd");
+			Assert(dispelSk != null && SkillDatLoader.IsDispelWallSkill(dispelSk),
+				"139a: 12046 classified as IsDispelWallSkill");
+
+			NpcInfo mob = new NpcInfo();
+			mob.NpcID = 17939; mob.Name = "DebuffDummy"; mob.Level = 25;
+			mob.HP = 5000; mob.SP = 100;
+			mob.STR = 20; mob.CON = 20; mob.INT = 10; mob.WIS = 10; mob.AGI = 100;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "139b: Started battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "139b: Retrieved session");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			List<Game.Battle.MobFighter> mobList = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = mobList[0];
+			MethodInfo getMobStatusMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo getTurnSpeedMi = typeof(BattleManager).GetMethod("GetTurnSpeed", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo setMobShieldMi = typeof(BattleManager).GetMethod("SetMobShield", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo hasMobShieldMi = typeof(BattleManager).GetMethod("HasMobShield", BindingFlags.NonPublic | BindingFlags.Static);
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			object mobTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(mobTurn, 1);
+
+			int spdBefore = (int)getTurnSpeedMi.Invoke(null, new object[] { sess, mobTurn });
+			DrainOutgoingPackets(p1);
+
+			// Cast 11056 Slow (EffectType=15) on mob0
+			BattleManager.OnPlayerAction(p1, 4, 2, mob0.GridX, mob0.GridY, 11056);
+			List<byte[]> slowPkts = DrainOutgoingPackets(p1);
+			object mobStatus = getMobStatusMi.Invoke(null, new object[] { sess, mob0 });
+			int spdDebuffTurns = (int)mobStatus.GetType().GetField("SpdDebuffTurns").GetValue(mobStatus);
+			int spdAfter = (int)getTurnSpeedMi.Invoke(null, new object[] { sess, mobTurn });
+			ushort skOut; byte hitOut, atkTypeOut, dmgTypeOut, signOut; uint amtOut; int blkCnt;
+			Assert(spdDebuffTurns == 3 && spdAfter < spdBefore && mob0.CurHP == 5000,
+				"139c: 11056 applied 3-turn SpdDebuff (" + spdBefore + "->" + spdAfter + ", turns=" + spdDebuffTurns + ", mobHP=" + mob0.CurHP + ")");
+			Assert(FindAC50ActionBlock(slowPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 11056 && hitOut == 1 && atkTypeOut == 4,
+				"139c: 11056 emitted valid AC 50,1 (skill=" + skOut + ", atkType=" + atkTypeOut + ")");
+
+			// Verify DecrementAll & ClearAll on BattleStatusState
+			mobStatus.GetType().GetMethod("DecrementAll").Invoke(mobStatus, null);
+			Assert((int)mobStatus.GetType().GetField("SpdDebuffTurns").GetValue(mobStatus) == 2, "139d: DecrementAll reduced SpdDebuffTurns 3->2");
+			mobStatus.GetType().GetMethod("ClearAll").Invoke(mobStatus, null);
+			Assert((int)mobStatus.GetType().GetField("SpdDebuffTurns").GetValue(mobStatus) == 0, "139d: ClearAll reset SpdDebuffTurns to 0");
+
+			// Reset round state, apply shield to mob0, and cast 12046 Dispel Wall (EffectType=16)
+			object tqObj = sessType.GetField("TurnQueue").GetValue(sess);
+			tqObj.GetType().GetMethod("Clear").Invoke(tqObj, null);
+			sessType.GetField("WaitingForAnim").SetValue(sess, false);
+			sessType.GetField("WaitingForAction").SetValue(sess, true);
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			parts[0].GetType().GetField("PendingPlayerCmd").SetValue(parts[0], null);
+			sessType.GetField("PendingPlayerCmd").SetValue(sess, null);
+			setMobShieldMi.Invoke(null, new object[] { sess, mob0, 3 });
+			Assert((bool)hasMobShieldMi.Invoke(null, new object[] { sess, mob0 }), "139e: Mob shield active before 12046");
+			DrainOutgoingPackets(p1);
+
+			BattleManager.OnPlayerAction(p1, 4, 2, mob0.GridX, mob0.GridY, 12046);
+			List<byte[]> dispelPkts = DrainOutgoingPackets(p1);
+			bool stillShielded = (bool)hasMobShieldMi.Invoke(null, new object[] { sess, mob0 });
+			Assert(!stillShielded && mob0.CurHP == 5000,
+				"139f: 12046 cleared mob shield without dealing attack damage (shielded=" + stillShielded + ", mobHP=" + mob0.CurHP + ")");
+			Assert(FindAC50ActionBlock(dispelPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 12046 && hitOut == 1 && atkTypeOut == 4,
+				"139f: 12046 emitted valid AC 50,1 (skill=" + skOut + ", atkType=" + atkTypeOut + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetBaseStat((byte)30, prevAgi);
+			p1.SetBaseStat((byte)33, prevWis);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T140_Battle_C09_ComboSpeedWindowAndAttackWithStatus(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 140] C-09 Combo Speed Window Cap (<=100) & Attack Skill With Secondary Status");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		ushort prevAgi = p1.Agi;
+		ushort prevStr = p1.Str;
+		FieldInfo skillsField = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skillDict = (Dictionary<ushort, SkillInfo>)skillsField.GetValue(null);
+		const ushort synthAtkStatusId = 64940;
+		const ushort synthPureCtrlId = 64941;
+		bool hadAtkStatus = skillDict.ContainsKey(synthAtkStatusId);
+		SkillInfo origAtkStatus = hadAtkStatus ? skillDict[synthAtkStatusId] : null;
+		bool hadPureCtrl = skillDict.ContainsKey(synthPureCtrlId);
+		SkillInfo origPureCtrl = hadPureCtrl ? skillDict[synthPureCtrlId] : null;
+		PetData pet = null;
+		ushort prevPetAgi = 0;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			pet = p1.GetPet(1);
+			if (pet == null)
+			{
+				pet = PetHelper.CreateByNpcId(14162);
+				p1.AddPet(pet, false);
+			}
+			prevPetAgi = pet.Agi;
+			p1.SetActivePet(pet.Slot, false);
+			p1.FillHP(); p1.FillSP();
+			pet.CurHP = pet.FullHP; pet.CurSP = pet.FullSP;
+
+			SkillInfo atkWithStatus = new SkillInfo();
+			atkWithStatus.SkillID = synthAtkStatusId;
+			atkWithStatus.Name = "TestPoisonSlash";
+			atkWithStatus.EffectType = 1;
+			atkWithStatus.Power = 25.0;
+			atkWithStatus.TargetCount = 1;
+			atkWithStatus.SpCost = 0;
+			atkWithStatus.StatusType = BattleStatusType.Poison;
+			atkWithStatus.StatusTurns = 2;
+			atkWithStatus.StatusChance = 35;
+			skillDict[synthAtkStatusId] = atkWithStatus;
+
+			SkillInfo pureCtrl = new SkillInfo();
+			pureCtrl.SkillID = synthPureCtrlId;
+			pureCtrl.Name = "TestPureFreeze";
+			pureCtrl.EffectType = 3;
+			pureCtrl.Power = 0.0;
+			pureCtrl.TargetCount = 1;
+			pureCtrl.StatusType = BattleStatusType.Freeze;
+			skillDict[synthPureCtrlId] = pureCtrl;
+
+			// Part A: High AGI gap > 100 (e.g. player SPD ~882 vs pet SPD ~654, diff ~228) must NOT combo (capped at 100)
+			p1.SetBaseStat((byte)28, (ushort)20);
+			p1.SetBaseStat((byte)30, (ushort)400);
+			pet.Agi = 320;
+			Assert(p1.FullSpd - pet.FullSpd > 100 && p1.FullSpd - pet.FullSpd < (int)(p1.FullSpd * 0.35),
+				"140a: Setup high AGI gap > 100 (pSpd=" + p1.FullSpd + ", petSpd=" + pet.FullSpd + ")");
+
+			NpcInfo mob = new NpcInfo();
+			mob.NpcID = 17940; mob.Name = "ComboCapDummy"; mob.Level = 10;
+			mob.HP = 8000; mob.SP = 50;
+			mob.STR = 5; mob.CON = 5; mob.INT = 5; mob.WIS = 5; mob.AGI = 5;
+			List<NpcInfo> mobs1 = new List<NpcInfo>(); mobs1.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs1, 140), "140a: Started high-AGI battle");
+			BattleManager.OnPlayerAction(p1, 4, 2, 1, 2, 10001);
+			BattleManager.OnPlayerAction(p1, 3, 2, 1, 2, 10001);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] a1 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, a1) && a1[1] != null, "140a: Retrieved session");
+			object tq1 = a1[1].GetType().GetField("TurnQueue").GetValue(a1[1]);
+			int qRemHighGap = (int)tq1.GetType().GetProperty("Count").GetValue(tq1, null);
+			Assert(qRemHighGap == 2,
+				"140b: High-AGI gap > 100 did NOT combo (remainingQueue=" + qRemHighGap + ", expected=2: pet + mob)");
+			BattleManager.ForceClear(cid1);
+
+			// Part B: Within speed window (diff <= 100), direct-damage skill with secondary status CAN combo
+			p1.SetSkill(synthAtkStatusId, 1, false);
+			pet.Agi = (ushort)(p1.Agi + 20);
+			Assert(Math.Abs(p1.FullSpd - pet.FullSpd) <= 100,
+				"140c: Setup combo speed gap <= 100 (pSpd=" + p1.FullSpd + ", petSpd=" + pet.FullSpd + ")");
+			List<NpcInfo> mobs2 = new List<NpcInfo>(); mobs2.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs2, 140), "140c: Started attack-with-status combo battle");
+			object[] a2 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, a2) && a2[1] != null, "140c: Retrieved session 2");
+			MethodInfo isComboMi = typeof(BattleManager).GetMethod("IsComboEligible", BindingFlags.NonPublic | BindingFlags.Static);
+			Type ptType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			object ptAtkSt = Activator.CreateInstance(ptType);
+			ptType.GetField("ActorIndex").SetValue(ptAtkSt, 0);
+			ptType.GetField("ParticipantIndex").SetValue(ptAtkSt, 0);
+			ptType.GetField("SkillId").SetValue(ptAtkSt, synthAtkStatusId);
+			object ptPure = Activator.CreateInstance(ptType);
+			ptType.GetField("ActorIndex").SetValue(ptPure, 0);
+			ptType.GetField("ParticipantIndex").SetValue(ptPure, 0);
+			ptType.GetField("SkillId").SetValue(ptPure, synthPureCtrlId);
+			Assert((bool)isComboMi.Invoke(null, new object[] { a2[1], ptAtkSt }), "140c: Attack skill with secondary status is combo eligible");
+			Assert(!(bool)isComboMi.Invoke(null, new object[] { a2[1], ptPure }), "140c: Pure status control skill (EffectType=3) is excluded from combo");
+
+			BattleManager.OnPlayerAction(p1, 4, 2, 1, 2, synthAtkStatusId);
+			BattleManager.OnPlayerAction(p1, 3, 2, 1, 2, 10001);
+			object tq2 = a2[1].GetType().GetField("TurnQueue").GetValue(a2[1]);
+			int qRemCombo = (int)tq2.GetType().GetProperty("Count").GetValue(tq2, null);
+			Assert(qRemCombo == 1,
+				"140d: Player (damage+secondary status) + Pet dispatched in single combo TurnGroup (remainingQueue=" + qRemCombo + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (hadAtkStatus) skillDict[synthAtkStatusId] = origAtkStatus; else skillDict.Remove(synthAtkStatusId);
+			if (hadPureCtrl) skillDict[synthPureCtrlId] = origPureCtrl; else skillDict.Remove(synthPureCtrlId);
+			p1.SetBaseStat((byte)28, prevStr);
+			p1.SetBaseStat((byte)30, prevAgi);
+			if (pet != null) pet.Agi = prevPetAgi;
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T141_Battle_C10_BattleSpecialItemsCoffeeAndThrows(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 141] C-10 Battle Special Items: Black Coffee (10073), Energy Drink (10074) & Generic Bomb Throw");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		ushort prevAgi = p1.Agi;
+		FieldInfo itemsField = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemsField.GetValue(null);
+		const ushort bombId = 64930;
+		bool hadBomb = itemDict.ContainsKey(bombId);
+		ItemPriceInfo origBomb = hadBomb ? itemDict[bombId] : null;
+		PetData pet = null;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			pet = p1.GetPet(1);
+			if (pet == null)
+			{
+				pet = PetHelper.CreateByNpcId(14162);
+				p1.AddPet(pet, false);
+			}
+			p1.SetActivePet(pet.Slot, false);
+			p1.FillHP(); p1.FillSP();
+			p1.SetBaseStat((byte)30, (ushort)120);
+			pet.CurHP = pet.FullHP;
+			pet.CurSP = Math.Max(0, pet.FullSP - 150);
+
+			ItemPriceInfo bombInfo = new ItemPriceInfo();
+			bombInfo.ItemID = bombId;
+			bombInfo.Name = "測試炸彈";
+			bombInfo.Type = 24;
+			bombInfo.WearAt = 8;
+			itemDict[bombId] = bombInfo;
+
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Inv.AddItem((ushort)10073, 1); // 黑咖啡
+			p1.Inv.AddItem((ushort)10074, 1); // 活力飲料
+			p1.Inv.AddItem(bombId, 1);        // 通用投擲炸彈
+
+			NpcInfo mob = new NpcInfo();
+			mob.NpcID = 17941; mob.Name = "ItemDummy"; mob.Level = 10;
+			mob.HP = 250; mob.SP = 30;
+			mob.STR = 5; mob.CON = 5; mob.INT = 5; mob.WIS = 5; mob.AGI = 5;
+			List<NpcInfo> mobs = new List<NpcInfo>(); mobs.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "141a: Started battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "141a: Retrieved session");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			object petStatus = part0.GetType().GetField("PetStatus").GetValue(part0);
+			List<Game.Battle.MobFighter> mobList = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = mobList[0];
+			MethodInfo execItemMi = typeof(BattleManager).GetMethod("ExecuteParticipantItemTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Type ptType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+
+			// 141b. Black Coffee (10073) on sleeping pet -> cures Sleep + restores SP + consumes 1 + AC 50,1
+			petStatus.GetType().GetMethod("Apply").Invoke(petStatus, new object[] { BattleStatusType.Sleep, 2 });
+			int petSpBefore = pet.CurSP;
+			DrainOutgoingPackets(p1);
+			object coffeeTurn = Activator.CreateInstance(ptType);
+			ptType.GetField("ActorIndex").SetValue(coffeeTurn, 0);
+			ptType.GetField("ParticipantIndex").SetValue(coffeeTurn, 0);
+			ptType.GetField("IsItemUse").SetValue(coffeeTurn, true);
+			ptType.GetField("ItemId").SetValue(coffeeTurn, (ushort)10073);
+			ptType.GetField("InvSlot").SetValue(coffeeTurn, FindSlot(p1, 10073));
+			ptType.GetField("DstX").SetValue(coffeeTurn, (byte)3);
+			ptType.GetField("DstY").SetValue(coffeeTurn, (byte)2);
+			execItemMi.Invoke(null, new object[] { sess, part0, coffeeTurn });
+			List<byte[]> coffeePkts = DrainOutgoingPackets(p1);
+			bool petStillSleep = (bool)petStatus.GetType().GetMethod("Has").Invoke(petStatus, new object[] { BattleStatusType.Sleep });
+			ushort skOut; byte hitOut, atkTypeOut, dmgTypeOut, signOut; uint amtOut; int blkCnt;
+			Assert(!petStillSleep && pet.CurSP > petSpBefore && CountItem(p1, 10073) == 0,
+				"141b: 10073 cured Sleep and restored SP (" + petSpBefore + "->" + pet.CurSP + ", rem=" + CountItem(p1, 10073) + ")");
+			Assert(FindAC50ActionBlock(coffeePkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10024 && hitOut == 1 && atkTypeOut == 4,
+				"141b: 10073 emitted valid AC 50,1 (skill=" + skOut + ", atkType=" + atkTypeOut + ")");
+
+			// 141c. Energy Drink (10074) on self -> restores HP & SP + consumes 1 + AC 50,1
+			p1.CurHP = Math.Max(1, p1.FullHP - 200);
+			p1.CurSP = Math.Max(0, p1.FullSP - 150);
+			int pHpBefore = p1.CurHP;
+			int pSpBefore = p1.CurSP;
+			DrainOutgoingPackets(p1);
+			object drinkTurn = Activator.CreateInstance(ptType);
+			ptType.GetField("ActorIndex").SetValue(drinkTurn, 0);
+			ptType.GetField("ParticipantIndex").SetValue(drinkTurn, 0);
+			ptType.GetField("IsItemUse").SetValue(drinkTurn, true);
+			ptType.GetField("ItemId").SetValue(drinkTurn, (ushort)10074);
+			ptType.GetField("InvSlot").SetValue(drinkTurn, FindSlot(p1, 10074));
+			ptType.GetField("DstX").SetValue(drinkTurn, (byte)4);
+			ptType.GetField("DstY").SetValue(drinkTurn, (byte)2);
+			execItemMi.Invoke(null, new object[] { sess, part0, drinkTurn });
+			List<byte[]> drinkPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurHP > pHpBefore && p1.CurSP > pSpBefore && CountItem(p1, 10074) == 0,
+				"141c: 10074 restored HP (" + pHpBefore + "->" + p1.CurHP + ") & SP (" + pSpBefore + "->" + p1.CurSP + "), rem=" + CountItem(p1, 10074));
+			Assert(FindAC50ActionBlock(drinkPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10024 && hitOut == 1 && atkTypeOut == 4,
+				"141c: 10074 emitted valid AC 50,1");
+
+			// 141d. Generic throwable bomb kills last mob (250 HP) -> consumes 1, emits AC 50,1, sets PendingEnd & PendingWin
+			DrainOutgoingPackets(p1);
+			object bombTurn = Activator.CreateInstance(ptType);
+			ptType.GetField("ActorIndex").SetValue(bombTurn, 0);
+			ptType.GetField("ParticipantIndex").SetValue(bombTurn, 0);
+			ptType.GetField("IsItemUse").SetValue(bombTurn, true);
+			ptType.GetField("ItemId").SetValue(bombTurn, bombId);
+			ptType.GetField("InvSlot").SetValue(bombTurn, FindSlot(p1, bombId));
+			ptType.GetField("DstX").SetValue(bombTurn, mob0.GridX);
+			ptType.GetField("DstY").SetValue(bombTurn, mob0.GridY);
+			execItemMi.Invoke(null, new object[] { sess, part0, bombTurn });
+			List<byte[]> bombPkts = DrainOutgoingPackets(p1);
+			bool pendingEnd = (bool)sessType.GetField("PendingEnd").GetValue(sess);
+			bool pendingWin = (bool)sessType.GetField("PendingWin").GetValue(sess);
+			Assert(mob0.CurHP == 0 && CountItem(p1, bombId) == 0 && pendingEnd && pendingWin,
+				"141d: Bomb killed last mob, consumed 1, triggered victory pending (mobHP=" + mob0.CurHP + ", win=" + pendingWin + ")");
+			Assert(FindAC50ActionBlock(bombPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 10024 && hitOut == 1 && atkTypeOut == 0 && dmgTypeOut == 25 && amtOut == 250 && signOut == 1,
+				"141d: Bomb emitted valid AC 50,1 (dmg=" + amtOut + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (hadBomb) itemDict[bombId] = origBomb; else itemDict.Remove(bombId);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetBaseStat((byte)30, prevAgi);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T142_Battle_C11_TargetedCureVsFullCleanse(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 142] C-11 Targeted Cure (15100 Antidote) vs Full Cleanse (11043)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		PetData pet = null;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			pet = p1.GetPet(1);
+			if (pet == null)
+			{
+				pet = PetHelper.CreateByNpcId(14162);
+				p1.AddPet(pet, false);
+			}
+			p1.SetActivePet(pet.Slot, false);
+			p1.FillHP(); p1.FillSP();
+			pet.CurHP = pet.FullHP;
+
+			SkillInfo skAntidote = SkillDatLoader.Get(15100);
+			SkillInfo skThaw = SkillDatLoader.Get(12048);
+			SkillInfo skAwaken = SkillDatLoader.Get(12043);
+			SkillInfo skCleanse = SkillDatLoader.Get(11043);
+			Assert(SkillDatLoader.GetCureTargetStatus(skAntidote) == BattleStatusType.Poison, "142a: 15100 targets Poison");
+			Assert(SkillDatLoader.GetCureTargetStatus(skThaw) == BattleStatusType.Freeze, "142a: 12048 targets Freeze");
+			Assert(SkillDatLoader.GetCureTargetStatus(skAwaken) == BattleStatusType.Sleep, "142a: 12043 targets Sleep");
+			Assert(SkillDatLoader.GetCureTargetStatus(skCleanse) == BattleStatusType.None, "142a: 11043 is full cleanse (None)");
+
+			NpcInfo mob = new NpcInfo();
+			mob.NpcID = 17942; mob.Name = "CureDummy"; mob.Level = 10;
+			mob.HP = 2000; mob.SP = 30;
+			mob.STR = 5; mob.CON = 5; mob.INT = 5; mob.WIS = 5; mob.AGI = 5;
+			List<NpcInfo> mobs = new List<NpcInfo>(); mobs.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "142b: Started battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "142b: Retrieved session");
+			object sess = tArgs[1];
+			System.Collections.IList parts = (System.Collections.IList)sess.GetType().GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			object petStatus = part0.GetType().GetField("PetStatus").GetValue(part0);
+			MethodInfo applyMi = petStatus.GetType().GetMethod("Apply");
+			MethodInfo hasMi = petStatus.GetType().GetMethod("Has");
+			MethodInfo execCureMi = typeof(BattleManager).GetMethod("ExecuteAllyCureSkill", BindingFlags.NonPublic | BindingFlags.Static);
+
+			// Apply both Poison and Freeze to pet
+			applyMi.Invoke(petStatus, new object[] { BattleStatusType.Poison, 3 });
+			applyMi.Invoke(petStatus, new object[] { BattleStatusType.Freeze, 3 });
+
+			// 142c. Cast 15100 Antidote -> removes ONLY Poison, preserves Freeze
+			DrainOutgoingPackets(p1);
+			execCureMi.Invoke(null, new object[] { sess, part0, false, (byte)3, (byte)2, (ushort)15100, skAntidote, "Test142" });
+			List<byte[]> antiPkts = DrainOutgoingPackets(p1);
+			bool hasPoisonAfter = (bool)hasMi.Invoke(petStatus, new object[] { BattleStatusType.Poison });
+			bool hasFreezeAfter = (bool)hasMi.Invoke(petStatus, new object[] { BattleStatusType.Freeze });
+			ushort skOut; byte hitOut, atkTypeOut, dmgTypeOut, signOut; uint amtOut; int blkCnt;
+			Assert(!hasPoisonAfter && hasFreezeAfter,
+				"142c: 15100 cured Poison without clearing Freeze (poison=" + hasPoisonAfter + ", freeze=" + hasFreezeAfter + ")");
+			Assert(FindAC50ActionBlock(antiPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 15100 && hitOut == 1 && atkTypeOut == 4,
+				"142c: 15100 emitted valid AC 50,1");
+
+			// 142d. Cast 15100 again when target has NO Poison -> still emits valid AC 50,1 cleanly
+			DrainOutgoingPackets(p1);
+			execCureMi.Invoke(null, new object[] { sess, part0, false, (byte)3, (byte)2, (ushort)15100, skAntidote, "Test142Noop" });
+			List<byte[]> noopPkts = DrainOutgoingPackets(p1);
+			Assert((bool)hasMi.Invoke(petStatus, new object[] { BattleStatusType.Freeze }), "142d: Freeze still intact on mismatched cure");
+			Assert(FindAC50ActionBlock(noopPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 15100 && hitOut == 1 && atkTypeOut == 4,
+				"142d: Mismatched cure still emitted valid AC 50,1");
+
+			// 142e. Cast 11043 Full Cleanse -> clears Freeze (and any remaining statuses)
+			applyMi.Invoke(petStatus, new object[] { BattleStatusType.Sleep, 2 });
+			DrainOutgoingPackets(p1);
+			execCureMi.Invoke(null, new object[] { sess, part0, false, (byte)3, (byte)2, (ushort)11043, skCleanse, "Test142Full" });
+			List<byte[]> fullPkts = DrainOutgoingPackets(p1);
+			bool hasAnyAfter = (bool)petStatus.GetType().GetMethod("HasAny").Invoke(petStatus, null);
+			Assert(!hasAnyAfter, "142e: 11043 cleared all negative statuses");
+			Assert(FindAC50ActionBlock(fullPkts, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+				skOut == 11043 && hitOut == 1 && atkTypeOut == 4,
+				"142e: 11043 emitted valid AC 50,1");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T143_Battle_C12_HotFireBuffHigherMultiplier(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 143] C-12 Hot Fire Buff (11072, 1.8x) vs General ATK Buff (15171, 1.3x)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		ushort prevStr = p1.Str;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			p1.SetActivePet(0, false);
+			p1.FillHP(); p1.FillSP();
+			p1.SetBaseStat((byte)28, (ushort)120);
+
+			SkillInfo skHotFire = SkillDatLoader.Get(11072);
+			SkillInfo skAtkBuff = SkillDatLoader.Get(15171);
+			Assert(skHotFire != null && SkillDatLoader.IsHotFireBuffSkill(skHotFire), "143a: 11072 identified as HotFireBuffSkill");
+			Assert(skAtkBuff != null && !SkillDatLoader.IsHotFireBuffSkill(skAtkBuff), "143a: 15171 is general ATK buff (not HotFire)");
+
+			NpcInfo mob = new NpcInfo();
+			mob.NpcID = 17943; mob.Name = "HotFireDummy"; mob.Level = 10;
+			mob.HP = 50000; mob.SP = 30;
+			mob.STR = 5; mob.CON = 10; mob.INT = 5; mob.WIS = 5; mob.AGI = 5;
+			List<NpcInfo> mobs = new List<NpcInfo>(); mobs.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "143b: Started battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "143b: Retrieved session");
+			object sess = tArgs[1];
+			System.Collections.IList parts = (System.Collections.IList)sess.GetType().GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			MethodInfo execBuffMi = typeof(BattleManager).GetMethod("ExecuteAllyBuffSkill", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo getMultMi = typeof(BattleManager).GetMethod("GetParticipantAtkBuffMultiplier", BindingFlags.NonPublic | BindingFlags.Static);
+
+			// 143c. General ATK Buff (15171) -> 1.30x
+			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)15171, skAtkBuff, "Test143Gen" });
+			double genMult = (double)getMultMi.Invoke(null, new object[] { part0, false, null });
+			Assert(Math.Abs(genMult - 1.30) < 1e-6, "143c: General ATK buff multiplier == 1.30 (actual=" + genMult + ")");
+
+			long sumGen = 0;
+			for (int i = 0; i < 20; i++)
+			{
+				sumGen += BattleManager.CalcSkillDamage(p1.FullAtk, 40, Affinity.Normal, Affinity.Normal, false, genMult, false);
+			}
+
+			// 143d. Hot Fire Buff (11072) -> 1.80x physical (3 turns)
+			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)11072, skHotFire, "Test143Fire" });
+			int hotFireTurns = (int)part0.GetType().GetField("HotFireBuffTurns").GetValue(part0);
+			double hotFireMult = (double)getMultMi.Invoke(null, new object[] { part0, false, null });
+			Assert(hotFireTurns == 3 && Math.Abs(hotFireMult - 1.80) < 1e-6,
+				"143d: 11072 HotFireBuffTurns==3 and multiplier==1.80 (turns=" + hotFireTurns + ", mult=" + hotFireMult + ")");
+
+			long sumHotFire = 0;
+			for (int i = 0; i < 20; i++)
+			{
+				sumHotFire += BattleManager.CalcSkillDamage(p1.FullAtk, 40, Affinity.Normal, Affinity.Normal, false, hotFireMult, false);
+			}
+			Assert(sumHotFire > (long)(sumGen * 1.25),
+				"143e: Hot Fire physical damage (" + sumHotFire + ") significantly exceeds general ATK buff (" + sumGen + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetBaseStat((byte)28, prevStr);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 	private static void SetTestEquipSlot(Player p, byte slot, ushort itemId, byte dmg)
 	{
 		if (p == null) return;

@@ -481,6 +481,117 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		public static bool TryParsePlusUpgradeName(string name, out string baseName, out int curTier, out bool usedFullWidthPlus, out bool usedFullWidthDigits)
+		{
+			baseName = "";
+			curTier = 0;
+			usedFullWidthPlus = false;
+			usedFullWidthDigits = false;
+			if (string.IsNullOrEmpty(name))
+			{
+				return false;
+			}
+			string trimmed = name.Trim();
+			if (trimmed.Length == 0)
+			{
+				return false;
+			}
+			baseName = trimmed;
+			int halfIdx = trimmed.LastIndexOf('+');
+			int fullIdx = trimmed.LastIndexOf('＋'); // 全形 ＋
+			int plusIdx = (halfIdx > fullIdx) ? halfIdx : fullIdx;
+			if (plusIdx <= 0 || plusIdx >= trimmed.Length - 1)
+			{
+				return true;
+			}
+			string suffix = trimmed.Substring(plusIdx + 1).Trim();
+			if (suffix.Length == 0)
+			{
+				return true;
+			}
+			int val = 0;
+			bool anyFullDigit = false;
+			for (int i = 0; i < suffix.Length; i++)
+			{
+				char ch = suffix[i];
+				int digit;
+				if (ch >= '0' && ch <= '9')
+				{
+					digit = ch - '0';
+				}
+				else if (ch >= '０' && ch <= '９')
+				{
+					digit = ch - '０';
+					anyFullDigit = true;
+				}
+				else
+				{
+					return true;
+				}
+				if (val > 10000)
+				{
+					return true;
+				}
+				val = val * 10 + digit;
+			}
+			if (val > 0)
+			{
+				curTier = val;
+				baseName = trimmed.Substring(0, plusIdx).TrimEnd();
+				usedFullWidthPlus = (trimmed[plusIdx] == '＋');
+				usedFullWidthDigits = anyFullDigit;
+			}
+			return true;
+		}
+
+		private static string ToFullWidthDigits(int number)
+		{
+			string s = number.ToString();
+			char[] chars = new char[s.Length];
+			for (int i = 0; i < s.Length; i++)
+			{
+				char ch = s[i];
+				chars[i] = (ch >= '0' && ch <= '9') ? (char)('０' + (ch - '0')) : ch;
+			}
+			return new string(chars);
+		}
+
+		public static ushort ResolveNextPlusUpgradeItemId(string name)
+		{
+			string baseName;
+			int curTier;
+			bool usedFullPlus;
+			bool usedFullDigits;
+			if (!TryParsePlusUpgradeName(name, out baseName, out curTier, out usedFullPlus, out usedFullDigits) ||
+				string.IsNullOrEmpty(baseName))
+			{
+				return 0;
+			}
+			int nextTier = curTier + 1;
+			string halfDigits = nextTier.ToString();
+			string fullDigits = ToFullWidthDigits(nextTier);
+
+			string preferredPlus = usedFullPlus ? "＋" : "+";
+			string preferredDigits = usedFullDigits ? fullDigits : halfDigits;
+			string[] candidates = new string[]
+			{
+				baseName + preferredPlus + preferredDigits,
+				baseName + "+" + halfDigits,
+				baseName + "＋" + fullDigits,
+				baseName + "＋" + halfDigits,
+				baseName + "+" + fullDigits
+			};
+			for (int i = 0; i < candidates.Length; i++)
+			{
+				ushort found = ItemDatLoader.FindByName(candidates[i]);
+				if (found != 0)
+				{
+					return found;
+				}
+			}
+			return 0;
+		}
+
 		private void MallUpgrade(Player r, RecievePacket p)
 		{
 			if (r == null || r.Inv == null)
@@ -517,22 +628,12 @@ namespace Wonderland_Private_Server.ActionCodes
 
 			ItemPriceInfo info = ItemDatLoader.Get(eq.ItemID);
 			string name = (info != null && !string.IsNullOrEmpty(info.Name)) ? info.Name.Trim() : "";
-			int curTier = 0;
-			string baseName = name;
-			int plusIdx = name.LastIndexOf('+');
-			if (plusIdx > 0 && plusIdx < name.Length - 1)
-			{
-				int parsed;
-				if (int.TryParse(name.Substring(plusIdx + 1), out parsed) && parsed > 0)
-				{
-					curTier = parsed;
-					baseName = name.Substring(0, plusIdx);
-				}
-			}
-
-			ushort nextId = !string.IsNullOrEmpty(baseName)
-				? ItemDatLoader.FindByName(baseName + "+" + (curTier + 1))
-				: (ushort)0;
+			string parsedBaseName;
+			int curTier;
+			bool parsedFullPlus;
+			bool parsedFullDigits;
+			TryParsePlusUpgradeName(name, out parsedBaseName, out curTier, out parsedFullPlus, out parsedFullDigits);
+			ushort nextId = ResolveNextPlusUpgradeItemId(name);
 
 			// Case A: Mall +N upgrade chain using 30101 (強化卷)
 			if (nextId != 0)

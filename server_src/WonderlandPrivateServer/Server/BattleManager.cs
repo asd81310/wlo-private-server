@@ -64,6 +64,41 @@ namespace Server
 		private sealed class BattleStatusState
 		{
 			private readonly Dictionary<BattleStatusType, int> _turns = new Dictionary<BattleStatusType, int>();
+			public int AtkDebuffTurns;
+			public int DefDebuffTurns;
+			public int SpdDebuffTurns;
+
+			public void ApplyDebuff(BattleDebuffKind kind, int turns)
+			{
+				if (kind == BattleDebuffKind.None || turns <= 0) return;
+				switch (kind)
+				{
+					case BattleDebuffKind.Atk: AtkDebuffTurns = turns; break;
+					case BattleDebuffKind.Def: DefDebuffTurns = turns; break;
+					case BattleDebuffKind.Spd: SpdDebuffTurns = turns; break;
+				}
+			}
+
+			public bool HasAtkDebuff() { return AtkDebuffTurns > 0; }
+			public bool HasDefDebuff() { return DefDebuffTurns > 0; }
+			public bool HasSpdDebuff() { return SpdDebuffTurns > 0; }
+
+			public double GetAtkDebuffMultiplier() { return AtkDebuffTurns > 0 ? 0.75 : 1.0; }
+			public double GetDefDebuffDamageTakenMultiplier() { return DefDebuffTurns > 0 ? 1.25 : 1.0; }
+			public double GetSpdDebuffMultiplier() { return SpdDebuffTurns > 0 ? 0.70 : 1.0; }
+
+			public void ClearDebuffs()
+			{
+				AtkDebuffTurns = 0;
+				DefDebuffTurns = 0;
+				SpdDebuffTurns = 0;
+			}
+
+			public void ClearAll()
+			{
+				_turns.Clear();
+				ClearDebuffs();
+			}
 
 			public void Apply(BattleStatusType status, int turns)
 			{
@@ -133,6 +168,9 @@ namespace Server
 
 			public List<BattleStatusType> DecrementAll()
 			{
+				if (AtkDebuffTurns > 0) AtkDebuffTurns--;
+				if (DefDebuffTurns > 0) DefDebuffTurns--;
+				if (SpdDebuffTurns > 0) SpdDebuffTurns--;
 				List<BattleStatusType> expired = new List<BattleStatusType>();
 				if (_turns.Count == 0) return expired;
 				List<BattleStatusType> keys = new List<BattleStatusType>(_turns.Keys);
@@ -194,9 +232,11 @@ namespace Server
 			public bool PetDeathProcessed;
 			public int ShieldTurns;
 			public int AtkBuffTurns;
+			public int HotFireBuffTurns;
 			public int SpdBuffTurns;
 			public int PetShieldTurns;
 			public int PetAtkBuffTurns;
+			public int PetHotFireBuffTurns;
 			public int PetSpdBuffTurns;
 			public PendingTurn PendingPlayerCmd;
 			public PendingTurn PendingPetCmd;
@@ -230,6 +270,7 @@ namespace Server
 			public bool PetDefending;
 			public int PlayerShieldTurns;
 			public int PlayerAtkBuffTurns;
+			public int PlayerHotFireBuffTurns;
 			public int PlayerSpdBuffTurns;
 			public PendingTurn PendingPlayerCmd;
 			public PendingTurn PendingPetCmd;
@@ -480,6 +521,7 @@ namespace Server
 			session.PlayerShieldTurns = 0;
 			if (session.MobShieldTurns != null) session.MobShieldTurns.Clear();
 			session.PlayerAtkBuffTurns = 0;
+			session.PlayerHotFireBuffTurns = 0;
 			session.PlayerSpdBuffTurns = 0;
 			if (session.Participants != null)
 			{
@@ -489,12 +531,14 @@ namespace Server
 					if (part == null) continue;
 					part.ShieldTurns = 0;
 					part.AtkBuffTurns = 0;
+					part.HotFireBuffTurns = 0;
 					part.SpdBuffTurns = 0;
 					part.PetShieldTurns = 0;
 					part.PetAtkBuffTurns = 0;
+					part.PetHotFireBuffTurns = 0;
 					part.PetSpdBuffTurns = 0;
-					part.PlayerStatus.Clear();
-					part.PetStatus.Clear();
+					part.PlayerStatus.ClearAll();
+					part.PetStatus.ClearAll();
 					part.PetDeathProcessed = false;
 				}
 			}
@@ -502,7 +546,7 @@ namespace Server
 			{
 				foreach (BattleStatusState ms in session.MobStatuses.Values)
 				{
-					if (ms != null) ms.Clear();
+					if (ms != null) ms.ClearAll();
 				}
 				session.MobStatuses.Clear();
 			}
@@ -659,6 +703,12 @@ namespace Server
 		{
 			if (session == null || mob == null || session.MobShieldTurns == null || turns <= 0) return;
 			session.MobShieldTurns[mob] = turns;
+		}
+
+		private static void ClearMobShield(BattleSession session, MobFighter mob)
+		{
+			if (session == null || mob == null || session.MobShieldTurns == null) return;
+			session.MobShieldTurns.Remove(mob);
 		}
 
 		private static void DecrementMobShields(BattleSession session)
@@ -1229,6 +1279,7 @@ namespace Server
 				session.PendingPetCmd = null;
 				if (session.PlayerShieldTurns > 0) session.PlayerShieldTurns--;
 				if (session.PlayerAtkBuffTurns > 0) session.PlayerAtkBuffTurns--;
+				if (session.PlayerHotFireBuffTurns > 0) session.PlayerHotFireBuffTurns--;
 				if (session.PlayerSpdBuffTurns > 0) session.PlayerSpdBuffTurns--;
 				DecrementMobShields(session);
 
@@ -1241,9 +1292,11 @@ namespace Server
 					part.PendingPetCmd = null;
 					if (part.ShieldTurns > 0) part.ShieldTurns--;
 					if (part.AtkBuffTurns > 0) part.AtkBuffTurns--;
+					if (part.HotFireBuffTurns > 0) part.HotFireBuffTurns--;
 					if (part.SpdBuffTurns > 0) part.SpdBuffTurns--;
 					if (part.PetShieldTurns > 0) part.PetShieldTurns--;
 					if (part.PetAtkBuffTurns > 0) part.PetAtkBuffTurns--;
+					if (part.PetHotFireBuffTurns > 0) part.PetHotFireBuffTurns--;
 					if (part.PetSpdBuffTurns > 0) part.PetSpdBuffTurns--;
 				}
 
@@ -1894,9 +1947,13 @@ namespace Server
 			{
 				return true;
 			}
-			if (sk.IsAllyTarget || sk.IsReviveSkill() || sk.IsCureSkill() || sk.StatusType != BattleStatusType.None ||
+			bool isDirectDamageSkill = (sk.EffectType == 1 || sk.EffectType == 2) && sk.Power > 1.0;
+			if (sk.IsAllyTarget || sk.IsReviveSkill() || sk.IsCureSkill() ||
+				SkillDatLoader.IsDispelWallSkill(sk) ||
 				sk.EffectType == 3 || sk.EffectType == 4 || sk.EffectType == 5 || sk.EffectType == 6 || sk.EffectType == 7 || sk.EffectType == 8 ||
-				sk.EffectType == 12 || sk.EffectType == 13 || sk.EffectType == 19 || sk.TargetCount >= 8)
+				sk.EffectType == 12 || sk.EffectType == 13 || sk.EffectType == 15 || sk.EffectType == 16 || sk.EffectType == 19 ||
+				sk.TargetCount >= 8 ||
+				(sk.StatusType != BattleStatusType.None && !isDirectDamageSkill))
 			{
 				return false;
 			}
@@ -1998,7 +2055,7 @@ namespace Server
 				if (IsComboEligible(session, lead))
 				{
 					int leadSpd = GetTurnSpeed(session, lead);
-					int spdWindow = Math.Max(100, (int)(leadSpd * 0.25));
+					int spdWindow = Math.Min(100, Math.Max(40, (int)Math.Round(leadSpd * 0.15)));
 					for (int j = i + 1; j < allTurns.Count; j++)
 					{
 						if (used[j]) continue;
@@ -2026,7 +2083,8 @@ namespace Server
 					BattleParticipant part = session.Participants[turn.ParticipantIndex];
 					if (part != null && part.Player != null)
 					{
-						return part.SpdBuffTurns > 0 ? (int)(part.Player.FullSpd * 1.3) : part.Player.FullSpd;
+						double mult = (part.SpdBuffTurns > 0 ? 1.3 : 1.0) * (part.PlayerStatus != null ? part.PlayerStatus.GetSpdDebuffMultiplier() : 1.0);
+						return Math.Max(1, (int)Math.Round(part.Player.FullSpd * mult));
 					}
 				}
 				return 0;
@@ -2036,24 +2094,39 @@ namespace Server
 				if (turn.ParticipantIndex >= 0 && turn.ParticipantIndex < session.Participants.Count)
 				{
 					BattleParticipant part = session.Participants[turn.ParticipantIndex];
-					return (part != null && part.Pet != null) ? (part.PetSpdBuffTurns > 0 ? (int)(part.Pet.FullSpd * 1.3) : part.Pet.FullSpd) : 0;
+					if (part != null && part.Pet != null)
+					{
+						double mult = (part.PetSpdBuffTurns > 0 ? 1.3 : 1.0) * (part.PetStatus != null ? part.PetStatus.GetSpdDebuffMultiplier() : 1.0);
+						return Math.Max(1, (int)Math.Round(part.Pet.FullSpd * mult));
+					}
 				}
 				return 0;
 			}
-			return session.Mobs[turn.ActorIndex - 1].FullSpd;
+			MobFighter mob = session.Mobs[turn.ActorIndex - 1];
+			BattleStatusState mobStatus = GetMobStatus(session, mob);
+			double mobMult = (mobStatus != null) ? mobStatus.GetSpdDebuffMultiplier() : 1.0;
+			return Math.Max(1, (int)Math.Round(mob.FullSpd * mobMult));
 		}
 
 		private static int GetActorSpeed(BattleSession session, Player p, int actor)
 		{
 			if (actor == 0)
 			{
-				return session.PlayerSpdBuffTurns > 0 ? (int)(p.FullSpd * 1.3) : p.FullSpd;
+				BattleParticipant p0 = (session.Participants != null && session.Participants.Count > 0) ? session.Participants[0] : null;
+				double mult = (session.PlayerSpdBuffTurns > 0 ? 1.3 : 1.0) * ((p0 != null && p0.PlayerStatus != null) ? p0.PlayerStatus.GetSpdDebuffMultiplier() : 1.0);
+				return Math.Max(1, (int)Math.Round(p.FullSpd * mult));
 			}
 			if (actor == -1)
 			{
-				return session.Pet != null ? session.Pet.FullSpd : 0;
+				if (session.Pet == null) return 0;
+				BattleParticipant p0 = (session.Participants != null && session.Participants.Count > 0) ? session.Participants[0] : null;
+				double mult = ((p0 != null && p0.PetSpdBuffTurns > 0) ? 1.3 : 1.0) * ((p0 != null && p0.PetStatus != null) ? p0.PetStatus.GetSpdDebuffMultiplier() : 1.0);
+				return Math.Max(1, (int)Math.Round(session.Pet.FullSpd * mult));
 			}
-			return session.Mobs[actor - 1].FullSpd;
+			MobFighter mob = session.Mobs[actor - 1];
+			BattleStatusState mobStatus = GetMobStatus(session, mob);
+			double mobMult = (mobStatus != null) ? mobStatus.GetSpdDebuffMultiplier() : 1.0;
+			return Math.Max(1, (int)Math.Round(mob.FullSpd * mobMult));
 		}
 
 		private static void DispatchNextTurn(BattleSession session)
@@ -2407,6 +2480,26 @@ namespace Server
 			return mob.FullMdef / 2;
 		}
 
+		private static bool IsMagicOffensiveSkill(SkillInfo sk)
+		{
+			return sk != null && (sk.EffectType == 2 || sk.EffectType == 3 || sk.EffectType == 23);
+		}
+
+		private static double GetParticipantAtkBuffMultiplier(BattleParticipant part, bool isPet, SkillInfo sk)
+		{
+			if (part == null) return 1.0;
+			bool isMagic = IsMagicOffensiveSkill(sk);
+			if (isPet)
+			{
+				if (!isMagic && part.PetHotFireBuffTurns > 0) return 1.80;
+				if (part.PetAtkBuffTurns > 0) return 1.30;
+				return 1.0;
+			}
+			if (!isMagic && part.HotFireBuffTurns > 0) return 1.80;
+			if (part.AtkBuffTurns > 0) return 1.30;
+			return 1.0;
+		}
+
 		private static ComboActionBlock BuildOffensiveAttackBlock(
 			BattleSession session,
 			byte srcX,
@@ -2426,7 +2519,8 @@ namespace Server
 			double weaponCritChance = 0.0,
 			double weaponCritMult = 1.0,
 			double lowHpBonus = 0.0,
-			int casterWis = 0)
+			int casterWis = 0,
+			bool attackerAtkDebuffed = false)
 		{
 			MobFighter primary = (lockedPrimary != null && lockedPrimary.CurHP > 0) ? lockedPrimary : null;
 			if (primary == null)
@@ -2478,9 +2572,9 @@ namespace Server
 				int defStat = isMagic ? target.FullMdef : target.FullDef;
 				bool isCrit;
 				bool mobShielded = HasMobShield(session, target);
-				int dmg = CalcSkillDamage(stat, defStat, atkElem, target.Element, false, mult, mobShielded, casterJob, RebornJob.none, isMagic, weaponCritChance, weaponCritMult, lowHpBonus, 0.0, out isCrit);
-				target.CurHP = Math.Max(0, target.CurHP - dmg);
 				BattleStatusState targetStatus = GetMobStatus(session, target);
+				int dmg = CalcSkillDamageInternal(stat, defStat, atkElem, target.Element, false, mult, mobShielded, casterJob, RebornJob.none, isMagic, weaponCritChance, weaponCritMult, lowHpBonus, 0.0, attackerAtkDebuffed, targetStatus.HasDefDebuff(), out isCrit);
+				target.CurHP = Math.Max(0, target.CurHP - dmg);
 				if (dmg > 0)
 				{
 					targetStatus.Remove(BattleStatusType.Sleep);
@@ -2493,7 +2587,7 @@ namespace Server
 				tr.Effects.Add(new BattleEffect(EffectCodeHp, (uint)dmg, 1));
 				if (target.CurHP <= 0)
 				{
-					targetStatus.Clear();
+					targetStatus.ClearAll();
 				}
 				else if (sk != null && sk.StatusType != BattleStatusType.None && RollStatusSuccess(sk, casterWis, ResolveMobWis(session, target), casterJob, RebornJob.none, IsBossMob(target)))
 				{
@@ -2566,12 +2660,12 @@ namespace Server
 				AwardPlayerSkillExp(p, skillId);
 				ushort animSkill = (skillId == 0) ? ResolveWeaponBasicAttackSkill(p) : skillId;
 				int skillLv = Math.Max(1, (int)p.GetSkillLevel(skillId));
-				double extraMult = (part.AtkBuffTurns > 0 ? 1.30 : 1.0) * comboMult;
+				double extraMult = GetParticipantAtkBuffMultiplier(part, false, sk) * comboMult;
 				AttackEquipPassives pEp = ResolvePlayerAttackPassives(p);
 				return BuildOffensiveAttackBlock(
 					session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill,
 					p.FullAtk, p.FullMatk, p.Element, sk, skillLv, extraMult, nextLocked, "Player", p.Job,
-					pEp.CritChance, pEp.CritMult, pEp.LowHpBonus, p.Wis);
+					pEp.CritChance, pEp.CritMult, pEp.LowHpBonus, p.Wis, part.PlayerStatus.HasAtkDebuff());
 			}
 
 			if (turn.ActorIndex == -1 && part.Pet != null && part.Pet.CurHP > 0)
@@ -2605,11 +2699,11 @@ namespace Server
 				int effPetAtk = petEp.FriendshipBrooch ? DoubleStatSafe(pet.FullAtk) : pet.FullAtk;
 				int effPetMatk = petEp.FriendshipBrooch ? DoubleStatSafe(pet.FullMatk) : pet.FullMatk;
 				string petLogTag = petEp.FriendshipBrooch ? ("Pet " + pet.NpcID + "[Brooch2x]") : ("Pet " + pet.NpcID);
-				double petExtraMult = (part.PetAtkBuffTurns > 0 ? 1.30 : 1.0) * comboMult;
+				double petExtraMult = GetParticipantAtkBuffMultiplier(part, true, sk) * comboMult;
 				return BuildOffensiveAttackBlock(
 					session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
 					effPetAtk, effPetMatk, pet.Element, sk, petSkillLv, petExtraMult, nextLocked, petLogTag, RebornJob.none,
-					petEp.CritChance, petEp.CritMult, petEp.LowHpBonus, pet.Wis);
+					petEp.CritChance, petEp.CritMult, petEp.LowHpBonus, pet.Wis, part.PetStatus.HasAtkDebuff());
 			}
 			return null;
 		}
@@ -3072,6 +3166,59 @@ namespace Server
 			}
 		}
 
+		private static bool IsConsumableBattleItem(ItemPriceInfo info)
+		{
+			if (info == null) return false;
+			if (info.WearAt >= 1 && info.WearAt <= 6) return false;
+			return info.Type == 24 || info.Type == 25 || info.Type == 26 || info.WearAt == 8;
+		}
+
+		private static bool TryResolveGenericBattleThrowable(
+			ItemPriceInfo info,
+			string itemName,
+			out int fixedDmg,
+			out BattleDebuffKind debuffKind,
+			out int debuffTurns)
+		{
+			fixedDmg = 0;
+			debuffKind = BattleDebuffKind.None;
+			debuffTurns = 0;
+			if (!IsConsumableBattleItem(info) || string.IsNullOrEmpty(itemName))
+			{
+				return false;
+			}
+			if (itemName.IndexOf("手榴彈", StringComparison.Ordinal) >= 0)
+			{
+				fixedDmg = 800;
+				return true;
+			}
+			if (itemName.IndexOf("煙霧彈", StringComparison.Ordinal) >= 0)
+			{
+				fixedDmg = 100;
+				debuffKind = BattleDebuffKind.Atk;
+				debuffTurns = 2;
+				return true;
+			}
+			if (itemName.IndexOf("炸彈", StringComparison.Ordinal) >= 0)
+			{
+				fixedDmg = 400;
+				return true;
+			}
+			if (itemName.IndexOf("香蕉皮", StringComparison.Ordinal) >= 0)
+			{
+				fixedDmg = 150;
+				debuffKind = BattleDebuffKind.Spd;
+				debuffTurns = 2;
+				return true;
+			}
+			if (itemName.IndexOf("保齡球", StringComparison.Ordinal) >= 0)
+			{
+				fixedDmg = 500;
+				return true;
+			}
+			return false;
+		}
+
 		private static void ExecuteParticipantItemTurn(BattleSession session, BattleParticipant part, PendingTurn turn)
 		{
 			Player p = part.Player;
@@ -3249,6 +3396,167 @@ namespace Server
 				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
 				Log(string.Format("Battle item {0} char={1} hit mob={2}({3},{4}) dmg={5} mobHP={6}/{7}",
 					turn.ItemId, p.CharID, targetMob.ID, targetMob.GridX, targetMob.GridY, dmg, targetMob.CurHP, targetMob.MaxHP));
+				if (!session.PendingEnd && session.Mobs.Count > 0 && session.Mobs.All(m => m.CurHP <= 0))
+				{
+					session.TurnQueue.Clear();
+					session.PendingEnd = true;
+					session.PendingWin = true;
+					session.PendingFlee = false;
+				}
+				return;
+			}
+
+			ItemPriceInfo itemDatInfo = ItemDatLoader.Get(turn.ItemId);
+			string itemDatName = (itemDatInfo != null && itemDatInfo.Name != null) ? itemDatInfo.Name : string.Empty;
+
+			// Special battle support item: 10073 / 33035 黑咖啡 (restore SP + cure Sleep on ally/target)
+			bool isBlackCoffee = (turn.ItemId == 10073 || turn.ItemId == 33035 ||
+				itemDatName.IndexOf("黑咖啡", StringComparison.Ordinal) >= 0);
+			// Special battle support item: 10074 / 33036 活力飲料 (restore HP + SP on ally/target)
+			bool isEnergyDrink = (turn.ItemId == 10074 || turn.ItemId == 33036 ||
+				itemDatName.IndexOf("活力飲料", StringComparison.Ordinal) >= 0);
+			if (isBlackCoffee || isEnergyDrink)
+			{
+				if (foundSlot == 0 || p.Inv == null)
+				{
+					BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 10024, 0, 4, EffectCodeHp, 0, 0);
+					return;
+				}
+				InvItem srcItem = p.Inv[foundSlot];
+				int itemHp = (srcItem != null && srcItem.RestoreHP > 0) ? srcItem.RestoreHP : (isEnergyDrink ? 300 : 0);
+				int itemSp = (srcItem != null && srcItem.RestoreSP > 0) ? srcItem.RestoreSP : 200;
+				InvItem remDrink = p.Inv.RemoveItem(foundSlot, 1, true);
+				if (remDrink == null || remDrink.Ammt == 0)
+				{
+					BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 10024, 0, 4, EffectCodeHp, 0, 0);
+					return;
+				}
+				List<AllyTarget> drinkTargets = ResolveAllyTargets(session, part, (turn.ActorIndex == -1), turn.DstX, turn.DstY, 1, false, false);
+				BattleParticipant tgtPart = (drinkTargets.Count > 0 && drinkTargets[0].Participant != null) ? drinkTargets[0].Participant : part;
+				bool tgtIsPet = (drinkTargets.Count > 0) ? drinkTargets[0].IsPet : false;
+				byte dTgtX = tgtIsPet ? tgtPart.PetGridX : tgtPart.GridX;
+				byte dTgtY = tgtIsPet ? tgtPart.PetGridY : tgtPart.GridY;
+				List<BattleEffect> drinkEffects = new List<BattleEffect>();
+				if (tgtIsPet && tgtPart.Pet != null)
+				{
+					if (itemHp > 0)
+					{
+						tgtPart.Pet.CurHP = Math.Min(tgtPart.Pet.FullHP, tgtPart.Pet.CurHP + itemHp);
+						drinkEffects.Add(new BattleEffect(EffectCodeHp, (uint)itemHp, 0));
+					}
+					if (itemSp > 0)
+					{
+						tgtPart.Pet.CurSP = Math.Min(tgtPart.Pet.FullSP, tgtPart.Pet.CurSP + itemSp);
+						drinkEffects.Add(new BattleEffect(EffectCodeSp, (uint)itemSp, 0));
+					}
+					if (isBlackCoffee)
+					{
+						tgtPart.PetStatus.Remove(BattleStatusType.Sleep);
+					}
+				}
+				else if (tgtPart.Player != null)
+				{
+					if (itemHp > 0)
+					{
+						tgtPart.Player.CurHP = Math.Min(tgtPart.Player.FullHP, tgtPart.Player.CurHP + itemHp);
+						drinkEffects.Add(new BattleEffect(EffectCodeHp, (uint)itemHp, 0));
+					}
+					if (itemSp > 0)
+					{
+						tgtPart.Player.CurSP = Math.Min(tgtPart.Player.FullSP, tgtPart.Player.CurSP + itemSp);
+						drinkEffects.Add(new BattleEffect(EffectCodeSp, (uint)itemSp, 0));
+					}
+					if (isBlackCoffee)
+					{
+						tgtPart.PlayerStatus.Remove(BattleStatusType.Sleep);
+					}
+				}
+				if (drinkEffects.Count == 0)
+				{
+					drinkEffects.Add(new BattleEffect(EffectCodeSp, 0, 0));
+				}
+				BattleTargetResult dRes = new BattleTargetResult();
+				dRes.DstX = dTgtX;
+				dRes.DstY = dTgtY;
+				dRes.Hit = 1;
+				dRes.AtkType = 4;
+				dRes.Effects = drinkEffects;
+				List<BattleTargetResult> dList = new List<BattleTargetResult>(1);
+				dList.Add(dRes);
+				BroadcastMultiAction(session, actorX, actorY, 10024, dList);
+				if (tgtIsPet && tgtPart.Pet != null)
+				{
+					BroadcastBattleStat(session, tgtPart.PetGridX, tgtPart.PetGridY, EffectCodeHp, Math.Max(0, tgtPart.Pet.CurHP));
+					BroadcastBattleStat(session, tgtPart.PetGridX, tgtPart.PetGridY, EffectCodeSp, Math.Max(0, tgtPart.Pet.CurSP));
+					tgtPart.Player.SendPetStat(tgtPart.Pet.Slot, EffectCodeHp, Math.Max(0, tgtPart.Pet.CurHP), 0);
+					tgtPart.Player.SendPetStat(tgtPart.Pet.Slot, EffectCodeSp, Math.Max(0, tgtPart.Pet.CurSP), 0);
+					tgtPart.Player.SavePetsNow();
+				}
+				else if (tgtPart.Player != null)
+				{
+					BroadcastBattleStat(session, tgtPart.GridX, tgtPart.GridY, EffectCodeHp, Math.Max(0, tgtPart.Player.CurHP));
+					BroadcastBattleStat(session, tgtPart.GridX, tgtPart.GridY, EffectCodeSp, Math.Max(0, tgtPart.Player.CurSP));
+					tgtPart.Player.Send8_1(false);
+				}
+				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
+				Log(string.Format("Battle support item {0} char={1} targetPet={2} hp+={3} sp+={4} cureSleep={5}",
+					turn.ItemId, p.CharID, tgtIsPet, itemHp, itemSp, isBlackCoffee));
+				return;
+			}
+
+			// Generic consumable throwables matched by ItemDatLoader name & consumable category
+			int throwFixedDmg;
+			BattleDebuffKind throwDebuff;
+			int throwDebuffTurns;
+			if (TryResolveGenericBattleThrowable(itemDatInfo, itemDatName, out throwFixedDmg, out throwDebuff, out throwDebuffTurns))
+			{
+				MobFighter targetMob = FindLivingMobAtOrFirst(session, turn.DstX, turn.DstY);
+				if (foundSlot == 0 || targetMob == null)
+				{
+					BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 10024, 0, 4, EffectCodeHp, 0, 0);
+					return;
+				}
+				InvItem remThrow = p.Inv.RemoveItem(foundSlot, 1, true);
+				if (remThrow == null || remThrow.Ammt == 0)
+				{
+					BroadcastSingleAction(session, actorX, actorY, actorX, actorY, 10024, 0, 4, EffectCodeHp, 0, 0);
+					return;
+				}
+				BattleStatusState ms = GetMobStatus(session, targetMob);
+				int dmg = Math.Min(targetMob.CurHP, Math.Max(1, throwFixedDmg));
+				targetMob.CurHP = Math.Max(0, targetMob.CurHP - dmg);
+				if (dmg > 0)
+				{
+					ms.Remove(BattleStatusType.Sleep);
+				}
+				if (targetMob.CurHP <= 0)
+				{
+					ms.ClearAll();
+				}
+				else if (throwDebuff != BattleDebuffKind.None && throwDebuffTurns > 0)
+				{
+					ms.ApplyDebuff(throwDebuff, throwDebuffTurns);
+				}
+				BattleTargetResult thrRes = new BattleTargetResult();
+				thrRes.DstX = targetMob.GridX;
+				thrRes.DstY = targetMob.GridY;
+				thrRes.Hit = 1;
+				thrRes.AtkType = 0;
+				thrRes.Effects.Add(new BattleEffect(EffectCodeHp, (uint)dmg, 1));
+				List<BattleTargetResult> thrTargets = new List<BattleTargetResult>(1);
+				thrTargets.Add(thrRes);
+				BroadcastMultiAction(session, actorX, actorY, 10024, thrTargets);
+				BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
+				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
+				Log(string.Format("Battle throwable item {0}({1}) char={2} hit mob={3}({4},{5}) dmg={6} debuff={7} mobHP={8}/{9}",
+					turn.ItemId, itemDatName, p.CharID, targetMob.ID, targetMob.GridX, targetMob.GridY, dmg, throwDebuff, targetMob.CurHP, targetMob.MaxHP));
+				if (!session.PendingEnd && session.Mobs.Count > 0 && session.Mobs.All(m => m.CurHP <= 0))
+				{
+					session.TurnQueue.Clear();
+					session.PendingEnd = true;
+					session.PendingWin = true;
+					session.PendingFlee = false;
+				}
 				return;
 			}
 
@@ -3817,12 +4125,23 @@ namespace Server
 			List<AllyTarget> targets = ResolveAllyTargets(session, casterPart, casterIsPet, dstX, dstY, maxTargets, false, false);
 			byte srcX = casterIsPet ? casterPart.PetGridX : casterPart.GridX;
 			byte srcY = casterIsPet ? casterPart.PetGridY : casterPart.GridY;
+			BattleStatusType targetStatus = SkillDatLoader.GetCureTargetStatus(sk);
 			List<BattleTargetResult> results = new List<BattleTargetResult>(Math.Max(1, targets.Count));
 			for (int i = 0; i < targets.Count; i++)
 			{
 				AllyTarget at = targets[i];
-				if (at.IsPet) at.Participant.PetStatus.Clear();
-				else at.Participant.PlayerStatus.Clear();
+				BattleStatusState st = at.IsPet ? at.Participant.PetStatus : at.Participant.PlayerStatus;
+				if (st != null)
+				{
+					if (targetStatus != BattleStatusType.None)
+					{
+						st.Remove(targetStatus);
+					}
+					else
+					{
+						st.Clear();
+					}
+				}
 				BattleTargetResult tr = new BattleTargetResult();
 				tr.DstX = at.GridX;
 				tr.DstY = at.GridY;
@@ -3832,7 +4151,7 @@ namespace Server
 				results.Add(tr);
 			}
 			BroadcastMultiAction(session, srcX, srcY, animSkill, results);
-			Log(string.Format("{0} cure skill={1} targets={2}", logPrefix, animSkill, results.Count));
+			Log(string.Format("{0} cure skill={1} targetStatus={2} targets={3}", logPrefix, animSkill, targetStatus, results.Count));
 		}
 
 		private static void ExecuteAllyShieldSkill(
@@ -3950,13 +4269,32 @@ namespace Server
 			List<AllyTarget> targets = ResolveAllyTargets(session, casterPart, casterIsPet, dstX, dstY, maxTargets, false, false);
 			byte srcX = casterIsPet ? casterPart.PetGridX : casterPart.GridX;
 			byte srcY = casterIsPet ? casterPart.PetGridY : casterPart.GridY;
-			bool isAtkBuff = (sk != null && (sk.SkillID == 11072 || sk.SkillID == 15171 || sk.SkillID == 15189));
+			bool isHotFireBuff = SkillDatLoader.IsHotFireBuffSkill(sk);
+			bool isAtkBuff = isHotFireBuff || (sk != null && (sk.SkillID == 15171 || sk.SkillID == 15189));
 			bool isSpdBuff = (sk != null && sk.SkillID == 11052);
 			List<BattleTargetResult> results = new List<BattleTargetResult>(Math.Max(1, targets.Count));
 			for (int i = 0; i < targets.Count; i++)
 			{
 				AllyTarget at = targets[i];
-				if (isAtkBuff)
+				if (isHotFireBuff)
+				{
+					if (at.IsPet)
+					{
+						at.Participant.PetHotFireBuffTurns = 3;
+						at.Participant.PetAtkBuffTurns = 3;
+					}
+					else
+					{
+						at.Participant.HotFireBuffTurns = 3;
+						at.Participant.AtkBuffTurns = 3;
+						if (at.Participant.Index == 0)
+						{
+							session.PlayerHotFireBuffTurns = 3;
+							session.PlayerAtkBuffTurns = 3;
+						}
+					}
+				}
+				else if (isAtkBuff)
 				{
 					if (at.IsPet) at.Participant.PetAtkBuffTurns = 3;
 					else
@@ -3993,6 +4331,150 @@ namespace Server
 			}
 			BroadcastMultiAction(session, srcX, srcY, animSkill, results);
 			Log(string.Format("{0} buff skill={1} targets={2}", logPrefix, animSkill, results.Count));
+		}
+
+		private static void ExecuteDispelWallSkill(
+			BattleSession session,
+			BattleParticipant casterPart,
+			bool casterIsPet,
+			byte dstX,
+			byte dstY,
+			ushort animSkill,
+			SkillInfo sk,
+			string logPrefix)
+		{
+			byte srcX = casterIsPet ? casterPart.PetGridX : casterPart.GridX;
+			byte srcY = casterIsPet ? casterPart.PetGridY : casterPart.GridY;
+			int maxTargets = (sk != null) ? (sk.TargetCount >= 8 ? Math.Max(1, session.Mobs.Count) : Math.Max(1, (int)sk.TargetCount)) : 1;
+			List<BattleTargetResult> results = new List<BattleTargetResult>(maxTargets);
+
+			// Check if explicitly targeting a player or pet tile (e.g. PK or ally tile)
+			MobFighter exactMob = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == dstX && m.GridY == dstY);
+			if (exactMob == null && session.Participants != null)
+			{
+				for (int i = 0; i < session.Participants.Count; i++)
+				{
+					BattleParticipant pt = session.Participants[i];
+					if (pt == null || pt.Fled || pt.Player == null || pt.Player.isDisconnected()) continue;
+					if (pt.Player.CurHP > 0 && pt.GridX == dstX && pt.GridY == dstY)
+					{
+						pt.ShieldTurns = 0;
+						if (pt.Index == 0) session.PlayerShieldTurns = 0;
+						BattleTargetResult tr = new BattleTargetResult();
+						tr.DstX = pt.GridX;
+						tr.DstY = pt.GridY;
+						tr.Hit = 1;
+						tr.AtkType = 4;
+						tr.Effects.Add(new BattleEffect(EffectCodeHp, 0, 0));
+						results.Add(tr);
+						BroadcastMultiAction(session, srcX, srcY, animSkill, results);
+						Log(string.Format("{0} dispel wall(EffectType=16) skill={1} cleared player={2}", logPrefix, animSkill, pt.Player.CharID));
+						return;
+					}
+					if (pt.Pet != null && pt.Pet.CurHP > 0 && pt.PetGridX == dstX && pt.PetGridY == dstY)
+					{
+						pt.PetShieldTurns = 0;
+						BattleTargetResult tr = new BattleTargetResult();
+						tr.DstX = pt.PetGridX;
+						tr.DstY = pt.PetGridY;
+						tr.Hit = 1;
+						tr.AtkType = 4;
+						tr.Effects.Add(new BattleEffect(EffectCodeHp, 0, 0));
+						results.Add(tr);
+						BroadcastMultiAction(session, srcX, srcY, animSkill, results);
+						Log(string.Format("{0} dispel wall(EffectType=16) skill={1} cleared pet={2}", logPrefix, animSkill, pt.Pet.NpcID));
+						return;
+					}
+				}
+			}
+
+			MobFighter primary = exactMob ?? session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+			if (primary == null)
+			{
+				BroadcastSingleAction(session, srcX, srcY, srcX, srcY, animSkill, 0, 4, EffectCodeHp, 0, 0);
+				return;
+			}
+			List<MobFighter> targets = new List<MobFighter>(maxTargets);
+			targets.Add(primary);
+			if (maxTargets > 1)
+			{
+				for (int i = 0; i < session.Mobs.Count && targets.Count < maxTargets; i++)
+				{
+					MobFighter m = session.Mobs[i];
+					if (m != primary && m.CurHP > 0)
+					{
+						targets.Add(m);
+					}
+				}
+			}
+			for (int i = 0; i < targets.Count; i++)
+			{
+				MobFighter m = targets[i];
+				ClearMobShield(session, m);
+				BattleTargetResult tr = new BattleTargetResult();
+				tr.DstX = m.GridX;
+				tr.DstY = m.GridY;
+				tr.Hit = 1;
+				tr.AtkType = 4;
+				tr.Effects.Add(new BattleEffect(EffectCodeHp, 0, 0));
+				results.Add(tr);
+			}
+			BroadcastMultiAction(session, srcX, srcY, animSkill, results);
+			Log(string.Format("{0} dispel wall(EffectType=16) skill={1} targets={2}", logPrefix, animSkill, results.Count));
+		}
+
+		private static void ExecuteDebuffSkillOnMobs(
+			BattleSession session,
+			byte srcX,
+			byte srcY,
+			byte dstX,
+			byte dstY,
+			ushort animSkill,
+			SkillInfo sk,
+			BattleDebuffKind debuffKind,
+			string logPrefix)
+		{
+			MobFighter primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == dstX && m.GridY == dstY);
+			if (primary == null)
+			{
+				primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
+			}
+			if (primary == null)
+			{
+				BroadcastSingleAction(session, srcX, srcY, srcX, srcY, animSkill, 0, 4, EffectCodeHp, 0, 0);
+				return;
+			}
+			int maxTargets = (sk != null) ? (sk.TargetCount >= 8 ? Math.Max(1, session.Mobs.Count) : Math.Max(1, (int)sk.TargetCount)) : 1;
+			List<MobFighter> targets = new List<MobFighter>(maxTargets);
+			targets.Add(primary);
+			if (maxTargets > 1)
+			{
+				for (int i = 0; i < session.Mobs.Count && targets.Count < maxTargets; i++)
+				{
+					MobFighter m = session.Mobs[i];
+					if (m != primary && m.CurHP > 0)
+					{
+						targets.Add(m);
+					}
+				}
+			}
+			const int debuffTurns = 3;
+			List<BattleTargetResult> results = new List<BattleTargetResult>(targets.Count);
+			for (int i = 0; i < targets.Count; i++)
+			{
+				MobFighter m = targets[i];
+				BattleStatusState ms = GetMobStatus(session, m);
+				ms.ApplyDebuff(debuffKind, debuffTurns);
+				BattleTargetResult tr = new BattleTargetResult();
+				tr.DstX = m.GridX;
+				tr.DstY = m.GridY;
+				tr.Hit = 1;
+				tr.AtkType = 4;
+				tr.Effects.Add(new BattleEffect(EffectCodeHp, 0, 0));
+				results.Add(tr);
+			}
+			BroadcastMultiAction(session, srcX, srcY, animSkill, results);
+			Log(string.Format("{0} debuff(EffectType=15) skill={1} kind={2} turns={3} targets={4}", logPrefix, animSkill, debuffKind, debuffTurns, results.Count));
 		}
 
 		private static void ExecuteParticipantSkillTurn(BattleSession session, BattleParticipant part, PendingTurn turn)
@@ -4046,6 +4528,21 @@ namespace Server
 				return;
 			}
 
+			// Dispel / Wall removal skills (EffectType == 16 / 12046)
+			if (sk != null && SkillDatLoader.IsDispelWallSkill(sk))
+			{
+				ExecuteDispelWallSkill(session, part, false, turn.DstX, turn.DstY, animSkill, sk, "Player " + p.CharID);
+				return;
+			}
+
+			// Stat debuff skills (EffectType == 15 / 11056 Slow, Shrink, etc.)
+			BattleDebuffKind debuffKind = (sk != null) ? SkillDatLoader.GetDebuffKind(sk) : BattleDebuffKind.None;
+			if (debuffKind != BattleDebuffKind.None)
+			{
+				ExecuteDebuffSkillOnMobs(session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill, sk, debuffKind, "Player " + p.CharID);
+				return;
+			}
+
 			// Pure status / seal / debuff skills
 			if (sk != null && sk.StatusType != BattleStatusType.None &&
 				(sk.EffectType == 3 || sk.EffectType == 5 || sk.EffectType == 13 || sk.Power <= 1.0))
@@ -4070,11 +4567,12 @@ namespace Server
 
 			// Offensive skill / attack (single or multi-target AoE)
 			AttackEquipPassives pEp = ResolvePlayerAttackPassives(p);
+			double pAtkMult = GetParticipantAtkBuffMultiplier(part, false, sk);
 			ComboActionBlock block = BuildOffensiveAttackBlock(
 				session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill,
 				p.FullAtk, p.FullMatk, p.Element, sk, skillLv,
-				(part.AtkBuffTurns > 0 ? 1.30 : 1.0), null, "Player", p.Job,
-				pEp.CritChance, pEp.CritMult, pEp.LowHpBonus, p.Wis);
+				pAtkMult, null, "Player", p.Job,
+				pEp.CritChance, pEp.CritMult, pEp.LowHpBonus, p.Wis, part.PlayerStatus.HasAtkDebuff());
 			if (block != null)
 			{
 				BroadcastMultiAction(session, block.SrcX, block.SrcY, block.SkillId, block.Targets);
@@ -4089,7 +4587,9 @@ namespace Server
 			Affinity atkElem = mob.Element;
 			double mult = 1.0;
 			SkillInfo chosenStatusSkill = null;
-			bool mobSealed = GetMobStatus(session, mob).IsSealed();
+			BattleStatusState mobStatus = GetMobStatus(session, mob);
+			bool mobSealed = mobStatus.IsSealed();
+			bool mobAtkDebuffed = mobStatus.HasAtkDebuff();
 
 			// Collect alive player-side participants up front
 			List<BattleParticipant> aliveParts = new List<BattleParticipant>();
@@ -4284,7 +4784,7 @@ namespace Server
 								bool petWasAlive = at.Participant.Pet.CurHP > 0;
 								double petDmgRed = EquipmentPassiveHelper.GetPetDamageReduction(at.Participant.Pet, aoeMagic);
 								bool aoeCritPet;
-								int dmg = CalcSkillDamage(atkStat, defStat, aoeElem, at.Participant.Pet.Element, at.Participant.PetDefending, 1.10, at.Participant.PetShieldTurns > 0, RebornJob.none, RebornJob.none, aoeMagic, 0.0, 1.0, 0.0, petDmgRed, out aoeCritPet);
+								int dmg = CalcSkillDamageInternal(atkStat, defStat, aoeElem, at.Participant.Pet.Element, at.Participant.PetDefending, 1.10, at.Participant.PetShieldTurns > 0, RebornJob.none, RebornJob.none, aoeMagic, 0.0, 1.0, 0.0, petDmgRed, mobAtkDebuffed, at.Participant.PetStatus.HasDefDebuff(), out aoeCritPet);
 								at.Participant.Pet.CurHP = Math.Max(0, at.Participant.Pet.CurHP - dmg);
 								if (dmg > 0) at.Participant.PetStatus.Remove(BattleStatusType.Sleep);
 								BattleTargetResult tr = new BattleTargetResult();
@@ -4305,10 +4805,10 @@ namespace Server
 								int defStat = aoeMagic ? tp.FullMdef : tp.FullDef;
 								double pDmgRed = EquipmentPassiveHelper.GetPlayerDamageReduction(tp, aoeMagic);
 								bool aoeCritP;
-								int dmg = CalcSkillDamage(atkStat, defStat, aoeElem, tp.Element, at.Participant.Defending, 1.10, at.Participant.ShieldTurns > 0, RebornJob.none, tp.Job, aoeMagic, 0.0, 1.0, 0.0, pDmgRed, out aoeCritP);
+								int dmg = CalcSkillDamageInternal(atkStat, defStat, aoeElem, tp.Element, at.Participant.Defending, 1.10, at.Participant.ShieldTurns > 0, RebornJob.none, tp.Job, aoeMagic, 0.0, 1.0, 0.0, pDmgRed, mobAtkDebuffed, at.Participant.PlayerStatus.HasDefDebuff(), out aoeCritP);
 								tp.CurHP = Math.Max(0, tp.CurHP - dmg);
 								if (dmg > 0) at.Participant.PlayerStatus.Remove(BattleStatusType.Sleep);
-								if (tp.CurHP <= 0) at.Participant.PlayerStatus.Clear();
+								if (tp.CurHP <= 0) at.Participant.PlayerStatus.ClearAll();
 								BattleTargetResult tr = new BattleTargetResult();
 								tr.DstX = at.GridX;
 								tr.DstY = at.GridY;
@@ -4388,7 +4888,7 @@ namespace Server
 				bool petWasAlive = targetPart.Pet.CurHP > 0;
 				double petDmgRed = EquipmentPassiveHelper.GetPetDamageReduction(targetPart.Pet, isMagic);
 				bool mobCritPet;
-				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, targetPart.Pet.Element, targetPart.PetDefending, mult, targetPart.PetShieldTurns > 0, RebornJob.none, RebornJob.none, isMagic, 0.0, 1.0, 0.0, petDmgRed, out mobCritPet);
+				int dmg = CalcSkillDamageInternal(atkStat, defStat, atkElem, targetPart.Pet.Element, targetPart.PetDefending, mult, targetPart.PetShieldTurns > 0, RebornJob.none, RebornJob.none, isMagic, 0.0, 1.0, 0.0, petDmgRed, mobAtkDebuffed, targetPart.PetStatus.HasDefDebuff(), out mobCritPet);
 				targetPart.Pet.CurHP = Math.Max(0, targetPart.Pet.CurHP - dmg);
 				if (dmg > 0) targetPart.PetStatus.Remove(BattleStatusType.Sleep);
 				BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.PetGridX, targetPart.PetGridY, animSkill, 1, 0, 25, (uint)dmg, 1);
@@ -4405,10 +4905,10 @@ namespace Server
 				int defStat = isMagic ? tp.FullMdef : tp.FullDef;
 				double pDmgRed = EquipmentPassiveHelper.GetPlayerDamageReduction(tp, isMagic);
 				bool mobCritP;
-				int dmg = CalcSkillDamage(atkStat, defStat, atkElem, tp.Element, targetPart.Defending, mult, targetPart.ShieldTurns > 0, RebornJob.none, tp.Job, isMagic, 0.0, 1.0, 0.0, pDmgRed, out mobCritP);
+				int dmg = CalcSkillDamageInternal(atkStat, defStat, atkElem, tp.Element, targetPart.Defending, mult, targetPart.ShieldTurns > 0, RebornJob.none, tp.Job, isMagic, 0.0, 1.0, 0.0, pDmgRed, mobAtkDebuffed, targetPart.PlayerStatus.HasDefDebuff(), out mobCritP);
 				tp.CurHP = Math.Max(0, tp.CurHP - dmg);
 				if (dmg > 0) targetPart.PlayerStatus.Remove(BattleStatusType.Sleep);
-				if (tp.CurHP <= 0) targetPart.PlayerStatus.Clear();
+				if (tp.CurHP <= 0) targetPart.PlayerStatus.ClearAll();
 				BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.GridX, targetPart.GridY, animSkill, 1, 0, 25, (uint)dmg, 1);
 				Log(string.Format("Mob {0} skill={1} hit player {2} dmg={3} dmgRed={4:0.##} playerHP={5}/{6}", mob.ID, animSkill, tp.CharID, dmg, pDmgRed, tp.CurHP, tp.FullHP));
 			}
@@ -4648,6 +5148,17 @@ namespace Server
 				ExecuteAllyCureSkill(session, part, true, turn.DstX, turn.DstY, animSkill, sk, "Pet " + pet.NpcID);
 				return;
 			}
+			if (sk != null && SkillDatLoader.IsDispelWallSkill(sk))
+			{
+				ExecuteDispelWallSkill(session, part, true, turn.DstX, turn.DstY, animSkill, sk, "Pet " + pet.NpcID);
+				return;
+			}
+			BattleDebuffKind petDebuffKind = (sk != null) ? SkillDatLoader.GetDebuffKind(sk) : BattleDebuffKind.None;
+			if (petDebuffKind != BattleDebuffKind.None)
+			{
+				ExecuteDebuffSkillOnMobs(session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill, sk, petDebuffKind, "Pet " + pet.NpcID);
+				return;
+			}
 			if (sk != null && sk.StatusType != BattleStatusType.None &&
 				(sk.EffectType == 3 || sk.EffectType == 5 || sk.EffectType == 13 || sk.Power <= 1.0))
 			{
@@ -4668,11 +5179,11 @@ namespace Server
 			int effPetAtk = petEp.FriendshipBrooch ? DoubleStatSafe(pet.FullAtk) : pet.FullAtk;
 			int effPetMatk = petEp.FriendshipBrooch ? DoubleStatSafe(pet.FullMatk) : pet.FullMatk;
 			string petLogTag = petEp.FriendshipBrooch ? ("Pet " + pet.NpcID + "[Brooch2x]") : ("Pet " + pet.NpcID);
-			double petAtkMult = (part.PetAtkBuffTurns > 0) ? 1.30 : 1.0;
+			double petAtkMult = GetParticipantAtkBuffMultiplier(part, true, sk);
 			ComboActionBlock block = BuildOffensiveAttackBlock(
 				session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
 				effPetAtk, effPetMatk, pet.Element, sk, petSkillLv, petAtkMult, null, petLogTag, RebornJob.none,
-				petEp.CritChance, petEp.CritMult, petEp.LowHpBonus, pet.Wis);
+				petEp.CritChance, petEp.CritMult, petEp.LowHpBonus, pet.Wis, part.PetStatus.HasAtkDebuff());
 			if (block != null)
 			{
 				BroadcastMultiAction(session, block.SrcX, block.SrcY, block.SkillId, block.Targets);
@@ -4850,6 +5361,31 @@ namespace Server
 			double targetDmgReduce,
 			out bool isCrit)
 		{
+			return CalcSkillDamageInternal(
+				atk, def, hitter, target, targetDefending, skillMult, shieldActive,
+				attackerJob, targetJob, isMagic, weaponCritChance, weaponCritMult,
+				lowHpBonus, targetDmgReduce, false, false, out isCrit);
+		}
+
+		private static int CalcSkillDamageInternal(
+			int atk,
+			int def,
+			Affinity hitter,
+			Affinity target,
+			bool targetDefending,
+			double skillMult,
+			bool shieldActive,
+			RebornJob attackerJob,
+			RebornJob targetJob,
+			bool isMagic,
+			double weaponCritChance,
+			double weaponCritMult,
+			double lowHpBonus,
+			double targetDmgReduce,
+			bool attackerAtkDebuffed,
+			bool targetDefDebuffed,
+			out bool isCrit)
+		{
 			isCrit = false;
 			int safeAtk = Math.Max(0, atk);
 			int safeDef = Math.Max(0, def);
@@ -4857,6 +5393,10 @@ namespace Server
 			double safeWeaponCrit = (double.IsNaN(weaponCritChance) || double.IsInfinity(weaponCritChance) || weaponCritChance < 0.0) ? 0.0 : weaponCritChance;
 			double safeWeaponMult = (double.IsNaN(weaponCritMult) || double.IsInfinity(weaponCritMult) || weaponCritMult < 1.0) ? 1.0 : weaponCritMult;
 			double jobAtkMult = isMagic ? GetJobMagicDamageMultiplier(attackerJob) : GetJobPhysicalDamageMultiplier(attackerJob);
+			if (attackerAtkDebuffed)
+			{
+				jobAtkMult *= 0.75;
+			}
 			if (!isMagic)
 			{
 				double jobCrit = GetJobCritChance(attackerJob);
@@ -4887,6 +5427,10 @@ namespace Server
 			if (shieldActive)
 			{
 				raw *= 0.65;
+			}
+			if (targetDefDebuffed)
+			{
+				raw *= 1.25;
 			}
 			raw *= jobDefMult;
 			if (!double.IsNaN(lowHpBonus) && !double.IsInfinity(lowHpBonus) && lowHpBonus > 0.0)

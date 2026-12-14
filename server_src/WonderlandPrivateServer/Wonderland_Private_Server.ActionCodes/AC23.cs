@@ -502,7 +502,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (eq == null || gem == null || eq.Ammt == 0 || gem.Ammt == 0 || eq.SocketID != 0)
 				{
 					SendCompoundReject(p, true);
-					SendChatNotice(p, "[煉金] 該裝備已鑲嵌寶石，請先使用拆卸小鉗子拆下");
+					SendChatNotice(p, "[煉金] 該裝備已鑲嵌寶石，請先使用拆卸小鉗子(34155)拆下");
 					return true;
 				}
 				ushort eqItemId = eq.ItemID;
@@ -521,6 +521,13 @@ namespace Wonderland_Private_Server.ActionCodes
 				PersistPlayer(p);
 				SendChatNotice(p, string.Format("[煉金] 成功將 {0} 鑲嵌至 {1}！", gemName, eqName));
 				Log(string.Format("[{0}] Socket OK char={1} eq={2} gem={3} slot={4}->{5}", DateTime.Now.ToString("HH:mm:ss"), p.CharID, eqItemId, gemId, eqSlot, newEqSlot));
+				return true;
+			}
+			// 2b. D3-03: Reject gem paired with non-wearable item (avoid socketing gems onto consumables/materials)
+			if ((aGem && !bEq && !bGem) || (bGem && !aEq && !aGem))
+			{
+				SendCompoundReject(p, true);
+				SendChatNotice(p, "[煉金] 寶石僅能鑲嵌於可穿戴裝備（頭部／身體／武器／手部／披風／腳部）");
 				return true;
 			}
 
@@ -854,6 +861,18 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (validSlots.Count == 3 && TryHandleSpecialCompoundTriple(p, validSlots[0], validSlots[1], validSlots[2]))
 			{
 				return true;
+			}
+			// D3-03: Guard against accidentally destroying modified equipment in general 2~5 item alchemy
+			for (int i = 0; i < validSlots.Count; i++)
+			{
+				InvItem chk = p.Inv[validSlots[i]];
+				if (chk != null && chk.ItemID != 0 &&
+					(chk.Forge > 0 || chk.SocketID != 0 || chk.BombID != 0 || chk.SewID != 0))
+				{
+					SendCompoundReject(p, true);
+					SendChatNotice(p, "[煉金] 已加工（鍛造／鑲嵌／爆破／縫合）的裝備不可投入一般鍊金，已拒絕以免誤毀裝備");
+					return false;
+				}
 			}
 			if (!CompoundDatLoader.Loaded || inputs.Count < 2 || inputs.Count != validSlots.Count)
 			{

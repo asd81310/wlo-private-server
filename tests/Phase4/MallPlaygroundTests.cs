@@ -3257,4 +3257,377 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T144_Tent_D105_D107_SpaceContractPaletteClayAndRecycle(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 144] D1-05/D1-07 Space Contract (34133), Palette (34022), Clay (34160) & Recycle Bin Gold");
+		Player p1 = c.P1;
+		Game.IMap prevMap = p1.CurMap;
+		bool prevEnlarged = p1.Tent != null && p1.Tent.Enlarged;
+		ushort prevFloor = p1.Tent != null ? p1.Tent.FloorColor : (ushort)1;
+		ushort prevWall = p1.Tent != null ? p1.Tent.WallColor : (ushort)1;
+		ushort prevTentType = p1.Tent != null ? p1.Tent.TentType : (ushort)36002;
+		uint prevGold = p1.Gold;
+		try
+		{
+			ClearBag(p1);
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34133) &&
+				MallBoxHelper.IsKnownFunctionalItem(34022) &&
+				MallBoxHelper.IsKnownFunctionalItem(34160),
+				"144a 34133/34022/34160 registered in IsKnownFunctionalItem");
+
+			Assert(p1.Tent != null, "144b Player tent initialized");
+			p1.Tent.Enlarged = false;
+
+			// 1. 34133 Space Contract opens 2F and consumes 1
+			p1.Inv.AddItem((ushort)34133, 2);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34133), 0, 1);
+			List<byte[]> pkts1 = DrainOutgoingPackets(p1);
+			Assert(p1.Tent.Enlarged && CountItem(p1, 34133) == 1 && HasAC23Unlock15(pkts1) &&
+				pkts1.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 12 && b[6] == 1; }),
+				"144c 34133 enabled Tent.Enlarged, consumed 1, and emitted AC 65,12 + AC 23,15");
+
+			// 2. Duplicate 34133 rejected without consuming
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34133), 0, 1);
+			Assert(CountItem(p1, 34133) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"144d Duplicate 34133 rejected without consuming when already enlarged");
+
+			// 3. AC65 sub=12 prefers consuming 34133 when available
+			p1.Tent.Enlarged = false;
+			AC65 ac65 = new AC65();
+			DrainOutgoingPackets(p1);
+			RecievePacket p65 = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 12, 1 });
+			p65.Unpack8();
+			ac65.ProcessPkt(p1, p65);
+			Assert(p1.Tent.Enlarged && CountItem(p1, 34133) == 0,
+				"144e AC65 sub=12 consumed 34133 and enabled Tent.Enlarged");
+
+			// 4. 34022 Tent Palette cycles floor/wall color and emits AC 62,14/15
+			p1.Tent.FloorColor = 1;
+			p1.Tent.WallColor = 1;
+			p1.Inv.AddItem((ushort)34022, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34022), 0, 1);
+			List<byte[]> pktsPal = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34022) == 0 && p1.Tent.FloorColor != 1 && p1.Tent.WallColor != 1 &&
+				HasAC23Unlock15(pktsPal),
+				"144f 34022 consumed 1 and updated tent floor/wall colors");
+
+			// 5. 34160 Shaping Clay cycles TentType
+			p1.Tent.TentType = 36002;
+			p1.Inv.AddItem((ushort)34160, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34160), 0, 1);
+			Assert(CountItem(p1, 34160) == 0 && p1.Tent.TentType != 36002 &&
+				HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"144g 34160 consumed 1 and cycled TentType");
+
+			// 6. D1-07: AC62 sub=5 recycle bin awards gold synced via AC 26,4
+			byte binSlot = 0;
+			for (byte fi = 1; fi <= 130; fi++)
+			{
+				TentItem ti = p1.Tent.GetFurnitureByIndex(fi);
+				if (ti != null && ti.ItemID == 38055) { binSlot = fi; break; }
+			}
+			if (binSlot == 0)
+			{
+				TentItem binItem;
+				if (p1.Tent.AddFurnitureDirect(38055, 30, 30, 1, 0, 0, out binItem) && binItem != null)
+				{
+					binSlot = binItem.index;
+				}
+			}
+			Assert(binSlot > 0, "144h Located or placed recycle bin 38055 at slot " + binSlot);
+			p1.SetGold(100);
+			p1.Inv.AddItem((ushort)45007, 2); // 柳安木 (rank 2)
+			byte woodSlot = FindSlot(p1, 45007);
+			Assert(woodSlot > 0, "144i Added 45007 x2 to bag");
+			AC62 ac62 = new AC62();
+			DrainOutgoingPackets(p1);
+			RecievePacket recPkt = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 5, woodSlot, 2, binSlot, 0 });
+			recPkt.Unpack8();
+			ac62.ProcessPkt(p1, recPkt);
+			List<byte[]> recPkts = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 45007) < 2 && p1.Gold > 100 &&
+				recPkts.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 26 && b[5] == 4; }),
+				"144j AC62 sub=5 recycled item, awarded gold (" + p1.Gold + "), and synced AC 26,4");
+		}
+		finally
+		{
+			ClearBag(p1);
+			p1.SetGold((int)prevGold);
+			if (p1.Tent != null)
+			{
+				p1.Tent.Enlarged = prevEnlarged;
+				p1.Tent.FloorColor = prevFloor;
+				p1.Tent.WallColor = prevWall;
+				p1.Tent.TentType = prevTentType;
+			}
+			p1.CurMap = prevMap;
+		}
+	}
+
+	public static void T145_Alchemy_D303_RejectModifiedEquipAndValidateSocketSlot(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 145] D3-03 Reject Modified Equipment in General Alchemy & Non-Wearable Gem Socketing");
+		Player p1 = c.P1;
+		try
+		{
+			ClearBag(p1);
+			AC23 ac23 = new AC23();
+
+			// 1. Forged equipment + normal material in general 2-item alchemy -> rejected, nothing consumed
+			p1.Inv.AddItem((ushort)11103, 1); // 天空之刃+1 (wearable weapon)
+			p1.Inv.AddItem((ushort)45007, 1); // 柳安木
+			byte eqSlot = FindSlot(p1, 11103);
+			byte matSlot = FindSlot(p1, 45007);
+			Assert(eqSlot > 0 && matSlot > 0, "145a Added test equip and material");
+			p1.Inv[eqSlot].Forge = 5;
+
+			DrainOutgoingPackets(p1);
+			RecievePacket compPkt1 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 14, 2, eqSlot, matSlot });
+			compPkt1.Unpack8();
+			ac23.ProcessPkt(p1, compPkt1);
+			List<byte[]> pkts1 = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[eqSlot].ItemID == 11103 && p1.Inv[eqSlot].Forge == 5 && p1.Inv[matSlot].ItemID == 45007 &&
+				pkts1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 13; }) &&
+				HasAC23Unlock15(pkts1),
+				"145b General alchemy rejected forged equipment without consuming items");
+
+			// 2. Socketed equipment in general alchemy -> rejected, nothing consumed
+			p1.Inv[eqSlot].Forge = 0;
+			p1.Inv[eqSlot].SocketID = 29001;
+			DrainOutgoingPackets(p1);
+			RecievePacket compPkt2 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 14, 2, eqSlot, matSlot });
+			compPkt2.Unpack8();
+			ac23.ProcessPkt(p1, compPkt2);
+			List<byte[]> pkts2 = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[eqSlot].ItemID == 11103 && p1.Inv[eqSlot].SocketID == 29001 && p1.Inv[matSlot].ItemID == 45007 &&
+				HasAC23Unlock15(pkts2),
+				"145c General alchemy rejected socketed equipment without consuming items");
+
+			// 3. Gem paired with non-wearable material -> rejected, nothing consumed
+			ushort gemId = 0;
+			foreach (ItemPriceInfo it in ItemDatLoader.GetAll())
+			{
+				if (it != null && (it.Type == 52 || it.Type == 54) && it.ItemID > 0)
+				{
+					gemId = it.ItemID;
+					break;
+				}
+			}
+			Assert(gemId > 0, "145d Located a valid gem item in ItemDatLoader: " + gemId);
+			ClearBag(p1);
+			p1.Inv.AddItem(gemId, 1);
+			p1.Inv.AddItem((ushort)45007, 1);
+			byte gSlot = FindSlot(p1, gemId);
+			byte mSlot = FindSlot(p1, 45007);
+			DrainOutgoingPackets(p1);
+			RecievePacket sockBad = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 14, 2, gSlot, mSlot });
+			sockBad.Unpack8();
+			ac23.ProcessPkt(p1, sockBad);
+			List<byte[]> pkts3 = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[gSlot].ItemID == gemId && p1.Inv[mSlot].ItemID == 45007 &&
+				pkts3.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 13; }) &&
+				HasAC23Unlock15(pkts3),
+				"145e Gem + non-wearable item rejected without consuming either item");
+		}
+		finally
+		{
+			ClearBag(p1);
+		}
+	}
+
+	public static void T146_Mall_D304_FullWidthPlusUpgradeResolution(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 146] D3-04 AC75 Full-Width ＋１..＋９ & Mixed ＋1 Upgrade Name Resolution");
+		string baseName;
+		int curTier;
+		bool fullPlus;
+		bool fullDigits;
+
+		Assert(AC75.TryParsePlusUpgradeName("天空之刃+1", out baseName, out curTier, out fullPlus, out fullDigits) &&
+			baseName == "天空之刃" && curTier == 1 && !fullPlus && !fullDigits,
+			"146a Parsed half-width +1 correctly");
+
+		Assert(AC75.TryParsePlusUpgradeName("天空之刃＋１", out baseName, out curTier, out fullPlus, out fullDigits) &&
+			baseName == "天空之刃" && curTier == 1 && fullPlus && fullDigits,
+			"146b Parsed full-width ＋１ correctly");
+
+		Assert(AC75.TryParsePlusUpgradeName("天空之刃＋2", out baseName, out curTier, out fullPlus, out fullDigits) &&
+			baseName == "天空之刃" && curTier == 2 && fullPlus && !fullDigits,
+			"146c Parsed mixed full-width plus + half-width digit ＋2 correctly");
+
+		Assert(AC75.TryParsePlusUpgradeName("天空之刃+９", out baseName, out curTier, out fullPlus, out fullDigits) &&
+			baseName == "天空之刃" && curTier == 9 && !fullPlus && fullDigits,
+			"146d Parsed mixed half-width plus + full-width digit +９ correctly");
+
+		// Verify real ItemDatLoader resolution for a +1 -> +2 chain when queried with full-width ＋１
+		ushort expectedNext = ItemDatLoader.FindByName("天空之刃+2");
+		if (expectedNext != 0)
+		{
+			ushort resolvedFull = AC75.ResolveNextPlusUpgradeItemId("天空之刃＋１");
+			ushort resolvedMixed = AC75.ResolveNextPlusUpgradeItemId("天空之刃＋1");
+			Assert(resolvedFull == expectedNext && resolvedMixed == expectedNext,
+				"146e Full-width ＋１ and mixed ＋1 both resolved 天空之刃+2 (ID=" + expectedNext + ")");
+		}
+		else
+		{
+			// Fallback: find any +1/+2 pair present in ItemDatLoader
+			string foundBase = null;
+			ushort foundNext = 0;
+			foreach (ItemPriceInfo it in ItemDatLoader.GetAll())
+			{
+				if (it != null && !string.IsNullOrEmpty(it.Name) && it.Name.EndsWith("+1", StringComparison.Ordinal))
+				{
+					string bn = it.Name.Substring(0, it.Name.Length - 2);
+					ushort n2 = ItemDatLoader.FindByName(bn + "+2");
+					if (n2 != 0) { foundBase = bn; foundNext = n2; break; }
+				}
+			}
+			Assert(foundBase != null && AC75.ResolveNextPlusUpgradeItemId(foundBase + "＋１") == foundNext,
+				"146e Full-width ＋１ resolved next-tier item " + foundNext);
+		}
+	}
+
+	public static void T147_Pet_D704_AC44BlocksDuplicateRebornInPetStorage(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 147] D7-04 AC44 Blocks Duplicate Reborn Pet in Inn/Pet Storage (ResultDupInStorage = 4)");
+		Player p1 = c.P1;
+		Type cgType = typeof(AC44).Assembly.GetType("System.cGlobal");
+		FieldInfo fiCdb = (cgType != null) ? cgType.GetField("gCharacterDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
+		object prevCdb = (fiCdb != null) ? fiCdb.GetValue(null) : null;
+		PetData[] prevStorage = null;
+		try
+		{
+			Assert(c.Cdb != null && fiCdb != null, "147a CharacterDataBase and cGlobal.gCharacterDataBase available");
+			fiCdb.SetValue(null, c.Cdb);
+			c.Cdb.EnsurePetStorageTableOnce();
+			prevStorage = c.Cdb.LoadPetStorage(p1.CharID);
+
+			ClearAllPets(p1);
+			ushort baseNpcId = 14162; // 蘿卡
+			ushort rebornNpcId;
+			Assert(PetHelper.TryGetClassicRebornNpcId(baseNpcId, out rebornNpcId) && rebornNpcId > 0,
+				"147b Resolved classic reborn NpcID for 14162 -> " + rebornNpcId);
+
+			// Put un-reborn 蘿卡 Lv.35 Amity 80 in party slot 1 (strip equips)
+			PetData partyPet = PetHelper.CreateByNpcId(baseNpcId);
+			Assert(partyPet != null && p1.AddPet(partyPet, false), "147c Added base 蘿卡 to party slot 1");
+			partyPet.Level = 35;
+			partyPet.Amity = 80;
+			partyPet.Reborn = false;
+			if (partyPet.EquipIds != null) { for (int es = 0; es < partyPet.EquipIds.Length; es++) { partyPet.EquipIds[es] = 0; } }
+
+			// Seed reborn 蘿卡 into charpetstorage slot 0
+			PetData[] seeded = new PetData[CharacterDataBase.PetStorageMaxSlots];
+			PetData storedReborn = PetHelper.CreateByNpcId(rebornNpcId);
+			Assert(storedReborn != null, "147d Created reborn pet instance for storage");
+			storedReborn.Reborn = true;
+			seeded[0] = storedReborn;
+			Assert(c.Cdb.SavePetStorage(p1.CharID, seeded), "147e Saved duplicate reborn pet into charpetstorage");
+
+			AC44 ac44 = new AC44();
+			DrainOutgoingPackets(p1);
+			RecievePacket rebornPkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 44, 1, partyPet.Slot });
+			rebornPkt.Unpack8();
+			ac44.ProcessPkt(p1, rebornPkt);
+			List<byte[]> pkts = DrainOutgoingPackets(p1);
+
+			Assert(!partyPet.Reborn && partyPet.NpcID == baseNpcId &&
+				pkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 44 && b[5] == 1 && b[6] == AC44.ResultDupInStorage; }) &&
+				pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"147f AC44 returned ResultDupInStorage (4) + AC 20,8 and kept party pet un-reborn");
+		}
+		finally
+		{
+			ClearAllPets(p1);
+			if (c.Cdb != null)
+			{
+				c.Cdb.SavePetStorage(p1.CharID, prevStorage ?? new PetData[CharacterDataBase.PetStorageMaxSlots]);
+			}
+			if (fiCdb != null)
+			{
+				fiCdb.SetValue(null, prevCdb);
+			}
+		}
+	}
+
+	public static void T148_World_D601_Q08_TransformRiceBallAndEventToggle(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 148] D6-01 Transform Riceball (34202) & Q-08 TaskManager / AC02 :event Toggle");
+		Player p1 = c.P1;
+		bool prevHalloween = TaskManager.IsEventEnabled("halloween");
+		bool prev12Houses = TaskManager.IsEventEnabled("12houses");
+		int prevHp = p1.CurHP;
+		int prevSp = p1.CurSP;
+		try
+		{
+			// 1. D6-01: Transform riceball 34202 (聖靈飯糰) usable without companion, consumes 1 and emits AC 23,15
+			ClearBag(p1);
+			ClearAllPets(p1);
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34202), "148a 34202 registered in IsKnownFunctionalItem");
+			p1.CurHP = Math.Max(1, p1.FullHP / 2);
+			p1.CurSP = Math.Max(1, p1.FullSP / 2);
+			int hpBefore = p1.CurHP;
+			p1.Inv.AddItem((ushort)34202, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34202), 0, 1);
+			List<byte[]> rbPkts = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34202) == 0 && p1.CurHP >= hpBefore && HasAC23Unlock15(rbPkts),
+				"148b 34202 transform riceball consumed without companion and emitted AC 23,15");
+
+			// 2. Q-08: TaskManager defaults & status summary
+			Assert(TaskManager.IsEventEnabled("12houses") && TaskManager.IsEventEnabled("20stage"),
+				"148c Weekly events 12houses and 20stage enabled by default");
+			string summary = TaskManager.GetEventStatusSummary();
+			Assert(!string.IsNullOrEmpty(summary) && summary.IndexOf("12houses", StringComparison.Ordinal) >= 0 &&
+				summary.IndexOf("halloween", StringComparison.Ordinal) >= 0,
+				"148d GetEventStatusSummary contains expected event keys");
+
+			// 3. Q-08: AC02 :event commands work with GMlvl == 0 (Pitfall #2)
+			Network.ActionCodes.AC02 ac02 = new Network.ActionCodes.AC02();
+			System.Text.Encoding big5 = System.Text.Encoding.GetEncoding(950);
+			Action<string> sendEventCmd = delegate(string cmd)
+			{
+				byte[] payload = big5.GetBytes(cmd);
+				int bodyLen = 2 + payload.Length;
+				byte[] buf = new byte[4 + bodyLen];
+				buf[0] = 244; buf[1] = 68;
+				buf[2] = (byte)(bodyLen & 0xFF); buf[3] = (byte)((bodyLen >> 8) & 0xFF);
+				buf[4] = 2; buf[5] = 2;
+				Buffer.BlockCopy(payload, 0, buf, 6, payload.Length);
+				RecievePacket rp = new RecievePacket(buf);
+				rp.Unpack8();
+				ac02.ProcessPkt(p1, rp);
+			};
+
+			DrainOutgoingPackets(p1);
+			sendEventCmd(":event halloween on");
+			List<byte[]> onPkts = DrainOutgoingPackets(p1);
+			Assert(TaskManager.IsEventEnabled("halloween") && onPkts.Count > 0,
+				"148e :event halloween on enabled halloween and sent notice");
+
+			DrainOutgoingPackets(p1);
+			sendEventCmd(":event halloween off");
+			List<byte[]> offPkts = DrainOutgoingPackets(p1);
+			Assert(!TaskManager.IsEventEnabled("halloween") && offPkts.Count > 0,
+				"148f :event halloween off disabled halloween and sent notice");
+
+			DrainOutgoingPackets(p1);
+			sendEventCmd(":event");
+			Assert(DrainOutgoingPackets(p1).Count > 0,
+				"148g :event listed event statuses via local notice");
+		}
+		finally
+		{
+			ClearBag(p1);
+			p1.CurHP = prevHp;
+			p1.CurSP = prevSp;
+			TaskManager.SetEventEnabled("halloween", prevHalloween);
+			TaskManager.SetEventEnabled("12houses", prev12Houses);
+		}
+	}
+
 }

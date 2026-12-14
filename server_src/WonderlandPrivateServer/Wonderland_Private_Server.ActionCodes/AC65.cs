@@ -163,10 +163,34 @@ namespace Wonderland_Private_Server.ActionCodes
 						return;
 					}
 					bool enlarge = HasRemaining(p, 1) ? (p.Unpack8() != 0) : true;
+					bool consumedContract = false;
+					if (enlarge && !targetTent.Enlarged && r.Inv != null)
+					{
+						for (byte s = 1; s <= 50; s++)
+						{
+							InvItem inv = r.Inv[s];
+							if (inv != null && inv.ItemID == 34133 && inv.Ammt > 0)
+							{
+								if (r.Inv.RemoveItem(s, 1, true) != null)
+								{
+									consumedContract = true;
+								}
+								break;
+							}
+						}
+					}
 					if (!targetTent.SetEnlarged(enlarge))
 					{
 						SendNotice(r, "[小屋] 二樓仍有家具，無法取消二樓擴建");
 						SendUnlock(r);
+					}
+					else if (consumedContract)
+					{
+						SendNotice(r, "[小屋] 消耗 空間契約，已開啟帳篷二樓擴建空間！");
+						if (Player.OnPlayerDirty != null && r.CharID > 0)
+						{
+							Player.OnPlayerDirty(r.CharID, r);
+						}
 					}
 					break;
 				}

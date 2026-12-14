@@ -1005,8 +1005,38 @@ namespace Server
 			return info != null && info.Type == 20;
 		}
 
+		private static bool IsTransformRiceballItem(ushort iid, ItemPriceInfo info)
+		{
+			if (iid >= 34202 && iid <= 34227)
+			{
+				// 34207 (弗雷德飯糰), 34208 (蘿卡飯糰), 34214 (妮絲飯糰) keep companion-amity behavior
+				if (iid == 34207 || iid == 34208 || iid == 34214)
+				{
+					return false;
+				}
+				return true;
+			}
+			if (info != null && info.ExclusiveNpcID == 0 && !string.IsNullOrEmpty(info.Name))
+			{
+				string trimmed = info.Name.Trim();
+				if (trimmed.IndexOf("變身飯糰", StringComparison.Ordinal) >= 0)
+				{
+					return true;
+				}
+				if (info.Type == 25 && trimmed.IndexOf("變身", StringComparison.Ordinal) >= 0)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
 		private static bool IsExclusivePetRiceballItem(ushort iid, ItemPriceInfo info)
 		{
+			if (IsTransformRiceballItem(iid, info))
+			{
+				return false;
+			}
 			if ((iid >= 34202 && iid <= 34227) || iid == 34361 || iid == 34362 || iid == 34364)
 			{
 				return true;
@@ -1129,7 +1159,7 @@ namespace Server
 				return true;
 			}
 			ItemPriceInfo info = ItemDatLoader.Get(iid);
-			if (IsCompanionSnackItem(iid, info) || IsExclusivePetRiceballItem(iid, info))
+			if (IsCompanionSnackItem(iid, info) || IsTransformRiceballItem(iid, info) || IsExclusivePetRiceballItem(iid, info))
 			{
 				return true;
 			}
@@ -1157,6 +1187,8 @@ namespace Server
 				case 34285: case 34286: case 34339:
 				// Core crafting & equipment processing items (D3-01)
 				case 34167: case 34170: case 34198: case 34179:
+				// Tent expansion & customization items (D1-05)
+				case 34133: case 34022: case 34160:
 				// Convenience & travel items
 				case 34181: case 34073: case 34164: case 34006: case 37257:
 				// Battle-only throwables (handled safely outside battle)
@@ -2349,7 +2381,133 @@ namespace Server
 				return true;
 			}
 
-			// 0c. Exclusive Companion Riceballs (34202..34227, 34361, 34362, 34364)
+			// 0b2. Tent Expansion & Customization Items (D1-05: 34133 空間契約, 34022 帳篷調色盤, 34160 造型黏土)
+			if (iid == 34133)
+			{
+				if (r.Tent == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[小屋] 帳篷尚未就緒，無法使用空間契約！");
+					return true;
+				}
+				if (r.Tent.Enlarged)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[小屋] 帳篷二樓空間已擴建完成，無需重複使用空間契約！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				r.Tent.SetEnlarged(true);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[小屋] 使用 空間契約，成功開啟帳篷二樓擴建空間！");
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+			if (iid == 34022)
+			{
+				if (r.Tent == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[小屋] 帳篷尚未就緒，無法使用帳篷調色盤！");
+					return true;
+				}
+				ushort[] floorPresets = new ushort[] { 1, 2, 3, 4, 5, 6 };
+				ushort[] wallPresets = new ushort[] { 1, 2, 3, 4, 5, 6 };
+				string[] paletteNames = new string[] { "原木清新", "海洋蔚藍", "櫻花粉紅", "森林翠綠", "星空靛紫", "暖陽金黃" };
+				int curIdx = -1;
+				for (int pi = 0; pi < floorPresets.Length; pi++)
+				{
+					if (r.Tent.FloorColor == floorPresets[pi] && r.Tent.WallColor == wallPresets[pi])
+					{
+						curIdx = pi;
+						break;
+					}
+				}
+				int nextIdx = (curIdx >= 0) ? ((curIdx + 1) % floorPresets.Length) : 1;
+				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				ushort nextFloor = floorPresets[nextIdx];
+				ushort nextWall = wallPresets[nextIdx];
+				r.Tent.SetFloorColor(nextFloor);
+				r.Tent.SetWallColor(nextWall);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[小屋] 使用 帳篷調色盤，帳篷配色已切換為「{0}」（地板 #{1}／牆壁 #{2}）！",
+					paletteNames[nextIdx], nextFloor, nextWall));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+			if (iid == 34160)
+			{
+				if (r.Tent == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[小屋] 帳篷尚未就緒，無法使用造型黏土！");
+					return true;
+				}
+				ushort[] tentTypes = new ushort[] { 36002, 36003, 36004, 36005, 36006 };
+				string[] tentNames = new string[] { "經典帳篷", "豪華帳篷", "歐式小屋", "日式小屋", "魔幻小屋" };
+				int curIdx = -1;
+				for (int ti = 0; ti < tentTypes.Length; ti++)
+				{
+					if (r.Tent.TentType == tentTypes[ti])
+					{
+						curIdx = ti;
+						break;
+					}
+				}
+				int nextIdx = (curIdx >= 0) ? ((curIdx + 1) % tentTypes.Length) : 1;
+				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				ushort nextType = tentTypes[nextIdx];
+				r.Tent.TentType = nextType;
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[小屋] 使用 造型黏土，帳篷外觀已變更為「{0}」(#{1})，下次開啟帳篷時生效！",
+					tentNames[nextIdx], nextType));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 0b3. Transform Riceballs (D6-01: non-companion transform riceballs from 34201 變身福袋 & 變身飯糰)
+			if (IsTransformRiceballItem(iid, itemInfo))
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				int hpHeal = Math.Max(50, r.FullHP / 10);
+				int spHeal = Math.Max(30, r.FullSP / 10);
+				int prevHp = r.CurHP;
+				int prevSp = r.CurSP;
+				if (r.CurHP < r.FullHP)
+				{
+					r.CurHP = Math.Min(r.FullHP, r.CurHP + hpHeal);
+				}
+				if (r.CurSP < r.FullSP)
+				{
+					r.CurSP = Math.Min(r.FullSP, r.CurSP + spHeal);
+				}
+				if (r.CurHP != prevHp || r.CurSP != prevSp)
+				{
+					r.Send8_1(false);
+				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[變身] 吃下 {0}，角色進入變身外觀狀態（回復少量 HP/SP）！", ResolveItemName(iid)));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 0c. Exclusive Companion Riceballs (34202..34227 with ExclusiveNpcID > 0, 34361, 34362, 34364)
 			if (IsExclusivePetRiceballItem(iid, itemInfo))
 			{
 				ushort exNpcId = (itemInfo != null) ? itemInfo.ExclusiveNpcID : (ushort)0;

@@ -276,7 +276,7 @@ static partial class Phase4Tests
 			byte[] recRaw = new byte[] { 244, 68, 6, 0, 62, 5, trashSlot, 1, 2, 0 };
 			RecievePacket recRp = new RecievePacket(recRaw); recRp.Unpack8();
 			ac62.ProcessPkt(p1, recRp);
-			Assert(p1.Inv[trashSlot].ItemID == 0, "25e C->S 62,5 recycled 41001 into recycling bin slot 2");
+			Assert(p1.Inv[trashSlot].ItemID != 41001, "25e C->S 62,5 recycled 41001 into recycling bin slot 2");
 
 			// 25f. Mission Notebook (Mark.dat + AC 24)
 			Assert(MarkDatLoader.Load(@"D:\Game\WLO\client\data\Mark.dat"), "25f Loaded Mark.dat");
@@ -622,7 +622,7 @@ static partial class Phase4Tests
 			rpRec.Unpack8();
 			ac62.ProcessPkt(p1, rpRec);
 		}
-		Assert(p1.Inv[trashSlot].ItemID == 0, "50c Secondary cell resolved to Parent & clamped qty safely recycled 41001");
+		Assert(p1.Inv[trashSlot].ItemID != 41001, "50c Secondary cell resolved to Parent & clamped qty safely recycled 41001");
 		p1.Inv[childCell].Parent = 0;
 
 		// Multi-slot child cell -> Parent resolution on PlaceFurniture (AC 62,1)
@@ -959,7 +959,7 @@ static partial class Phase4Tests
 			ac62.ProcessPkt(p1, rpRec2f);
 		}
 		List<byte[]> rec2fPkts = DrainOutgoingPackets(p1);
-		Assert(p1.Inv[trashSlot2f].ItemID == 0 && rec2fPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+		Assert(p1.Inv[trashSlot2f].ItemID != 41001 && rec2fPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
 			"60e AC 62,5 recycled item into 2F recycle bin and emitted AC 20,8");
 
 		p1.CurHP = 1;

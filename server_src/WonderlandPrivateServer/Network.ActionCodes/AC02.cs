@@ -1311,6 +1311,52 @@ namespace Network.ActionCodes
 						SendLocalNotice(p, "[系統] :im 指令格式錯誤");
 						break;
 					}
+				case ":event":
+					try
+					{
+						if (array.Length == 1 ||
+							string.Equals(array[1], "list", StringComparison.OrdinalIgnoreCase) ||
+							string.Equals(array[1], "status", StringComparison.OrdinalIgnoreCase))
+						{
+							SendLocalNotice(p, "[活動] " + Server.TaskManager.GetEventStatusSummary());
+							break;
+						}
+						if (array.Length >= 3)
+						{
+							string evtKey = array[1].Trim().ToLowerInvariant();
+							string mode = array[2].Trim().ToLowerInvariant();
+							bool enable;
+							if (mode == "on" || mode == "1" || mode == "true")
+							{
+								enable = true;
+							}
+							else if (mode == "off" || mode == "0" || mode == "false")
+							{
+								enable = false;
+							}
+							else
+							{
+								SendLocalNotice(p, "[活動] 用法: :event | :event <name> on|off");
+								break;
+							}
+							if (Server.TaskManager.SetEventEnabled(evtKey, enable))
+							{
+								SendLocalNotice(p, "[活動] 已將活動 " + evtKey + " 設為 " + (enable ? "ON" : "OFF"));
+							}
+							else
+							{
+								SendLocalNotice(p, "[活動] 未知活動名稱: " + evtKey + "。可用列表: " + Server.TaskManager.GetEventStatusSummary());
+							}
+							break;
+						}
+						SendLocalNotice(p, "[活動] 用法: :event | :event <name> on|off");
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :event 指令格式錯誤");
+						break;
+					}
 				default:
 					BroadcastMapChat(p, text);
 					break;
