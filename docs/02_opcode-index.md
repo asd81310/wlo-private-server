@@ -39,7 +39,7 @@
 | **35** | `0x23` | C↔S | 創角/選角/登入流程控制（`2`登入完成確認） | `0x006de498` | `0x006c54c1` | `Network.ActionCodes/AC35.cs` |
 | **50** | `0x32` | C↔S | **戰鬥指令與演出**（C→S：玩家/寵物出招；S→C：`1`單人或合擊多區塊行動封包 `BuildComboActionPacket`、`6`回合切換） | `0x006e0b68` | `0x006c7b8d` | `ActionCodes/AC50.cs`、`BattleManager.cs` |
 | **57** | `0x39` | C↔S | **遊樂場小遊戲開關**（S→C `1`開啟小遊戲視窗 `57,1,type,param(2),flag`、`2`關閉；C→S `1,0` / `2`關閉小遊戲並發送 `20,8`） | `0x006e0ebe` | `0x006c8316` | `ActionCodes/AC57.cs`、`QuestEventEngine.cs` |
-| **62** | `0x3e` | C↔S | 帳篷家具擺設/移動/收納/地板牆壁樣式/各類置物櫃（`sub 1..9, 12, 14, 15, 19, 20, 41, 42, 52`；S→C `50, 57`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Tent.cs` |
+| **62** | `0x3e` | C↔S | 帳篷家具擺設/移動/收納/地板牆壁樣式/置物櫃/寵物家具/車庫與展示台/點唱機 BGM（`sub 1..9, 12, 14, 15, 19, 20, 41..44, 47..49, 51, 52, 55, 61`；S→C `50, 54, 55, 57, 59`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Tent.cs` |
 | **63** | `0x3f` | C↔S | 帳號登入驗證、伺服器列表、選角進遊戲（`sub 0..4`） | `0x006e1337` | `0x006cc882` | `Network.ActionCodes/AC63.cs`、`UserDataBase.cs` |
 | **64** | `0x40` | C↔S | 工作台製作（`Compound2.dat` 依 1-based record index 製造：`sub 1..4` / `S→C 1..5, 11`） | `0x006e140b` | `0x006cce7b` | `ActionCodes/AC64.cs`、`Compound2DatLoader.cs` |
 | **65** | `0x41` | C↔S | 帳篷/小屋進出與收起（C→S：`1`進入、`2`收起 `65,2,invSlot`、`3`開啟、`4`關閉、`5`離開、`14`上鎖；S→C：`4`通知收起並清除客戶端狀態 `0x005a75d4`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
@@ -178,6 +178,18 @@
   - C→S 存入（`sub2 = 1, 3, 5, 7, 9`）：`62, 52, sub2(1), furnSlot(1), cabSlot(1), invSlot(1)` → S→C `"bbbbWb", 62, 57, sub2, cabSlot, itemId(2 LE), qty(1)`。
   - C→S 取出（`sub2 = 2, 4, 6, 8, 10`）：`62, 52, sub2(1), furnSlot(1), cabSlot(1)` → S→C `"bbbb", 62, 57, sub2, cabSlot`。
   - 進帳篷時由 `Tent.SendCabinetContents` 僅對屋主補送所有非空專用櫃格位（`S→C 62, 57`），避免覆寫訪客本機陣列。
+- **C↔S `62, 43 (0x2B)` / `62, 44 (0x2C)`（小屋寵物放置家具 12 種，`FUN_007e680c` / `RECV_AC62_007d1a50` case `0x2B`/`0x2C`）**：
+  - 支援家具與容量：1 格（`39009`, `39271`, `39315`, `39351`）、2 格（`39012`, `39255`）、4 格（`39124`, `39279`, `39467`, `39498`, `39601`, `39749`）；全帳篷共用全域槽位上限 `globalIdx = 1..6`，持久化於 `charstate` 鍵 `"tent_pets"`；家具內仍有夥伴時 `AC 62, 2` 禁止收納。
+  - C→S 存入 `62, 43`：`furnSlot(2 LE), petSlot(1, 1..4)`（自動收回出戰／下馬）→ S→C `62, 43, furnSlot(2 LE), subSlot(1), globalIdx(1..6), petRecord(329B = 0x149)`（`+0x00` NpcID、`+0x02` 11B Big5 ShortString 名稱、`+0x0d/+0x0f` HP/SP、`+0x11..+0x19` STR/CON/INT/AGI/WIS、`+0x1b` Level、`+0x1c` TotalExp、`+0x20` SkillPoints、`+0x22` Amity、`+0x23` Reborn、`+0x29` 3×5B 技能、`+0x5a` 6×34B 裝備、`+0x126=1`、`+0x12a` Potential、`+0x12d` Job、`+0x12e` Element）。
+  - C→S 取出 `62, 44`：`furnSlot(2 LE), subSlot(1)` → S→C `"bbWbbb", 62, 44, furnSlot(2 LE), subSlot(1), globalIdx(1), dstPetSlot(1)`，並補送 `SendPetAllStats`、`SendPetEquipList`、`SendPetSkills`；進帳篷時 `Tent.SendCabinetContents` 僅對屋主補送 `S→C 62, 43`。
+- **C↔S `62, 47/48/49/51/55` ↔ S→C `62, 47/48/51/54/55`（車庫 `39069` 與展示平台 `39001`，`FUN_0052e1a4` / `FUN_0052e3c4` / `0x0052e500` / `0x005e7ec0`）**：
+  - 開啟車庫 UI：C→S `62, 51, furnSlot(2 LE)` → S→C `"bbb", 62, 51, 2`（解鎖全部 4 格車位）。
+  - 存入／取出載具：C→S `62, 47, furnSlot(2 LE), invSlot(1), subSlot(1)`（`subSlot=0` 自動尋格 `1..4`；透過 `ResolveVehicleId` 阻擋騎乘中載具，沿用 `chartentstorage` 持久化）→ S→C `62, 47, furnSlot(2 LE), subSlot(1), globalIdx(1..4), rawItem(50B)`；C→S `62, 48, furnSlot(2 LE), subSlot(1)` → S→C `"bbWbb", 62, 48, furnSlot, subSlot, globalIdx`（並自動清除連動之展示平台並廣播 `62, 55`）。
+  - 開啟展示平台 UI：C→S `62, 55, displayFurnSlot(2 LE)` → 先確保車庫同步再回 S→C `"bbb", 62, 54, 1`。
+  - 設定／清除展示載具：C→S `62, 49` 相容 6B（`displayFurnSlot(2 LE), garageSlot(4 LE)`）與 10B 取消展示（`garageSlot(2 LE), 0(4), 0(4)`），持久化於 `charstate` 鍵 `"tent_display"`，廣播至帳篷全員 S→C `"bbddWW", 62, 55, ownerCharId(4), garageSlot(4), displayFurnSlot(2), vehicleItemId(2)`；進帳篷時屋主補送 `62, 47`，全員（含訪客）補送 `62, 55`。
+- **C→S `62, 61 (0x3D)` ↔ S→C `62, 59, 1 (0x3B)`（小屋點唱機 BGM，`0x006cc4df` / `RE_007d15b8`）**：
+  - C→S `62, 61, trackIdx(4 LE), bgmName(ASCII bytes)`（驗證屋主身份、`bgmName` 長度 `1..64` 且僅含英數/`_`/`-`/`.`；`trackIdx == 0` 視為清除），持久化於 `charstate` 鍵 `"tent_bgm"`。
+  - S→C（廣播至帳篷全員）：`62, 59, 1, trackIdx(4 LE), bgmName(ASCII bytes)`；進帳篷時 `Tent.SendMapInfo` 若有設定 BGM 則自動補送給屋主與訪客。
 - **S→C `62, 4`（整批家具載入）**：`"bbD"`（`ownerCharId`）接 `N * 59B`（`slotIndex(2)` + `57B TentFurnitureRecord`：`itemId(2), X(4), Y(4), Z(4), rot(1), parentSlot(2), 30B zeros, floor(1), 9B zeros`；對應 `+0x0f` 為 `parentSlot`、`+0x13..+0x26` 為 10 個子工具槽位）；一樓小帳篷有效格座標為 `X ∈ [29..44], Y ∈ [38..50], Z=1, floor=0`（`FUN_007c02ec` / `FUN_007c0f7c` / `FUN_007c1110`）。
 - **S→C `62, 1` / `62, 2` / `62, 3`**：單筆新增（`slotIndex(2)` + `57B`）／移除（`slotIndex(2)`）／移動（`slotIndex(2), X(4), Y(4), Z(4), rot(1)`）。
 - **S→C `62, 5`**：掛載子工具至父家具 `childSlot(2), childItemId(2), parentSlot(2)`（`FUN_007bdbb4` + `FUN_007c0aa8` + `FUN_0060fb40`）。

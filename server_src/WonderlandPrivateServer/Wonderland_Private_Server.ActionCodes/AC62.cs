@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using DataFiles;
 using Game;
@@ -287,8 +288,19 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendUnlock(r);
 						return;
 					}
+					if (tent.HasPetFurniturePets((byte)slotIdx))
+					{
+						SendNotice(r, "[小屋] 家具內仍有夥伴，請先領出再收納");
+						SendUnlock(r);
+						return;
+					}
+					bool hadDisplay = (tent.GetDisplayPlatformGarageSlot((byte)slotIdx) > 0);
 					if (tent.PickupFurniture(r, (byte)slotIdx))
 					{
+						if (hadDisplay)
+						{
+							tent.Broadcast(tent.BuildDisplayPlatformPacket(r.CharID, 0u, slotIdx, 0));
+						}
 						tent.Broadcast(tent.BuildFurnitureRemovePacket(slotIdx));
 						MarkPlayerDirty(r);
 					}
@@ -994,6 +1006,427 @@ namespace Wonderland_Private_Server.ActionCodes
 							SendNotice(r, "[小屋] 背包空間不足或櫃位為空，無法取出物品");
 							SendUnlock(r);
 						}
+					}
+					break;
+				}
+				case 43:
+				{
+					// C->S 62, 43 (0x2B): Deposit companion into pet furniture: furnSlot(2 LE), petSlot(1, 1..4)
+					if (tent.Owner != r || p.GetPtr() + 3 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					ushort furnSlot = p.Unpack16();
+					byte petSlot = p.Unpack8();
+					if (furnSlot == 0 || furnSlot > 130 || petSlot < 1 || petSlot > 4)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+					byte maxSlots = (target != null) ? Tent.GetPetFurnitureSlotCount(target.ItemID) : (byte)0;
+					if (target == null || maxSlots == 0)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓寵物家具");
+						SendUnlock(r);
+						return;
+					}
+					PetData pet = r.GetPet(petSlot);
+					if (pet == null || pet.NpcID == 0)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (!tent.CanDepositPetToFurniture((byte)furnSlot))
+					{
+						SendNotice(r, "[小屋] 寵物家具或小屋夥伴欄位已滿，無法放入夥伴");
+						SendUnlock(r);
+						return;
+					}
+					if (r.MountedPetSlot == petSlot)
+					{
+						r.DismountPet(true);
+					}
+					if (r.ActivePetSlot == petSlot)
+					{
+						r.SetActivePet(0, true);
+					}
+					if (!r.RemovePet(petSlot, true))
+					{
+						SendUnlock(r);
+						return;
+					}
+					byte actualSub;
+					byte globalIdx;
+					if (tent.DepositPetToFurniture((byte)furnSlot, pet, out actualSub, out globalIdx))
+					{
+						r.Send(tent.BuildPetFurnitureAddPacket(furnSlot, actualSub, globalIdx, pet));
+						MarkPlayerDirty(r);
+					}
+					else
+					{
+						r.AddPet(pet, true);
+						SendNotice(r, "[小屋] 寵物家具或小屋夥伴欄位已滿，無法放入夥伴");
+						SendUnlock(r);
+					}
+					break;
+				}
+				case 44:
+				{
+					// C->S 62, 44 (0x2C): Withdraw companion from pet furniture: furnSlot(2 LE), subSlot(1)
+					if (tent.Owner != r || p.GetPtr() + 3 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					ushort furnSlot = p.Unpack16();
+					byte subSlot = p.Unpack8();
+					if (furnSlot == 0 || furnSlot > 130 || subSlot < 1 || subSlot > 4)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+					byte maxSlots = (target != null) ? Tent.GetPetFurnitureSlotCount(target.ItemID) : (byte)0;
+					if (target == null || maxSlots == 0 || subSlot > maxSlots)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓寵物家具");
+						SendUnlock(r);
+						return;
+					}
+					if (r.FreePetSlots <= 0)
+					{
+						SendNotice(r, "[小屋] 身上夥伴欄位已滿，無法領出夥伴");
+						SendUnlock(r);
+						return;
+					}
+					byte globalIdx;
+					PetData pet;
+					if (!tent.WithdrawPetFromFurniture((byte)furnSlot, subSlot, out globalIdx, out pet) || pet == null)
+					{
+						SendUnlock(r);
+						return;
+					}
+					int savedHp = pet.CurHP;
+					pet.IsActive = false;
+					if (global::System.cGlobal.ItemDatManager != null)
+					{
+						pet.RecalcEquipBonuses(global::System.cGlobal.ItemDatManager);
+					}
+					if (!r.AddPet(pet, false))
+					{
+						tent.RestorePetToFurniture((byte)furnSlot, subSlot, globalIdx, pet);
+						SendNotice(r, "[小屋] 身上夥伴欄位已滿，無法領出夥伴");
+						SendUnlock(r);
+						return;
+					}
+					if (savedHp <= 0)
+					{
+						pet.CurHP = 0;
+						r.SavePetsNow();
+					}
+					r.Send(tent.BuildPetFurnitureRemovePacket(furnSlot, subSlot, globalIdx, pet.Slot));
+					r.SendPetAllStats(pet);
+					r.SendPetEquipList(pet);
+					r.SendPetSkills(pet);
+					MarkPlayerDirty(r);
+					break;
+				}
+				case 47:
+				{
+					// C->S 62, 47 (0x2F): Deposit vehicle into Garage (39069): furnSlot(2 LE), invSlot(1), subSlot(1)
+					if (tent.Owner != r || r.Inv == null || p.GetPtr() + 4 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					ushort furnSlot = p.Unpack16();
+					byte invSlot = p.Unpack8();
+					byte subSlot = p.Unpack8();
+					if (furnSlot == 0 || furnSlot > 130 || invSlot < 1 || invSlot > 50 || subSlot > Tent.GarageSlotCount)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+					if (target == null || target.ItemID != Tent.GarageItemId)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓車庫");
+						SendUnlock(r);
+						return;
+					}
+					invSlot = ResolveBagSlot(r, invSlot);
+					if (invSlot < 1 || invSlot > 50)
+					{
+						SendUnlock(r);
+						return;
+					}
+					InvItem bagItem = r.Inv[invSlot];
+					if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0 || bagItem.isLocked || bagItem.Type == eItemType.Tent)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (r.ActiveVehicleId != 0)
+					{
+						ushort resolvedVeh = (Player.ResolveVehicleIdFunc != null) ? Player.ResolveVehicleIdFunc(bagItem.ItemID) : (ushort)0;
+						if (resolvedVeh == 0)
+						{
+							resolvedVeh = TrafficDatLoader.ResolveVehicleId(bagItem.ItemID);
+						}
+						if (r.MatchesVehicleItem(invSlot, r.ActiveVehicleId) || bagItem.ItemID == r.ActiveVehicleId || (resolvedVeh != 0 && resolvedVeh == r.ActiveVehicleId))
+						{
+							SendNotice(r, "[車庫] 無法存入目前正在騎乘中的交通工具");
+							SendUnlock(r);
+							return;
+						}
+					}
+					byte actualSub;
+					InvItem stored;
+					if (tent.DepositToGarage(r, (byte)furnSlot, invSlot, subSlot, out actualSub, out stored))
+					{
+						r.Send(tent.BuildGarageAddPacket(furnSlot, actualSub, actualSub, stored));
+						MarkPlayerDirty(r);
+					}
+					else
+					{
+						SendUnlock(r);
+					}
+					break;
+				}
+				case 48:
+				{
+					// C->S 62, 48 (0x30): Withdraw vehicle from Garage (39069): furnSlot(2 LE), subSlot(1)
+					if (tent.Owner != r || r.Inv == null || p.GetPtr() + 3 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					ushort furnSlot = p.Unpack16();
+					byte subSlot = p.Unpack8();
+					if (furnSlot == 0 || furnSlot > 130 || subSlot < 1 || subSlot > Tent.GarageSlotCount)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+					if (target == null || target.ItemID != Tent.GarageItemId)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓車庫");
+						SendUnlock(r);
+						return;
+					}
+					InvItem moved;
+					List<byte> clearedDisplays;
+					if (tent.WithdrawFromGarage(r, (byte)furnSlot, subSlot, out moved, out clearedDisplays))
+					{
+						for (int ci = 0; ci < clearedDisplays.Count; ci++)
+						{
+							tent.Broadcast(tent.BuildDisplayPlatformPacket(r.CharID, 0u, (ushort)clearedDisplays[ci], 0));
+						}
+						r.Send(tent.BuildGarageRemovePacket(furnSlot, subSlot, subSlot));
+						MarkPlayerDirty(r);
+					}
+					else
+					{
+						SendNotice(r, "[車庫] 背包空間不足或車位為空，無法取出交通工具");
+						SendUnlock(r);
+					}
+					break;
+				}
+				case 49:
+				{
+					// C->S 62, 49 (0x31): Set/clear display platform vehicle
+					// 6B: displayFurnSlot(2 LE), garageSlot(4 LE) (1..4 or 0 to clear)
+					// 10B: garageSlot(2 LE), 0(4 LE), 0(4 LE) (client auto-cancel on garage withdraw)
+					if (tent.Owner != r)
+					{
+						SendUnlock(r);
+						return;
+					}
+					int rem = p.Count - p.GetPtr();
+					if (rem >= 10)
+					{
+						ushort gSlot = p.Unpack16();
+						uint zero1 = p.Unpack32();
+						uint zero2 = p.Unpack32();
+						if (zero1 == 0u && zero2 == 0u && gSlot >= 1 && gSlot <= Tent.GarageSlotCount)
+						{
+							List<byte> cleared = tent.ClearDisplayByGarageSlot((byte)gSlot);
+							for (int ci = 0; ci < cleared.Count; ci++)
+							{
+								tent.Broadcast(tent.BuildDisplayPlatformPacket(r.CharID, 0u, (ushort)cleared[ci], 0));
+							}
+							if (cleared.Count > 0)
+							{
+								MarkPlayerDirty(r);
+							}
+						}
+						else
+						{
+							SendUnlock(r);
+						}
+					}
+					else if (rem >= 6)
+					{
+						ushort displayFurnSlot = p.Unpack16();
+						uint garageSlot = p.Unpack32();
+						if (displayFurnSlot == 0 || displayFurnSlot > 130 || garageSlot > Tent.GarageSlotCount)
+						{
+							SendUnlock(r);
+							return;
+						}
+						TentItem target = tent.GetFurnitureByIndex((byte)displayFurnSlot);
+						if (target == null || target.ItemID != Tent.DisplayPlatformItemId)
+						{
+							SendUnlock(r);
+							return;
+						}
+						if (target.floor == 1 && !tent.Enlarged)
+						{
+							SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓展示平台");
+							SendUnlock(r);
+							return;
+						}
+						ushort vehicleItemId;
+						if (tent.SetDisplayPlatform((byte)displayFurnSlot, (byte)garageSlot, out vehicleItemId))
+						{
+							tent.Broadcast(tent.BuildDisplayPlatformPacket(r.CharID, garageSlot, displayFurnSlot, vehicleItemId));
+							MarkPlayerDirty(r);
+						}
+						else
+						{
+							SendUnlock(r);
+						}
+					}
+					else
+					{
+						SendUnlock(r);
+					}
+					break;
+				}
+				case 51:
+				{
+					// C->S 62, 51 (0x33): Open Garage (39069) UI: furnSlot(2 LE) -> S->C 62, 51, 2 (unlock all 4 slots)
+					if (tent.Owner != r || p.GetPtr() + 2 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					ushort furnSlot = p.Unpack16();
+					if (furnSlot == 0 || furnSlot > 130)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+					if (target == null || target.ItemID != Tent.GarageItemId)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓車庫");
+						SendUnlock(r);
+						return;
+					}
+					r.Send(Tools.FromFormat("bbb", 62, 51, 2));
+					break;
+				}
+				case 55:
+				{
+					// C->S 62, 55 (0x37): Open Display Platform (39001) UI: displayFurnSlot(2 LE) -> S->C 62, 54, 1
+					if (tent.Owner != r || p.GetPtr() + 2 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					ushort displayFurnSlot = p.Unpack16();
+					if (displayFurnSlot == 0 || displayFurnSlot > 130)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex((byte)displayFurnSlot);
+					if (target == null || target.ItemID != Tent.DisplayPlatformItemId)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓展示平台");
+						SendUnlock(r);
+						return;
+					}
+					if (tent.FindGarageFurniture() != null)
+					{
+						tent.SendGarageContents(r);
+					}
+					r.Send(Tools.FromFormat("bbb", 62, 54, 1));
+					break;
+				}
+				case 61:
+				{
+					// C->S 62, 61 (0x3D): Jukebox BGM: trackIdx(4 LE), bgmName(ASCII bytes to end) -> broadcast S->C 62, 59, 1
+					if (tent.Owner != r || p.GetPtr() + 4 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					uint trackIdx = p.Unpack32();
+					int nameByteLen = p.Count - p.GetPtr();
+					if (nameByteLen < 0 || nameByteLen > 32)
+					{
+						SendUnlock(r);
+						return;
+					}
+					byte[] nameBytes = new byte[nameByteLen];
+					for (int bi = 0; bi < nameByteLen; bi++)
+					{
+						nameBytes[bi] = p.Unpack8();
+					}
+					int trimLen = nameByteLen;
+					while (trimLen > 0 && nameBytes[trimLen - 1] == 0)
+					{
+						trimLen--;
+					}
+					string bgmName = (trimLen > 0) ? Encoding.ASCII.GetString(nameBytes, 0, trimLen) : "";
+					if (!Tent.IsValidBgmName(bgmName))
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (tent.SetBgm(trackIdx, bgmName))
+					{
+						tent.Broadcast(tent.BuildBgmPacket(tent.BgmTrackIndex, tent.BgmName));
+						MarkPlayerDirty(r);
+					}
+					else
+					{
+						SendUnlock(r);
 					}
 					break;
 				}

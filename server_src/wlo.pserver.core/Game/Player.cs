@@ -1754,6 +1754,43 @@ namespace Game
 			Send(BuildPetEquipLoginPacket(petSlot, itemId, damage, forge, bombId, socketId, sewId));
 		}
 
+		public void SendPetEquipList(PetData pet)
+		{
+			if (pet == null || pet.Slot < 1 || pet.Slot > 4 || pet.EquipIds == null) return;
+			pet.EnsureArrays();
+			int eqLen = Math.Min(PetData.EquipSlotCount, pet.EquipIds.Length);
+			for (int eq = 0; eq < eqLen; eq++)
+			{
+				if (pet.EquipIds[eq] > 0)
+				{
+					byte dmg = (pet.EquipDamages != null && eq < pet.EquipDamages.Length) ? pet.EquipDamages[eq] : (byte)0;
+					byte forge = (pet.EquipForges != null && eq < pet.EquipForges.Length) ? pet.EquipForges[eq] : (byte)0;
+					byte bombId = (pet.EquipBombIds != null && eq < pet.EquipBombIds.Length) ? pet.EquipBombIds[eq] : (byte)0;
+					ushort socketId = (pet.EquipSockets != null && eq < pet.EquipSockets.Length) ? pet.EquipSockets[eq] : (ushort)0;
+					ushort sewId = (pet.EquipSewIds != null && eq < pet.EquipSewIds.Length) ? pet.EquipSewIds[eq] : (ushort)0;
+					SendPetEquipLogin(pet.Slot, pet.EquipIds[eq], dmg, forge, bombId, socketId, sewId);
+				}
+			}
+		}
+
+		public void SendPetSkills(PetData pet)
+		{
+			if (pet == null || pet.Slot < 1 || pet.Slot > 4) return;
+			pet.EnsureArrays();
+			for (int i = 0; i < PetData.SkillSlotCount; i++)
+			{
+				ushort sid = pet.GetSkillId(i);
+				if (sid == 0) continue;
+				byte lv = pet.GetSkillLevel(i);
+				uint exp = pet.GetSkillExp(i);
+				SendPetStat(pet.Slot, 110, (int)lv, (int)sid);
+				if (exp > 0u)
+				{
+					SendPetStat(pet.Slot, 111, (int)Math.Min((uint)int.MaxValue, exp), (int)sid);
+				}
+			}
+		}
+
 		public void SendPetEquipAck(byte petSlot, byte bagSlot)
 		{
 			Send(PetPackets.EquipAck(petSlot, bagSlot));

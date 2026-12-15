@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Text;
 using DataBase;
 using DataFiles;
 using Game;
@@ -1935,6 +1936,614 @@ static partial class Phase4Tests
 			cdb.SaveTent(cid1, p1.Tent);
 			p1.CurMap = prevMap;
 			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T196_Tent_GarageAndDisplayPlatform(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 196] Tent Garage (39069) & Display Platform (39001) (AC 62,47/48/49/51/54/55), Active Vehicle Guard & Persistence");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		List<TentItem> prevItems = p1.Tent.GetItemsSnapshot();
+		Dictionary<byte, Dictionary<byte, InvItem>> prevCabs = p1.Tent.GetCabinetSnapshot();
+		string prevDisp = p1.Tent.SerializeDisplayPlatforms();
+		string prevPets = p1.Tent.SerializePetFurniture();
+		string prevBgm = p1.Tent.SerializeBgm();
+		IMap prevMap1 = p1.CurMap;
+		IMap prevMap2 = p2.CurMap;
+		Func<ushort, ushort> prevResolveVeh = Player.ResolveVehicleIdFunc;
+		GenericMap gm12000 = new GenericMap(12000);
+		try
+		{
+			cdb.EnsureTentStorageTable();
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.DismountVehicle(false);
+			p1.Tent.ClearCabinetStorage();
+			p1.Tent.DeserializeDisplayPlatforms("");
+			p1.Tent.DeserializeBgm("");
+
+			gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+			gm12000.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1220, DstY_Axis = 1200 }, 0);
+			p1.Tent.Open();
+			gm12000.onEnterTent(cid1, p1);
+			gm12000.onEnterTent(cid1, p2);
+			Assert(p1.CurMap == p1.Tent && p2.CurMap == p1.Tent, "196a Owner and visitor entered tent");
+
+			Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+
+			TentItem garage;
+			TentItem display;
+			Assert(p1.Tent.AddFurnitureDirect(39069, 32, 42, 1, 0, 0, out garage) && garage != null, "196a Placed garage 39069");
+			Assert(p1.Tent.AddFurnitureDirect(39001, 36, 42, 1, 0, 0, out display) && display != null, "196a Placed display platform 39001");
+
+			// 1) Open Garage UI: C->S 62, 51 -> S->C "bbb", 62, 51, 2
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpOpen = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 51, garage.index, 0 });
+				rpOpen.Unpack8();
+				ac62.ProcessPkt(p1, rpOpen);
+			}
+			List<byte[]> openGaragePkts = DrainOutgoingPackets(p1);
+			Assert(openGaragePkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 7 && b[4] == 62 && b[5] == 51 && b[6] == 2;
+			}), "196b C->S 62,51 emitted S->C 62,51,2 unlocking all 4 garage slots");
+
+			// 2) Active-vehicle guard using capsule ID resolved via Player.ResolveVehicleIdFunc
+			Player.ResolveVehicleIdFunc = delegate(ushort itemId)
+			{
+				if (itemId == 48025) return (ushort)48007;
+				return itemId;
+			};
+			InvItem vehItem = new InvItem();
+			PhxItemInfo vehInfo = itemDat.GetItemByID(48025);
+			if (vehInfo == null || vehInfo.ItemID == 0) { vehInfo = new PhxItemInfo { ItemID = 48025 }; }
+			vehItem.CopyFrom(vehInfo);
+			vehItem.Ammt = 1;
+			vehItem.Damage = 9;
+			vehItem.Forge = 3;
+			vehItem.SocketID = 34012;
+			vehItem.BombID = 1;
+			vehItem.SewID = 48007;
+			Assert(p1.Inv.AddItem(vehItem, 5, false) == 1, "196c Added vehicle capsule 48025 to bag slot 5");
+			Assert(p1.MountVehicle(48007, false, 5) && p1.ActiveVehicleId == 48007, "196c Mounted resolved vehicle 48007 from capsule slot 5");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDepMounted = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 47, garage.index, 0, 5, 1 });
+				rpDepMounted.Unpack8();
+				ac62.ProcessPkt(p1, rpDepMounted);
+			}
+			List<byte[]> depMountedPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[5].ItemID == 48025 && !p1.Tent.HasCabinetItems(garage.index)
+				&& depMountedPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"196c C->S 62,47 rejected depositing currently mounted vehicle capsule via ResolveVehicleIdFunc");
+
+			p1.DismountVehicle(false);
+
+			// 3) Deposit vehicle into garage (subSlot=0 auto-assigns slot 1)
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDep = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 47, garage.index, 0, 5, 0 });
+				rpDep.Unpack8();
+				ac62.ProcessPkt(p1, rpDep);
+			}
+			List<byte[]> depPkts = DrainOutgoingPackets(p1);
+			Assert(depPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 60 && b[4] == 62 && b[5] == 47
+					&& BitConverter.ToUInt16(b, 6) == garage.index && b[8] == 1 && b[9] == 1
+					&& BitConverter.ToUInt16(b, 11) == 48025 && b[13] == 1 && b[14] == 9
+					&& BitConverter.ToUInt16(b, 36) == 34012 && b[46] == 3 && b[47] == 1
+					&& BitConverter.ToUInt16(b, 48) == 48007;
+			}), "196d C->S 62,47 emitted S->C 62,47 (60B wire with globalIdx=1 and 50B raw item)");
+			Assert(p1.Inv[5].ItemID == 0 && p1.Tent.HasCabinetItems(garage.index), "196d Bag slot 5 cleared and garage pickup guard active");
+
+			// Pickup guard blocks picking up non-empty garage via AC 62, 2
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpPick = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 2, garage.index, 0 });
+				rpPick.Unpack8();
+				ac62.ProcessPkt(p1, rpPick);
+			}
+			Assert(p1.Tent.GetFurnitureByIndex(garage.index) != null, "196d Pickup of non-empty garage blocked");
+
+			// 4) Open Display Platform UI: C->S 62, 55 -> S->C 62, 47 sync + S->C 62, 54, 1
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpOpenDisp = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 55, display.index, 0 });
+				rpOpenDisp.Unpack8();
+				ac62.ProcessPkt(p1, rpOpenDisp);
+			}
+			List<byte[]> openDispPkts = DrainOutgoingPackets(p1);
+			Assert(openDispPkts.Exists(delegate(byte[] b) { return b != null && b.Length == 60 && b[4] == 62 && b[5] == 47 && b[8] == 1; })
+				&& openDispPkts.Exists(delegate(byte[] b) { return b != null && b.Length == 7 && b[4] == 62 && b[5] == 54 && b[6] == 1; }),
+				"196e C->S 62,55 synced garage slot and emitted S->C 62,54,1");
+
+			// 5) Set Display Platform vehicle (6B payload): broadcast S->C 62, 55 to owner and visitor
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			{
+				RecievePacket rpSetDisp = new RecievePacket(new byte[] {
+					244, 68, 8, 0, 62, 49,
+					display.index, 0,
+					1, 0, 0, 0
+				});
+				rpSetDisp.Unpack8();
+				ac62.ProcessPkt(p1, rpSetDisp);
+			}
+			List<byte[]> dispOwnerPkts = DrainOutgoingPackets(p1);
+			List<byte[]> dispVisitorPkts = DrainOutgoingPackets(p2);
+			Predicate<byte[]> isSetDisplay55 = delegate(byte[] b)
+			{
+				return b != null && b.Length == 18 && b[4] == 62 && b[5] == 55
+					&& BitConverter.ToUInt32(b, 6) == cid1
+					&& BitConverter.ToUInt32(b, 10) == 1u
+					&& BitConverter.ToUInt16(b, 14) == display.index
+					&& BitConverter.ToUInt16(b, 16) == 48025;
+			};
+			Assert(dispOwnerPkts.Exists(isSetDisplay55) && dispVisitorPkts.Exists(isSetDisplay55),
+				"196f C->S 62,49 (6B) broadcast S->C 62,55 to both owner and visitor");
+			Assert(p1.Tent.GetDisplayPlatformGarageSlot(display.index) == 1, "196f Display platform mapped to garageSlot 1");
+
+			// 6) MariaDB SaveTent -> GameDataBase.LoadFinalData & CharacterDataBase.LoadTent round-trip
+			Assert(cdb.SaveTent(cid1, p1.Tent), "196g SaveTent persisted garage and tent_display");
+			Player pRel1 = CreateTestPlayer(cid1, "P1GarageRel1", itemDat);
+			gdb.LoadFinalData(pRel1);
+			Assert(pRel1.Tent.GetCabinetSlots(garage.index)[1].ItemID == 48025
+				&& pRel1.Tent.GetDisplayPlatformGarageSlot(display.index) == 1,
+				"196g LoadFinalData restored garage vehicle and tent_display");
+
+			Player pRel2 = CreateTestPlayer(cid1, "P1GarageRel2", itemDat);
+			Assert(cdb.LoadTent(cid1, pRel2.Tent), "196g LoadTent succeeded");
+			Assert(pRel2.Tent.GetCabinetSlots(garage.index)[1].ItemID == 48025
+				&& pRel2.Tent.GetDisplayPlatformGarageSlot(display.index) == 1,
+				"196g CharacterDataBase.LoadTent restored garage vehicle and tent_display");
+
+			// 7) SendMapInfo sync: owner receives 62,47 + 62,55; visitor receives 62,55 ONLY (no 62,47)
+			MethodInfo sendMapInfo = typeof(Tent).GetMethod("SendMapInfo", BindingFlags.Instance | BindingFlags.NonPublic);
+			Assert(sendMapInfo != null, "196h Resolved Tent.SendMapInfo");
+			DrainOutgoingPackets(pRel1);
+			DrainOutgoingPackets(p2);
+			sendMapInfo.Invoke(pRel1.Tent, new object[] { pRel1, false });
+			sendMapInfo.Invoke(pRel1.Tent, new object[] { p2, false });
+			List<byte[]> smiOwner = DrainOutgoingPackets(pRel1);
+			List<byte[]> smiVisitor = DrainOutgoingPackets(p2);
+			Assert(smiOwner.Exists(delegate(byte[] b) { return b != null && b.Length == 60 && b[4] == 62 && b[5] == 47 && BitConverter.ToUInt16(b, 11) == 48025; })
+				&& smiOwner.Exists(isSetDisplay55),
+				"196h Owner SendMapInfo received S->C 62,47 + S->C 62,55");
+			Assert(!smiVisitor.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 62 && b[5] == 47; })
+				&& smiVisitor.Exists(isSetDisplay55),
+				"196h Visitor SendMapInfo received S->C 62,55 without private S->C 62,47");
+
+			// 8) 10B auto-cancel C->S 62, 49 clears display platform, then re-set and test withdraw auto-clear
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			{
+				RecievePacket rpCancel10 = new RecievePacket(new byte[] {
+					244, 68, 12, 0, 62, 49,
+					1, 0,
+					0, 0, 0, 0,
+					0, 0, 0, 0
+				});
+				rpCancel10.Unpack8();
+				ac62.ProcessPkt(p1, rpCancel10);
+			}
+			List<byte[]> cancel10Owner = DrainOutgoingPackets(p1);
+			Predicate<byte[]> isClearDisplay55 = delegate(byte[] b)
+			{
+				return b != null && b.Length == 18 && b[4] == 62 && b[5] == 55
+					&& BitConverter.ToUInt32(b, 6) == cid1
+					&& BitConverter.ToUInt32(b, 10) == 0u
+					&& BitConverter.ToUInt16(b, 14) == display.index
+					&& BitConverter.ToUInt16(b, 16) == 0;
+			};
+			Assert(cancel10Owner.Exists(isClearDisplay55) && p1.Tent.GetDisplayPlatformGarageSlot(display.index) == 0,
+				"196i C->S 62,49 (10B auto-cancel) cleared display platform and broadcast S->C 62,55");
+
+			// Re-set display and withdraw from garage -> must broadcast clear 62,55 + emit 62,48 + restore vehicle
+			ushort outVehId;
+			Assert(p1.Tent.SetDisplayPlatform(display.index, 1, out outVehId) && outVehId == 48025, "196j Re-linked display to garageSlot 1");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			{
+				RecievePacket rpWith = new RecievePacket(new byte[] { 244, 68, 5, 0, 62, 48, garage.index, 0, 1 });
+				rpWith.Unpack8();
+				ac62.ProcessPkt(p1, rpWith);
+			}
+			List<byte[]> withOwner = DrainOutgoingPackets(p1);
+			List<byte[]> withVisitor = DrainOutgoingPackets(p2);
+			Assert(withOwner.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 10 && b[4] == 62 && b[5] == 48
+					&& BitConverter.ToUInt16(b, 6) == garage.index && b[8] == 1 && b[9] == 1;
+			}), "196j C->S 62,48 emitted S->C 62,48 with globalIdx=1");
+			Assert(withOwner.Exists(isClearDisplay55) && withVisitor.Exists(isClearDisplay55),
+				"196j Withdrawing displayed vehicle broadcast S->C 62,55 clear to all occupants");
+			Assert(!p1.Tent.HasCabinetItems(garage.index) && p1.Tent.GetDisplayPlatformGarageSlot(display.index) == 0,
+				"196j Garage and display state cleared after withdraw");
+			bool foundVeh = false;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s].ItemID == 48025 && p1.Inv[s].Damage == 9 && p1.Inv[s].Forge == 3
+					&& p1.Inv[s].SocketID == 34012 && p1.Inv[s].BombID == 1 && p1.Inv[s].SewID == 48007)
+				{
+					foundVeh = true;
+					break;
+				}
+			}
+			Assert(foundVeh, "196j Withdrawn vehicle preserved full metadata in bag");
+		}
+		finally
+		{
+			Player.ResolveVehicleIdFunc = prevResolveVeh;
+			p1.DismountVehicle(false);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.LoadItems(prevItems);
+			p1.Tent.LoadCabinetItems(prevCabs);
+			p1.Tent.DeserializeDisplayPlatforms(prevDisp);
+			p1.Tent.DeserializePetFurniture(prevPets);
+			p1.Tent.DeserializeBgm(prevBgm);
+			cdb.SaveTent(cid1, p1.Tent);
+			p1.Tent.Close();
+			gm12000.RemovePlayer(p1);
+			gm12000.RemovePlayer(p2);
+			p1.CurMap = prevMap1;
+			p2.CurMap = prevMap2;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T197_Tent_PetFurnitureAC62Sub43And44(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 197] Tent Pet Furniture (12 IDs, AC 62,43/44), 329B Wire Layout, Pickup Guard & Persistence");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		List<TentItem> prevItems = p1.Tent.GetItemsSnapshot();
+		Dictionary<byte, Dictionary<byte, InvItem>> prevCabs = p1.Tent.GetCabinetSnapshot();
+		string prevDisp = p1.Tent.SerializeDisplayPlatforms();
+		string prevPets = p1.Tent.SerializePetFurniture();
+		string prevBgm = p1.Tent.SerializeBgm();
+		List<PetData> prevP1Pets = p1.GetPetsSnapshot();
+		byte prevActivePet = p1.ActivePetSlot;
+		IMap prevMap1 = p1.CurMap;
+		try
+		{
+			// 1) Verify all 12 supported IDs & capacities from FUN_007e680c
+			ushort[] cap1 = new ushort[] { 39009, 39271, 39315, 39351 };
+			ushort[] cap2 = new ushort[] { 39012, 39255 };
+			ushort[] cap4 = new ushort[] { 39124, 39279, 39467, 39498, 39601, 39749 };
+			for (int i = 0; i < cap1.Length; i++) Assert(Tent.GetPetFurnitureSlotCount(cap1[i]) == 1, "197a Cap1 ID " + cap1[i]);
+			for (int i = 0; i < cap2.Length; i++) Assert(Tent.GetPetFurnitureSlotCount(cap2[i]) == 2, "197a Cap2 ID " + cap2[i]);
+			for (int i = 0; i < cap4.Length; i++) Assert(Tent.GetPetFurnitureSlotCount(cap4[i]) == 4, "197a Cap4 ID " + cap4[i]);
+			Assert(Tent.GetPetFurnitureSlotCount(39018) == 0 && Tent.GetPetFurnitureSlotCount(39069) == 0, "197a Unsupported furniture returns 0");
+
+			for (byte s = 1; s <= 4; s++) { if (p1.GetPet(s) != null) p1.RemovePet(s, false); }
+			p1.Tent.ClearCabinetStorage();
+			p1.Tent.DeserializePetFurniture("");
+			p1.CurMap = p1.Tent;
+			Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+
+			TentItem petFurn1;
+			TentItem petFurn2;
+			TentItem petFurn4;
+			Assert(p1.Tent.AddFurnitureDirect(39009, 32, 40, 1, 0, 0, out petFurn1) && petFurn1 != null, "197b Placed 1-slot 39009");
+			Assert(p1.Tent.AddFurnitureDirect(39012, 34, 40, 1, 0, 0, out petFurn2) && petFurn2 != null, "197b Placed 2-slot 39012");
+			Assert(p1.Tent.AddFurnitureDirect(39124, 36, 40, 1, 0, 0, out petFurn4) && petFurn4 != null, "197b Placed 4-slot 39124");
+
+			// Build rich test pet with skills, equips, reborn, job, potential, amity
+			PetData richPet = new PetData();
+			richPet.NpcID = 23001;
+			richPet.Name = "RocaTest";
+			richPet.Level = 65;
+			richPet.TotalExp = 1234567L;
+			richPet.CurHP = 880;
+			richPet.CurSP = 420;
+			richPet.Str = 41;
+			richPet.Con = 52;
+			richPet.Int = 63;
+			richPet.Wis = 74;
+			richPet.Agi = 85;
+			richPet.Element = Affinity.Fire;
+			richPet.Amity = 93;
+			richPet.Reborn = true;
+			richPet.Job = 3;
+			richPet.Potential = 7;
+			richPet.SkillPoints = 19;
+			richPet.SkillIDs[0] = 11001; richPet.SkillLvs[0] = 5; richPet.SkillExps[0] = 200;
+			richPet.SkillIDs[1] = 11002; richPet.SkillLvs[1] = 8; richPet.SkillExps[1] = 350;
+			richPet.EquipIds[0] = 21001; richPet.EquipDamages[0] = 4; richPet.EquipSockets[0] = 34011; richPet.EquipForges[0] = 5; richPet.EquipBombIds[0] = 2; richPet.EquipSewIds[0] = 21002;
+			richPet.EquipIds[2] = 22156; richPet.EquipDamages[2] = 12; richPet.EquipSockets[2] = 34012; richPet.EquipForges[2] = 7; richPet.EquipBombIds[2] = 1; richPet.EquipSewIds[2] = 21601;
+			Assert(p1.AddPet(richPet, false), "197b Added richPet to p1 slot 1");
+			Assert(p1.SetActivePet(1, false) && p1.ActivePetSlot == 1, "197b Set richPet active in slot 1");
+
+			// 2) Deposit via C->S AC 62, 43: active pet auto-rested, exact 329B petRecord verified
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDep = new RecievePacket(new byte[] { 244, 68, 5, 0, 62, 43, petFurn1.index, 0, 1 });
+				rpDep.Unpack8();
+				ac62.ProcessPkt(p1, rpDep);
+			}
+			List<byte[]> depPkts = DrainOutgoingPackets(p1);
+			Assert(p1.ActivePetSlot == 0 && p1.GetPet(1) == null, "197c Active pet auto-rested and removed from party");
+			byte assignedGlobalIdx = 0;
+			Assert(depPkts.Exists(delegate(byte[] b)
+			{
+				if (b == null || b.Length != 339 || b[4] != 62 || b[5] != 43) return false;
+				if (BitConverter.ToUInt16(b, 6) != petFurn1.index || b[8] != 1 || b[9] < 1 || b[9] > 6) return false;
+				int r = 10; // petRecord start
+				if (BitConverter.ToUInt16(b, r + 0x00) != 23001) return false;
+				if (b[r + 0x02] != 8 || Encoding.ASCII.GetString(b, r + 0x03, 8) != "RocaTest") return false;
+				if (BitConverter.ToUInt16(b, r + 0x0d) != 880 || BitConverter.ToUInt16(b, r + 0x0f) != 420) return false;
+				if (BitConverter.ToUInt16(b, r + 0x11) != 41 || BitConverter.ToUInt16(b, r + 0x13) != 52
+					|| BitConverter.ToUInt16(b, r + 0x15) != 63 || BitConverter.ToUInt16(b, r + 0x17) != 85
+					|| BitConverter.ToUInt16(b, r + 0x19) != 74) return false;
+				if (b[r + 0x1b] != 65 || BitConverter.ToUInt32(b, r + 0x1c) != 1234567u) return false;
+				if (BitConverter.ToUInt16(b, r + 0x20) != 19 || b[r + 0x22] != 93 || b[r + 0x23] != 1) return false;
+				if (BitConverter.ToUInt16(b, r + 0x29) != 11001 || b[r + 0x2d] != 5) return false;
+				if (BitConverter.ToUInt16(b, r + 0x2e) != 11002 || b[r + 0x32] != 8) return false;
+				int eq0 = r + 0x5a;
+				int eq2 = r + 0x5a + 2 * 0x22;
+				if (BitConverter.ToUInt16(b, eq0) != 21001 || b[eq0 + 0x02] != 4 || BitConverter.ToUInt16(b, eq0 + 0x0a) != 34011
+					|| b[eq0 + 0x14] != 5 || b[eq0 + 0x15] != 2 || BitConverter.ToUInt16(b, eq0 + 0x16) != 21002) return false;
+				if (BitConverter.ToUInt16(b, eq2) != 22156 || b[eq2 + 0x02] != 12 || BitConverter.ToUInt16(b, eq2 + 0x0a) != 34012
+					|| b[eq2 + 0x14] != 7 || b[eq2 + 0x15] != 1 || BitConverter.ToUInt16(b, eq2 + 0x16) != 21601) return false;
+				if (b[r + 0x126] != 1 || b[r + 0x12a] != 7 || b[r + 0x12d] != 3 || b[r + 0x12e] != (byte)Affinity.Fire) return false;
+				assignedGlobalIdx = b[9];
+				return true;
+			}), "197c C->S 62,43 emitted exact 339B wire (329B petRecord) matching all 0x149 offsets");
+
+			// 3) Pickup guard blocks AC 62, 2 when pet furniture has stored pet
+			Assert(p1.Tent.HasPetFurniturePets(petFurn1.index), "197d HasPetFurniturePets true");
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpPick = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 2, petFurn1.index, 0 });
+				rpPick.Unpack8();
+				ac62.ProcessPkt(p1, rpPick);
+			}
+			Assert(p1.Tent.GetFurnitureByIndex(petFurn1.index) != null, "197d Pickup of non-empty pet furniture blocked");
+
+			// 4) Fill remaining 5 global slots (total 6) across petFurn2 (2) and petFurn4 (3 of 4); 7th must be rejected
+			for (int k = 0; k < 5; k++)
+			{
+				PetData dummy = new PetData { NpcID = (ushort)(23010 + k), Name = "Pet" + k, Level = (byte)(10 + k), CurHP = 100, CurSP = 50 };
+				byte targetFurn = (k < 2) ? petFurn2.index : petFurn4.index;
+				byte dummySub;
+				byte dummyGlob;
+				Assert(p1.Tent.DepositPetToFurniture(targetFurn, dummy, out dummySub, out dummyGlob), "197e Filled global slot #" + (k + 2));
+			}
+			Assert(p1.Tent.GetStoredPetCount() == 6 && !p1.Tent.CanDepositPetToFurniture(petFurn4.index),
+				"197e Global 6-pet cap enforced across all pet furniture");
+
+			// 5) MariaDB SaveTent -> LoadFinalData & LoadTent round-trip
+			Assert(cdb.SaveTent(cid1, p1.Tent), "197f SaveTent persisted tent_pets");
+			Player pRel1 = CreateTestPlayer(cid1, "P1PetFurnRel1", itemDat);
+			gdb.LoadFinalData(pRel1);
+			PetData loadedPet = pRel1.Tent.GetStoredPet(petFurn1.index, 1);
+			Assert(loadedPet != null && loadedPet.NpcID == 23001 && loadedPet.Name == "RocaTest"
+				&& loadedPet.Level == 65 && loadedPet.TotalExp == 1234567L && loadedPet.Amity == 93
+				&& loadedPet.Reborn && loadedPet.Job == 3 && loadedPet.Potential == 7
+				&& loadedPet.SkillIDs[0] == 11001 && loadedPet.SkillLvs[0] == 5
+				&& loadedPet.EquipIds[2] == 22156 && loadedPet.EquipForges[2] == 7 && loadedPet.EquipSockets[2] == 34012 && loadedPet.EquipSewIds[2] == 21601
+				&& pRel1.Tent.GetStoredPetCount() == 6,
+				"197f LoadFinalData restored all 6 stored pets with full attributes, skills & equips");
+
+			Player pRel2 = CreateTestPlayer(cid1, "P1PetFurnRel2", itemDat);
+			Assert(cdb.LoadTent(cid1, pRel2.Tent) && pRel2.Tent.GetStoredPetCount() == 6,
+				"197f CharacterDataBase.LoadTent restored all 6 stored pets");
+
+			// 6) Owner-only SendCabinetContents sync
+			DrainOutgoingPackets(pRel1);
+			DrainOutgoingPackets(p2);
+			pRel1.Tent.SendCabinetContents(pRel1);
+			pRel1.Tent.SendCabinetContents(p2);
+			List<byte[]> ownerPetSync = DrainOutgoingPackets(pRel1);
+			List<byte[]> visitorPetSync = DrainOutgoingPackets(p2);
+			int count62_43 = 0;
+			for (int i = 0; i < ownerPetSync.Count; i++)
+			{
+				if (ownerPetSync[i] != null && ownerPetSync[i].Length == 339 && ownerPetSync[i][4] == 62 && ownerPetSync[i][5] == 43)
+					count62_43++;
+			}
+			Assert(count62_43 == 6 && visitorPetSync.Count == 0,
+				"197g Owner SendCabinetContents emitted 6x S->C 62,43; visitor received 0");
+
+			// 7) Full party (4 pets) withdrawal rejected cleanly
+			for (int k = 0; k < 4; k++)
+			{
+				p1.AddPet(new PetData { NpcID = (ushort)(24001 + k), Name = "Full" + k, Level = 5, CurHP = 50, CurSP = 20 }, false);
+			}
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpWithFull = new RecievePacket(new byte[] { 244, 68, 5, 0, 62, 44, petFurn1.index, 0, 1 });
+				rpWithFull.Unpack8();
+				ac62.ProcessPkt(p1, rpWithFull);
+			}
+			List<byte[]> withFullPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Tent.GetStoredPet(petFurn1.index, 1) != null
+				&& withFullPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"197h Withdraw rejected with AC 20,8 when player party is full (4/4)");
+
+			// Remove slot 2 (Player.RemovePet compacts remaining pets down to slots 1..3, freeing slot 4) and withdraw richPet via C->S AC 62, 44
+			p1.RemovePet(2, false);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpWith = new RecievePacket(new byte[] { 244, 68, 5, 0, 62, 44, petFurn1.index, 0, 1 });
+				rpWith.Unpack8();
+				ac62.ProcessPkt(p1, rpWith);
+			}
+			List<byte[]> withPkts = DrainOutgoingPackets(p1);
+			Assert(withPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 11 && b[4] == 62 && b[5] == 44
+					&& BitConverter.ToUInt16(b, 6) == petFurn1.index && b[8] == 1 && b[9] == assignedGlobalIdx && b[10] == 4;
+			}), "197i C->S 62,44 emitted S->C 62,44 with dstPetSlot=4");
+			Assert(withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 8 && b[5] == 2; })
+				&& withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 23 && b[5] == 24; }),
+				"197i Withdraw emitted follow-up pet stat (AC 8,2) and equip (AC 23,24) sync packets");
+			PetData restored = p1.GetPet(4);
+			Assert(restored != null && restored.NpcID == 23001 && restored.Name == "RocaTest"
+				&& restored.Amity == 93 && restored.Reborn && restored.Potential == 7
+				&& restored.EquipIds[2] == 22156 && restored.EquipForges[2] == 7 && restored.EquipSockets[2] == 34012 && restored.EquipSewIds[2] == 21601
+				&& !p1.Tent.HasPetFurniturePets(petFurn1.index),
+				"197i Withdrawn pet restored full stats, equips & skills to party slot 4");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 4; s++) { if (p1.GetPet(s) != null) p1.RemovePet(s, false); }
+			for (int i = 0; i < prevP1Pets.Count; i++) p1.AddPet(prevP1Pets[i], false);
+			if (prevActivePet >= 1 && prevActivePet <= 4 && p1.GetPet(prevActivePet) != null) p1.SetActivePet(prevActivePet, false);
+			p1.Tent.LoadItems(prevItems);
+			p1.Tent.LoadCabinetItems(prevCabs);
+			p1.Tent.DeserializeDisplayPlatforms(prevDisp);
+			p1.Tent.DeserializePetFurniture(prevPets);
+			p1.Tent.DeserializeBgm(prevBgm);
+			cdb.SaveTent(cid1, p1.Tent);
+			p1.CurMap = prevMap1;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T198_Tent_JukeboxBgmAC62Sub61(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 198] Tent Jukebox BGM (C->S AC 62,61 <-> S->C AC 62,59,1), Broadcast, Validation & Persistence");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		string prevBgm = p1.Tent.SerializeBgm();
+		IMap prevMap1 = p1.CurMap;
+		IMap prevMap2 = p2.CurMap;
+		GenericMap gm12000 = new GenericMap(12000);
+		try
+		{
+			p1.Tent.DeserializeBgm("");
+			gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+			gm12000.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1220, DstY_Axis = 1200 }, 0);
+			p1.Tent.Open();
+			gm12000.onEnterTent(cid1, p1);
+			gm12000.onEnterTent(cid1, p2);
+			Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+
+			// Helper to build C->S 62, 61 packet
+			byte[] nameBytes = Encoding.ASCII.GetBytes("BGM001.ogg");
+			byte[] setRaw = new byte[4 + 6 + nameBytes.Length];
+			setRaw[0] = 244; setRaw[1] = 68;
+			ushort setBodyLen = (ushort)(6 + nameBytes.Length);
+			setRaw[2] = (byte)(setBodyLen & 0xFF); setRaw[3] = (byte)(setBodyLen >> 8);
+			setRaw[4] = 62; setRaw[5] = 61;
+			setRaw[6] = 5; setRaw[7] = 0; setRaw[8] = 0; setRaw[9] = 0; // trackIdx = 5
+			Buffer.BlockCopy(nameBytes, 0, setRaw, 10, nameBytes.Length);
+
+			// 1) Non-owner visitor rejected with AC 20,8
+			DrainOutgoingPackets(p2);
+			{
+				RecievePacket rpVis = new RecievePacket(setRaw);
+				rpVis.Unpack8();
+				ac62.ProcessPkt(p2, rpVis);
+			}
+			List<byte[]> visRejectPkts = DrainOutgoingPackets(p2);
+			Assert(p1.Tent.BgmTrackIndex == 0 && string.IsNullOrEmpty(p1.Tent.BgmName)
+				&& visRejectPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"198a Non-owner C->S 62,61 rejected with AC 20,8");
+
+			// 2) Invalid BGM name (path traversal / illegal char) rejected
+			byte[] badName = Encoding.ASCII.GetBytes("../evil.ogg");
+			byte[] badRaw = new byte[4 + 6 + badName.Length];
+			badRaw[0] = 244; badRaw[1] = 68;
+			ushort badBodyLen = (ushort)(6 + badName.Length);
+			badRaw[2] = (byte)(badBodyLen & 0xFF); badRaw[3] = (byte)(badBodyLen >> 8);
+			badRaw[4] = 62; badRaw[5] = 61;
+			badRaw[6] = 5;
+			Buffer.BlockCopy(badName, 0, badRaw, 10, badName.Length);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpBad = new RecievePacket(badRaw);
+				rpBad.Unpack8();
+				ac62.ProcessPkt(p1, rpBad);
+			}
+			Assert(p1.Tent.BgmTrackIndex == 0 && string.IsNullOrEmpty(p1.Tent.BgmName),
+				"198b Invalid BGM name rejected");
+
+			// 3) Owner sets BGM -> broadcast S->C 62, 59, 1 to both owner and visitor
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			{
+				RecievePacket rpSet = new RecievePacket(setRaw);
+				rpSet.Unpack8();
+				ac62.ProcessPkt(p1, rpSet);
+			}
+			List<byte[]> setOwnerPkts = DrainOutgoingPackets(p1);
+			List<byte[]> setVisitorPkts = DrainOutgoingPackets(p2);
+			Predicate<byte[]> isBgm59 = delegate(byte[] b)
+			{
+				return b != null && b.Length == 11 + nameBytes.Length
+					&& b[4] == 62 && b[5] == 59 && b[6] == 1
+					&& BitConverter.ToUInt32(b, 7) == 5u
+					&& Encoding.ASCII.GetString(b, 11, nameBytes.Length) == "BGM001.ogg";
+			};
+			Assert(setOwnerPkts.Exists(isBgm59) && setVisitorPkts.Exists(isBgm59),
+				"198c Owner C->S 62,61 broadcast S->C 62,59,1 to both owner and visitor");
+			Assert(p1.Tent.BgmTrackIndex == 5u && p1.Tent.BgmName == "BGM001.ogg",
+				"198c Tent BGM state updated");
+
+			// 4) MariaDB SaveTent -> LoadFinalData & LoadTent round-trip
+			Assert(cdb.SaveTent(cid1, p1.Tent), "198d SaveTent persisted tent_bgm");
+			Player pRel1 = CreateTestPlayer(cid1, "P1BgmRel1", itemDat);
+			gdb.LoadFinalData(pRel1);
+			Assert(pRel1.Tent.BgmTrackIndex == 5u && pRel1.Tent.BgmName == "BGM001.ogg",
+				"198d LoadFinalData restored tent_bgm");
+
+			Player pRel2 = CreateTestPlayer(cid1, "P1BgmRel2", itemDat);
+			Assert(cdb.LoadTent(cid1, pRel2.Tent) && pRel2.Tent.BgmTrackIndex == 5u && pRel2.Tent.BgmName == "BGM001.ogg",
+				"198d CharacterDataBase.LoadTent restored tent_bgm");
+
+			// 5) SendMapInfo syncs BGM to both owner and visitor
+			MethodInfo sendMapInfo = typeof(Tent).GetMethod("SendMapInfo", BindingFlags.Instance | BindingFlags.NonPublic);
+			DrainOutgoingPackets(pRel1);
+			DrainOutgoingPackets(p2);
+			sendMapInfo.Invoke(pRel1.Tent, new object[] { pRel1, false });
+			sendMapInfo.Invoke(pRel1.Tent, new object[] { p2, false });
+			Assert(DrainOutgoingPackets(pRel1).Exists(isBgm59) && DrainOutgoingPackets(p2).Exists(isBgm59),
+				"198e SendMapInfo synced S->C 62,59,1 to both owner and visitor");
+
+			// 6) trackIdx == 0 clears BGM; ResetToDefaults also clears BGM
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpClr = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 61, 0, 0, 0, 0 });
+				rpClr.Unpack8();
+				ac62.ProcessPkt(p1, rpClr);
+			}
+			Assert(p1.Tent.BgmTrackIndex == 0u && string.IsNullOrEmpty(p1.Tent.BgmName),
+				"198f C->S 62,61 with trackIdx=0 cleared BGM");
+
+			pRel1.Tent.ResetToDefaults();
+			Assert(pRel1.Tent.BgmTrackIndex == 0u && string.IsNullOrEmpty(pRel1.Tent.BgmName),
+				"198f Tent.ResetToDefaults cleared BGM");
+		}
+		finally
+		{
+			p1.Tent.DeserializeBgm(prevBgm);
+			cdb.SaveTent(cid1, p1.Tent);
+			p1.Tent.Close();
+			gm12000.RemovePlayer(p1);
+			gm12000.RemovePlayer(p2);
+			p1.CurMap = prevMap1;
+			p2.CurMap = prevMap2;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
 		}
 	}
 

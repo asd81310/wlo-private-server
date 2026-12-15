@@ -34,6 +34,7 @@ namespace DataBase
 						}
 						EnsureTentItemsTable();
 						EnsureTentStorageTable();
+						EnsureCharStateTable();
 						_tentWall2Col = wall2Col;
 						_tentSchemaReady = true;
 					}
@@ -53,6 +54,13 @@ namespace DataBase
 				string wall2Col = EnsureTentSchemaOnce();
 				List<TentItem> items = tent.GetItemsSnapshot();
 				Dictionary<byte, Dictionary<byte, InvItem>> cabinets = tent.GetCabinetSnapshot();
+				string displayState = tent.SerializeDisplayPlatforms();
+				string petsState = tent.SerializePetFurniture();
+				string bgmState = tent.SerializeBgm();
+				bool isMy = (ServType == DataBaseTypes.MySQl);
+				string stateUpsertSql = isMy
+					? "INSERT INTO charstate (charID, stateKey, stateVal) VALUES (@cid, @k, @v) ON DUPLICATE KEY UPDATE stateVal = @v;"
+					: "INSERT OR REPLACE INTO charstate (charID, stateKey, stateVal) VALUES (@cid, @k, @v);";
 				RunInTransaction(delegate(DbConnection conn, DbTransaction tx)
 				{
 					int rows = ExecuteNonQueryInTx(conn, tx,
@@ -128,12 +136,34 @@ namespace DataBase
 							}
 						}
 					}
+					SaveTentCharStateInTx(conn, tx, stateUpsertSql, charID, "tent_display", displayState);
+					SaveTentCharStateInTx(conn, tx, stateUpsertSql, charID, "tent_pets", petsState);
+					SaveTentCharStateInTx(conn, tx, stateUpsertSql, charID, "tent_bgm", bgmState);
 				});
 				return true;
 			}
 			catch
 			{
 				return false;
+			}
+		}
+
+		private void SaveTentCharStateInTx(DbConnection conn, DbTransaction tx, string upsertSql, uint charID, string key, string val)
+		{
+			if (string.IsNullOrEmpty(val))
+			{
+				ExecuteNonQueryInTx(conn, tx,
+					"DELETE FROM charstate WHERE charID = @cid AND stateKey = @k;",
+					new DbParam("@cid", charID),
+					new DbParam("@k", key));
+			}
+			else
+			{
+				ExecuteNonQueryInTx(conn, tx,
+					upsertSql,
+					new DbParam("@cid", charID),
+					new DbParam("@k", key),
+					new DbParam("@v", val));
 			}
 		}
 
@@ -295,6 +325,36 @@ namespace DataBase
 					}
 				}
 				tent.LoadCabinetItems(cabMap);
+				try
+				{
+					DataTable sdt = GetDataTable(
+						"SELECT stateKey, stateVal FROM charstate WHERE charID = @cid AND stateKey IN ('tent_display', 'tent_pets', 'tent_bgm')",
+						new DbParam("@cid", charID));
+					if (sdt != null && sdt.Rows.Count > 0)
+					{
+						for (int i = 0; i < sdt.Rows.Count; i++)
+						{
+							DataRow srow = sdt.Rows[i];
+							string sk = (srow["stateKey"] != null && srow["stateKey"] != DBNull.Value) ? srow["stateKey"].ToString() : null;
+							string sv = (srow["stateVal"] != null && srow["stateVal"] != DBNull.Value) ? srow["stateVal"].ToString() : "";
+							if (string.Equals(sk, "tent_display", StringComparison.OrdinalIgnoreCase))
+							{
+								tent.DeserializeDisplayPlatforms(sv);
+							}
+							else if (string.Equals(sk, "tent_pets", StringComparison.OrdinalIgnoreCase))
+							{
+								tent.DeserializePetFurniture(sv);
+							}
+							else if (string.Equals(sk, "tent_bgm", StringComparison.OrdinalIgnoreCase))
+							{
+								tent.DeserializeBgm(sv);
+							}
+						}
+					}
+				}
+				catch
+				{
+				}
 				return true;
 			}
 			catch

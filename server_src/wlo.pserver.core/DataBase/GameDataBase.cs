@@ -38,6 +38,9 @@ namespace DataBase
 			{
 				c.Tent.LoadItems(null);
 				c.Tent.ClearCabinetStorage();
+				c.Tent.DeserializeDisplayPlatforms("");
+				c.Tent.DeserializePetFurniture("");
+				c.Tent.DeserializeBgm("");
 			}
 			DataTable dataTable = GetDataTable("SELECT * FROM inventory WHERE charID = @cid", new DbParam("@cid", c.CharID));
 			try
@@ -435,10 +438,10 @@ namespace DataBase
 			}
 			try
 			{
-				if (c != null && c.CharID > 0 && Player.OnCharStatesLoaded != null)
+				if (c != null && c.CharID > 0)
 				{
 					Dictionary<string, string> loadedStates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-					DataTable stateTbl = GetDataTable("SELECT stateKey, stateVal FROM charstate WHERE charID = " + c.CharID + ";");
+					DataTable stateTbl = GetDataTable("SELECT stateKey, stateVal FROM charstate WHERE charID = @cid;", new DbParam("@cid", c.CharID));
 					if (stateTbl != null)
 					{
 						for (int si = 0; si < stateTbl.Rows.Count; si++)
@@ -450,7 +453,26 @@ namespace DataBase
 							loadedStates[sk] = sv;
 						}
 					}
-					Player.OnCharStatesLoaded(c.CharID, loadedStates);
+					if (c.Tent != null)
+					{
+						string tentVal;
+						if (loadedStates.TryGetValue("tent_display", out tentVal))
+						{
+							c.Tent.DeserializeDisplayPlatforms(tentVal);
+						}
+						if (loadedStates.TryGetValue("tent_pets", out tentVal))
+						{
+							c.Tent.DeserializePetFurniture(tentVal);
+						}
+						if (loadedStates.TryGetValue("tent_bgm", out tentVal))
+						{
+							c.Tent.DeserializeBgm(tentVal);
+						}
+					}
+					if (Player.OnCharStatesLoaded != null)
+					{
+						Player.OnCharStatesLoaded(c.CharID, loadedStates);
+					}
 				}
 			}
 			catch
