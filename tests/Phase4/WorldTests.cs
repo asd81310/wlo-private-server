@@ -3123,4 +3123,107 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T199_World_CanisterAC23Sub208Sync(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 199] Canister & Refill Bottle AC 23,208 UI Sync + AC 23,5/6 Persistence");
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+
+		try
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 1. Stack of 2 unopened 34337 高級補血罐 (20000 HP each) -> opening splits to slot 2 and emits AC 23,208,3
+			PhxItemInfo canInfo = itemDat.GetItemByID(34337);
+			if (canInfo == null || canInfo.ItemID == 0) { canInfo = new PhxItemInfo(); canInfo.ItemID = 34337; canInfo.ItemType = 25; }
+			InvItem canStack = new InvItem();
+			canStack.CopyFrom(canInfo);
+			canStack.Ammt = 2;
+			canStack.Charge = 0;
+			Assert(p1.Inv.AddItem(canStack, 1, false) == 2, "199a Placed stack of 2x 34337 at slot 1");
+
+			p1.CurHP = Math.Max(1, p1.FullHP - 300);
+			int expectedUsed = p1.FullHP - p1.CurHP;
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, 1, 34337, 0), "199a Used stacked 34337");
+			List<byte[]> pkts1 = DrainOutgoingPackets(p1);
+
+			Assert(p1.Inv[1].ItemID == 34337 && p1.Inv[1].Ammt == 1 && p1.Inv[1].Charge == 0,
+				"199a Slot 1 retains 1 full unopened 34337");
+			Assert(p1.Inv[2].ItemID == 34337 && p1.Inv[2].Ammt == 1 && p1.Inv[2].Charge == 20000 - expectedUsed,
+				"199a Slot 2 holds opened 34337 with exact Charge");
+
+			byte[] sync1 = pkts1.Find(delegate(byte[] b) { return b.Length >= 12 && b[4] == 23 && b[5] == 208 && b[6] == 3 && b[7] == 2; });
+			Assert(sync1 != null, "199a Emitted S->C AC 23,208,3 for split opened canister at slot 2");
+			uint sentUsed1 = BitConverter.ToUInt32(sync1, 8);
+			Assert(sentUsed1 == (uint)expectedUsed,
+				"199a AC 23,208,3 reported usedAmount=" + expectedUsed + " (got " + sentUsed1 + ")");
+
+			// 2. Use opened canister in slot 2 again -> emits AC 23,208,3 with cumulative usedAmount
+			p1.CurHP = Math.Max(1, p1.FullHP - 150);
+			int extraUsed = p1.FullHP - p1.CurHP;
+			int cumUsed = expectedUsed + extraUsed;
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, 2, 34337, 0), "199b Used opened 34337 at slot 2");
+			List<byte[]> pkts2 = DrainOutgoingPackets(p1);
+			byte[] sync2 = pkts2.Find(delegate(byte[] b) { return b.Length >= 12 && b[4] == 23 && b[5] == 208 && b[6] == 3 && b[7] == 2; });
+			Assert(sync2 != null && BitConverter.ToUInt32(sync2, 8) == (uint)cumUsed,
+				"199b Second use emitted AC 23,208,3 with cumulative usedAmount=" + cumUsed);
+
+			// 3. AC 23,5 login packet packs usedAmount into nVal[2..5] (+7..+10 of each 31B entry)
+			byte[] ac23_5 = p1.Inv.GetAC23_5();
+			Assert(ac23_5 != null && ac23_5.Length >= 6 + 62, "199c GetAC23_5 serialized both slots");
+			// Header 4B + AC 2B = 6B; slot 1 = 31B (offset 6..36), slot 2 = 31B (offset 37..67)
+			// Inside 31B entry: [0]=slot, [1..2]=itemId, [3]=ammt, [4]=dmg, [5..30]=nVal[0..25] => nVal[2..5] at +7..+10
+			uint slot1UsedIn23_5 = BitConverter.ToUInt32(ac23_5, 6 + 7);
+			uint slot2UsedIn23_5 = BitConverter.ToUInt32(ac23_5, 6 + 31 + 7);
+			Assert(slot1UsedIn23_5 == 0u, "199c Unopened slot 1 has used=0 in AC 23,5");
+			Assert(slot2UsedIn23_5 == (uint)cumUsed,
+				"199c Opened slot 2 has used=" + cumUsed + " in AC 23,5 (got " + slot2UsedIn23_5 + ")");
+
+			// 4. Refill bottle 34298 補血填充瓶 emits AC 23,208,2,3 with remainingCharge (not usedAmount)
+			PhxItemInfo refillInfo = itemDat.GetItemByID(34298);
+			if (refillInfo == null || refillInfo.ItemID == 0) { refillInfo = new PhxItemInfo(); refillInfo.ItemID = 34298; refillInfo.ItemType = 25; }
+			InvItem refillItem = new InvItem();
+			refillItem.CopyFrom(refillInfo);
+			refillItem.Ammt = 1;
+			refillItem.Charge = 0;
+			DrainOutgoingPackets(p1);
+			Assert(p1.Inv.AddItem(refillItem, 3, true) == 1, "199d Added 34298 at slot 3");
+			List<byte[]> pktsAddRefill = DrainOutgoingPackets(p1);
+			byte[] syncRefillAdd = pktsAddRefill.Find(delegate(byte[] b) { return b.Length >= 12 && b[4] == 23 && b[5] == 208 && b[6] == 2 && b[7] == 3; });
+			Assert(syncRefillAdd != null && BitConverter.ToUInt32(syncRefillAdd, 8) == 2000000u,
+				"199d Adding 34298 immediately synced AC 23,208,2,3 = 2000000");
+
+			p1.CurHP = Math.Max(1, p1.FullHP - 200);
+			int refillUsed = p1.FullHP - p1.CurHP;
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, 3, 34298, 0), "199d Used 34298 at slot 3");
+			List<byte[]> pktsUseRefill = DrainOutgoingPackets(p1);
+			byte[] syncRefillUse = pktsUseRefill.Find(delegate(byte[] b) { return b.Length >= 12 && b[4] == 23 && b[5] == 208 && b[6] == 2 && b[7] == 3; });
+			Assert(syncRefillUse != null && BitConverter.ToUInt32(syncRefillUse, 8) == (uint)(2000000 - refillUsed),
+				"199d Using 34298 synced AC 23,208,2,3 = " + (2000000 - refillUsed));
+
+			// 5. SendCanisterSyncOnLogin emits AC 23,208,3 for slot 2 and AC 23,208,2,3/4 for refill bottles
+			DrainOutgoingPackets(p1);
+			p1.Inv.SendCanisterSyncOnLogin();
+			List<byte[]> pktsLogin = DrainOutgoingPackets(p1);
+			byte[] loginSlot2 = pktsLogin.Find(delegate(byte[] b) { return b.Length >= 12 && b[4] == 23 && b[5] == 208 && b[6] == 3 && b[7] == 2; });
+			byte[] loginHpRef = pktsLogin.Find(delegate(byte[] b) { return b.Length >= 12 && b[4] == 23 && b[5] == 208 && b[6] == 2 && b[7] == 3; });
+			byte[] loginSpRef = pktsLogin.Find(delegate(byte[] b) { return b.Length >= 12 && b[4] == 23 && b[5] == 208 && b[6] == 2 && b[7] == 4; });
+			Assert(loginSlot2 != null && BitConverter.ToUInt32(loginSlot2, 8) == (uint)cumUsed,
+				"199e SendCanisterSyncOnLogin synced opened canister slot 2");
+			Assert(loginHpRef != null && BitConverter.ToUInt32(loginHpRef, 8) == (uint)(2000000 - refillUsed),
+				"199e SendCanisterSyncOnLogin synced 34298 HP refill remaining");
+			Assert(loginSpRef != null && BitConverter.ToUInt32(loginSpRef, 8) == 0u,
+				"199e SendCanisterSyncOnLogin synced 34299 SP refill = 0 when absent");
+		}
+		finally
+		{
+			p1.CurHP = p1.FullHP;
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

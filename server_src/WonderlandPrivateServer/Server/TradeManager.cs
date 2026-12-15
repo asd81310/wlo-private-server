@@ -241,6 +241,7 @@ namespace Server
 			}
 			List<TradeOfferItem> validated = new List<TradeOfferItem>();
 			List<byte> damages = new List<byte>();
+			List<int> charges = new List<int>();
 			List<ushort> socketIds = new List<ushort>();
 			List<byte> forges = new List<byte>();
 			List<byte> bombIds = new List<byte>();
@@ -316,6 +317,7 @@ namespace Server
 						oi.Qty = qty;
 						validated.Add(oi);
 						damages.Add(inv.Damage);
+						charges.Add(inv.Charge);
 						socketIds.Add(inv.SocketID);
 						forges.Add(inv.Forge);
 						bombIds.Add(inv.BombID);
@@ -343,8 +345,16 @@ namespace Server
 					offerPkt.Pack16(validated[i].ItemID);
 					offerPkt.Pack8(validated[i].Qty);
 					offerPkt.Pack8(damages[i]);
-					// 26B tail matching Inventory.GetAC23_5: [8..9]=SocketID, [18]=Forge, [19]=BombID, [20..21]=SewID
+					// 26B tail matching Inventory.GetAC23_5: [2..5]=CanisterUsed, [8..9]=SocketID, [18]=Forge, [19]=BombID, [20..21]=SewID
 					byte[] tail = new byte[26];
+					uint canUsed = Game.Code.Inventory.GetCanisterUsedAmount(validated[i].ItemID, charges[i]);
+					if (canUsed > 0u)
+					{
+						tail[2] = (byte)(canUsed & 0xFF);
+						tail[3] = (byte)((canUsed >> 8) & 0xFF);
+						tail[4] = (byte)((canUsed >> 16) & 0xFF);
+						tail[5] = (byte)((canUsed >> 24) & 0xFF);
+					}
 					ushort sock = socketIds[i];
 					tail[8] = (byte)(sock & 0xFF);
 					tail[9] = (byte)((sock >> 8) & 0xFF);

@@ -570,8 +570,15 @@ namespace Server
 			src.Send(Tools.FromFormat("bbbw", 23, 162, 2, 0));
 			src.Send(Tools.FromFormat("bbd", 26, 10, 0));
 			src.Send(Tools.FromFormat("bbw", 23, 204, 1));
-			src.Send(Tools.FromFormat("bbbbd", 23, 208, 2, 3, 0));
-			src.Send(Tools.FromFormat("bbbbd", 23, 208, 2, 4, 0));
+			if (src.Inv != null)
+			{
+				src.Inv.SendCanisterSyncOnLogin();
+			}
+			else
+			{
+				src.Send(Tools.FromFormat("bbbbd", 23, 208, 2, 3, 0));
+				src.Send(Tools.FromFormat("bbbbd", 23, 208, 2, 4, 0));
+			}
 			src.Send(Tools.FromFormat("bb", 1, 11));
 			src.Send(Tools.FromFormat("bbbbbb", 15, 19, 4, 6, 9, 94));
 			src.Send(new SendPacket(new byte[23]

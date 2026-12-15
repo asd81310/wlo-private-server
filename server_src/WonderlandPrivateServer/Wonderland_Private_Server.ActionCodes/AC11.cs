@@ -9,9 +9,6 @@ namespace Wonderland_Private_Server.ActionCodes
 {
 	public class AC11 : AC
 	{
-		private static readonly Random _rng = new Random();
-		private static readonly object _rngLock = new object();
-
 		public override int ID
 		{
 			get { return 11; }
@@ -72,7 +69,7 @@ namespace Wonderland_Private_Server.ActionCodes
 						return;
 					}
 					ushort mapId = (ushort)rawMapId;
-					if (BattleManager.IsSafeMap(mapId))
+					if (mapId == 63507)
 					{
 						return;
 					}
@@ -123,12 +120,7 @@ namespace Wonderland_Private_Server.ActionCodes
 							if (mobOnMap)
 							{
 								System.Collections.Generic.List<DataFiles.NpcInfo> mobs = new System.Collections.Generic.List<DataFiles.NpcInfo>();
-								int cnt;
-								lock (_rngLock)
-								{
-									cnt = _rng.Next(1, 4);
-								}
-								for (int i = 0; i < cnt; i++) mobs.Add(mob);
+								mobs.Add(mob);
 								BattleManager.StartWildBattle(p, mobs, 140);
 							}
 						}

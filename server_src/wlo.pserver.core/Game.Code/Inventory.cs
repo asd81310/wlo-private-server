@@ -486,6 +486,12 @@ namespace Game.Code
 					if (placedHere > 0 && sendData && owner != null)
 					{
 						SendAddItemPacket(item, placedHere);
+						int placedCanMax;
+						if (item.Charge > 0 && item.ItemID != 34298 && item.ItemID != 34299 && TryGetCanisterMaxCharge(item.ItemID, out placedCanMax))
+						{
+							uint placedUsed = (uint)Math.Max(0, placedCanMax - item.Charge);
+							owner.Send(Tools.FromFormat("bbbbd", 23, 208, 3, b, placedUsed));
+						}
 					}
 					if (remaining <= 0 || at != 0)
 					{
@@ -494,6 +500,81 @@ namespace Game.Code
 				}
 				return totalPlaced;
 			}
+		}
+
+		public static bool TryGetCanisterMaxCharge(ushort itemId, out int maxCharge)
+		{
+			switch (itemId)
+			{
+				case 34330: case 34331: maxCharge = 5000; return true;
+				case 34281: case 34282: case 34335: case 34336: maxCharge = 10000; return true;
+				case 34283: case 34284: case 34337: case 34338: maxCharge = 20000; return true;
+				case 34285: case 34286: case 34339: case 34340: maxCharge = 30000; return true;
+				case 34298: case 34299: maxCharge = 2000000; return true;
+				default: maxCharge = 0; return false;
+			}
+		}
+
+		public static uint GetCanisterUsedAmount(ushort itemId, int charge)
+		{
+			if (charge <= 0 || itemId == 34298 || itemId == 34299)
+			{
+				return 0u;
+			}
+			int maxCharge;
+			if (!TryGetCanisterMaxCharge(itemId, out maxCharge) || maxCharge <= 0)
+			{
+				return 0u;
+			}
+			return (uint)Math.Max(0, maxCharge - charge);
+		}
+
+		public void SendCanisterSyncOnLogin()
+		{
+			if (owner == null) return;
+			uint hpRefillRem = 0u;
+			uint spRefillRem = 0u;
+			bool foundHpRefill = false;
+			bool foundSpRefill = false;
+			List<KeyValuePair<byte, uint>> openedSlots = new List<KeyValuePair<byte, uint>>();
+			lock (mylock)
+			{
+				for (byte b = 1; b < 51; b++)
+				{
+					InvItem it = this[b];
+					if (it == null || it.ItemID == 0 || it.Ammt == 0) continue;
+					if (it.ItemID == 34298)
+					{
+						if (!foundHpRefill)
+						{
+							foundHpRefill = true;
+							hpRefillRem = (uint)(it.Charge > 0 ? it.Charge : 2000000);
+						}
+					}
+					else if (it.ItemID == 34299)
+					{
+						if (!foundSpRefill)
+						{
+							foundSpRefill = true;
+							spRefillRem = (uint)(it.Charge > 0 ? it.Charge : 2000000);
+						}
+					}
+					else if (it.Charge > 0)
+					{
+						uint used = GetCanisterUsedAmount(it.ItemID, it.Charge);
+						if (used > 0u)
+						{
+							openedSlots.Add(new KeyValuePair<byte, uint>(b, used));
+						}
+					}
+				}
+			}
+			for (int i = 0; i < openedSlots.Count; i++)
+			{
+				owner.Send(Tools.FromFormat("bbbbd", 23, 208, 3, openedSlots[i].Key, openedSlots[i].Value));
+			}
+			owner.Send(Tools.FromFormat("bbbbd", 23, 208, 2, 3, hpRefillRem));
+			owner.Send(Tools.FromFormat("bbbbd", 23, 208, 2, 4, spRefillRem));
 		}
 
 		private void SendAddItemPacket(Item item, byte qty)
@@ -507,6 +588,14 @@ namespace Game.Code
 			byte[] extra = new byte[26];
 			extra[0] = 0;
 			extra[1] = item.Damage;
+			uint canUsed = GetCanisterUsedAmount(item.ItemID, item.Charge);
+			if (canUsed > 0u)
+			{
+				extra[4] = (byte)(canUsed & 0xFF);
+				extra[5] = (byte)((canUsed >> 8) & 0xFF);
+				extra[6] = (byte)((canUsed >> 16) & 0xFF);
+				extra[7] = (byte)((canUsed >> 24) & 0xFF);
+			}
 			extra[10] = (byte)(item.SocketID & 0xFF);
 			extra[11] = (byte)(item.SocketID >> 8);
 			extra[20] = item.Forge;
@@ -515,6 +604,12 @@ namespace Game.Code
 			extra[23] = (byte)(item.SewID >> 8);
 			sendPacket.PackArray(extra);
 			owner.Send(sendPacket);
+			if (item.ItemID == 34298 || item.ItemID == 34299)
+			{
+				byte refillSub = (item.ItemID == 34298) ? (byte)3 : (byte)4;
+				uint refillRem = (uint)(item.Charge > 0 ? item.Charge : 2000000);
+				owner.Send(Tools.FromFormat("bbbbd", 23, 208, 2, refillSub, refillRem));
+			}
 		}
 
 		public bool CanAddBatch(IEnumerable<KeyValuePair<ushort, int>> entries)
@@ -1032,6 +1127,14 @@ namespace Game.Code
 							sendPacket.Pack8(this[b].Ammt);
 							sendPacket.Pack8(this[b].Damage);
 							byte[] nVal = new byte[26];
+							uint canUsed = GetCanisterUsedAmount(this[b].ItemID, this[b].Charge);
+							if (canUsed > 0u)
+							{
+								nVal[2] = (byte)(canUsed & 0xFF);
+								nVal[3] = (byte)((canUsed >> 8) & 0xFF);
+								nVal[4] = (byte)((canUsed >> 16) & 0xFF);
+								nVal[5] = (byte)((canUsed >> 24) & 0xFF);
+							}
 							nVal[8] = (byte)(this[b].SocketID & 0xFF);
 							nVal[9] = (byte)(this[b].SocketID >> 8);
 							nVal[18] = this[b].Forge;

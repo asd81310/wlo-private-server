@@ -3530,6 +3530,7 @@ namespace Server
 				int availableCharge = isOpened ? srcCan.Charge : canMaxCharge;
 				int actualUsed = Math.Min(needed, availableCharge);
 				int remainingCharge = availableCharge - actualUsed;
+				byte activeCanSlot = slot;
 
 				if (isOpened)
 				{
@@ -3593,6 +3594,7 @@ namespace Server
 						splitMovePkt.Pack8(1);
 						splitMovePkt.Pack8(freeSlot);
 						r.Send(splitMovePkt);
+						activeCanSlot = freeSlot;
 					}
 				}
 
@@ -3621,6 +3623,30 @@ namespace Server
 						r.CurHP = Math.Min(r.FullHP, r.CurHP + actualUsed);
 					}
 					r.Send8_1(false);
+				}
+
+				if (iid == 34298 || iid == 34299)
+				{
+					byte refillSub = (iid == 34298) ? (byte)3 : (byte)4;
+					uint refillSyncVal = (uint)Math.Max(0, remainingCharge);
+					if (remainingCharge <= 0 && r.Inv != null)
+					{
+						for (byte bs = 1; bs <= 50; bs++)
+						{
+							InvItem otherRefill = r.Inv[bs];
+							if (otherRefill != null && otherRefill.ItemID == iid && otherRefill.Ammt > 0)
+							{
+								refillSyncVal = (uint)(otherRefill.Charge > 0 ? otherRefill.Charge : canMaxCharge);
+								break;
+							}
+						}
+					}
+					r.Send(Tools.FromFormat("bbbbd", 23, 208, 2, refillSub, refillSyncVal));
+				}
+				else if (remainingCharge > 0)
+				{
+					uint usedAmount = (uint)Math.Max(0, canMaxCharge - remainingCharge);
+					r.Send(Tools.FromFormat("bbbbd", 23, 208, 3, activeCanSlot, usedAmount));
 				}
 
 				r.Send(Tools.FromFormat("bb", 23, 15));

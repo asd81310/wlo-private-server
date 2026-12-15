@@ -1723,16 +1723,31 @@ static partial class Phase4Tests
 
 			byte[] validSub2 = BuildAC11Sub2Payload(3, synMobId, synClickId);
 
-			// 76b. AC11 sub=2 blocked on SafeMap, Tent, MapID uint overflow, Trade, and truncated payload
-			Assert(BattleManager.IsSafeMap(safeMapId), "76b: Map 12000 is confirmed safe map");
+			// 76b. AC11 sub=2 allowed on town safe map (spawns exactly 1 NPC), blocked on Tent, MapID uint overflow, Trade, and truncated payload
+			Assert(BattleManager.IsSafeMap(safeMapId), "76b: Map 12000 is confirmed safe map (no random step encounters)");
 			p1.CurMap = new GenericMap(safeMapId);
 			ac11.ProcessPkt(p1, BuildPacketForHandler(11, validSub2));
-			Assert(!BattleManager.IsInBattle(cid1), "76b: AC11 sub=2 blocked on safe map 12000");
+			Assert(BattleManager.IsInBattle(cid1), "76b: AC11 sub=2 manual NPC PK succeeds on town map 12000");
+			{
+				object sessDictTown = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+				MethodInfo tryGetTown = sessDictTown.GetType().GetMethod("TryGetValue");
+				object[] gArgsTown = new object[] { cid1, null };
+				Assert((bool)tryGetTown.Invoke(sessDictTown, gArgsTown) && gArgsTown[1] != null, "76b: Retrieved town PK session");
+				object townMobsObj = gArgsTown[1].GetType().GetField("Mobs").GetValue(gArgsTown[1]);
+				int townMobCount = (int)townMobsObj.GetType().GetProperty("Count").GetValue(townMobsObj, null);
+				Assert(townMobCount == 1, "76b: AC11 sub=2 PK spawns exactly 1 clicked NPC (got " + townMobCount + ")");
+			}
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
 
 			Tent tentMap = new Tent(p1);
 			p1.CurMap = tentMap;
 			ac11.ProcessPkt(p1, BuildPacketForHandler(11, validSub2));
 			Assert(!BattleManager.IsInBattle(cid1), "76b: AC11 sub=2 blocked inside Tent (MapType.Tent)");
+
+			p1.CurMap = new GenericMap(63507);
+			ac11.ProcessPkt(p1, BuildPacketForHandler(11, validSub2));
+			Assert(!BattleManager.IsInBattle(cid1), "76b: AC11 sub=2 blocked on Tent mapId 63507");
 
 			// uint MapID overflow guard: (ushort)(65536u + synMapId) would wrap to synMapId if unchecked
 			GameMap overflowMap = new GameMap();

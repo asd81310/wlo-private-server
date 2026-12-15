@@ -659,6 +659,14 @@ namespace Wonderland_Private_Server.ActionCodes
 						sendPacket.Pack8(item.Ammt);
 						sendPacket.Pack8(item.Damage);
 						byte[] nVal = new byte[26];
+						uint canUsed = Game.Code.Inventory.GetCanisterUsedAmount(item.ItemID, item.Charge);
+						if (canUsed > 0u)
+						{
+							nVal[2] = (byte)(canUsed & 0xFF);
+							nVal[3] = (byte)((canUsed >> 8) & 0xFF);
+							nVal[4] = (byte)((canUsed >> 16) & 0xFF);
+							nVal[5] = (byte)((canUsed >> 24) & 0xFF);
+						}
 						nVal[8] = (byte)(item.SocketID & 0xFF);
 						nVal[9] = (byte)(item.SocketID >> 8);
 						nVal[18] = item.Forge;

@@ -109,9 +109,13 @@
 - **S→C `sub = 2`**（`0x006d99a0` → `FUN_007ca9d4`）：`"bbWb", 23, 2, clickId(2), 1` — 隱藏／移除地圖上的地上撿取物 `clickId`（注意是 `clickId` 而非 `itemId`）。
 - **S→C `sub = 3`**（`0x006d99b4` → `FUN_007ca6b0`）：`23, 3, clickId(2), x(2), y(2), itemId(4)` — 重生／顯示地圖上的地上撿取物。
 - **S→C `sub = 5` / `6` / `11`（道具延伸欄位）**：
-  - `23, 5`（31B/格，`FUN_007cac78`）：`+5 Forge(1), +6 BombID(1), +13..+14 SocketID(2), +25..+26 SewID(2)`。
-  - `23, 6`（29B，`FUN_007ca060`）：`+4 Damage(1), +5 Forge(1), +6 BombID(1), +13..+14 SocketID(2), +25..+26 SewID(2)`。
+  - `23, 5`（31B/格，`FUN_007cac78`）：`+5..+6` 保留、`+7..+10`（`nVal[2..5]`）對應 `InvItem+0x20`（一般補血／補魔罐 `34281..34286`/`34330..34331`/`34335..34340` 已使用容量 `maxCharge - remainingCharge`）、`+13..+14`（`nVal[8..9]`）`SocketID(2)`、`+23`（`nVal[18]`）`Forge(1)`、`+24`（`nVal[19]`）`BombID(1)`、`+25..+26`（`nVal[20..21]`）`SewID(2)`。
+  - `23, 6`（29B，`FUN_007ca060`）：`+4 Damage(1)`、`+7..+10`（`extra[4..7]`）`InvItem+0x20`（補血／補魔罐已使用容量）、`+13..+14`（`extra[10..11]`）`SocketID(2)`、`+23`（`extra[20]`）`Forge(1)`、`+24`（`extra[21]`）`BombID(1)`、`+25..+26`（`extra[22..23]`）`SewID(2)`。
   - `23, 11`（20B/件，`FUN_007f659c`）：`ItemID(2), Damage(1), Forge(1), BombID(1), SocketID(2), ..., SewID(2)`。
+- **S→C `sub = 208`（`0xD0`, `0x006dc6be` → `FUN_008458f8`，補血／補魔罐與填充瓶容量同步）**：
+  - `"bbbbd", 23, 208, 1, bagSlot(1..50), deltaUsed(4 LE)`：累加已使用容量至 `BagUI[slot]+0xe0` 與 `InvItem[slot]+0x20` 並播 `wav0152`、清 `Player+0x5638=0`。
+  - `"bbbbd", 23, 208, 3, bagSlot(1..50), totalUsed(4 LE)`：直接設定一般補血／補魔罐已使用容量 `maxCharge - remainingCharge`（客戶端 `FUN_0066b818` 顯示 `(maxCharge - totalUsed)/maxCharge`）。
+  - `"bbbbd", 23, 208, 2, type(1=HP有聲|2=SP有聲|3=HP靜音|4=SP靜音), remaining(4 LE)`：直接設定 `34298 補血填充瓶`（`Player+0x5758`）與 `34299 補魔填充瓶`（`Player+0x575c`）剩餘容量（客戶端顯示 `remaining/2000000`）。
 - **S→C `sub = 9`**（`0x006d9a2e` → `FUN_007c82f0`）：`"bbbb", 23, 9, slot, qty` — 自客戶端背包扣除指定格數量。
 - **S→C `sub = 13`**（`0x006d9a7e` → `FUN_0060d9c8`）：`23, 13, itemId(2), qty(1), invSlot(1)`（拒絕／無匹配／滿包時只送 `23, 13`，必要時搭配 `23, 15` 解鎖；鍊金降階失敗仍產出合法低階成品並送完整 `23, 13` 與聊天提示）。
 - **S→C `sub = 26`**（`0x006d9e94` → `FUN_007cb17c`）：`"bbWb", 23, 26, itemId, 1` — 顯示丟棄提示訊息（末位為 `1` 才顯示）。
@@ -192,7 +196,8 @@
 - **S→C `64, 1`**：`64, 1, queueSlot(1), outputItemId(2), remainingMs(4), batchQty(1)`（寫入製造佇列）。
 - **S→C `64, 2 / 3 / 4 / 5 / 11`**：`64, 2, queueSlot(1)` 開始製作、`64, 3, queueSlot(1)` 暫停、`64, 4, queueSlot(1)` 完成並提示製作完成、`64, 5, queueSlot(1)` 取消、`64, 11` 解鎖工作台操作（`Player+0x212d = 0`）。
 
-### `AC = 11` 組隊進入／離開戰鬥（Client RECV `0x006d5a66`）
+### `AC = 11` 組隊進入／離開戰鬥與地圖 NPC PK（Client RECV `0x006d5a66` / SEND `0x006b7dfc`）
+- **C→S `11, 2`**（`0x006b7fa7`）：`11, 2, kind(1), targetId(4 LE), clickId(2 LE)` — `kind=3` 為地圖點擊 NPC PK（允許於城鎮安全圖如 `12000` 克蘭村對非道具類 NPC 單挑，僅禁止帳篷 `MapType.Tent`/`63507` 與交易／戰鬥中；固定進入與該 1 隻目標 NPC 的戰鬥，不隨機複製多隻）。
 - `S→C 11, 250` 必須為每位參戰者單獨組包並將**該收件者本人排在第一位**：Client `FUN_007853e0` 僅在 `slot[1]` 空閒時將本機玩家放入 `slot 1`（`fighter+0x48 == 1`），而 `FUN_0078fc30`（`RECV 11, 1`）僅在 `fighter+0x48 == 1 && fighter.CharID == selfCharID` 時才觸發 `FUN_00784310` 退出戰鬥場景。
 - `FinishBattle` 先對所有參戰者個別送完 `11, 1`（寵物與玩家）及 `11, 0` 後，再對同地圖非參戰者廣播 `11, 0`。
 
