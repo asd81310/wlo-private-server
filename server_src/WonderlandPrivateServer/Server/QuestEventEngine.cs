@@ -1538,6 +1538,47 @@ namespace Server
 
 				if (ss.dialogPtr == 7)
 				{
+					if (ss.d1 == 13)
+					{
+						List<Wonderland_Private_Server.ActionCodes.AC80.PointShopItem> pointItems =
+							new List<Wonderland_Private_Server.ActionCodes.AC80.PointShopItem>();
+						if (ss.d2 == 1 && ss.d3 > 0)
+						{
+							pointItems.Add(new Wonderland_Private_Server.ActionCodes.AC80.PointShopItem(ss.d3, (uint)(ss.d4 >> 8), 0));
+						}
+						bool foundOpen = (ss.d2 == 2);
+						while (!foundOpen && session.ActionIndex < actions.Count)
+						{
+							EvSubSub next = actions[session.ActionIndex];
+							if (next == null)
+							{
+								session.ActionIndex++;
+								continue;
+							}
+							if (next.dialogPtr == 7 && next.d1 == 13)
+							{
+								session.ActionIndex++;
+								if (next.d2 == 1 && next.d3 > 0)
+								{
+									pointItems.Add(new Wonderland_Private_Server.ActionCodes.AC80.PointShopItem(next.d3, (uint)(next.d4 >> 8), 0));
+								}
+								else if (next.d2 == 2)
+								{
+									foundOpen = true;
+									break;
+								}
+							}
+							else
+							{
+								break;
+							}
+						}
+						session.ShowedInteraction = true;
+						ClearSession(p.CharID);
+						Wonderland_Private_Server.ActionCodes.AC80.SendPointShopOpen(p, pointItems);
+						AC32._lastDialog[p.CharID] = DateTime.Now;
+						return;
+					}
 					session.ShowedInteraction = true;
 					ClearSession(p.CharID);
 					AC20.OpenShop(p, ss);

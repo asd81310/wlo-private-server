@@ -1782,20 +1782,27 @@ static partial class Phase4Tests
 			// 88e. Remaining jump-table stub machines (sub=10,11,12,14,19,21) -> safe 71,sub,2 unlock without deducting
 			//      (sub=16 Flip-Card and sub=20 Poke are now fully implemented and covered in T90)
 			//      and client default-ignored slots (sub=13,15,17,18) -> 20,8 unlock without deducting
-			byte[] stubSubs = new byte[] { 11, 12, 14 };
-			for (int i = 0; i < stubSubs.Length; i++)
+			byte[] marioSubs = new byte[] { 11, 12, 14 };
+			int imBeforeMario = p1.UserAcc.IM;
+			for (int i = 0; i < marioSubs.Length; i++)
 			{
-				byte ssub = stubSubs[i];
+				byte msub = marioSubs[i];
+				ClearBag(p1);
 				DrainOutgoingPackets(p1);
-				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, ssub, 1 });
-				Assert(HasAC71Reply(DrainOutgoingPackets(p1), ssub, 2) && p1.UserAcc.IM == 455,
-					"88e AC71 stub sub=" + ssub + " (with payload) safely unlocked with 71," + ssub + ",2 without deducting IM");
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 1 });
+				List<byte[]> mOut1 = DrainOutgoingPackets(p1);
+				Assert(HasAC71Reply(mOut1, msub, 1) && (HasAC71Reply(mOut1, msub, 3) || HasAC71Reply(mOut1, msub, 4)),
+					"88e AC71 Mario sub=" + msub + " (with payload) emitted 71," + msub + ",1 + 3|4");
 
 				DrainOutgoingPackets(p1);
-				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 2, 0, 71, ssub });
-				Assert(HasAC71Reply(DrainOutgoingPackets(p1), ssub, 2) && p1.UserAcc.IM == 455,
-					"88e AC71 stub sub=" + ssub + " (2-byte packet) safely unlocked with 71," + ssub + ",2 without deducting IM");
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 2, 0, 71, msub });
+				List<byte[]> mOut2 = DrainOutgoingPackets(p1);
+				Assert(HasAC71Reply(mOut2, msub, 1) && (HasAC71Reply(mOut2, msub, 3) || HasAC71Reply(mOut2, msub, 4)),
+					"88e AC71 Mario sub=" + msub + " (2-byte packet) emitted 71," + msub + ",1 + 3|4");
 			}
+			p1.UserAcc.IM = imBeforeMario;
+			udb.UpdateUser(p1.UserAcc.DataBaseID, null, imBeforeMario);
+			ClearBag(p1);
 
 			byte[] ignoredSubs = new byte[] { 13, 15, 17, 18 };
 			for (int i = 0; i < ignoredSubs.Length; i++)
@@ -3852,15 +3859,17 @@ static partial class Phase4Tests
 					"153d Full bag on sub=" + gsub + " returned official full-bag code 71," + gsub + ",5 without deducting IM");
 			}
 
-			// Non-full bag on sub=11/12/14 still returns 71,sub,2
+			// Non-full bag on sub=11/12/14 plays Mario machine and deducts 10 IM each
 			ClearBag(p1);
 			for (int i = 0; i < gameSubs.Length; i++)
 			{
 				byte gsub = gameSubs[i];
 				DrainOutgoingPackets(p1);
 				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, gsub, 1 });
-				Assert(HasAC71Reply(DrainOutgoingPackets(p1), gsub, 2) && p1.UserAcc.IM == 100,
-					"153e Non-full bag on sub=" + gsub + " returned unlock code 71," + gsub + ",2");
+				List<byte[]> gOut = DrainOutgoingPackets(p1);
+				Assert(HasAC71Reply(gOut, gsub, 1) && (HasAC71Reply(gOut, gsub, 3) || HasAC71Reply(gOut, gsub, 4))
+					&& p1.UserAcc.IM == 100 - (i + 1) * 10,
+					"153e Non-full bag on sub=" + gsub + " played Mario machine and deducted 10 IM");
 			}
 		}
 		finally
@@ -5076,6 +5085,357 @@ static partial class Phase4Tests
 			p1.DismountPet(false);
 			ClearBag(p1);
 			ClearAllPets(p1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T190_Playground_AC71MarioMachines11_12_14(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 190] AC71 Mario Machines (sub=11/12/14): Prize Pools, IM/Token Play, Full-Bag (71,sub,5) & Insufficient Balance (71,sub,2)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+
+		// 1. Verify all 3 Mario prize tables (11 entries each) & Item.dat validity
+		ushort[] expMario1 = new ushort[] { 32095, 34123, 34116, 34115, 34114, 34112, 34111, 34110, 34109, 34108, 34107 };
+		ushort[] expMario2 = new ushort[] { 30063, 61044, 61039, 61037, 61035, 61033, 61032, 61031, 61030, 61028, 61026 };
+		ushort[] expMario3 = new ushort[] { 30063, 62009, 34152, 21159, 24125, 23132, 34020, 34015, 34016, 32162, 33019 };
+		Assert(AC71.Mario1Prizes.Length == 11 && AC71.Mario2Prizes.Length == 11 && AC71.Mario3Prizes.Length == 11,
+			"190a Mario1Prizes/Mario2Prizes/Mario3Prizes all have 11 entries");
+		List<ushort> allConfigured = new List<ushort>(AC71.GetAllConfiguredPrizeItemIds());
+		for (int i = 0; i < 11; i++)
+		{
+			Assert(AC71.Mario1Prizes[i] == expMario1[i] && AC71.IsValidDatItem(AC71.Mario1Prizes[i]) && allConfigured.Contains(AC71.Mario1Prizes[i]),
+				"190a Mario1Prizes[" + i + "]=" + AC71.Mario1Prizes[i] + " valid and configured");
+			Assert(AC71.Mario2Prizes[i] == expMario2[i] && AC71.IsValidDatItem(AC71.Mario2Prizes[i]) && allConfigured.Contains(AC71.Mario2Prizes[i]),
+				"190a Mario2Prizes[" + i + "]=" + AC71.Mario2Prizes[i] + " valid and configured");
+			Assert(AC71.Mario3Prizes[i] == expMario3[i] && AC71.IsValidDatItem(AC71.Mario3Prizes[i]) && allConfigured.Contains(AC71.Mario3Prizes[i]),
+				"190a Mario3Prizes[" + i + "]=" + AC71.Mario3Prizes[i] + " valid and configured");
+		}
+
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		fiUdb.SetValue(null, udb);
+
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+		int prevIm = (p1.UserAcc != null) ? p1.UserAcc.IM : 0;
+
+		try
+		{
+			uint testUid = 0u;
+			string[] udOut = null;
+			udb.GetUserData("phase4_mall_test", "pw", out testUid, out udOut);
+			udb.UpdateUser(testUid, null, 200);
+			User ua = new User();
+			ua.DataBaseID = testUid;
+			ua.UserName = "phase4_mall_test";
+			ua.IM = 200;
+			fiUa.SetValue(p1, ua);
+			p1.Slot = 1;
+
+			AC71 ac71 = new AC71();
+			AC75 ac75 = new AC75();
+			byte[] subs = new byte[] { 11, 12, 14 };
+			ushort[][] tables = new ushort[][] { AC71.Mario1Prizes, AC71.Mario2Prizes, AC71.Mario3Prizes };
+
+			for (int idx = 0; idx < subs.Length; idx++)
+			{
+				byte msub = subs[idx];
+				ushort[] tbl = tables[idx];
+
+				// 2. Mall Game Room open (AC 75,4) emits 57,1,sub,10000,1
+				DrainOutgoingPackets(p1);
+				RecievePacket openRoom = new RecievePacket(new byte[] { 244, 68, 3, 0, 75, 4, msub });
+				openRoom.Unpack8();
+				ac75.ProcessPkt(p1, openRoom);
+				List<byte[]> roomOut = DrainOutgoingPackets(p1);
+				Assert(roomOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 57 && b[5] == 1 && b[6] == msub; }),
+					"190b AC75,4 opened Game Room Mario sub=" + msub);
+
+				// 3. Play with IM (payMode=1)
+				ClearBag(p1);
+				int imBefore = p1.UserAcc.IM;
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 1 });
+				List<byte[]> imOut = DrainOutgoingPackets(p1);
+				Assert(p1.UserAcc.IM == imBefore - 10 && HasAC71Reply(imOut, msub, 1),
+					"190c Mario sub=" + msub + " payMode=1 deducted 10 IM and emitted 71," + msub + ",1");
+				byte[] resPkt = null;
+				for (int pi = 0; pi < imOut.Count; pi++)
+				{
+					byte[] b = imOut[pi];
+					if (b != null && b.Length >= 12 && b[4] == 71 && b[5] == msub && (b[6] == 3 || b[6] == 4))
+					{
+						resPkt = b;
+						break;
+					}
+				}
+				Assert(resPkt != null, "190c Mario sub=" + msub + " emitted result packet sub2=3|4");
+				byte prizeIdx = resPkt[7];
+				byte r1 = resPkt[8], r2 = resPkt[9], r3 = resPkt[10];
+				Assert(prizeIdx <= 10 && r1 >= 1 && r1 <= 8 && r2 >= 1 && r2 <= 8 && r3 >= 1 && r3 <= 8,
+					"190c Mario sub=" + msub + " valid prizeIdx=" + prizeIdx + " reels=" + r1 + "," + r2 + "," + r3);
+				if (prizeIdx >= 1 && prizeIdx <= 3)
+				{
+					Assert(resPkt[6] == 4 && resPkt.Length == 13 && resPkt[11] == 1 && resPkt[12] == 1,
+						"190c Mario sub=" + msub + " jackpot prizeIdx=" + prizeIdx + " emitted 9-byte payload 71,sub,4");
+				}
+				else
+				{
+					Assert(resPkt[6] == 3 && resPkt.Length == 12 && resPkt[11] == 1,
+						"190c Mario sub=" + msub + " normal prizeIdx=" + prizeIdx + " emitted 8-byte payload 71,sub,3");
+				}
+				ushort expectedPrize = AC71.ResolveSafePrizeItemId(tbl[prizeIdx]);
+				Assert(CountItem(p1, expectedPrize) == 1, "190c Mario sub=" + msub + " granted prize " + expectedPrize);
+
+				// 4. Play with Token (payMode=2)
+				ClearBag(p1);
+				p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 2);
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 2 });
+				List<byte[]> tokOut = DrainOutgoingPackets(p1);
+				Assert(HasAC71Reply(tokOut, msub, 1) && (HasAC71Reply(tokOut, msub, 3) || HasAC71Reply(tokOut, msub, 4)),
+					"190d Mario sub=" + msub + " payMode=2 succeeded");
+
+				// 5. Full bag -> 71,sub,5 without deducting IM
+				ClearBag(p1);
+				for (byte s = 1; s <= 50; s++) p1.Inv.AddItem((ushort)34163, 1);
+				int imBeforeFull = p1.UserAcc.IM;
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 1 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), msub, 5) && p1.UserAcc.IM == imBeforeFull,
+					"190e Mario sub=" + msub + " full bag emitted 71," + msub + ",5 without deducting IM");
+			}
+
+			// 6. Insufficient IM (IM=5) & Insufficient Token -> 71,sub,2
+			ClearBag(p1);
+			p1.UserAcc.IM = 5;
+			udb.UpdateUser(testUid, null, 5);
+			for (int idx = 0; idx < subs.Length; idx++)
+			{
+				byte msub = subs[idx];
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 1 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), msub, 2) && p1.UserAcc.IM == 5,
+					"190f Mario sub=" + msub + " insufficient IM emitted 71," + msub + ",2");
+
+				DrainOutgoingPackets(p1);
+				DispatchRawAC71(ac71, p1, new byte[] { 244, 68, 3, 0, 71, msub, 2 });
+				Assert(HasAC71Reply(DrainOutgoingPackets(p1), msub, 2),
+					"190f Mario sub=" + msub + " insufficient token emitted 71," + msub + ",2");
+			}
+		}
+		finally
+		{
+			ClearBag(p1);
+			if (p1.UserAcc != null) p1.UserAcc.IM = prevIm;
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T191_World_AC80PointShopUpgradeAndAC86LostFound(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 191] AC80 Convenience Store (d1=13) & Level-Up Service (d1=21/23) + AC86 Lost & Found (d1=24)");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		ClearAllPets(p1);
+
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		fiUdb.SetValue(null, udb);
+
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+		int prevIm = (p1.UserAcc != null) ? p1.UserAcc.IM : 0;
+		long prevExp = p1.TotalExp;
+
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.Static | BindingFlags.NonPublic);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		MethodInfo miOpenShop = typeof(AC20).GetMethod("OpenShop", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+		const ushort testMapId = 65491;
+
+		try
+		{
+			uint testUid = 0u;
+			string[] udOut = null;
+			udb.GetUserData("phase4_mall_test", "pw", out testUid, out udOut);
+			udb.UpdateUser(testUid, null, 200);
+			User ua = new User();
+			ua.DataBaseID = testUid;
+			ua.UserName = "phase4_mall_test";
+			ua.IM = 200;
+			fiUa.SetValue(p1, ua);
+			p1.Slot = 1;
+
+			// 1. Setup synthetic map 65491 with d1=13 convenience store shelf (34023 @ 30, 34025 @ 60, 34029 @ 10)
+			EvMap testMap = new EvMap();
+			EvEvent evShop13 = new EvEvent { clickID = 1 };
+			EvSub sub13 = new EvSub { subIndex = 1 };
+			sub13.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 7, d1 = 13, d2 = 1, d3 = 34023, d4 = (ushort)(30 << 8) });
+			sub13.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 7, d1 = 13, d2 = 1, d3 = 34025, d4 = (ushort)(60 << 8) });
+			sub13.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 7, d1 = 13, d2 = 1, d3 = 34029, d4 = (ushort)(10 << 8) });
+			sub13.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 7, d1 = 13, d2 = 2, d3 = 0, d4 = 0 });
+			evShop13.subs.Add(sub13);
+			testMap.events[1] = evShop13;
+			mapsDict[testMapId] = testMap;
+
+			EvNpc shelfNpc = new EvNpc { clickId = 1, npcId = 9991 };
+			shelfNpc.ev.Add(1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, testMapId, 1, shelfNpc), "191a Started d1=13 convenience store interaction");
+			List<byte[]> open13Out = DrainOutgoingPackets(p1);
+			Assert(open13Out.Exists(delegate(byte[] b) { return b.Length >= 28 && b[4] == 80 && b[5] == 1 && b[6] == 3; })
+				&& HasAC20Unlock8(open13Out),
+				"191a d1=13 emitted S->C 80,1,3,[7B*3] + AC 20,8");
+
+			// 2. C->S 80, 1: buy 2x idx 0 (34023 @ 30 = 60) + 1x idx 2 (34029 @ 10 = 10) -> total 70 IM
+			AC80 ac80 = new AC80();
+			DrainOutgoingPackets(p1);
+			RecievePacket buyReq = new RecievePacket(new byte[] { 244, 68, 6, 0, 80, 1, 2, 0, 1, 2 });
+			buyReq.Unpack8();
+			ac80.ProcessPkt(p1, buyReq);
+			List<byte[]> buyOut = DrainOutgoingPackets(p1);
+			Assert(p1.UserAcc.IM == 130 && CountItem(p1, 34023) == 2 && CountItem(p1, 34029) == 1,
+				"191b AC80,1 deducted 70 IM (200->130) and granted 2x 34023 + 1x 34029");
+			bool saw80_3_a = buyOut.Exists(delegate(byte[] b) { return b.Length >= 13 && b[4] == 80 && b[5] == 3 && BitConverter.ToUInt16(b, 6) == 34023 && BitConverter.ToUInt32(b, 8) == 60u && b[12] == 2; });
+			bool saw80_3_b = buyOut.Exists(delegate(byte[] b) { return b.Length >= 13 && b[4] == 80 && b[5] == 3 && BitConverter.ToUInt16(b, 6) == 34029 && BitConverter.ToUInt32(b, 8) == 10u && b[12] == 1; });
+			Assert(saw80_3_a && saw80_3_b && HasAC75Balance(buyOut, 3, 130u),
+				"191b AC80,1 emitted 80,3 receipts and synced AC 75 balance=130");
+
+			// 3. Insufficient IM on C->S 80,1 -> 80,2
+			p1.UserAcc.IM = 5;
+			udb.UpdateUser(testUid, null, 5);
+			DrainOutgoingPackets(p1);
+			RecievePacket buyFail = new RecievePacket(new byte[] { 244, 68, 4, 0, 80, 1, 1, 0 });
+			buyFail.Unpack8();
+			ac80.ProcessPkt(p1, buyFail);
+			Assert(DrainOutgoingPackets(p1).Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 80 && b[5] == 2; }) && p1.UserAcc.IM == 5,
+				"191c AC80,1 insufficient IM emitted 80,2 without deducting");
+
+			// 4. Player Level-Up Service (d1=21, Lv.10..99, 50 IM)
+			p1.UserAcc.IM = 200;
+			udb.UpdateUser(testUid, null, 200);
+			long expToLv10 = 6L;
+			byte reb = BitConverter.GetBytes(p1.Reborn)[0];
+			for (int lv = 1; lv < 10; lv++) expToLv10 += p1.CalcMaxExp(reb, lv);
+			p1.TotalExp = expToLv10;
+			Assert(p1.Level == 10, "191d Setup player at Lv.10 (got " + p1.Level + ")");
+
+			DrainOutgoingPackets(p1);
+			miOpenShop.Invoke(null, new object[] { p1, new EvSubSub { dialogPtr = 7, d1 = 21 } });
+			List<byte[]> upOpenOut = DrainOutgoingPackets(p1);
+			Assert(upOpenOut.Exists(delegate(byte[] b) { return b.Length >= 13 && b[4] == 80 && b[5] == 4 && BitConverter.ToUInt16(b, 6) == 11 && BitConverter.ToUInt32(b, 8) == 50u; })
+				&& HasAC20Unlock8(upOpenOut),
+				"191d OpenShop d1=21 emitted S->C 80,4 (targetLv=11, cost=50) + 20,8");
+
+			DrainOutgoingPackets(p1);
+			RecievePacket upPlayerConfirm = new RecievePacket(new byte[] { 244, 68, 2, 0, 80, 2 });
+			upPlayerConfirm.Unpack8();
+			ac80.ProcessPkt(p1, upPlayerConfirm);
+			List<byte[]> upPlayerOut = DrainOutgoingPackets(p1);
+			Assert(p1.Level == 11 && p1.UserAcc.IM == 150
+				&& upPlayerOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 80 && b[5] == 5; })
+				&& upPlayerOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 80 && b[5] == 6 && BitConverter.ToUInt32(b, 6) == 50u; })
+				&& HasAC20Unlock8(upPlayerOut),
+				"191d AC80,2 leveled player 10->11, deducted 50 IM, emitted 80,5 + 80,6 + 20,8");
+
+			// Player threshold guard (Lv < 10 rejected with 80,7 + 20,8)
+			p1.TotalExp = 6L;
+			Assert(p1.Level == 1, "Setup player Lv.1 for threshold guard");
+			DrainOutgoingPackets(p1);
+			RecievePacket upPlayerReject = new RecievePacket(new byte[] { 244, 68, 2, 0, 80, 2 });
+			upPlayerReject.Unpack8();
+			ac80.ProcessPkt(p1, upPlayerReject);
+			List<byte[]> upRejectOut = DrainOutgoingPackets(p1);
+			Assert(p1.Level == 1 && p1.UserAcc.IM == 150
+				&& upRejectOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 80 && b[5] == 7; })
+				&& HasAC20Unlock8(upRejectOut),
+				"191d AC80,2 rejected Lv.1 (<10) with 80,7 + 20,8 without deducting IM");
+
+			// 5. Pet Level-Up Service (d1=23, Lv.10..49 & petLv < playerLv, 30 IM)
+			long expToLv15 = 6L;
+			for (int lv = 1; lv < 15; lv++) expToLv15 += p1.CalcMaxExp(reb, lv);
+			p1.TotalExp = expToLv15;
+			PetData pet = PetHelper.CreateByNpcId(17219);
+			pet.Level = 10;
+			pet.TotalExp = PetData.ExpForLevel(10, pet.Reborn);
+			p1.AddPet(pet, false);
+			p1.SetActivePet(pet.Slot, false);
+
+			DrainOutgoingPackets(p1);
+			miOpenShop.Invoke(null, new object[] { p1, new EvSubSub { dialogPtr = 7, d1 = 23 } });
+			List<byte[]> petOpenOut = DrainOutgoingPackets(p1);
+			Assert(petOpenOut.Exists(delegate(byte[] b) { return b.Length >= 13 && b[4] == 80 && b[5] == 4 && BitConverter.ToUInt16(b, 6) == 11 && BitConverter.ToUInt32(b, 8) == 30u; })
+				&& HasAC20Unlock8(petOpenOut),
+				"191e OpenShop d1=23 emitted S->C 80,4 (targetLv=11, cost=30) + 20,8");
+
+			DrainOutgoingPackets(p1);
+			RecievePacket upPetConfirm = new RecievePacket(new byte[] { 244, 68, 2, 0, 80, 3 });
+			upPetConfirm.Unpack8();
+			ac80.ProcessPkt(p1, upPetConfirm);
+			List<byte[]> upPetOut = DrainOutgoingPackets(p1);
+			Assert(pet.Level == 11 && p1.UserAcc.IM == 120
+				&& upPetOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 80 && b[5] == 5; })
+				&& upPetOut.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 80 && b[5] == 6 && BitConverter.ToUInt32(b, 6) == 30u; })
+				&& HasAC20Unlock8(upPetOut),
+				"191e AC80,3 leveled active pet 10->11, deducted 30 IM, emitted 80,5 + 80,6 + 20,8");
+
+			// Pet threshold guard (pet.Level >= player.Level rejected with 80,7 + 20,8)
+			pet.Level = 15;
+			DrainOutgoingPackets(p1);
+			RecievePacket upPetReject = new RecievePacket(new byte[] { 244, 68, 2, 0, 80, 3 });
+			upPetReject.Unpack8();
+			ac80.ProcessPkt(p1, upPetReject);
+			List<byte[]> upPetRejectOut = DrainOutgoingPackets(p1);
+			Assert(pet.Level == 15 && p1.UserAcc.IM == 120
+				&& upPetRejectOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 80 && b[5] == 7; })
+				&& HasAC20Unlock8(upPetRejectOut),
+				"191e AC80,3 rejected petLv >= playerLv with 80,7 + 20,8");
+
+			// 6. AC86 Lost & Found (d1=24 & C->S 86,1 / 86,2)
+			DrainOutgoingPackets(p1);
+			miOpenShop.Invoke(null, new object[] { p1, new EvSubSub { dialogPtr = 7, d1 = 24 } });
+			List<byte[]> lfOpenOut = DrainOutgoingPackets(p1);
+			Assert(lfOpenOut.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 86 && b[5] == 3 && b[6] == 2; })
+				&& HasAC20Unlock8(lfOpenOut),
+				"191f OpenShop d1=24 emitted S->C 86,3,2 + AC 20,8");
+
+			AC86 ac86 = new AC86();
+			for (byte sub = 1; sub <= 2; sub++)
+			{
+				DrainOutgoingPackets(p1);
+				RecievePacket lfReq = new RecievePacket(new byte[] { 244, 68, 2, 0, 86, sub });
+				lfReq.Unpack8();
+				ac86.ProcessPkt(p1, lfReq);
+				List<byte[]> lfOut = DrainOutgoingPackets(p1);
+				Assert(lfOut.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 86 && b[5] == 3 && b[6] == 2; })
+					&& HasAC20Unlock8(lfOut),
+					"191f C->S AC86 sub=" + sub + " emitted S->C 86,3,2 + AC 20,8");
+			}
+		}
+		finally
+		{
+			mapsDict.Remove(testMapId);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+			AC80.CleanupPlayer(c.Cid1);
+			ClearAllPets(p1);
+			ClearBag(p1);
+			p1.TotalExp = prevExp;
+			if (p1.UserAcc != null) p1.UserAcc.IM = prevIm;
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
 			DrainOutgoingPackets(p1);
 		}
 	}

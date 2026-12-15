@@ -131,6 +131,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			_lastShopKind.TryRemove(charId, out dKind);
 			ushort dGroup;
 			_lastShopGroupId.TryRemove(charId, out dGroup);
+			AC80.CleanupPlayer(charId);
 			DateTime dDt;
 			_lastBuyWindow.TryRemove(charId, out dDt);
 			_lastSellWindow.TryRemove(charId, out dDt);
@@ -566,9 +567,33 @@ namespace Wonderland_Private_Server.ActionCodes
 				p.Send(Tools.FromFormat("bb", 79, 1));
 				p.Send(Tools.FromFormat("bb", 20, 8));
 				return;
+			case 13:
+			{
+				// Confirmed via aLogin.exe AC80 RE (map 10080 ev=6 貨架2: d2=1 item, d2=2 open)
+				if (ss.d2 == 1 && ss.d3 > 0)
+				{
+					AC80.AddPendingPointShopItem(p.CharID, ss.d3, (uint)(ss.d4 >> 8), 0);
+					return;
+				}
+				List<AC80.PointShopItem> pendingItems = AC80.TakePendingPointShopItems(p.CharID);
+				AC80.SendPointShopOpen(p, pendingItems);
+				return;
+			}
+			case 21:
+				// Confirmed via aLogin.exe AC80 RE (12062 ev=6: player level-up Lv.10..99)
+				AC80.SendUpgradeConfirm(p, false);
+				return;
+			case 23:
+				// Confirmed via aLogin.exe AC80 RE (12062 ev=6: active pet level-up Lv.10..49)
+				AC80.SendUpgradeConfirm(p, true);
+				return;
+			case 24:
+				// Confirmed via aLogin.exe AC86 RE (12062 ev=7: Lost & Found NPC -> S->C 86,3,2 + 20,8)
+				AC86.SendLostItemEmpty(p);
+				return;
 			case 25:
 			{
-				// Q-03: Solo 20-Stage Challenge (勇闖 20 關) registration entry (e.g. Map 12065 NpcID:14183)
+				// Q-03: Solo 20-Stage Challenge (勇闖 20 關, Map 12065 NpcID:14183) & 基督村結婚禮堂 (11003 ev=55, 單機略過並維持安全 AC 20,8 解鎖)
 				if (BattleManager.IsInBattle(p.CharID) || TradeManager.IsInTrade(p.CharID))
 				{
 					SendChatNotice(p, "[活動] 戰鬥或交易中無法報名勇闖 20 關！");

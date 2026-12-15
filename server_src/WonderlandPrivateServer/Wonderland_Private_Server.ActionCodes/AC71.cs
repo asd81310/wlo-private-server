@@ -101,6 +101,52 @@ namespace Wonderland_Private_Server.ActionCodes
 			62000  // 10
 		};
 
+		// Exact 0-based prize tables from aLogin.exe .data (AC 71 sub=11/12/14, TSportMario / TSportMarioSec / TSportMarioThird)
+		public static readonly ushort[] Mario1Prizes = new ushort[11]
+		{
+			32095, // 0: 河豚火鍋 (安慰獎)
+			34123, // 1: 8倍經驗藥水
+			34116, // 2: 6倍經驗藥水
+			34115, // 3: 5.5倍經驗藥水
+			34114, // 4: 5倍經驗藥水
+			34112, // 5: 4倍經驗藥水
+			34111, // 6: 3.5倍經驗藥水
+			34110, // 7: 3倍經驗藥水
+			34109, // 8: 2.5倍經驗藥水
+			34108, // 9: 2倍經驗藥水
+			34107  // 10: 1.5倍經驗藥水
+		};
+
+		public static readonly ushort[] Mario2Prizes = new ushort[11]
+		{
+			30063, // 0: 彩票 (安慰獎)
+			61044, // 1: 擎光彩鑽
+			61039, // 2: 冥王彩鑽
+			61037, // 3: 海藍彩鑽
+			61035, // 4: 草綠彩鑽
+			61033, // 5: 金色彩鑽
+			61032, // 6: 珍珠彩鑽
+			61031, // 7: 紫靈彩鑽
+			61030, // 8: 發光彩鑽
+			61028, // 9: 紫彩鑽
+			61026  // 10: 紅彩鑽
+		};
+
+		public static readonly ushort[] Mario3Prizes = new ushort[11]
+		{
+			30063, // 0: 彩票 (安慰獎)
+			62009, // 1: 26%爆擊鑽
+			34152, // 2: 拆卸鉗子
+			21159, // 3: 黃金戰甲
+			24125, // 4: 金質翼靴
+			23132, // 5: 金質魔手甲
+			34020, // 6: 神秘套裝盒
+			34015, // 7: 琉璃石袋
+			34016, // 8: 百科叢書
+			32162, // 9: 披薩
+			33019  // 10: 痊癒藥水
+		};
+
 		// 20-slot wheel prize table (1-based index 1..20, AC 71 sub=21 大轉盤 RE_0053e304 / RE_0053e52c)
 		public static readonly ushort[] Wheel21Prizes = new ushort[21]
 		{
@@ -295,17 +341,16 @@ namespace Wonderland_Private_Server.ActionCodes
 		private static bool IsImplementedMachineSub(byte sub)
 		{
 			return sub == 6 || sub == 7 || sub == 8 || sub == 9
-				|| sub == 10 || sub == 16 || sub == 19 || sub == 20
+				|| sub == 10 || sub == 11 || sub == 12 || sub == 14
+				|| sub == 16 || sub == 19 || sub == 20
 				|| sub == 21 || sub == 22;
 		}
 
-		// Verified active entries in aLogin.exe AC71 RECV jump table (0x006e1af2, [0]..[16] -> sub=6..22)
-		// whose deeper sub-handlers/prize tables are not yet decompiled in AC71.txt;
-		// all 6 branches accept S->C 71, sub, 2 as a legal unlock/fail packet.
-		// Note: sub=13 ([7]), 15 ([9], Map 11094 d1=15), 17 ([11]), 18 ([12]) jump to default ignore (0x006e3362 / 0x006d15cd).
+		// All active AC71 jump-table entries (sub=6..12,14,16,19..22) are now fully implemented;
+		// sub=13, 15, 17, 18 jump to default ignore in client (0x006e3362 / 0x006d15cd).
 		private static bool IsStubJumpTableSub(byte sub)
 		{
-			return sub == 11 || sub == 12 || sub == 14;
+			return false;
 		}
 
 		public static bool IsValidDatItem(ushort itemId)
@@ -342,6 +387,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			AddUniqueNonZero(ids, seen, Slot1Prizes);
 			AddUniqueNonZero(ids, seen, Slot2Prizes);
 			AddUniqueNonZero(ids, seen, Slot19Prizes);
+			AddUniqueNonZero(ids, seen, Mario1Prizes);
+			AddUniqueNonZero(ids, seen, Mario2Prizes);
+			AddUniqueNonZero(ids, seen, Mario3Prizes);
 			AddUniqueNonZero(ids, seen, Wheel21Prizes);
 			AddUniqueNonZero(ids, seen, ClawTier20);
 			AddUniqueNonZero(ids, seen, ClawTier16);
@@ -422,17 +470,20 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 
-			if (!HasRemaining(p, 1))
+			byte payMode = 0;
+			if (HasRemaining(p, 1))
+			{
+				payMode = p.Unpack8();
+				if (sub == 19 && HasRemaining(p, 1))
+				{
+					payMode = p.Unpack8();
+				}
+			}
+			else if (sub != 11 && sub != 12 && sub != 14)
 			{
 				LogDebug(string.Format("AC71 [TRUNCATED] char={0} sub={1} raw={2} -> 71,{1},2", r.CharID, sub, rawHex));
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
-			}
-
-			byte payMode = p.Unpack8();
-			if (sub == 19 && HasRemaining(p, 1))
-			{
-				payMode = p.Unpack8();
 			}
 			// Machines launched directly from Mall Game Room (AC 75,4) skip the physical
 			// playground payment-mode dialog ([0x008b447c]), leaving payMode byte == 0.
@@ -467,6 +518,15 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			case 10:
 				HandleSlotMachine(r, 10, payMode, Slot2Prizes);
+				return;
+			case 11:
+				HandleMarioMachine(r, 11, payMode, Mario1Prizes);
+				return;
+			case 12:
+				HandleMarioMachine(r, 12, payMode, Mario2Prizes);
+				return;
+			case 14:
+				HandleMarioMachine(r, 14, payMode, Mario3Prizes);
 				return;
 			case 16:
 				HandleFlipCardStart(r, payMode);
@@ -708,6 +768,63 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.CharID, sub, payMode, prizeIdx, reel1, reel2, reel3, itemId));
 			// RE_00567760 / RE_005689fc / RE_0056ab44: byte[1]=1, byte[2]=prizeIdx (0..10), byte[3..5]=reel1..3, byte[6]->form+0x84
 			r.Send(Tools.FromFormat("bbbbbbbb", 71, sub, 1, prizeIdx, reel1, reel2, reel3, 0));
+		}
+
+		private static void HandleMarioMachine(Player r, byte sub, byte payMode, ushort[] prizes)
+		{
+			if (r == null || r.Inv == null || IsPlayerBusy(r) || prizes == null || prizes.Length == 0)
+			{
+				if (r != null)
+				{
+					if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+					r.Send(Tools.FromFormat("bbb", 71, sub, (byte)2));
+				}
+				return;
+			}
+			byte prizeIdx = (byte)NextInt(0, prizes.Length);
+			byte r1 = (byte)NextInt(1, 9);
+			byte r2 = (byte)NextInt(1, 9);
+			byte r3 = (byte)NextInt(1, 9);
+			ushort rawItemId = prizes[prizeIdx];
+			ushort itemId = ResolveSafePrizeItemId(rawItemId);
+			if (itemId != rawItemId)
+			{
+				LogDebug(string.Format("AC71 [FALLBACK] char={0} sub={1} invalidItem={2} -> item={3}", r.CharID, sub, rawItemId, itemId));
+			}
+			if (!HasSpaceForOne(r, itemId))
+			{
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, sub, (byte)5));
+				return;
+			}
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			{
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, sub, (byte)2));
+				return;
+			}
+			int added = TryAddPrizeItem(r, itemId);
+			if (added <= 0)
+			{
+				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+				r.Send(Tools.FromFormat("bbb", 71, sub, (byte)5));
+				return;
+			}
+			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Game.Player.OnPlayerDirty(r.CharID, r);
+			}
+			LogDebug(string.Format("AC71 [AWARD-MARIO] char={0} sub={1} payMode={2} prizeIdx={3} reels={4},{5},{6} itemId={7} qty=1",
+				r.CharID, sub, payMode, prizeIdx, r1, r2, r3, itemId));
+			r.Send(Tools.FromFormat("bbb", 71, sub, (byte)1));
+			if (prizeIdx >= 1 && prizeIdx <= 3)
+			{
+				r.Send(Tools.FromFormat("bbbbbbbbb", 71, sub, (byte)4, prizeIdx, r1, r2, r3, (byte)1, (byte)1));
+			}
+			else
+			{
+				r.Send(Tools.FromFormat("bbbbbbbb", 71, sub, (byte)3, prizeIdx, r1, r2, r3, (byte)1));
+			}
 		}
 
 		private static void HandleWheel21(Player r, byte payMode)

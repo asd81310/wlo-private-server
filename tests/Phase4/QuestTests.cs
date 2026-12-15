@@ -590,8 +590,27 @@ static partial class Phase4Tests
 				DrainOutgoingPackets(p1);
 				Assert(QuestEventEngine.StartNpcInteraction(p1, 65502, evId, npc), "Started OpenShop d1=" + d1List[i]);
 				List<byte[]> pkts = DrainOutgoingPackets(p1);
-				Assert(pkts.Count == 1 && pkts[0].Length >= 6 && pkts[0][4] == 20 && pkts[0][5] == 8,
-					"OpenShop d1=" + d1List[i] + " emitted only safe AC 20,8 unlock");
+				bool has20_8 = pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+				if (d1List[i] == 13)
+				{
+					Assert(has20_8 && pkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 80 && b[5] == 1; }),
+						"OpenShop d1=13 emitted AC 80,1 + AC 20,8");
+				}
+				else if (d1List[i] == 21 || d1List[i] == 23)
+				{
+					Assert(has20_8 && pkts.Exists(delegate(byte[] b) { return b.Length >= 13 && b[4] == 80 && b[5] == 4; }),
+						"OpenShop d1=" + d1List[i] + " emitted AC 80,4 + AC 20,8");
+				}
+				else if (d1List[i] == 24)
+				{
+					Assert(has20_8 && pkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 86 && b[5] == 3 && b[6] == 2; }),
+						"OpenShop d1=24 emitted AC 86,3,2 + AC 20,8");
+				}
+				else
+				{
+					Assert(pkts.Count == 1 && has20_8,
+						"OpenShop d1=" + d1List[i] + " emitted only safe AC 20,8 unlock");
+				}
 			}
 		}
 		finally
@@ -698,6 +717,12 @@ static partial class Phase4Tests
 					Assert(pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 44 && b[5] == 2; })
 						&& pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
 						"OpenShop d1=27 emitted AC 44,2 + 20,8 (pet rebirth)");
+				}
+				else if (d1Val == 13)
+				{
+					Assert(pkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 80 && b[5] == 1; })
+						&& pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+						"OpenShop d1=13 emitted AC 80,1 + 20,8");
 				}
 				else
 				{
@@ -878,8 +903,27 @@ static partial class Phase4Tests
 				DrainOutgoingPackets(p1);
 				Assert(QuestEventEngine.StartNpcInteraction(p1, 65505, evId, npcPending), "OpenShop d1=" + d1Val + " started");
 				List<byte[]> pendingPkts = DrainOutgoingPackets(p1);
-				Assert(pendingPkts.Count == 1 && pendingPkts[0].Length >= 6 && pendingPkts[0][4] == 20 && pendingPkts[0][5] == 8,
-					"OpenShop d1=" + d1Val + " emitted only safe AC 20,8 unlock");
+				bool hasUnlock = pendingPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+				if (d1Val == 13)
+				{
+					Assert(hasUnlock && pendingPkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 80 && b[5] == 1; }),
+						"OpenShop d1=13 emitted AC 80,1 + AC 20,8");
+				}
+				else if (d1Val == 21 || d1Val == 23)
+				{
+					Assert(hasUnlock && pendingPkts.Exists(delegate(byte[] b) { return b.Length >= 13 && b[4] == 80 && b[5] == 4; }),
+						"OpenShop d1=" + d1Val + " emitted AC 80,4 + AC 20,8");
+				}
+				else if (d1Val == 24)
+				{
+					Assert(hasUnlock && pendingPkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 86 && b[5] == 3 && b[6] == 2; }),
+						"OpenShop d1=24 emitted AC 86,3,2 + AC 20,8");
+				}
+				else
+				{
+					Assert(pendingPkts.Count == 1 && hasUnlock,
+						"OpenShop d1=" + d1Val + " emitted only safe AC 20,8 unlock");
+				}
 			}
 		}
 		finally

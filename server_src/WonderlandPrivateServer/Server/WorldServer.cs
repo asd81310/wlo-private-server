@@ -627,6 +627,7 @@ namespace Server
 			try { if (charId > 0) RemoteControlManager.ClearPlayer(charId); } catch { }
 			try { if (charId > 0) AC31.CleanupPlayer(charId); } catch { }
 			try { if (charId > 0) AC32.CleanupPlayer(charId); } catch { }
+			try { if (charId > 0) AC80.CleanupPlayer(charId); } catch { }
 			try { if (charId > 0) PartyManager.OnPlayerDisconnect(charId); } catch { }
 			try { if (charId > 0) TradeManager.OnPlayerDisconnect(charId); } catch { }
 			try { if (p.Tent != null) p.Tent.Close(); } catch { }
