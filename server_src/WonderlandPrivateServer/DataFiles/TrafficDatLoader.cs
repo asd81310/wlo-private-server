@@ -9,6 +9,54 @@ namespace DataFiles
 	{
 		private static HashSet<ushort> _vehicleIds = new HashSet<ushort>();
 		private static Dictionary<ushort, ushort> _capsuleToVehicle = new Dictionary<ushort, ushort>();
+		private static Dictionary<ushort, ushort> _vehicleToCapsule = new Dictionary<ushort, ushort>();
+
+		// Classic 17 base vehicle capsules (Item.dat offset 425 / aLogin.exe FUN_007e5ad8)
+		// plus default TrafficSetting.txt capsule -> vehicle pairs.
+		private static readonly ushort[,] ClassicAndDefaultCapsulePairs = new ushort[,]
+		{
+			{ 48019, 48001 }, // 熱氣球膠囊 -> 熱氣球
+			{ 48020, 48002 }, // 飛行船膠囊 -> 飛行船
+			{ 48022, 48004 }, // 人力飛機膠囊 -> 人力飛機
+			{ 48023, 48005 }, // 帆船膠囊 -> 帆船
+			{ 48024, 48006 }, // 蒸氣船膠囊 -> 蒸氣船
+			{ 48025, 48007 }, // 機車膠囊 -> 機車
+			{ 48027, 48009 }, // 金龜車膠囊 -> 金龜車
+			{ 48029, 48011 }, // 敞篷車膠囊 -> 敞篷車
+			{ 48030, 48012 }, // 遊艇膠囊 -> 遊艇
+			{ 48031, 48013 }, // 飛碟膠囊 -> 飛碟
+			{ 48032, 48014 }, // 機器人膠囊 -> 機器人
+			{ 48033, 48017 }, // 潛水艇膠囊 -> 潛水艇
+			{ 48034, 48018 }, // 太空登陸艇膠囊 -> 太空登陸艇
+			{ 48036, 48035 }, // 熱氣球SP膠囊 -> 熱氣球SP
+			{ 48038, 48037 }, // 少女的夢膠囊 -> 少女的夢
+			{ 48040, 48039 }, // 彩虹之城膠囊 -> 彩虹之城
+			{ 48042, 48041 }, // 正義超人膠囊 -> 正義超人
+			{ 48061, 48044 }, // 黃色小鴨膠囊 -> 黃色小鴨
+			{ 48065, 48053 }, // 紙飛機膠囊 -> 紙飛機
+			{ 48064, 48063 }, // 羅德號膠囊 -> 羅德號
+			{ 48066, 48058 }, // 上弦月膠囊 -> 上弦月
+			{ 48067, 48059 }, // 上弦之月膠囊 -> 上弦之月
+			{ 48068, 48055 }, // 南瓜車膠囊 -> 南瓜車
+			{ 48069, 48056 }, // 狗拉雪橇膠囊 -> 狗拉雪橇
+			{ 48070, 48057 }, // 重型機車膠囊 -> 重型機車
+			{ 48071, 48048 }, // 魔法掃把膠囊 -> 魔法掃把
+			{ 48072, 48049 }, // 魔羽掃把膠囊 -> 魔羽掃把
+			{ 48073, 48062 }, // 筋斗雲膠囊 -> 筋斗雲
+			{ 48076, 48075 }, // 聖誕雪橇膠囊 -> 聖誕雪橇
+			{ 48078, 48077 }, // 虎祥熱氣球膠囊 -> 虎祥熱氣球
+			{ 48080, 48079 }, // 萌兔熱氣球膠囊 -> 萌兔熱氣球
+			{ 48083, 48082 }, // 聽雨眠膠囊 -> 聽雨眠 (fixes official Item.dat typo 48082->48082 / 48083->48081)
+			{ 48095, 48086 }, // 神龍飛船膠囊 -> 神龍飛船
+			{ 48088, 48087 }, // 紙船膠囊 -> 紙船
+			{ 48090, 48089 }, // 紋銀弦月膠囊 -> 紋銀弦月
+			{ 48092, 48091 }, // 七香車膠囊 -> 七香車
+			{ 48099, 48097 }, // 鯊魚膠囊 -> 鯊魚
+			{ 48106, 48105 }, // 飛劍˙銀膠囊 -> 飛劍˙銀
+			{ 48101, 48100 }, // 瑪雅火箭膠囊 -> 瑪雅火箭
+			{ 48104, 48052 }, // 機械豹膠囊 -> 機械豹
+			{ 48109, 48108 }  // 傘中憩膠囊 -> 傘中憩
+		};
 
 		public static bool Loaded { get; private set; }
 
@@ -30,6 +78,7 @@ namespace DataFiles
 
 			HashSet<ushort> vehicleIds = new HashSet<ushort>();
 			Dictionary<ushort, ushort> capsuleToVehicle = new Dictionary<ushort, ushort>();
+			Dictionary<ushort, ushort> vehicleToCapsule = new Dictionary<ushort, ushort>();
 
 			try
 			{
@@ -67,22 +116,8 @@ namespace DataFiles
 					vehicleIds.Add(baseVehicles[i]);
 				}
 
-				// Default capsule -> vehicle mappings from TrafficSetting.txt
-				ushort[,] capPairs = new ushort[,]
-				{
-					{ 48061, 48044 },
-					{ 48065, 48053 },
-					{ 48064, 48063 },
-					{ 48066, 48058 },
-					{ 48067, 48059 },
-					{ 48068, 48055 },
-					{ 48069, 48056 }
-				};
-				for (int i = 0; i < capPairs.GetLength(0); i++)
-				{
-					capsuleToVehicle[capPairs[i, 0]] = capPairs[i, 1];
-				}
-
+				// Populate capsule <-> vehicle mappings from Item.dat offset 425 first (dynamic),
+				// then override with ClassicAndDefaultCapsulePairs and TrafficSetting.txt (authoritative).
 				if (ItemDatLoader.Loaded)
 				{
 					ICollection<ItemPriceInfo> allItems = ItemDatLoader.GetAll();
@@ -90,12 +125,35 @@ namespace DataFiles
 					{
 						foreach (ItemPriceInfo item in allItems)
 						{
-							if (item != null && item.Type == 39 && item.ItemID > 0)
+							if (item == null || item.Type != 39 || item.ItemID == 0) continue;
+							vehicleIds.Add(item.ItemID);
+							if (item.CapsulePartnerId == 0 || item.CapsulePartnerId == item.ItemID) continue;
+							ItemPriceInfo partner = ItemDatLoader.Get(item.CapsulePartnerId);
+							if (partner == null) continue;
+							bool isCap = !string.IsNullOrEmpty(item.Name) && item.Name.IndexOf("膠囊", StringComparison.Ordinal) >= 0;
+							bool partnerIsCap = !string.IsNullOrEmpty(partner.Name) && partner.Name.IndexOf("膠囊", StringComparison.Ordinal) >= 0;
+							if (isCap && !partnerIsCap)
 							{
-								vehicleIds.Add(item.ItemID);
+								capsuleToVehicle[item.ItemID] = item.CapsulePartnerId;
+								vehicleToCapsule[item.CapsulePartnerId] = item.ItemID;
+							}
+							else if (!isCap && partnerIsCap)
+							{
+								vehicleToCapsule[item.ItemID] = item.CapsulePartnerId;
+								capsuleToVehicle[item.CapsulePartnerId] = item.ItemID;
 							}
 						}
 					}
+				}
+
+				for (int i = 0; i < ClassicAndDefaultCapsulePairs.GetLength(0); i++)
+				{
+					ushort capId = ClassicAndDefaultCapsulePairs[i, 0];
+					ushort vehId = ClassicAndDefaultCapsulePairs[i, 1];
+					capsuleToVehicle[capId] = vehId;
+					vehicleToCapsule[vehId] = capId;
+					vehicleIds.Add(vehId);
+					vehicleIds.Add(capId);
 				}
 
 				int mode = 0; // 1 = TrafficID, 2 = TrafficCapsuleID
@@ -146,6 +204,7 @@ namespace DataFiles
 				for (int i = 0; i < pairCount; i++)
 				{
 					capsuleToVehicle[fileCapsules[i]] = fileVehicles[i];
+					vehicleToCapsule[fileVehicles[i]] = fileCapsules[i];
 				}
 			}
 			catch
@@ -155,6 +214,7 @@ namespace DataFiles
 
 			_vehicleIds = vehicleIds;
 			_capsuleToVehicle = capsuleToVehicle;
+			_vehicleToCapsule = vehicleToCapsule;
 			Loaded = true;
 			return true;
 		}
@@ -176,10 +236,83 @@ namespace DataFiles
 			{
 				return v;
 			}
+			for (int i = 0; i < ClassicAndDefaultCapsulePairs.GetLength(0); i++)
+			{
+				if (ClassicAndDefaultCapsulePairs[i, 0] == itemId)
+				{
+					return ClassicAndDefaultCapsulePairs[i, 1];
+				}
+			}
 			HashSet<ushort> vehicleIds = _vehicleIds;
 			if (vehicleIds != null && vehicleIds.Contains(itemId))
 			{
 				return itemId;
+			}
+			if (ItemDatLoader.Loaded)
+			{
+				ItemPriceInfo info = ItemDatLoader.Get(itemId);
+				if (info != null && info.Type == 39)
+				{
+					if (info.CapsulePartnerId != 0 && info.CapsulePartnerId != itemId &&
+						!string.IsNullOrEmpty(info.Name) && info.Name.IndexOf("膠囊", StringComparison.Ordinal) >= 0)
+					{
+						return info.CapsulePartnerId;
+					}
+					return itemId;
+				}
+			}
+			return 0;
+		}
+
+		public static bool IsVehicleCapsule(ushort itemId)
+		{
+			if (itemId == 0) return false;
+			Dictionary<ushort, ushort> capMap = _capsuleToVehicle;
+			if (capMap != null && capMap.ContainsKey(itemId)) return true;
+			for (int i = 0; i < ClassicAndDefaultCapsulePairs.GetLength(0); i++)
+			{
+				if (ClassicAndDefaultCapsulePairs[i, 0] == itemId) return true;
+			}
+			if (ItemDatLoader.Loaded)
+			{
+				ItemPriceInfo info = ItemDatLoader.Get(itemId);
+				if (info != null && info.Type == 39 && !string.IsNullOrEmpty(info.Name) &&
+					info.Name.IndexOf("膠囊", StringComparison.Ordinal) >= 0)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public static ushort GetCapsuleForVehicle(ushort vehicleId)
+		{
+			if (vehicleId == 0 || IsVehicleCapsule(vehicleId)) return 0;
+			Dictionary<ushort, ushort> vehMap = _vehicleToCapsule;
+			ushort cap;
+			if (vehMap != null && vehMap.TryGetValue(vehicleId, out cap) && cap != 0)
+			{
+				return cap;
+			}
+			for (int i = 0; i < ClassicAndDefaultCapsulePairs.GetLength(0); i++)
+			{
+				if (ClassicAndDefaultCapsulePairs[i, 1] == vehicleId)
+				{
+					return ClassicAndDefaultCapsulePairs[i, 0];
+				}
+			}
+			if (ItemDatLoader.Loaded)
+			{
+				ItemPriceInfo info = ItemDatLoader.Get(vehicleId);
+				if (info != null && info.Type == 39 && info.CapsulePartnerId != 0 && info.CapsulePartnerId != vehicleId)
+				{
+					ItemPriceInfo partner = ItemDatLoader.Get(info.CapsulePartnerId);
+					if (partner != null && !string.IsNullOrEmpty(partner.Name) &&
+						partner.Name.IndexOf("膠囊", StringComparison.Ordinal) >= 0)
+					{
+						return info.CapsulePartnerId;
+					}
+				}
 			}
 			return 0;
 		}

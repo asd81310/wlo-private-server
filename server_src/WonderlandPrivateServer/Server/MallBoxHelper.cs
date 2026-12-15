@@ -4796,6 +4796,95 @@ namespace Server
 			if (r.CurSP > r.FullSP) r.CurSP = r.FullSP;
 		}
 
+		public static bool TryCapsuleVehicle(Player r, byte capsuleSlot, byte vehicleSlot)
+		{
+			if (r == null || r.Inv == null) return false;
+			if (capsuleSlot < 1 || capsuleSlot > 50 || vehicleSlot < 1 || vehicleSlot > 50 || capsuleSlot == vehicleSlot)
+			{
+				return false;
+			}
+			if (r.MyBattle != null || (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))))
+			{
+				return false;
+			}
+
+			InvItem capItem = r.Inv[capsuleSlot];
+			if (capItem != null && capItem.ItemID == 0 && capItem.Parent >= 1 && capItem.Parent <= 50)
+			{
+				capsuleSlot = capItem.Parent;
+				capItem = r.Inv[capsuleSlot];
+			}
+			InvItem vehItem = r.Inv[vehicleSlot];
+			if (vehItem != null && vehItem.ItemID == 0 && vehItem.Parent >= 1 && vehItem.Parent <= 50)
+			{
+				vehicleSlot = vehItem.Parent;
+				vehItem = r.Inv[vehicleSlot];
+			}
+
+			if (capItem == null || capItem.ItemID != 34270 || capItem.Ammt == 0)
+			{
+				return false;
+			}
+			if (vehItem == null || vehItem.ItemID == 0 || vehItem.Ammt == 0)
+			{
+				return false;
+			}
+
+			if (r.ActiveVehicleId != 0 && r.ActiveVehicleSlot == vehicleSlot)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[空間膠囊] 請先卸下使用中的交通工具再進行收納！");
+				return true;
+			}
+
+			ushort vehItemId = vehItem.ItemID;
+			if (TrafficDatLoader.IsVehicleCapsule(vehItemId))
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[空間膠囊] 該交通工具已經是膠囊狀態！");
+				return true;
+			}
+
+			ushort capsuleItemId = TrafficDatLoader.GetCapsuleForVehicle(vehItemId);
+			if (capsuleItemId == 0)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[空間膠囊] 該交通工具無法收納至空間膠囊！");
+				return true;
+			}
+
+			byte savedDamage = vehItem.Damage;
+			if (r.Inv.RemoveItem(capsuleSlot, 1, true) == null)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+			InvItem removedVeh = r.Inv.RemoveItem(vehicleSlot, 1, true);
+			if (removedVeh == null || removedVeh.ItemID == 0)
+			{
+				r.Inv.AddItem((ushort)34270, 1);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+
+			InvItem newCapsule = BuildInvItemFromState(capsuleItemId, savedDamage, 0, 0, 0, 0, 0);
+			if (r.Inv.AddItem(newCapsule, 0, true) <= 0)
+			{
+				InvItem restoreVeh = BuildInvItemFromState(vehItemId, savedDamage, 0, 0, 0, 0, 0);
+				r.Inv.AddItem(restoreVeh, 0, true);
+				r.Inv.AddItem((ushort)34270, 1);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[空間膠囊] 背包空間不足，收納失敗！");
+				return true;
+			}
+
+			r.Send(Tools.FromFormat("bb", 23, 15));
+			SendChatNotice(r, string.Format("[空間膠囊] 已將 {0} 收納為 {1}！",
+				ResolveItemName(vehItemId), ResolveItemName(capsuleItemId)));
+			if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+			return true;
+		}
+
 		public static bool TryUsePotentialPill(Player r, byte slot, byte target)
 		{
 			if (r == null || r.Inv == null || slot < 1 || slot > 50) return false;

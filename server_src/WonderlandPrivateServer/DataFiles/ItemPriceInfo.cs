@@ -26,6 +26,8 @@ namespace DataFiles
 
 		public ushort ExclusiveNpcID;
 
+		public ushort CapsulePartnerId;
+
 		public byte CellWidth;
 
 		public byte CellHeight;

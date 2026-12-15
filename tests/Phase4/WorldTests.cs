@@ -3011,4 +3011,116 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T192_World_SpaceCapsuleAC23Sub125(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("  [T192] Space Capsule 34270 AC 23,125 vehicle compression & classic capsule mount...");
+
+		try
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.DismountVehicle(false);
+
+			// 1. Verify bidirectional classic + Item.dat + TrafficSetting mappings
+			Assert(DataFiles.TrafficDatLoader.GetCapsuleForVehicle(48007) == 48025,
+				"192a 48007 機車 maps to 48025 機車膠囊");
+			Assert(DataFiles.TrafficDatLoader.ResolveVehicleId(48025) == 48007,
+				"192a 48025 機車膠囊 resolves back to 48007 機車");
+			Assert(DataFiles.TrafficDatLoader.IsVehicleCapsule(48025),
+				"192a 48025 recognized as vehicle capsule");
+			Assert(!DataFiles.TrafficDatLoader.IsVehicleCapsule(48007),
+				"192a 48007 recognized as non-capsule vehicle");
+			Assert(DataFiles.TrafficDatLoader.GetCapsuleForVehicle(48082) == 48083 &&
+				DataFiles.TrafficDatLoader.ResolveVehicleId(48083) == 48082,
+				"192a 48082 <-> 48083 overrides official Item.dat typo");
+			Assert(DataFiles.TrafficDatLoader.GetCapsuleForVehicle(48003) == 0,
+				"192a 48003 獨木舟 has no capsule form");
+
+			// 2. Compress 48007 (Damage=37) with 34270 via C->S AC 23, 125 (capSlot, vehSlot)
+			Assert(p1.Inv.AddItem((ushort)48007, 1) > 0, "192b Added 48007 機車 to bag");
+			Assert(p1.Inv.AddItem((ushort)34270, 2) > 0, "192b Added 2x 34270 空間膠囊");
+
+			byte capSlot = 0;
+			byte vehSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s].ItemID == 34270 && capSlot == 0) capSlot = s;
+				if (p1.Inv[s].ItemID == 48007 && vehSlot == 0) vehSlot = s;
+			}
+			Assert(capSlot >= 1 && vehSlot >= 1, "192b Found capSlot and vehSlot");
+			p1.Inv[vehSlot].Damage = 37;
+
+			// Test sub-cell anchor resolution by passing a child cell of the 2x2 motorcycle if present
+			byte vehSendSlot = vehSlot;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (s != vehSlot && p1.Inv[s].ItemID == 0 && p1.Inv[s].Parent == vehSlot)
+				{
+					vehSendSlot = s;
+					break;
+				}
+			}
+
+			Wonderland_Private_Server.ActionCodes.AC23 ac23 = new Wonderland_Private_Server.ActionCodes.AC23();
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 125, capSlot, vehSendSlot });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> pkts = DrainOutgoingPackets(p1);
+			Assert(pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+				"192c AC 23,125 emitted AC 23,15 unlock");
+			Assert(!p1.Inv.ContainsItem(48007), "192c Original 48007 機車 removed from bag");
+			int capRemain = 0;
+			InvItem motoCap = null;
+			byte motoCapSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s].ItemID == 34270) capRemain += p1.Inv[s].Ammt;
+				if (p1.Inv[s].ItemID == 48025 && motoCap == null) { motoCap = p1.Inv[s]; motoCapSlot = s; }
+			}
+			Assert(capRemain == 1, "192c Consumed exactly 1x 34270 空間膠囊");
+			Assert(motoCap != null && motoCap.Damage == 37,
+				"192c Received 48025 機車膠囊 preserving Damage=37");
+
+			// 3. Reject compressing an already-capsulated vehicle (48025)
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDup = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 125, capSlot, motoCapSlot });
+				rpDup.Unpack8();
+				ac23.ProcessPkt(p1, rpDup);
+			}
+			Assert(p1.Inv[capSlot].ItemID == 34270 && p1.Inv[capSlot].Ammt == 1 && p1.Inv[motoCapSlot].ItemID == 48025,
+				"192d Rejected compressing already-capsulated 48025 without consuming 34270");
+
+			// 4. Ride the resulting 48025 機車膠囊 -> ActiveVehicleId must resolve to 48007
+			bool mounted = VehicleHelper.UseVehicleItem(p1, motoCapSlot, 48025);
+			Assert(mounted && p1.ActiveVehicleId == 48007 && p1.ActiveVehicleSlot == motoCapSlot,
+				"192e Riding 48025 機車膠囊 mounts ActiveVehicleId=48007");
+			p1.DismountVehicle(false);
+
+			// 5. Reject compressing a currently mounted vehicle
+			Assert(p1.Inv.AddItem((ushort)48007, 1) > 0, "192f Added second 48007 機車");
+			byte moto2Slot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 48007) { moto2Slot = s; break; } }
+			Assert(VehicleHelper.UseVehicleItem(p1, moto2Slot, 48007), "192f Mounted 48007");
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpMounted = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 125, capSlot, moto2Slot });
+				rpMounted.Unpack8();
+				ac23.ProcessPkt(p1, rpMounted);
+			}
+			Assert(p1.Inv[moto2Slot].ItemID == 48007 && p1.Inv[capSlot].Ammt == 1,
+				"192f Rejected compressing mounted vehicle without consuming 34270");
+		}
+		finally
+		{
+			p1.DismountVehicle(false);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

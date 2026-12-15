@@ -611,9 +611,15 @@ namespace Server
 
 		public static EvBranch FindMatchingClickBranch(Player p, List<EvBranch> branches)
 		{
+			return FindMatchingClickBranch(p, branches, 0);
+		}
+
+		public static EvBranch FindMatchingClickBranch(Player p, List<EvBranch> branches, int startIndex)
+		{
 			if (p == null || branches == null) return null;
+			if (startIndex < 0) startIndex = 0;
 			bool hasBattle = HasBattleSubStep(branches);
-			for (int i = 0; i < branches.Count; i++)
+			for (int i = startIndex; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
 				if (b == null || b.IsChoiceBranch) continue;
@@ -628,6 +634,24 @@ namespace Server
 				}
 			}
 			return null;
+		}
+
+		private static bool HasExplicitEmptyChoiceSub(EvEvent ev, ushort groupId, byte choiceByte)
+		{
+			if (ev == null || ev.subs == null || groupId == 0) return false;
+			for (int i = 0; i < ev.subs.Count; i++)
+			{
+				EvSub sub = ev.subs[i];
+				if (sub == null || sub.words == null || sub.words.Length < 3) continue;
+				if (sub.words[0] == groupId && sub.words[1] == (ushort)choiceByte && sub.words[2] == 0)
+				{
+					if (sub.items == null || sub.items.Count == 0)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 
 		public static EvBranch FindMatchingBattleResultBranch(Player p, List<EvBranch> branches, bool won)
@@ -1138,6 +1162,34 @@ namespace Server
 				EvBranch nextBranch = FindMatchingChoiceBranch(p, session.Branches, groupId, choiceByte);
 				if (nextBranch == null || nextBranch.Actions == null || nextBranch.Actions.Count == 0)
 				{
+					// Quiz / partial-choice menus (e.g. map 12000 ev 16 group 11) only declare a SUB for the
+					// correct option; unlisted options fall through to the first matching flag-gated branch
+					// after this menu group (unless an explicit 0-action SUB exists for this choice).
+					if (choiceByte >= 30 && choiceByte <= 45 && !HasExplicitEmptyChoiceSub(session.Event, groupId, choiceByte) && session.Branches != null)
+					{
+						int lastChoiceIdx = -1;
+						for (int bi = 0; bi < session.Branches.Count; bi++)
+						{
+							EvBranch cb = session.Branches[bi];
+							if (cb != null && cb.IsChoiceBranch && cb.ChoiceGroupId == groupId)
+							{
+								lastChoiceIdx = bi;
+							}
+						}
+						if (lastChoiceIdx >= 0)
+						{
+							EvBranch fallthrough = FindMatchingClickBranch(p, session.Branches, lastChoiceIdx + 1);
+							if (fallthrough != null && fallthrough.Actions != null && fallthrough.Actions.Count > 0 &&
+								fallthrough.Head != null && fallthrough.Head.words != null && fallthrough.Head.words.Length >= 1 &&
+								fallthrough.Head.words[0] >= 1000)
+							{
+								nextBranch = fallthrough;
+							}
+						}
+					}
+				}
+				if (nextBranch == null || nextBranch.Actions == null || nextBranch.Actions.Count == 0)
+				{
 					Log(string.Format("Choice map={0} click={1} group={2} choice={3} -> no branch match -> 20,8",
 						session.MapId, session.ClickId, groupId, choiceByte));
 					SafeUnlockDialog(p);
@@ -1149,6 +1201,9 @@ namespace Server
 				session.PendingMenuGroupId = 0;
 				session.WaitingDialog = false;
 				session.WaitingMenu = false;
+				session.ShowedInteraction = false;
+				session.MutatedState = false;
+				session.ChainDepth = 0;
 				session.UpdatedAt = DateTime.Now;
 
 				Log(string.Format("Choice map={0} click={1} group={2} choice={3} -> branchSub=#{4} actions={5}",
@@ -2105,9 +2160,14 @@ namespace Server
 				}
 			}
 
-			if (!session.ShowedInteraction && session.MutatedState && session.ChainDepth < 3)
+			if (!session.ShowedInteraction && session.MutatedState && session.ChainDepth < 5)
 			{
-				EvBranch chained = FindMatchingClickBranch(p, session.Branches);
+				int curIdx = (session.Branches != null && session.ActiveBranch != null)
+					? session.Branches.IndexOf(session.ActiveBranch)
+					: -1;
+				EvBranch chained = (curIdx >= 0)
+					? FindMatchingClickBranch(p, session.Branches, curIdx + 1)
+					: null;
 				if (chained != null && chained != session.ActiveBranch && chained.Actions != null && chained.Actions.Count > 0)
 				{
 					session.ActiveBranch = chained;

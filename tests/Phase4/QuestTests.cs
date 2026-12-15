@@ -2457,4 +2457,93 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T193_Quest_ForwardChainAndQuizFallthrough(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("  [T193] QuestEventEngine forward chaining (晚餐事件 艾密 SUB#9->10 / SUB#16->21 & quiz wrong-choice fallthrough)...");
+
+		try
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(12018, 0);
+			p1.SetQuestFlag(12019, 0);
+			p1.SetQuestFlag(12042, 0);
+			p1.SetQuestFlag(12043, 0);
+			QuestEventEngine.ClearPlayerState(cid1);
+
+			GenericMap gm12000 = new GenericMap(12000);
+			gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1700, DstY_Axis = 730 }, 0);
+			EvNpc npcDor = EveEventLoader.GetNpc(12000, 12);
+			EvNpc npcAmy = EveEventLoader.GetNpc(12000, 11);
+			Assert(npcDor != null && npcAmy != null, "193 Loaded map 12000 NPCs 多爾(12) and 艾密(11)");
+
+			// 1. 多爾 (map 12000 click=12 ev=14): accept choice (1, 30) sets 12018=1 (SUB#3) and MUST chain forward to SUB#5 dialog 20228
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 12, npcDor), "193a Started 多爾 (click=12)");
+			for (int step = 0; step < 5; step++) QuestEventEngine.OnDialogNext(p1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "193a Picked Yes (30) on 多爾 menu");
+			List<byte[]> dorPkts = DrainOutgoingPackets(p1);
+			Assert(p1.GetQuestFlag(12018) == 1, "193a 多爾 set quest flag 12018=1");
+			Assert(dorPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
+				"193a 多爾 SUB#3 chained forward to SUB#5 dialog instead of silent unlock");
+			QuestEventEngine.OnDialogNext(p1);
+			QuestEventEngine.ClearSession(cid1);
+
+			// 2. 艾密 (map 12000 click=11 ev=16): clicking with 12018=1 hits SUB#9 (clear 12042) and MUST chain forward to SUB#10 (NOT stall on SUB#9!)
+			p1.SetQuestFlag(12042, 2); // stale quiz score before retry
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 11, npcAmy), "193b Started 艾密 (click=11)");
+			List<byte[]> amyStartPkts = DrainOutgoingPackets(p1);
+			Assert(p1.GetQuestFlag(12042) == 0, "193b SUB#9 reset stale quiz score 12042 to 0");
+			Assert(amyStartPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
+				"193b SUB#9 chained forward into SUB#10 dialog (no silent lock)");
+
+			// Advance 4 intro dialogs of SUB#10 -> sets 12042=1 and opens menu group 10
+			for (int step = 0; step < 4; step++) QuestEventEngine.OnDialogNext(p1);
+			Assert(p1.GetQuestFlag(12042) == 1, "193b SUB#10 incremented 12042 to 1 before menu 10");
+
+			// 2a. Wrong answers path: Q1=30 (wrong) -> Q2=30 (unlisted choice in group 11) -> MUST fall through to SUB#17 (fail dialog 20339), NOT silent 20,8
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "193c Picked wrong Q1 choice 30 -> opens menu 11");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "193c Picked unlisted wrong Q2 choice 30 -> falls through to SUB#17");
+			List<byte[]> wrongPkts = DrainOutgoingPackets(p1);
+			Assert(wrongPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
+				"193c Unlisted wrong Q2 choice fell through to SUB#17 fail dialog");
+			Assert(!p1.Inv.ContainsItem(30028) && p1.GetQuestFlag(12018) == 1,
+				"193c Wrong answers did not grant 山椒(30028) or advance 12018");
+			QuestEventEngine.OnDialogNext(p1);
+			QuestEventEngine.ClearSession(cid1);
+
+			// 2b. Correct answers path: click 艾密 -> SUB#9->SUB#10 -> Q1=31 (12042=2) -> Q2=31 (SUB#16: 12042=3) -> MUST chain forward to SUB#21 (NOT back to SUB#9!)
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 11, npcAmy), "193d Restarted 艾密 for correct-answer pass");
+			for (int step = 0; step < 4; step++) QuestEventEngine.OnDialogNext(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 31), "193d Picked correct Q1 choice 31");
+			Assert(p1.GetQuestFlag(12042) == 2, "193d Q1 correct incremented 12042 to 2");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 31), "193d Picked correct Q2 choice 31 (SUB#16 -> SUB#21)");
+			List<byte[]> winPkts = DrainOutgoingPackets(p1);
+			Assert(winPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
+				"193d SUB#16 chained forward to SUB#21 success dialog");
+			// Finish SUB#21 dialog -> grants 山椒(30028), clears 12042, sets 12043=1 and 12018=2
+			QuestEventEngine.OnDialogNext(p1);
+			Assert(p1.Inv.ContainsItem(30028), "193d SUB#21 granted 山椒 (30028)");
+			Assert(p1.GetQuestFlag(12018) == 2 && p1.GetQuestFlag(12043) == 1 && p1.GetQuestFlag(12042) == 0,
+				"193d SUB#21 advanced 12018->2, set 12043=1, cleared 12042=0");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(12018, 0);
+			p1.SetQuestFlag(12019, 0);
+			p1.SetQuestFlag(12042, 0);
+			p1.SetQuestFlag(12043, 0);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

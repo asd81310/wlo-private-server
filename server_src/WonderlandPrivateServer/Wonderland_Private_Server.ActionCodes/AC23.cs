@@ -251,6 +251,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 96:
 				RecvUseExchangeTicket(r, p);
 				break;
+			case 125:
+				RecvCapsuleVehicle(r, p);
+				break;
 			case 126:
 			case 130:
 				RecvUsePotentialPill(r, p);
@@ -1394,6 +1397,27 @@ namespace Wonderland_Private_Server.ActionCodes
 				ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
 				Log(string.Format("[{0}] RecvUseExchangeTicket FAIL char={1} slot={2} item={3}",
 					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, iid));
+				SendUnlock15(r);
+			}
+		}
+
+		private void RecvCapsuleVehicle(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 2))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			byte capsuleSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			byte vehicleSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			if (capsuleSlot < 1 || capsuleSlot > 50 || vehicleSlot < 1 || vehicleSlot > 50 ||
+				!MallBoxHelper.TryCapsuleVehicle(r, capsuleSlot, vehicleSlot))
+			{
+				ushort capId = (r.Inv != null && capsuleSlot >= 1 && capsuleSlot <= 50 && r.Inv[capsuleSlot] != null) ? r.Inv[capsuleSlot].ItemID : (ushort)0;
+				ushort vehId = (r.Inv != null && vehicleSlot >= 1 && vehicleSlot <= 50 && r.Inv[vehicleSlot] != null) ? r.Inv[vehicleSlot].ItemID : (ushort)0;
+				Log(string.Format("[{0}] RecvCapsuleVehicle FAIL char={1} capSlot={2}({3}) vehSlot={4}({5})",
+					DateTime.Now.ToString("HH:mm:ss"), r.CharID, capsuleSlot, capId, vehicleSlot, vehId));
 				SendUnlock15(r);
 			}
 		}

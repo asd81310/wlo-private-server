@@ -101,6 +101,7 @@ namespace DataFiles
 						itemPriceInfo.IsUnreleased = (array2[112] != 0);
 						itemPriceInfo.IsNonCompoundable = ((itemFlags & FlagNonCompoundable) != 0);
 						itemPriceInfo.ExclusiveNpcID = U16(array2, 413);
+						itemPriceInfo.CapsulePartnerId = U16(array2, 425);
 						itemPriceInfo.CellWidth = (array2[406] > 0) ? array2[406] : (byte)1;
 						itemPriceInfo.CellHeight = (array2[407] > 0) ? array2[407] : (byte)1;
 						itemPriceInfo.StatusType0 = U16(array2, 30);
