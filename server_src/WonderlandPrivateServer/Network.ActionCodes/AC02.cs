@@ -1256,6 +1256,47 @@ namespace Network.ActionCodes
 						SendLocalNotice(p, "[系統] :friend 指令格式錯誤");
 						break;
 					}
+				case ":resetpot":
+				case ":潛能還原":
+					try
+					{
+						if (p.Inv == null)
+						{
+							SendLocalNotice(p, "[潛能] 背包尚未初始化");
+							break;
+						}
+						byte potSlot = 0;
+						for (byte s = 1; s <= 50; s++)
+						{
+							Game.Code.InvItem cand = p.Inv[s];
+							if (cand != null && cand.ItemID == 34351 && cand.Ammt > 0)
+							{
+								potSlot = s;
+								break;
+							}
+						}
+						if (potSlot == 0)
+						{
+							SendLocalNotice(p, "[潛能] 背包中需要持有 潛能還原丸(34351) 才能還原主角潛能！");
+							break;
+						}
+						byte targetIdx = 0;
+						if (array.Length >= 2)
+						{
+							byte parsedTarget;
+							if (byte.TryParse(array[1], out parsedTarget) && parsedTarget <= 4)
+							{
+								targetIdx = parsedTarget;
+							}
+						}
+						Server.MallBoxHelper.TryUsePotentialPill(p, potSlot, targetIdx);
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :resetpot 執行失敗");
+						break;
+					}
 				case ":reborn":
 					try
 					{
