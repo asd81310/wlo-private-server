@@ -1,0 +1,27 @@
+################################################################
+## ac 86 1
+################################################################
+AC 86 (0x56): RECV(S->C)=0x006e2c64  SEND(C->S)=0x006d0499
+
+//////////////// RECV  (server -> client, what the server must SEND) ////////////////
+/* ===== RECV AC86 @ 0x006e2c64 (ceiling 0x006e2cb8, inside (no function)) -> PseudoDisassembler ===== */
+  006e2c64: MOV EAX,dword ptr [EBP + -0x8]
+  006e2c67: XOR EBX,EBX
+  006e2c69: MOV BL,byte ptr [EAX]
+  006e2c6b: DEC EBX
+  006e2c6c: JZ 0x006e2c79
+  006e2c6e: DEC EBX
+  006e2c6f: JZ 0x006e2c90
+  006e2c71: DEC EBX
+  006e2c72: JZ 0x006e2ca4
+  006e2c74: JMP 0x006e3362
+
+//////////////// SEND  (client -> server, what the server must HANDLE) ////////////////
+/* ===== SEND AC86 @ 0x006d0499 (ceiling 0x006d0596, inside FUN_006b6200 @ 006b6200 size=25641) -> PseudoDisassembler ===== */
+  006d0499: MOV AL,byte ptr [EBP + -0x6]
+  006d049c: DEC AL
+  006d049e: JZ 0x006d04a9
+  006d04a0: DEC AL
+  006d04a2: JZ 0x006d0513
+  006d04a4: JMP 0x006d15cd
+
