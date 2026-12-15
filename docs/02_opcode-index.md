@@ -39,7 +39,7 @@
 | **35** | `0x23` | C↔S | 創角/選角/登入流程控制（`2`登入完成確認） | `0x006de498` | `0x006c54c1` | `Network.ActionCodes/AC35.cs` |
 | **50** | `0x32` | C↔S | **戰鬥指令與演出**（C→S：玩家/寵物出招；S→C：`1`單人或合擊多區塊行動封包 `BuildComboActionPacket`、`6`回合切換） | `0x006e0b68` | `0x006c7b8d` | `ActionCodes/AC50.cs`、`BattleManager.cs` |
 | **57** | `0x39` | C↔S | **遊樂場小遊戲開關**（S→C `1`開啟小遊戲視窗 `57,1,type,param(2),flag`、`2`關閉；C→S `1,0` / `2`關閉小遊戲並發送 `20,8`） | `0x006e0ebe` | `0x006c8316` | `ActionCodes/AC57.cs`、`QuestEventEngine.cs` |
-| **62** | `0x3e` | C↔S | 帳篷家具擺設/移動/收納/地板牆壁樣式（`sub 1..4, 6..9, 14, 15, 19, 20`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Tent.cs` |
+| **62** | `0x3e` | C↔S | 帳篷家具擺設/移動/收納/地板牆壁樣式/各類置物櫃（`sub 1..9, 12, 14, 15, 19, 20, 41, 42, 52`；S→C `50, 57`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Tent.cs` |
 | **63** | `0x3f` | C↔S | 帳號登入驗證、伺服器列表、選角進遊戲（`sub 0..4`） | `0x006e1337` | `0x006cc882` | `Network.ActionCodes/AC63.cs`、`UserDataBase.cs` |
 | **64** | `0x40` | C↔S | 工作台製作（`Compound2.dat` 依 1-based record index 製造：`sub 1..4` / `S→C 1..5, 11`） | `0x006e140b` | `0x006cce7b` | `ActionCodes/AC64.cs`、`Compound2DatLoader.cs` |
 | **65** | `0x41` | C↔S | 帳篷/小屋進出與收起（C→S：`1`進入、`2`收起 `65,2,invSlot`、`3`開啟、`4`關閉、`5`離開、`14`上鎖；S→C：`4`通知收起並清除客戶端狀態 `0x005a75d4`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
@@ -157,12 +157,23 @@
   - `62, 7, invSlot(1), cabSlot(1), qty(1), furnSlot(2)`（`FUN_0075e6f8`）：自背包（`Player+0x27e8`）存入指定家具儲藏櫃格位。
   - `62, 8, fromCabSlot(1), toCabSlot(1), qty(1), furnSlot(2)`（`FUN_0075e510`）：家具儲藏櫃（`Player+0x51a4`）內部格位移動／交換。
   - `62, 9, cabSlot(1), invSlot(1), qty(1), furnSlot(2)`（`FUN_0075e60c`）：自家具儲藏櫃取出至背包。
-- **S→C `62, 7 / 10 / 11 / 12 / 13`（獨立儲藏櫃同步，`RECV_AC62_007d1a50`）**：
-  - `62, 7`：整批載入儲藏櫃內容 `N * 31B item block`（同 `AC 23, 5` 格式）+ 結尾 `furnSlot(2)`（寫入 `[0x008b50a4]+0x1d0`）。
-  - `62, 10`（`0x0075e064`）：單筆新增物品至儲藏櫃（自動尋格，`30B + flag(1)`）。
-  - `62, 11`（`FUN_0075e0b8`）：單筆寫入指定儲藏櫃格位（`31B`）。
-  - `62, 12`（`RE_0075e440`）：`62, 12, itemId(2), qty(1)` 依物品 ID 扣除儲藏櫃物品。
-  - `62, 13`（`RE_0075e468`）：`62, 13, cabSlot(1), qty(1)` 依格位扣除儲藏櫃物品。
+- **S→C `62, 7 / 10 / 11 / 12 / 13 / 50`（獨立儲藏室 `39030` 同步，`RECV_AC62_007d1a50`）**：
+  - `62, 7`：整批載入儲藏室內容 `N * 31B item block`（同 `AC 23, 5` 格式）+ 結尾 `furnSlot(2)`（寫入 `[0x008b50a4]+0x1d0`）。
+  - `62, 10`（`0x0075e064`）：單筆新增物品至儲藏室（自動尋格，`30B + flag(1)`）。
+  - `62, 11`（`FUN_0075e0b8`）：單筆寫入指定儲藏室格位（`31B`）。
+  - `62, 12`（`RE_0075e440`）：`62, 12, itemId(2), qty(1)` 依物品 ID 扣除儲藏室物品。
+  - `62, 13`（`RE_0075e468`）：`62, 13, cabSlot(1), qty(1)` 依格位扣除儲藏室物品。
+  - `62, 50 (0x32)`（`0x007d4cf9`）：開啟儲藏室視窗 `[0x008b50a4]->Show()`（`C→S 62, 12` 對 `39030` 緊接 `62, 7` 後發送）。
+- **C↔S `62, 41 (0x29)` / `62, 42 (0x2A)`（小櫥櫃 `39018` 5 格／大櫥櫃 `39019` 10 格，`[0x008b505c]`，`FUN_007e68f0`）**：
+  - C→S `62, 41`（`FUN_005bea14`）：`furnSlot(2 LE), invSlot(1), subSlot(1)` — 整疊存入櫥櫃。
+  - S→C `62, 41`（`RECV_AC62_007d1a50` case `0x29`）：`furnSlot(2 LE), subSlot(1), globalIdx(1, 1..50), rawItem(50B)`（`+1:itemId(2), +3:qty, +4:dmg, +26:socket(2), +36:forge, +37:bomb, +38:sew(2)`），同步寫入 `Tent+0xc60+globalIdx*0x35` 與 `Furn+0x106+subSlot`；進帳篷時由 `Tent.SendCabinetContents` 補送所有已存格位。
+  - C→S `62, 42`（`RE_005be700`）：`furnSlot(2 LE), subSlot(1)` — 自櫥櫃取出至背包。
+  - S→C `62, 42`（`RECV_AC62_007d1a50` case `0x2A`）：`"bbWbb", 62, 42, furnSlot, subSlot, globalIdx` — 清除櫥櫃格位並同步 UI。
+- **C→S `62, 52 (0x34)` ↔ S→C `62, 57 (0x39)`（5 種專用置物櫃，`[0x008b5398]` / `[0x008b4ab0]`，`RE_005ce644` / `RE_005dbef4`）**：
+  - 對應類型：`sub2=1/2` 藥水收納櫃 `39157`（10 格，`Player+0x2f54`）、`sub2=3/4` 材料櫃 `39132`（10 格，`Player+0x2f75`）、`sub2=5/6` 醫藥箱 `39188`（10 格，`Player+0x2f96`）、`sub2=7/8` 書櫃 `39054`（25 格，`Player+0x2fb7`）、`sub2=9/10` 第 5 類專用櫃（10 格，`Player+0x3005`）；以 `chartentstorage` 虛擬 `furnSlot = 201..205` 持久化。
+  - C→S 存入（`sub2 = 1, 3, 5, 7, 9`）：`62, 52, sub2(1), furnSlot(1), cabSlot(1), invSlot(1)` → S→C `"bbbbWb", 62, 57, sub2, cabSlot, itemId(2 LE), qty(1)`。
+  - C→S 取出（`sub2 = 2, 4, 6, 8, 10`）：`62, 52, sub2(1), furnSlot(1), cabSlot(1)` → S→C `"bbbb", 62, 57, sub2, cabSlot`。
+  - 進帳篷時由 `Tent.SendCabinetContents` 僅對屋主補送所有非空專用櫃格位（`S→C 62, 57`），避免覆寫訪客本機陣列。
 - **S→C `62, 4`（整批家具載入）**：`"bbD"`（`ownerCharId`）接 `N * 59B`（`slotIndex(2)` + `57B TentFurnitureRecord`：`itemId(2), X(4), Y(4), Z(4), rot(1), parentSlot(2), 30B zeros, floor(1), 9B zeros`；對應 `+0x0f` 為 `parentSlot`、`+0x13..+0x26` 為 10 個子工具槽位）；一樓小帳篷有效格座標為 `X ∈ [29..44], Y ∈ [38..50], Z=1, floor=0`（`FUN_007c02ec` / `FUN_007c0f7c` / `FUN_007c1110`）。
 - **S→C `62, 1` / `62, 2` / `62, 3`**：單筆新增（`slotIndex(2)` + `57B`）／移除（`slotIndex(2)`）／移動（`slotIndex(2), X(4), Y(4), Z(4), rot(1)`）。
 - **S→C `62, 5`**：掛載子工具至父家具 `childSlot(2), childItemId(2), parentSlot(2)`（`FUN_007bdbb4` + `FUN_007c0aa8` + `FUN_0060fb40`）。

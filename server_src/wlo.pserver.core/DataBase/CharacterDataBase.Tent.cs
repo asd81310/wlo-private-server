@@ -106,7 +106,7 @@ namespace DataBase
 						{
 							byte fSlot = cabEntry.Key;
 							Dictionary<byte, InvItem> cabItems = cabEntry.Value;
-							if (fSlot == 0 || fSlot > 130 || cabItems == null) continue;
+							if (!Tent.IsValidCabinetStorageKey(fSlot) || cabItems == null) continue;
 							foreach (KeyValuePair<byte, InvItem> slotEntry in cabItems)
 							{
 								byte cSlot = slotEntry.Key;
@@ -233,10 +233,17 @@ namespace DataBase
 
 				Dictionary<byte, Dictionary<byte, InvItem>> cabMap = new Dictionary<byte, Dictionary<byte, InvItem>>();
 				DataTable csdt = GetDataTable(
-					"SELECT furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID FROM chartentstorage WHERE charID = @cid ORDER BY furnSlot ASC, cabSlot ASC",
+					"SELECT furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID, charge FROM chartentstorage WHERE charID = @cid ORDER BY furnSlot ASC, cabSlot ASC",
 					new DbParam("@cid", charID));
+				if (csdt == null)
+				{
+					csdt = GetDataTable(
+						"SELECT furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID FROM chartentstorage WHERE charID = @cid ORDER BY furnSlot ASC, cabSlot ASC",
+						new DbParam("@cid", charID));
+				}
 				if (csdt != null && csdt.Rows.Count > 0)
 				{
+					bool hasChargeCol = csdt.Columns.Contains("charge");
 					for (int i = 0; i < csdt.Rows.Count; i++)
 					{
 						DataRow row = csdt.Rows[i];
@@ -244,7 +251,7 @@ namespace DataBase
 						byte cSlot = 0; byte.TryParse(row["cabSlot"].ToString(), out cSlot);
 						ushort iid = 0; ushort.TryParse(row["itemID"].ToString(), out iid);
 						byte qtyVal = 0; byte.TryParse(row["qty"].ToString(), out qtyVal);
-						if (fSlot < 1 || fSlot > 130 || cSlot < 1 || cSlot > Tent.CabinetSlotCount || iid == 0 || qtyVal == 0) continue;
+						if (!Tent.IsValidCabinetStorageKey(fSlot) || cSlot < 1 || cSlot > Tent.CabinetSlotCount || iid == 0 || qtyVal == 0) continue;
 
 						PhxItemInfo cInfo = (ItemDat != null) ? ItemDat.GetItemByID(iid) : null;
 						if ((cInfo == null || cInfo.ItemID == 0) && Item.ItemResolver != null)
@@ -269,6 +276,14 @@ namespace DataBase
 						ci.SocketID = sockVal;
 						ci.BombID = bombVal;
 						ci.SewID = sewVal;
+						if (hasChargeCol && row["charge"] != DBNull.Value)
+						{
+							int chgVal = 0;
+							if (int.TryParse(row["charge"].ToString(), out chgVal) && chgVal > 0)
+							{
+								ci.Charge = chgVal;
+							}
+						}
 
 						Dictionary<byte, InvItem> cabSlots;
 						if (!cabMap.TryGetValue(fSlot, out cabSlots))

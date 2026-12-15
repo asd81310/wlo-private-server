@@ -111,7 +111,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private static bool IsStorageFurniture(ushort itemId)
 		{
-			if (itemId == 39019 || itemId == 39023) return true;
+			if (itemId == 39018 || itemId == 39019 || itemId == 39023 || itemId == 39030) return true;
 			ItemPriceInfo info = ItemDatLoader.Get(itemId);
 			if (info != null && !string.IsNullOrEmpty(info.Name))
 			{
@@ -125,6 +125,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					return false;
 				}
 				if (name.IndexOf("儲物", StringComparison.Ordinal) >= 0
+					|| name.IndexOf("儲藏", StringComparison.Ordinal) >= 0
 					|| name.IndexOf("櫃", StringComparison.Ordinal) >= 0
 					|| name.IndexOf("箱", StringComparison.Ordinal) >= 0
 					|| name.IndexOf("冰箱", StringComparison.Ordinal) >= 0
@@ -757,6 +758,10 @@ namespace Wonderland_Private_Server.ActionCodes
 						return;
 					}
 					r.Send(tent.BuildCabinetListPacket((byte)furnSlot));
+					if (target.ItemID == 39030)
+					{
+						r.Send(Tools.FromFormat("bb", 62, 50));
+					}
 					break;
 				}
 				case 14:
@@ -826,6 +831,169 @@ namespace Wonderland_Private_Server.ActionCodes
 							SendNotice(r, "[小屋] 尚未擴建二樓，無法更換二樓壁紙");
 						}
 						SendUnlock(r);
+					}
+					break;
+				}
+				case 41:
+				{
+					// C->S 62, 41 (0x29): Deposit item into 小櫥櫃(39018)/大櫥櫃(39019): furnSlot(2 LE), invSlot(1), subSlot(1)
+					if (tent.Owner != r || r.Inv == null || p.GetPtr() + 4 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					ushort furnSlot = p.Unpack16();
+					byte invSlot = p.Unpack8();
+					byte subSlot = p.Unpack8();
+					if (furnSlot == 0 || furnSlot > 130 || invSlot < 1 || invSlot > 50)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+					byte maxSlots = (target != null) ? Tent.GetWardrobeSlotCount(target.ItemID) : (byte)0;
+					if (target == null || maxSlots == 0 || subSlot > maxSlots)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓櫥櫃");
+						SendUnlock(r);
+						return;
+					}
+					byte actualSub;
+					byte globalIdx;
+					InvItem stored;
+					if (tent.DepositToWardrobe(r, (byte)furnSlot, invSlot, subSlot, out actualSub, out globalIdx, out stored))
+					{
+						r.Send(tent.BuildWardrobeAddPacket(furnSlot, actualSub, globalIdx, stored));
+						MarkPlayerDirty(r);
+					}
+					else
+					{
+						SendUnlock(r);
+					}
+					break;
+				}
+				case 42:
+				{
+					// C->S 62, 42 (0x2A): Withdraw item from 小櫥櫃(39018)/大櫥櫃(39019): furnSlot(2 LE), subSlot(1)
+					if (tent.Owner != r || r.Inv == null || p.GetPtr() + 3 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					ushort furnSlot = p.Unpack16();
+					byte subSlot = p.Unpack8();
+					if (furnSlot == 0 || furnSlot > 130 || subSlot < 1)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex((byte)furnSlot);
+					byte maxSlots = (target != null) ? Tent.GetWardrobeSlotCount(target.ItemID) : (byte)0;
+					if (target == null || maxSlots == 0 || subSlot > maxSlots)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓櫥櫃");
+						SendUnlock(r);
+						return;
+					}
+					byte globalIdx;
+					InvItem moved;
+					if (tent.WithdrawFromWardrobe(r, (byte)furnSlot, subSlot, out globalIdx, out moved))
+					{
+						r.Send(tent.BuildWardrobeRemovePacket(furnSlot, subSlot, globalIdx));
+						MarkPlayerDirty(r);
+					}
+					else
+					{
+						SendNotice(r, "[小屋] 背包空間不足或櫥櫃格位為空，無法取出物品");
+						SendUnlock(r);
+					}
+					break;
+				}
+				case 52:
+				{
+					// C->S 62, 52 (0x34): Specialized typed cabinets (藥水收納櫃/材料櫃/醫藥箱/書櫃/Type5)
+					// Deposit (sub2=1,3,5,7,9): sub2(1), furnSlot(1), cabSlot(1), invSlot(1) -> S->C 62,57,sub2,cabSlot,itemId(2),qty(1)
+					// Withdraw (sub2=2,4,6,8,10): sub2(1), furnSlot(1), cabSlot(1) -> S->C 62,57,sub2,cabSlot
+					if (tent.Owner != r || r.Inv == null || p.GetPtr() + 3 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					byte sub2 = p.Unpack8();
+					if (sub2 < 1 || sub2 > 10)
+					{
+						SendUnlock(r);
+						return;
+					}
+					byte specType = (byte)((sub2 + 1) / 2);
+					bool isDeposit = ((sub2 % 2) == 1);
+					byte maxSlots = Tent.GetSpecialCabinetSlotCount(specType);
+					byte furnSlot = p.Unpack8();
+					byte cabSlot = p.Unpack8();
+					if (furnSlot == 0 || furnSlot > 130 || cabSlot < 1 || cabSlot > maxSlots)
+					{
+						SendUnlock(r);
+						return;
+					}
+					TentItem target = tent.GetFurnitureByIndex(furnSlot);
+					if (target == null || target.ItemID == 0)
+					{
+						SendUnlock(r);
+						return;
+					}
+					if (target.floor == 1 && !tent.Enlarged)
+					{
+						SendNotice(r, "[小屋] 尚未擴建二樓，無法使用二樓置物櫃");
+						SendUnlock(r);
+						return;
+					}
+					if (isDeposit)
+					{
+						if (p.GetPtr() + 1 > p.Count)
+						{
+							SendUnlock(r);
+							return;
+						}
+						byte invSlot = p.Unpack8();
+						if (invSlot < 1 || invSlot > 50)
+						{
+							SendUnlock(r);
+							return;
+						}
+						InvItem stored;
+						if (tent.DepositToSpecialCabinet(r, specType, cabSlot, invSlot, out stored))
+						{
+							r.Send(tent.BuildSpecialCabinetAddPacket(sub2, cabSlot, stored.ItemID, stored.Ammt));
+							MarkPlayerDirty(r);
+						}
+						else
+						{
+							SendUnlock(r);
+						}
+					}
+					else
+					{
+						InvItem moved;
+						if (tent.WithdrawFromSpecialCabinet(r, specType, cabSlot, out moved))
+						{
+							r.Send(tent.BuildSpecialCabinetRemovePacket(sub2, cabSlot));
+							MarkPlayerDirty(r);
+						}
+						else
+						{
+							SendNotice(r, "[小屋] 背包空間不足或櫃位為空，無法取出物品");
+							SendUnlock(r);
+						}
 					}
 					break;
 				}

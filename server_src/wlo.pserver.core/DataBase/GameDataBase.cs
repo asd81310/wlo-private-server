@@ -380,7 +380,7 @@ namespace DataBase
 								byte cSlot = 0; byte.TryParse(row["cabSlot"].ToString(), out cSlot);
 								ushort iid = 0; ushort.TryParse(row["itemID"].ToString(), out iid);
 								byte qtyVal = 0; byte.TryParse(row["qty"].ToString(), out qtyVal);
-								if (fSlot < 1 || fSlot > 130 || cSlot < 1 || cSlot > Tent.CabinetSlotCount || iid == 0 || qtyVal == 0) continue;
+								if (!Tent.IsValidCabinetStorageKey(fSlot) || cSlot < 1 || cSlot > Tent.CabinetSlotCount || iid == 0 || qtyVal == 0) continue;
 
 								PhxItemInfo cInfo = (ItemDat != null) ? ItemDat.GetItemByID(iid) : null;
 								if ((cInfo == null || cInfo.ItemID == 0) && Item.ItemResolver != null)

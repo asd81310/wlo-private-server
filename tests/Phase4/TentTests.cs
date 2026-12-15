@@ -1722,4 +1722,220 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T195_Tent_WardrobeAndSpecializedCabinets(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 195] Tent Wardrobe (AC 62,41/42), Specialized Cabinets (AC 62,52<->57), Storage Room 39030 & Persistence");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		List<TentItem> prevItems = p1.Tent.GetItemsSnapshot();
+		Dictionary<byte, Dictionary<byte, InvItem>> prevCabs = p1.Tent.GetCabinetSnapshot();
+		IMap prevMap = p1.CurMap;
+		try
+		{
+			cdb.EnsureTentStorageTable();
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.ClearCabinetStorage();
+			p1.CurMap = p1.Tent;
+			Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+
+			// Place 39018 小櫥櫃 (5 slots), 39132 材料櫃 (specType=2), 39054 書櫃 (specType=4, 25 slots), 39030 儲藏室
+			TentItem smallWardrobe;
+			TentItem matCab;
+			TentItem bookCab;
+			TentItem storRoom;
+			Assert(p1.Tent.AddFurnitureDirect(39018, 32, 40, 1, 0, 0, out smallWardrobe) && smallWardrobe != null, "195a Placed 39018 小櫥櫃");
+			Assert(p1.Tent.AddFurnitureDirect(39132, 34, 40, 1, 0, 0, out matCab) && matCab != null, "195a Placed 39132 材料櫃");
+			Assert(p1.Tent.AddFurnitureDirect(39054, 36, 40, 1, 0, 0, out bookCab) && bookCab != null, "195a Placed 39054 書櫃");
+			Assert(p1.Tent.AddFurnitureDirect(39030, 38, 40, 1, 0, 0, out storRoom) && storRoom != null, "195a Placed 39030 儲藏室");
+
+			// 1) 39018 小櫥櫃: C->S AC 62,41 deposit equipment with full metadata into subSlot 2
+			InvItem eq = new InvItem();
+			PhxItemInfo eqInfo = itemDat.GetItemByID(22156);
+			if (eqInfo == null || eqInfo.ItemID == 0) { eqInfo = new PhxItemInfo { ItemID = 22156 }; }
+			eq.CopyFrom(eqInfo);
+			eq.Ammt = 1;
+			eq.Damage = 11;
+			eq.Forge = 6;
+			eq.SocketID = 34011;
+			eq.BombID = 2;
+			eq.SewID = 21601;
+			Assert(p1.Inv.AddItem(eq, 4, false) == 1, "195b Added equip 22156 to bag slot 4");
+
+			// Out-of-bounds subSlot 6 for 39018 (max 5) must be rejected
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpBad = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 41, smallWardrobe.index, 0, 4, 6 });
+				rpBad.Unpack8();
+				ac62.ProcessPkt(p1, rpBad);
+			}
+			Assert(p1.Inv[4].ItemID == 22156, "195b 39018 rejected out-of-bounds subSlot 6");
+
+			// Valid deposit to subSlot 2 via C->S 62, 41
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDepW = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 41, smallWardrobe.index, 0, 4, 2 });
+				rpDepW.Unpack8();
+				ac62.ProcessPkt(p1, rpDepW);
+			}
+			List<byte[]> depWPkts = DrainOutgoingPackets(p1);
+			byte assignedGlobalIdx = 0;
+			Assert(depWPkts.Exists(delegate(byte[] b)
+			{
+				if (b != null && b.Length == 60 && b[4] == 62 && b[5] == 41
+					&& BitConverter.ToUInt16(b, 6) == smallWardrobe.index
+					&& b[8] == 2 && b[9] >= 1 && b[9] <= 50
+					&& BitConverter.ToUInt16(b, 11) == 22156 && b[13] == 1 && b[14] == 11
+					&& BitConverter.ToUInt16(b, 36) == 34011 && b[46] == 6 && b[47] == 2
+					&& BitConverter.ToUInt16(b, 48) == 21601)
+				{
+					assignedGlobalIdx = b[9];
+					return true;
+				}
+				return false;
+			}), "195c C->S 62,41 emitted S->C 62,41 (56B payload with exact 50B raw item metadata)");
+			Assert(p1.Inv[4].ItemID == 0, "195c Bag slot 4 cleared after wardrobe deposit");
+			Assert(p1.Tent.HasCabinetItems(smallWardrobe.index), "195c Pickup guard sees wardrobe item");
+
+			// 2) Specialized cabinets: C->S AC 62, 52 (sub2=3 Material Cabinet slot 3; sub2=7 Bookcase slot 25)
+			InvItem matItem = new InvItem();
+			PhxItemInfo matInfo = itemDat.GetItemByID(45007);
+			if (matInfo == null || matInfo.ItemID == 0) { matInfo = new PhxItemInfo { ItemID = 45007 }; }
+			matItem.CopyFrom(matInfo);
+			matItem.Ammt = 12;
+			Assert(p1.Inv.AddItem(matItem, 10, false) == 12, "195d Added 45007 x12 to bag slot 10");
+			InvItem bookItem = new InvItem();
+			PhxItemInfo bookInfo = itemDat.GetItemByID(46004);
+			if (bookInfo == null || bookInfo.ItemID == 0) { bookInfo = new PhxItemInfo { ItemID = 46004 }; }
+			bookItem.CopyFrom(bookInfo);
+			bookItem.Ammt = 3;
+			Assert(p1.Inv.AddItem(bookItem, 11, false) == 3, "195d Added 46004 x3 to bag slot 11");
+			DrainOutgoingPackets(p1);
+			{
+				// Exact live wire format: 62, 52, 3, furnSlot, cabSlot=3, invSlot=10
+				RecievePacket rpDepMat = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 52, 3, matCab.index, 3, 10 });
+				rpDepMat.Unpack8();
+				ac62.ProcessPkt(p1, rpDepMat);
+			}
+			List<byte[]> depMatPkts = DrainOutgoingPackets(p1);
+			Assert(depMatPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 11 && b[4] == 62 && b[5] == 57
+					&& b[6] == 3 && b[7] == 3 && BitConverter.ToUInt16(b, 8) == 45007 && b[10] == 12;
+			}), "195d C->S 62,52 sub2=3 emitted S->C 62,57 (sub2=3, slot=3, item=45007, qty=12)");
+			Assert(p1.Inv[10].ItemID == 0, "195d Bag slot 10 cleared after material cabinet deposit");
+
+			// Bookcase (sub2=7, max 25 slots -> test slot 25)
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDepBook = new RecievePacket(new byte[] { 244, 68, 6, 0, 62, 52, 7, bookCab.index, 25, 11 });
+				rpDepBook.Unpack8();
+				ac62.ProcessPkt(p1, rpDepBook);
+			}
+			List<byte[]> depBookPkts = DrainOutgoingPackets(p1);
+			Assert(depBookPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 11 && b[4] == 62 && b[5] == 57
+					&& b[6] == 7 && b[7] == 25 && BitConverter.ToUInt16(b, 8) == 46004 && b[10] == 3;
+			}), "195e C->S 62,52 sub2=7 (Bookcase slot 25) emitted S->C 62,57");
+
+			// 3) 39030 儲藏室 open via C->S 62, 12 must emit BOTH S->C 62,7 AND S->C 62,50
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpOpen39030 = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 12, storRoom.index, 0 });
+				rpOpen39030.Unpack8();
+				ac62.ProcessPkt(p1, rpOpen39030);
+			}
+			List<byte[]> open39030Pkts = DrainOutgoingPackets(p1);
+			Assert(open39030Pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 8 && b[4] == 62 && b[5] == 7; })
+				&& open39030Pkts.Exists(delegate(byte[] b) { return b != null && b.Length == 6 && b[4] == 62 && b[5] == 50; }),
+				"195f 39030 儲藏室 C->S 62,12 emitted S->C 62,7 list + S->C 62,50 open window");
+
+			// 4) MariaDB SaveTent -> GameDataBase.LoadFinalData & CharacterDataBase.LoadTent round-trip
+			Assert(cdb.SaveTent(cid1, p1.Tent), "195g SaveTent persisted wardrobe + specialized cabinets (virtual furnSlot 202/204)");
+			Player pRel1 = CreateTestPlayer(cid1, "P1SpecCabRel1", itemDat);
+			gdb.LoadFinalData(pRel1);
+			Assert(pRel1.Tent.GetCabinetSlots(smallWardrobe.index)[2].ItemID == 22156
+				&& pRel1.Tent.GetCabinetSlots(smallWardrobe.index)[2].Forge == 6
+				&& pRel1.Tent.GetSpecialCabinetSlots(2)[3].ItemID == 45007
+				&& pRel1.Tent.GetSpecialCabinetSlots(2)[3].Ammt == 12
+				&& pRel1.Tent.GetSpecialCabinetSlots(4)[25].ItemID == 46004
+				&& pRel1.Tent.GetSpecialCabinetSlots(4)[25].Ammt == 3,
+				"195g LoadFinalData restored wardrobe + specialized cabinets");
+
+			Player pRel2 = CreateTestPlayer(cid1, "P1SpecCabRel2", itemDat);
+			Assert(cdb.LoadTent(cid1, pRel2.Tent), "195h LoadTent succeeded");
+			Assert(pRel2.Tent.GetSpecialCabinetSlots(2)[3].ItemID == 45007
+				&& pRel2.Tent.GetSpecialCabinetSlots(4)[25].ItemID == 46004,
+				"195h CharacterDataBase.LoadTent restored specialized cabinets");
+
+			// 5) Tent-entry sync: owner receives S->C 62,41 + S->C 62,57; visitor receives neither
+			DrainOutgoingPackets(pRel1);
+			DrainOutgoingPackets(p2);
+			pRel1.Tent.SendCabinetContents(pRel1);
+			pRel1.Tent.SendCabinetContents(p2);
+			List<byte[]> ownerSyncPkts = DrainOutgoingPackets(pRel1);
+			List<byte[]> visitorSyncPkts = DrainOutgoingPackets(p2);
+			Assert(ownerSyncPkts.Exists(delegate(byte[] b) { return b != null && b.Length == 60 && b[4] == 62 && b[5] == 41 && BitConverter.ToUInt16(b, 11) == 22156; })
+				&& ownerSyncPkts.Exists(delegate(byte[] b) { return b != null && b.Length == 11 && b[4] == 62 && b[5] == 57 && b[6] == 3 && b[7] == 3 && BitConverter.ToUInt16(b, 8) == 45007; })
+				&& ownerSyncPkts.Exists(delegate(byte[] b) { return b != null && b.Length == 11 && b[4] == 62 && b[5] == 57 && b[6] == 7 && b[7] == 25 && BitConverter.ToUInt16(b, 8) == 46004; }),
+				"195i Owner SendCabinetContents emitted S->C 62,41 + S->C 62,57 sync packets");
+			Assert(visitorSyncPkts.Count == 0, "195i Non-owner visitor did not receive private cabinet sync packets");
+
+			// 6) Withdraw via C->S 62,42 (wardrobe) and C->S 62,52 sub2=4 (material cabinet)
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpWithW = new RecievePacket(new byte[] { 244, 68, 5, 0, 62, 42, smallWardrobe.index, 0, 2 });
+				rpWithW.Unpack8();
+				ac62.ProcessPkt(p1, rpWithW);
+			}
+			List<byte[]> withWPkts = DrainOutgoingPackets(p1);
+			Assert(withWPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 10 && b[4] == 62 && b[5] == 42
+					&& BitConverter.ToUInt16(b, 6) == smallWardrobe.index && b[8] == 2 && b[9] == assignedGlobalIdx;
+			}), "195j C->S 62,42 emitted S->C 62,42 with matching globalIdx");
+			Assert(!p1.Tent.HasCabinetItems(smallWardrobe.index), "195j Wardrobe empty after withdraw");
+			bool foundRestoredEq = false;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem it = p1.Inv[s];
+				if (it != null && it.ItemID == 22156 && it.Forge == 6 && it.SocketID == 34011 && it.BombID == 2 && it.SewID == 21601 && it.Damage == 11)
+				{
+					foundRestoredEq = true;
+					break;
+				}
+			}
+			Assert(foundRestoredEq, "195j Withdrawn equipment kept full Forge/Socket/Bomb/Sew/Damage metadata");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpWithMat = new RecievePacket(new byte[] { 244, 68, 5, 0, 62, 52, 4, matCab.index, 3 });
+				rpWithMat.Unpack8();
+				ac62.ProcessPkt(p1, rpWithMat);
+			}
+			List<byte[]> withMatPkts = DrainOutgoingPackets(p1);
+			Assert(withMatPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 8 && b[4] == 62 && b[5] == 57 && b[6] == 4 && b[7] == 3;
+			}), "195k C->S 62,52 sub2=4 emitted S->C 62,57 withdraw ACK");
+			Assert(p1.Tent.GetSpecialCabinetSlots(2)[3].ItemID == 0, "195k Material cabinet slot 3 cleared");
+			int total45007 = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 45007) total45007 += p1.Inv[s].Ammt; }
+			Assert(total45007 == 12, "195k Bag restored 45007 x12 after specialized cabinet withdraw");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.LoadItems(prevItems);
+			p1.Tent.LoadCabinetItems(prevCabs);
+			cdb.SaveTent(cid1, p1.Tent);
+			p1.CurMap = prevMap;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

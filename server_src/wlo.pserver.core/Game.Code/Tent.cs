@@ -43,9 +43,39 @@ namespace Game.Code
 
 		public const int CabinetSlotCount = 50;
 
+		public const byte SpecialCabinetFurnSlotBase = 200;
+
+		public const byte SpecialCabinetFurnSlotMin = 201;
+
+		public const byte SpecialCabinetFurnSlotMax = 205;
+
+		public const int WardrobeMaxGlobalSlots = 50;
+
 		private readonly List<TentItem> _items = new List<TentItem>();
 
 		private readonly Dictionary<byte, InvItem[]> _cabinetStorage = new Dictionary<byte, InvItem[]>();
+
+		private readonly Dictionary<int, byte> _wardrobeGlobalIdx = new Dictionary<int, byte>();
+
+		public static bool IsValidCabinetStorageKey(byte furnSlot)
+		{
+			return (furnSlot >= 1 && furnSlot <= 130)
+				|| (furnSlot >= SpecialCabinetFurnSlotMin && furnSlot <= SpecialCabinetFurnSlotMax);
+		}
+
+		public static byte GetWardrobeSlotCount(ushort itemId)
+		{
+			if (itemId == 39018) return 5;
+			if (itemId == 39019) return 10;
+			return 0;
+		}
+
+		public static byte GetSpecialCabinetSlotCount(byte specType)
+		{
+			if (specType == 4) return 25;
+			if (specType >= 1 && specType <= 5) return 10;
+			return 0;
+		}
 
 		public Player Owner
 		{
@@ -139,6 +169,7 @@ namespace Game.Code
 				_wall2color = 39064;
 				_items.Clear();
 				_cabinetStorage.Clear();
+				_wardrobeGlobalIdx.Clear();
 			}
 		}
 
@@ -817,6 +848,7 @@ namespace Game.Code
 			clone.SocketID = src.SocketID;
 			clone.BombID = src.BombID;
 			clone.SewID = src.SewID;
+			clone.Charge = src.Charge;
 			clone.Parent = 0;
 			return clone;
 		}
@@ -883,7 +915,7 @@ namespace Game.Code
 			{
 				result[i] = new InvItem();
 			}
-			if (furnSlot == 0 || furnSlot > 130)
+			if (!IsValidCabinetStorageKey(furnSlot))
 			{
 				return result;
 			}
@@ -904,6 +936,12 @@ namespace Game.Code
 			return result;
 		}
 
+		public InvItem[] GetSpecialCabinetSlots(byte specType)
+		{
+			if (specType < 1 || specType > 5) return new InvItem[1];
+			return GetCabinetSlots((byte)(SpecialCabinetFurnSlotBase + specType));
+		}
+
 		public Dictionary<byte, Dictionary<byte, InvItem>> GetCabinetSnapshot()
 		{
 			Dictionary<byte, Dictionary<byte, InvItem>> snapshot = new Dictionary<byte, Dictionary<byte, InvItem>>();
@@ -913,7 +951,7 @@ namespace Game.Code
 				{
 					byte furnSlot = entry.Key;
 					InvItem[] slots = entry.Value;
-					if (furnSlot == 0 || furnSlot > 130 || slots == null) continue;
+					if (!IsValidCabinetStorageKey(furnSlot) || slots == null) continue;
 					Dictionary<byte, InvItem> cabMap = null;
 					for (byte s = 1; s <= CabinetSlotCount && s < slots.Length; s++)
 					{
@@ -940,6 +978,7 @@ namespace Game.Code
 			lock (_tentLock)
 			{
 				_cabinetStorage.Clear();
+				_wardrobeGlobalIdx.Clear();
 			}
 		}
 
@@ -948,12 +987,13 @@ namespace Game.Code
 			lock (_tentLock)
 			{
 				_cabinetStorage.Clear();
+				_wardrobeGlobalIdx.Clear();
 				if (data == null) return;
 				foreach (KeyValuePair<byte, Dictionary<byte, InvItem>> entry in data)
 				{
 					byte furnSlot = entry.Key;
 					Dictionary<byte, InvItem> cabItems = entry.Value;
-					if (furnSlot == 0 || furnSlot > 130 || cabItems == null || cabItems.Count == 0) continue;
+					if (!IsValidCabinetStorageKey(furnSlot) || cabItems == null || cabItems.Count == 0) continue;
 					InvItem[] slots = GetOrCreateCabinetUnsafe(furnSlot);
 					foreach (KeyValuePair<byte, InvItem> slotEntry in cabItems)
 					{
@@ -1326,6 +1366,453 @@ namespace Game.Code
 			return Tools.FromFormat("bbbb", 62, 13, cabSlot, qty);
 		}
 
+		private static int MakeWardrobeKey(byte furnSlot, byte subSlot)
+		{
+			return ((int)furnSlot << 8) | (int)subSlot;
+		}
+
+		private byte GetOrAllocWardrobeGlobalIdxUnsafe(byte furnSlot, byte subSlot)
+		{
+			int key = MakeWardrobeKey(furnSlot, subSlot);
+			byte existing;
+			if (_wardrobeGlobalIdx.TryGetValue(key, out existing) && existing >= 1 && existing <= WardrobeMaxGlobalSlots)
+			{
+				return existing;
+			}
+			bool[] used = new bool[WardrobeMaxGlobalSlots + 1];
+			foreach (KeyValuePair<int, byte> kv in _wardrobeGlobalIdx)
+			{
+				if (kv.Value >= 1 && kv.Value <= WardrobeMaxGlobalSlots)
+				{
+					used[kv.Value] = true;
+				}
+			}
+			for (byte idx = 1; idx <= WardrobeMaxGlobalSlots; idx++)
+			{
+				if (!used[idx])
+				{
+					_wardrobeGlobalIdx[key] = idx;
+					return idx;
+				}
+			}
+			return 0;
+		}
+
+		public bool DepositToWardrobe(Player r, byte furnSlot, byte invSlot, byte subSlot, out byte actualSubSlot, out byte globalIdx, out InvItem stored)
+		{
+			actualSubSlot = 0;
+			globalIdx = 0;
+			stored = null;
+			if (r == null || r.Inv == null || _owner == null || r.CharID != _owner.CharID)
+			{
+				return false;
+			}
+			if (furnSlot < 1 || furnSlot > 130 || invSlot < 1 || invSlot > 50)
+			{
+				return false;
+			}
+			invSlot = ResolveBagSlot(r, invSlot);
+			if (invSlot < 1 || invSlot > 50)
+			{
+				return false;
+			}
+			InvItem src = r.Inv[invSlot];
+			if (src == null || src.ItemID == 0 || src.Ammt == 0 || src.isLocked || src.Type == DataFiles.eItemType.Tent)
+			{
+				return false;
+			}
+			byte fullQty = src.Ammt;
+			byte targetSub = 0;
+			lock (_tentLock)
+			{
+				TentItem furn = FindFurnitureUnsafe(furnSlot);
+				if (furn == null) return false;
+				byte maxSlots = GetWardrobeSlotCount(furn.ItemID);
+				if (maxSlots == 0) return false;
+				if (subSlot > maxSlots) return false;
+				InvItem[] slots = GetOrCreateCabinetUnsafe(furnSlot);
+				if (subSlot >= 1)
+				{
+					if (slots[subSlot] == null || slots[subSlot].ItemID == 0 || slots[subSlot].Ammt == 0)
+					{
+						targetSub = subSlot;
+					}
+				}
+				else
+				{
+					for (byte s = 1; s <= maxSlots; s++)
+					{
+						if (slots[s] == null || slots[s].ItemID == 0 || slots[s].Ammt == 0)
+						{
+							targetSub = s;
+							break;
+						}
+					}
+				}
+				if (targetSub == 0) return false;
+				int key = MakeWardrobeKey(furnSlot, targetSub);
+				byte existingIdx;
+				if (!_wardrobeGlobalIdx.TryGetValue(key, out existingIdx) || existingIdx == 0)
+				{
+					bool hasFree = false;
+					bool[] used = new bool[WardrobeMaxGlobalSlots + 1];
+					foreach (KeyValuePair<int, byte> kv in _wardrobeGlobalIdx)
+					{
+						if (kv.Value >= 1 && kv.Value <= WardrobeMaxGlobalSlots) used[kv.Value] = true;
+					}
+					for (int idx = 1; idx <= WardrobeMaxGlobalSlots; idx++)
+					{
+						if (!used[idx]) { hasFree = true; break; }
+					}
+					if (!hasFree) return false;
+				}
+			}
+			InvItem removed = r.Inv.RemoveItem(invSlot, fullQty, true);
+			if (removed == null || removed.ItemID == 0 || removed.Ammt == 0)
+			{
+				return false;
+			}
+			bool ok = false;
+			lock (_tentLock)
+			{
+				TentItem furn = FindFurnitureUnsafe(furnSlot);
+				byte maxSlots = (furn != null) ? GetWardrobeSlotCount(furn.ItemID) : (byte)0;
+				if (furn != null && maxSlots > 0 && targetSub >= 1 && targetSub <= maxSlots)
+				{
+					InvItem[] slots = GetOrCreateCabinetUnsafe(furnSlot);
+					if (slots[targetSub] == null || slots[targetSub].ItemID == 0 || slots[targetSub].Ammt == 0)
+					{
+						byte gIdx = GetOrAllocWardrobeGlobalIdxUnsafe(furnSlot, targetSub);
+						if (gIdx >= 1 && gIdx <= WardrobeMaxGlobalSlots)
+						{
+							slots[targetSub] = CloneCabinetItem(removed);
+							actualSubSlot = targetSub;
+							globalIdx = gIdx;
+							stored = CloneCabinetItem(slots[targetSub]);
+							ok = true;
+						}
+					}
+				}
+			}
+			if (!ok)
+			{
+				if (r.Inv.AddItem(removed, invSlot, true) <= 0)
+				{
+					r.Inv.AddItem(removed, 0, true);
+				}
+				return false;
+			}
+			MarkDirty();
+			return true;
+		}
+
+		public bool WithdrawFromWardrobe(Player r, byte furnSlot, byte subSlot, out byte globalIdx, out InvItem moved)
+		{
+			globalIdx = 0;
+			moved = null;
+			if (r == null || r.Inv == null || _owner == null || r.CharID != _owner.CharID)
+			{
+				return false;
+			}
+			if (furnSlot < 1 || furnSlot > 130 || subSlot < 1)
+			{
+				return false;
+			}
+			InvItem candidate = null;
+			lock (_tentLock)
+			{
+				TentItem furn = FindFurnitureUnsafe(furnSlot);
+				if (furn == null) return false;
+				byte maxSlots = GetWardrobeSlotCount(furn.ItemID);
+				if (maxSlots == 0 || subSlot > maxSlots) return false;
+				InvItem[] slots;
+				if (!_cabinetStorage.TryGetValue(furnSlot, out slots) || slots == null) return false;
+				InvItem slotItem = slots[subSlot];
+				if (slotItem == null || slotItem.ItemID == 0 || slotItem.Ammt == 0) return false;
+				candidate = CloneCabinetItem(slotItem);
+			}
+			if (candidate == null || candidate.ItemID == 0 || candidate.Ammt == 0) return false;
+			List<KeyValuePair<ushort, int>> batch = new List<KeyValuePair<ushort, int>>(1);
+			batch.Add(new KeyValuePair<ushort, int>(candidate.ItemID, candidate.Ammt));
+			if (!r.Inv.CanAddBatch(batch))
+			{
+				return false;
+			}
+			InvItem backup = null;
+			byte prevGlobalIdx = 0;
+			int key = MakeWardrobeKey(furnSlot, subSlot);
+			lock (_tentLock)
+			{
+				InvItem[] slots;
+				if (FindFurnitureUnsafe(furnSlot) == null || !_cabinetStorage.TryGetValue(furnSlot, out slots) || slots == null)
+				{
+					return false;
+				}
+				InvItem slotItem = slots[subSlot];
+				if (slotItem == null || slotItem.ItemID != candidate.ItemID || slotItem.Ammt != candidate.Ammt)
+				{
+					return false;
+				}
+				backup = CloneCabinetItem(slotItem);
+				prevGlobalIdx = GetOrAllocWardrobeGlobalIdxUnsafe(furnSlot, subSlot);
+				slots[subSlot] = new InvItem();
+				_wardrobeGlobalIdx.Remove(key);
+			}
+			int placed = r.Inv.AddItem(candidate, 0, true);
+			if (placed < candidate.Ammt)
+			{
+				lock (_tentLock)
+				{
+					InvItem[] slots = GetOrCreateCabinetUnsafe(furnSlot);
+					slots[subSlot] = backup;
+					if (prevGlobalIdx >= 1 && prevGlobalIdx <= WardrobeMaxGlobalSlots)
+					{
+						_wardrobeGlobalIdx[key] = prevGlobalIdx;
+					}
+				}
+				return false;
+			}
+			globalIdx = prevGlobalIdx;
+			moved = candidate;
+			MarkDirty();
+			return true;
+		}
+
+		public bool DepositToSpecialCabinet(Player r, byte specType, byte cabSlot, byte invSlot, out InvItem stored)
+		{
+			stored = null;
+			if (r == null || r.Inv == null || _owner == null || r.CharID != _owner.CharID)
+			{
+				return false;
+			}
+			byte maxSlots = GetSpecialCabinetSlotCount(specType);
+			if (maxSlots == 0 || cabSlot < 1 || cabSlot > maxSlots || invSlot < 1 || invSlot > 50)
+			{
+				return false;
+			}
+			invSlot = ResolveBagSlot(r, invSlot);
+			if (invSlot < 1 || invSlot > 50)
+			{
+				return false;
+			}
+			InvItem src = r.Inv[invSlot];
+			if (src == null || src.ItemID == 0 || src.Ammt == 0 || src.isLocked || src.Type == DataFiles.eItemType.Tent)
+			{
+				return false;
+			}
+			byte virtualFurnSlot = (byte)(SpecialCabinetFurnSlotBase + specType);
+			byte fullQty = src.Ammt;
+			lock (_tentLock)
+			{
+				InvItem[] slots = GetOrCreateCabinetUnsafe(virtualFurnSlot);
+				InvItem existing = slots[cabSlot];
+				bool isEmpty = (existing == null || existing.ItemID == 0 || existing.Ammt == 0);
+				bool canMerge = (!isEmpty && src.Stackable && src.Charge == 0 && existing.Charge == 0
+					&& existing.ItemID == src.ItemID && (int)existing.Ammt + (int)fullQty <= 50);
+				if (!isEmpty && !canMerge)
+				{
+					return false;
+				}
+			}
+			InvItem removed = r.Inv.RemoveItem(invSlot, fullQty, true);
+			if (removed == null || removed.ItemID == 0 || removed.Ammt == 0)
+			{
+				return false;
+			}
+			bool ok = false;
+			lock (_tentLock)
+			{
+				InvItem[] slots = GetOrCreateCabinetUnsafe(virtualFurnSlot);
+				InvItem existing = slots[cabSlot];
+				bool isEmpty = (existing == null || existing.ItemID == 0 || existing.Ammt == 0);
+				if (isEmpty)
+				{
+					slots[cabSlot] = CloneCabinetItem(removed);
+					stored = CloneCabinetItem(slots[cabSlot]);
+					ok = true;
+				}
+				else if (removed.Stackable && removed.Charge == 0 && existing.Charge == 0
+					&& existing.ItemID == removed.ItemID && (int)existing.Ammt + (int)removed.Ammt <= 50)
+				{
+					existing.Ammt = (byte)(existing.Ammt + removed.Ammt);
+					stored = CloneCabinetItem(existing);
+					ok = true;
+				}
+			}
+			if (!ok)
+			{
+				if (r.Inv.AddItem(removed, invSlot, true) <= 0)
+				{
+					r.Inv.AddItem(removed, 0, true);
+				}
+				return false;
+			}
+			MarkDirty();
+			return true;
+		}
+
+		public bool WithdrawFromSpecialCabinet(Player r, byte specType, byte cabSlot, out InvItem moved)
+		{
+			moved = null;
+			if (r == null || r.Inv == null || _owner == null || r.CharID != _owner.CharID)
+			{
+				return false;
+			}
+			byte maxSlots = GetSpecialCabinetSlotCount(specType);
+			if (maxSlots == 0 || cabSlot < 1 || cabSlot > maxSlots)
+			{
+				return false;
+			}
+			byte virtualFurnSlot = (byte)(SpecialCabinetFurnSlotBase + specType);
+			InvItem candidate = null;
+			lock (_tentLock)
+			{
+				InvItem[] slots;
+				if (!_cabinetStorage.TryGetValue(virtualFurnSlot, out slots) || slots == null)
+				{
+					return false;
+				}
+				InvItem slotItem = slots[cabSlot];
+				if (slotItem == null || slotItem.ItemID == 0 || slotItem.Ammt == 0)
+				{
+					return false;
+				}
+				candidate = CloneCabinetItem(slotItem);
+			}
+			if (candidate == null || candidate.ItemID == 0 || candidate.Ammt == 0)
+			{
+				return false;
+			}
+			List<KeyValuePair<ushort, int>> batch = new List<KeyValuePair<ushort, int>>(1);
+			batch.Add(new KeyValuePair<ushort, int>(candidate.ItemID, candidate.Ammt));
+			if (!r.Inv.CanAddBatch(batch))
+			{
+				return false;
+			}
+			InvItem backup = null;
+			lock (_tentLock)
+			{
+				InvItem[] slots;
+				if (!_cabinetStorage.TryGetValue(virtualFurnSlot, out slots) || slots == null)
+				{
+					return false;
+				}
+				InvItem slotItem = slots[cabSlot];
+				if (slotItem == null || slotItem.ItemID != candidate.ItemID || slotItem.Ammt != candidate.Ammt)
+				{
+					return false;
+				}
+				backup = CloneCabinetItem(slotItem);
+				slots[cabSlot] = new InvItem();
+			}
+			int placed = r.Inv.AddItem(candidate, 0, true);
+			if (placed < candidate.Ammt)
+			{
+				lock (_tentLock)
+				{
+					InvItem[] slots = GetOrCreateCabinetUnsafe(virtualFurnSlot);
+					slots[cabSlot] = backup;
+				}
+				return false;
+			}
+			moved = candidate;
+			MarkDirty();
+			return true;
+		}
+
+		public SendPacket BuildWardrobeAddPacket(ushort furnSlot, byte subSlot, byte globalIdx, InvItem item)
+		{
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(62);
+			pkt.Pack8(41);
+			pkt.Pack16(furnSlot);
+			pkt.Pack8(subSlot);
+			pkt.Pack8(globalIdx);
+			byte[] raw = new byte[50];
+			if (item != null && item.ItemID > 0 && item.Ammt > 0)
+			{
+				raw[1] = (byte)(item.ItemID & 0xFF);
+				raw[2] = (byte)(item.ItemID >> 8);
+				raw[3] = item.Ammt;
+				raw[4] = item.Damage;
+				raw[26] = (byte)(item.SocketID & 0xFF);
+				raw[27] = (byte)(item.SocketID >> 8);
+				raw[36] = item.Forge;
+				raw[37] = item.BombID;
+				raw[38] = (byte)(item.SewID & 0xFF);
+				raw[39] = (byte)(item.SewID >> 8);
+			}
+			pkt.PackArray(raw);
+			return pkt;
+		}
+
+		public SendPacket BuildWardrobeRemovePacket(ushort furnSlot, byte subSlot, byte globalIdx)
+		{
+			return Tools.FromFormat("bbWbb", 62, 42, furnSlot, subSlot, globalIdx);
+		}
+
+		public SendPacket BuildSpecialCabinetAddPacket(byte sub2, byte cabSlot, ushort itemId, byte qty)
+		{
+			return Tools.FromFormat("bbbbWb", 62, 57, sub2, cabSlot, itemId, qty);
+		}
+
+		public SendPacket BuildSpecialCabinetRemovePacket(byte sub2, byte cabSlot)
+		{
+			return Tools.FromFormat("bbbb", 62, 57, sub2, cabSlot);
+		}
+
+		public void SendCabinetContents(Player t)
+		{
+			if (t == null || _owner == null || t.CharID != _owner.CharID) return;
+			List<SendPacket> packets = new List<SendPacket>();
+			lock (_tentLock)
+			{
+				// 1. Wardrobe furniture (39018 小櫥櫃 / 39019 大櫥櫃) -> S->C AC 62, 41
+				for (int i = 0; i < _items.Count; i++)
+				{
+					TentItem ti = _items[i];
+					if (ti == null || ti.parentSlot != 0 || ti.index == 0 || ti.index > 130) continue;
+					byte maxSlots = GetWardrobeSlotCount(ti.ItemID);
+					if (maxSlots == 0) continue;
+					InvItem[] slots;
+					if (!_cabinetStorage.TryGetValue(ti.index, out slots) || slots == null) continue;
+					for (byte s = 1; s <= maxSlots && s < slots.Length; s++)
+					{
+						InvItem it = slots[s];
+						if (it != null && it.ItemID > 0 && it.Ammt > 0)
+						{
+							byte gIdx = GetOrAllocWardrobeGlobalIdxUnsafe(ti.index, s);
+							if (gIdx >= 1 && gIdx <= WardrobeMaxGlobalSlots)
+							{
+								packets.Add(BuildWardrobeAddPacket(ti.index, s, gIdx, it));
+							}
+						}
+					}
+				}
+				// 2. Specialized typed cabinets (Type 1..5 -> sub2 = 1, 3, 5, 7, 9) -> S->C AC 62, 57
+				for (byte specType = 1; specType <= 5; specType++)
+				{
+					byte virtualFurnSlot = (byte)(SpecialCabinetFurnSlotBase + specType);
+					byte maxSlots = GetSpecialCabinetSlotCount(specType);
+					byte addSub2 = (byte)(specType * 2 - 1);
+					InvItem[] slots;
+					if (!_cabinetStorage.TryGetValue(virtualFurnSlot, out slots) || slots == null) continue;
+					for (byte s = 1; s <= maxSlots && s < slots.Length; s++)
+					{
+						InvItem it = slots[s];
+						if (it != null && it.ItemID > 0 && it.Ammt > 0)
+						{
+							packets.Add(BuildSpecialCabinetAddPacket(addSub2, s, it.ItemID, it.Ammt));
+						}
+					}
+				}
+			}
+			for (int i = 0; i < packets.Count; i++)
+			{
+				t.Send(packets[i]);
+			}
+		}
+
 		public SendPacket BuildFloor2ColorPacket(ushort color)
 		{
 			SendPacket pkt = new SendPacket(17652);
@@ -1661,6 +2148,7 @@ namespace Game.Code
 
 			t.Send(BuildFurnitureListPacket());
 			SendAttachedTools(t);
+			SendCabinetContents(t);
 			t.Send(Tools.FromFormat("bb", 23, 138));
 			Player[] snapshot = GetPlayersSnapshot();
 			foreach (Player item in snapshot)
