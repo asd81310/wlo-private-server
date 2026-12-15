@@ -53,6 +53,7 @@ namespace Server
 			public bool WaitingDialog;
 			public bool WaitingMenu;
 			public bool WaitingBattle;
+			public bool IgnoreNextMenuCloseAck;
 			public bool ShowedInteraction;
 			public bool MutatedState;
 			public int ChainDepth;
@@ -1093,6 +1094,14 @@ namespace Server
 				}
 				if (!session.WaitingDialog)
 				{
+					if (session.WaitingMenu && session.IgnoreNextMenuCloseAck)
+					{
+						session.IgnoreNextMenuCloseAck = false;
+						session.UpdatedAt = DateTime.Now;
+						Log(string.Format("OnDialogNext ignored menu-transition ACK char={0} map={1} click={2} pendingGroup={3}",
+							p.CharID, session.MapId, session.ClickId, session.PendingMenuGroupId));
+						return true;
+					}
 					Log(string.Format("OnDialogNext invalid state char={0} waitingMenu={1} -> 20,8", p.CharID, session.WaitingMenu));
 					SafeUnlockDialog(p);
 					return false;
@@ -1163,9 +1172,9 @@ namespace Server
 				if (nextBranch == null || nextBranch.Actions == null || nextBranch.Actions.Count == 0)
 				{
 					// Quiz / partial-choice menus (e.g. map 12000 ev 16 group 11) only declare a SUB for the
-					// correct option; unlisted options fall through to the first matching flag-gated branch
-					// after this menu group (unless an explicit 0-action SUB exists for this choice).
-					if (choiceByte >= 30 && choiceByte <= 45 && !HasExplicitEmptyChoiceSub(session.Event, groupId, choiceByte) && session.Branches != null)
+					// correct option; unlisted options (30..39, excluding 40=Close/Cancel) fall through to the
+					// first matching flag-gated branch after this menu group (unless an explicit 0-action SUB exists).
+					if (choiceByte >= 30 && choiceByte <= 39 && !HasExplicitEmptyChoiceSub(session.Event, groupId, choiceByte) && session.Branches != null)
 					{
 						int lastChoiceIdx = -1;
 						for (int bi = 0; bi < session.Branches.Count; bi++)
@@ -1201,6 +1210,7 @@ namespace Server
 				session.PendingMenuGroupId = 0;
 				session.WaitingDialog = false;
 				session.WaitingMenu = false;
+				session.IgnoreNextMenuCloseAck = false;
 				session.ShowedInteraction = false;
 				session.MutatedState = false;
 				session.ChainDepth = 0;
@@ -1212,6 +1222,10 @@ namespace Server
 					nextBranch.Actions.Count));
 
 				AdvanceSession(p, session);
+				if (session.WaitingMenu && !session.WaitingDialog)
+				{
+					session.IgnoreNextMenuCloseAck = true;
+				}
 				return true;
 			}
 			catch (Exception ex)

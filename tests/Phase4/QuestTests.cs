@@ -2504,10 +2504,13 @@ static partial class Phase4Tests
 			for (int step = 0; step < 4; step++) QuestEventEngine.OnDialogNext(p1);
 			Assert(p1.GetQuestFlag(12042) == 1, "193b SUB#10 incremented 12042 to 1 before menu 10");
 
-			// 2a. Wrong answers path: Q1=30 (wrong) -> Q2=30 (unlisted choice in group 11) -> MUST fall through to SUB#17 (fail dialog 20339), NOT silent 20,8
+			// 2a. Wrong answers path: Q1=30 (wrong) -> client sends automatic AC 20,6 menu-transition ACK -> Q2=30 (unlisted choice in group 11) -> MUST fall through to SUB#17 (fail dialog 20339), NOT silent 20,8
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "193c Picked wrong Q1 choice 30 -> opens menu 11");
 			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnDialogNext(p1), "193c Automatic client AC 20,6 between menu 10 and menu 11 is absorbed cleanly");
+			Assert(!DrainOutgoingPackets(p1).Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"193c Menu-transition AC 20,6 did NOT emit premature AC 20,8");
 			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "193c Picked unlisted wrong Q2 choice 30 -> falls through to SUB#17");
 			List<byte[]> wrongPkts = DrainOutgoingPackets(p1);
 			Assert(wrongPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
@@ -2517,12 +2520,13 @@ static partial class Phase4Tests
 			QuestEventEngine.OnDialogNext(p1);
 			QuestEventEngine.ClearSession(cid1);
 
-			// 2b. Correct answers path: click 艾密 -> SUB#9->SUB#10 -> Q1=31 (12042=2) -> Q2=31 (SUB#16: 12042=3) -> MUST chain forward to SUB#21 (NOT back to SUB#9!)
+			// 2b. Correct answers path: click 艾密 -> SUB#9->SUB#10 -> Q1=31 (12042=2) -> automatic AC 20,6 ACK -> Q2=31 (SUB#16: 12042=3) -> MUST chain forward to SUB#21 (NOT back to SUB#9!)
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 11, npcAmy), "193d Restarted 艾密 for correct-answer pass");
 			for (int step = 0; step < 4; step++) QuestEventEngine.OnDialogNext(p1);
 			Assert(QuestEventEngine.OnMenuChoice(p1, 31), "193d Picked correct Q1 choice 31");
 			Assert(p1.GetQuestFlag(12042) == 2, "193d Q1 correct incremented 12042 to 2");
+			Assert(QuestEventEngine.OnDialogNext(p1), "193d Automatic client AC 20,6 between menu 10 and menu 11 absorbed cleanly");
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.OnMenuChoice(p1, 31), "193d Picked correct Q2 choice 31 (SUB#16 -> SUB#21)");
 			List<byte[]> winPkts = DrainOutgoingPackets(p1);
@@ -2533,6 +2537,22 @@ static partial class Phase4Tests
 			Assert(p1.Inv.ContainsItem(30028), "193d SUB#21 granted 山椒 (30028)");
 			Assert(p1.GetQuestFlag(12018) == 2 && p1.GetQuestFlag(12043) == 1 && p1.GetQuestFlag(12042) == 0,
 				"193d SUB#21 advanced 12018->2, set 12043=1, cleared 12042=0");
+
+			// 2c. Close/Cancel button (choice=40) on menu 11 MUST unlock cleanly without triggering SUB#17 fail dialog
+			p1.SetQuestFlag(12018, 1);
+			p1.SetQuestFlag(12043, 0);
+			p1.SetQuestFlag(12042, 0);
+			QuestEventEngine.ClearSession(cid1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 11, npcAmy), "193e Started 艾密 for cancel(40) test");
+			for (int step = 0; step < 4; step++) QuestEventEngine.OnDialogNext(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "193e Opened menu 11");
+			Assert(QuestEventEngine.OnDialogNext(p1), "193e Absorbed menu-transition AC 20,6");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 40), "193e Clicked Close(40) on menu 11");
+			List<byte[]> cancelPkts = DrainOutgoingPackets(p1);
+			Assert(cancelPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; })
+				&& !cancelPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
+				"193e Close(40) unlocked cleanly without triggering SUB#17 fail dialog");
 		}
 		finally
 		{
