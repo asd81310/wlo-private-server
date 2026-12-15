@@ -2729,4 +2729,286 @@ static partial class Phase4Tests
 			p1.RemoteCloakRemSec = origCloakSec;
 		}
 	}
+
+	public static void T186_World_ChargeStorageTradeAndBagMove(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 186] Blind Spot G: Canister Charge in Bag Move (AC23,10), Storage (AC30), Trade & DB");
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		string msg;
+
+		try
+		{
+			for (byte s = 1; s <= 50; s++)
+			{
+				p1.Inv[s].Clear();
+				p1.Storage[s].Clear();
+				p2.Inv[s].Clear();
+			}
+
+			PhxItemInfo canInfo = itemDat.GetItemByID(34281);
+			if (canInfo == null || canInfo.ItemID == 0) { canInfo = new PhxItemInfo { ItemID = 34281 }; }
+
+			// 1. Bag Move (AC 23, 10 -> Inventory.MoveItem): opened (Charge=3500) vs full (Charge=0)
+			InvItem opened = new InvItem();
+			opened.CopyFrom(canInfo);
+			opened.Ammt = 1;
+			opened.Charge = 3500;
+			p1.Inv.AddItem(opened, 1, false);
+
+			InvItem full = new InvItem();
+			full.CopyFrom(canInfo);
+			full.Ammt = 3;
+			full.Charge = 0;
+			p1.Inv.AddItem(full, 2, false);
+
+			p1.Inv.MoveItem(2, 1, 3); // move full onto opened -> must swap, NOT merge
+			Assert(p1.Inv[1].ItemID == 34281 && p1.Inv[1].Ammt == 3 && p1.Inv[1].Charge == 0
+				&& p1.Inv[2].ItemID == 34281 && p1.Inv[2].Ammt == 1 && p1.Inv[2].Charge == 3500,
+				"186w-a Bag MoveItem swapped full & opened canisters without merging");
+
+			// 2. Item Storage (AC30): deposit opened -> slot 1, deposit full -> must NOT merge into slot 1
+			Wonderland_Private_Server.ActionCodes.AC30 ac30 = new Wonderland_Private_Server.ActionCodes.AC30();
+			{
+				// AC 30, 2: deposit bag slot 2 (opened, Charge=3500) to storage
+				RecievePacket rpDepOpened = new RecievePacket(new byte[] { 244, 68, 3, 0, 30, 2, 2 });
+				rpDepOpened.Unpack8();
+				ac30.ProcessPkt(p1, rpDepOpened);
+			}
+			Assert(p1.Storage[1].ItemID == 34281 && p1.Storage[1].Ammt == 1 && p1.Storage[1].Charge == 3500,
+				"186w-b AC30 deposit preserved Charge=3500 in storage slot 1");
+
+			{
+				// AC 30, 2: deposit bag slot 1 (full, Charge=0, Ammt=3) -> must go to storage slot 2, NOT merge into slot 1
+				RecievePacket rpDepFull = new RecievePacket(new byte[] { 244, 68, 3, 0, 30, 2, 1 });
+				rpDepFull.Unpack8();
+				ac30.ProcessPkt(p1, rpDepFull);
+			}
+			Assert(p1.Storage[1].ItemID == 34281 && p1.Storage[1].Ammt == 1 && p1.Storage[1].Charge == 3500
+				&& p1.Storage[2].ItemID == 34281 && p1.Storage[2].Ammt == 3 && p1.Storage[2].Charge == 0,
+				"186w-c AC30 full canister did not merge into opened canister in storage slot 1");
+
+			{
+				// AC 30, 3: move storage slot 2 (full) onto storage slot 1 (opened) -> must swap, NOT merge
+				RecievePacket rpMoveStor = new RecievePacket(new byte[] { 244, 68, 4, 0, 30, 3, 2, 1 });
+				rpMoveStor.Unpack8();
+				ac30.ProcessPkt(p1, rpMoveStor);
+			}
+			Assert(p1.Storage[1].ItemID == 34281 && p1.Storage[1].Ammt == 3 && p1.Storage[1].Charge == 0
+				&& p1.Storage[2].ItemID == 34281 && p1.Storage[2].Ammt == 1 && p1.Storage[2].Charge == 3500,
+				"186w-d AC30 MoveInStorage swapped full & opened canisters without merging");
+
+			// 3. DB round-trip for Storage (inventory storID=2)
+			Assert(cdb.WriteNewPlayer(cid1, p1), "186w-e WriteNewPlayer created character");
+			Assert(cdb.WritePlayer(cid1, p1, true), "186w-e WritePlayer persisted storage Charge");
+			Player pRel = CreateTestPlayer(cid1, "P1StorChgRel", itemDat);
+			gdb.LoadFinalData(pRel);
+			Assert(pRel.Storage[1].ItemID == 34281 && pRel.Storage[1].Ammt == 3 && pRel.Storage[1].Charge == 0
+				&& pRel.Storage[2].ItemID == 34281 && pRel.Storage[2].Ammt == 1 && pRel.Storage[2].Charge == 3500,
+				"186w-f Storage Charge=3500 and Charge=0 survived MariaDB round-trip");
+
+			// Withdraw opened canister from storage slot 2 back to p1 bag (AC 30, 1) -> retains Charge=3500
+			{
+				RecievePacket rpWith = new RecievePacket(new byte[] { 244, 68, 3, 0, 30, 1, 2 });
+				rpWith.Unpack8();
+				ac30.ProcessPkt(p1, rpWith);
+			}
+			byte openedBagSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s].ItemID == 34281 && p1.Inv[s].Charge == 3500) { openedBagSlot = s; break; }
+			}
+			Assert(openedBagSlot >= 1, "186w-g AC30 withdraw returned opened canister with Charge=3500 to bag");
+
+			// 4. TradeManager: p1 trades opened 34281 (Charge=3500) to p2 who already holds full 34281 (Charge=0, Ammt=5)
+			InvItem p2Full = new InvItem();
+			p2Full.CopyFrom(canInfo);
+			p2Full.Ammt = 5;
+			p2Full.Charge = 0;
+			p2.Inv.AddItem(p2Full, 1, false);
+
+			Assert(TradeManager.RequestTrade(p1, p2, out msg), "186w-h RequestTrade succeeded");
+			Assert(TradeManager.AcceptTrade(p2, cid1, out msg), "186w-h AcceptTrade succeeded");
+			Assert(TradeManager.SetOfferItem(p1, openedBagSlot, 1, out msg), "186w-h p1 offered opened canister");
+			TradeManager.LockOffer(p1);
+			TradeManager.LockOffer(p2);
+			Assert(TradeManager.ConfirmTrade(p1, out msg), "186w-h p1 confirmed");
+			Assert(TradeManager.ConfirmTrade(p2, out msg), "186w-h p2 confirmed -> transfer");
+
+			bool foundFull = false;
+			bool foundOpened = false;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem it = p2.Inv[s];
+				if (it.ItemID == 34281 && it.Charge == 0 && it.Ammt == 5) foundFull = true;
+				if (it.ItemID == 34281 && it.Charge == 3500 && it.Ammt == 1) foundOpened = true;
+			}
+			Assert(foundFull && foundOpened,
+				"186w-i TradeManager preserved Charge=3500 on receiver without merging into full canister stack");
+		}
+		finally
+		{
+			TradeManager.OnPlayerDisconnect(p1.CharID);
+			TradeManager.OnPlayerDisconnect(p2.CharID);
+			for (byte s = 1; s <= 50; s++)
+			{
+				p1.Inv[s].Clear();
+				p1.Storage[s].Clear();
+				p2.Inv[s].Clear();
+			}
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T187_World_CharStatePersistenceAndRestartRestore(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 187] Blind Spot G-B: charstate Table, DeleteCharacter Cleanup & Simulated Restart Restore");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+
+		Type cGlobalType = typeof(ServerBootstrap).Assembly.GetType("System.cGlobal");
+		FieldInfo fiCdb = (cGlobalType != null) ? cGlobalType.GetField("gCharacterDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
+		object prevCdb = (fiCdb != null) ? fiCdb.GetValue(null) : null;
+		Action<uint, Dictionary<string, string>> prevOnLoaded = Player.OnCharStatesLoaded;
+
+		try
+		{
+			if (fiCdb != null) fiCdb.SetValue(null, cdb);
+			Player.OnCharStatesLoaded = MallBoxHelper.RestoreCharStates;
+
+			// 1. Idempotent charstate table creation
+			cdb.EnsureCharStateTable();
+			cdb.EnsureCharStateTable();
+
+			Assert(cdb.WriteNewPlayer(cid1, p1), "187a WriteNewPlayer created base character");
+			MallBoxHelper.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 2. Pack equipment 11101 with full Forge/SocketID/SewID/BombID/Damage using 34194 包裝盒
+			PhxItemInfo eqInfo = itemDat.GetItemByID(11101);
+			if (eqInfo == null || eqInfo.ItemID == 0) { eqInfo = new PhxItemInfo { ItemID = 11101 }; }
+			InvItem eq = new InvItem();
+			eq.CopyFrom(eqInfo);
+			eq.Ammt = 1;
+			eq.Damage = 12;
+			eq.Forge = 8;
+			eq.BombID = 2;
+			eq.SocketID = 34011;
+			eq.SewID = 21601;
+			p1.Inv.AddItem(eq, 1, false);
+			p1.Inv.AddItem((ushort)34194, 1);
+			byte boxSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34194) { boxSlot = s; break; } }
+			Assert(boxSlot >= 1, "187b Added 34194 box to bag");
+			Assert(MallBoxHelper.TryOpenBox(p1, boxSlot, 34194), "187b 34194 sealed equipment 11101");
+			MallBoxHelper.PackagedGiftState giftBefore = MallBoxHelper.GetPackagedGift(cid1);
+			Assert(giftBefore != null && giftBefore.ItemID == 11101 && giftBefore.Forge == 8
+				&& giftBefore.SocketID == 34011 && giftBefore.SewID == 21601 && giftBefore.BombID == 2 && giftBefore.Damage == 12,
+				"187b PackagedGiftState captured full equip metadata before restart");
+
+			// 3. Store vehicle 48001 (Damage=17) using 34270 空間膠囊
+			PhxItemInfo vehInfo = itemDat.GetItemByID(48001);
+			if (vehInfo == null || vehInfo.ItemID == 0) { vehInfo = new PhxItemInfo { ItemID = 48001 }; }
+			InvItem veh = new InvItem();
+			veh.CopyFrom(vehInfo);
+			veh.Ammt = 1;
+			veh.Damage = 17;
+			p1.Inv.AddItem(veh, 1, false);
+			p1.Inv.AddItem((ushort)34270, 1);
+			byte capSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34270) { capSlot = s; break; } }
+			Assert(capSlot >= 1 && MallBoxHelper.TryOpenBox(p1, capSlot, 34270), "187c 34270 stored vehicle 48001");
+			Assert(MallBoxHelper.GetStoredCapsuleVehicle(cid1) == 48001, "187c Stored capsule vehicle == 48001");
+
+			// 4. Maid costume (34175), DreamGuard (34029), Clover (34103), PausedExpBoost (34180)
+			p1.Inv.AddItem((ushort)34175, 1);
+			byte maidSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34175) { maidSlot = s; break; } }
+			Assert(maidSlot >= 1 && MallBoxHelper.TryOpenBox(p1, maidSlot, 34175), "187d Applied maid costume 34175");
+
+			p1.Inv.AddItem((ushort)34029, 1);
+			byte dreamSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34029) { dreamSlot = s; break; } }
+			Assert(dreamSlot >= 1 && MallBoxHelper.TryOpenBox(p1, dreamSlot, 34029), "187d Applied DreamGuard 34029");
+
+			p1.Inv.AddItem((ushort)34103, 1);
+			byte cloverSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34103) { cloverSlot = s; break; } }
+			Assert(cloverSlot >= 1 && MallBoxHelper.TryOpenBox(p1, cloverSlot, 34103), "187d Applied Clover 34103");
+
+			p1.ExpBoostMultiplier = 2.0;
+			p1.ExpBoostUntil = DateTime.Now.AddMinutes(30);
+			p1.Inv.AddItem((ushort)34180, 1);
+			byte watchSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34180) { watchSlot = s; break; } }
+			Assert(watchSlot >= 1 && MallBoxHelper.TryOpenBox(p1, watchSlot, 34180), "187d Paused EXP boost with 34180");
+			Assert(MallBoxHelper.HasPausedExpBoost(cid1), "187d HasPausedExpBoost == true before restart");
+
+			// 5. Simulate server restart: clear all in-memory dictionaries
+			MallBoxHelper.ClearPlayerState(cid1);
+			Assert(MallBoxHelper.GetPackagedGift(cid1) == null
+				&& MallBoxHelper.GetStoredCapsuleVehicle(cid1) == 0
+				&& MallBoxHelper.GetActiveMaidCostume(cid1) == 0
+				&& !MallBoxHelper.HasDreamGuard(cid1)
+				&& MallBoxHelper.GetCloverDropMultiplier(cid1) == 1.0
+				&& !MallBoxHelper.HasPausedExpBoost(cid1),
+				"187e Simulated restart cleared all in-memory state");
+
+			// 6. Reload via GameDataBase.LoadFinalData -> verify full restoration
+			Player pReload = CreateTestPlayer(cid1, "P1StateRel", itemDat);
+			gdb.LoadFinalData(pReload);
+
+			MallBoxHelper.PackagedGiftState giftAfter = MallBoxHelper.GetPackagedGift(cid1);
+			Assert(giftAfter != null && giftAfter.ItemID == 11101 && giftAfter.Forge == 8
+				&& giftAfter.SocketID == 34011 && giftAfter.SewID == 21601 && giftAfter.BombID == 2 && giftAfter.Damage == 12,
+				"187f Restart restored 34194 PackagedGiftState with Forge/SocketID/SewID/BombID/Damage");
+			Assert(MallBoxHelper.GetStoredCapsuleVehicle(cid1) == 48001, "187f Restart restored 34270 capsule vehicle 48001");
+			Assert(MallBoxHelper.GetActiveMaidCostume(cid1) == 34175, "187f Restart restored maid costume 34175");
+			Assert(MallBoxHelper.HasDreamGuard(cid1), "187f Restart restored DreamGuard");
+			Assert(MallBoxHelper.GetCloverDropMultiplier(cid1) == 2.0, "187f Restart restored Clover 2x drop");
+			Assert(MallBoxHelper.HasPausedExpBoost(cid1), "187f Restart restored PausedExpBoost");
+
+			// 7. Unpack 34194 & 34270 after restart -> verify restored items carry full attributes
+			pReload.Inv.AddItem((ushort)34194, 1);
+			byte unpackBoxSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (pReload.Inv[s].ItemID == 34194) { unpackBoxSlot = s; break; } }
+			Assert(unpackBoxSlot >= 1 && MallBoxHelper.TryOpenBox(pReload, unpackBoxSlot, 34194), "187g Unpacked 34194 after restart");
+			InvItem unpackedEq = null;
+			for (byte s = 1; s <= 50; s++) { if (pReload.Inv[s].ItemID == 11101) { unpackedEq = pReload.Inv[s]; break; } }
+			Assert(unpackedEq != null && unpackedEq.Forge == 8 && unpackedEq.SocketID == 34011
+				&& unpackedEq.SewID == 21601 && unpackedEq.BombID == 2 && unpackedEq.Damage == 12,
+				"187g Unpacked equipment retained Forge/SocketID/SewID/BombID/Damage");
+
+			pReload.Inv.AddItem((ushort)34270, 1);
+			byte unpackCapSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (pReload.Inv[s].ItemID == 34270) { unpackCapSlot = s; break; } }
+			Assert(unpackCapSlot >= 1 && MallBoxHelper.TryOpenBox(pReload, unpackCapSlot, 34270), "187h Unpacked 34270 after restart");
+			InvItem unpackedVeh = null;
+			for (byte s = 1; s <= 50; s++) { if (pReload.Inv[s].ItemID == 48001) { unpackedVeh = pReload.Inv[s]; break; } }
+			Assert(unpackedVeh != null && unpackedVeh.Damage == 17, "187h Unpacked vehicle 48001 retained Damage=17");
+
+			// 8. DeleteCharacter must clean up all charstate rows
+			cdb.DeleteCharacter(cid1);
+			DataTable dtLeft = cdb.GetDataTable("SELECT COUNT(*) AS cnt FROM charstate WHERE charID = @cid;",
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			Assert(dtLeft != null && dtLeft.Rows.Count == 1 && Convert.ToInt32(dtLeft.Rows[0]["cnt"]) == 0,
+				"187i DeleteCharacter cleaned up charstate rows for cid1");
+		}
+		finally
+		{
+			MallBoxHelper.ClearPlayerState(cid1);
+			if (fiCdb != null) fiCdb.SetValue(null, prevCdb);
+			Player.OnCharStatesLoaded = prevOnLoaded;
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

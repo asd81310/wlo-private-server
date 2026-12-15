@@ -975,18 +975,18 @@ namespace Game.Code
 				{
 					return requestedCabSlot;
 				}
-				if (src.Stackable && existing.ItemID == src.ItemID && (int)existing.Ammt + (int)qty <= 50)
+				if (src.Stackable && src.Charge == 0 && existing.Charge == 0 && existing.ItemID == src.ItemID && (int)existing.Ammt + (int)qty <= 50)
 				{
 					return requestedCabSlot;
 				}
 				return 0;
 			}
-			if (src.Stackable)
+			if (src.Stackable && src.Charge == 0)
 			{
 				for (byte s = 1; s <= CabinetSlotCount; s++)
 				{
 					InvItem existing = slots[s];
-					if (existing != null && existing.ItemID == src.ItemID && existing.Ammt > 0 && (int)existing.Ammt + (int)qty <= 50)
+					if (existing != null && existing.ItemID == src.ItemID && existing.Ammt > 0 && existing.Charge == 0 && (int)existing.Ammt + (int)qty <= 50)
 					{
 						return s;
 					}
@@ -1130,7 +1130,7 @@ namespace Game.Code
 				InvItem dstBag = r.Inv[invSlot];
 				if (dstBag != null && (dstBag.ItemID != 0 || dstBag.Parent != 0))
 				{
-					if (dstBag.Parent != 0 || !candidate.Stackable || dstBag.ItemID != candidate.ItemID || dstBag.SpaceLeft < safeQty)
+					if (dstBag.Parent != 0 || !candidate.Stackable || candidate.Charge != 0 || dstBag.Charge != 0 || dstBag.ItemID != candidate.ItemID || dstBag.SpaceLeft < safeQty)
 					{
 						return false;
 					}
@@ -1245,7 +1245,7 @@ namespace Game.Code
 					}
 					changed = true;
 				}
-				else if (src.Stackable && dst.ItemID == src.ItemID && dst.Ammt < 50)
+				else if (src.Stackable && src.Charge == 0 && dst.Charge == 0 && dst.ItemID == src.ItemID && dst.Ammt < 50)
 				{
 					int space = 50 - dst.Ammt;
 					byte transfer = (byte)Math.Min((int)safeQty, space);

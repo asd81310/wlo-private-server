@@ -16,21 +16,39 @@ namespace DataFiles
 		public const byte SubDeathProtection = 115;
 		public const byte SubEscapeLeggings = 116;
 		public const byte SubVacuumCleaner = 117;
+		public const byte SubBulletproofVest = 119;
+		public const byte SubPetNoFleeThread = 122;
 		public const byte SubMudBodhisattva = 126;
 		public const byte SubSmilingMudBodhisattva = 127;
+		public const byte SubRobberyMask = 133;
+		public const byte SubSpDrainWeapon = 134;
+		public const byte SubShopDiscountVip = 135;
 		public const byte SubFriendshipBrooch = 136;
-		public const byte SubCaptureNet = 140;
 		public const byte SubCritWeapon = 137;
+		public const byte SubWindSpdAccessory = 138;
+		public const byte SubCaptureNet = 140;
 		public const byte SubAntiSealDefault = 145;
+		public const byte SubCounterEquip = 160;
 		public const byte SubForgeCritHalf = 161;
 		public const byte SubAntiSeal162 = 162;
 		public const byte SubCritDamageArmor = 165;
+		public const byte SubFireDmgReduceA = 166;
+		public const byte SubBowDmgBoost = 167;
+		public const byte SubWaterDmgReduceA = 169;
+		public const byte SubNormalDmgReduce = 170;
+		public const byte SubForgeSpdArmor = 172;
 		public const byte SubForgeCrit30To40A = 177;
+		public const byte SubSwordGunDmgBoost = 181;
 		public const byte SubForgeMaxHpArmor = 182;
+		public const byte SubForgeAllStatsArmor = 184;
 		public const byte SubHighCritWeapon = 185;
 		public const byte SubAntiSeal186 = 186;
+		public const byte SubFireDmgReduceB = 188;
+		public const byte SubWaterDmgReduceB = 189;
 		public const byte SubDamageReduce = 190;
 		public const byte SubLowHpDamageBoost = 191;
+		public const byte SubTypedDmgReduce = 193;
+		public const byte SubAntiSleepBracelet = 202;
 		public const byte SubForgeCrit30To40B = 203;
 
 		public const double MaxWeaponCritChance = 0.90;
@@ -40,10 +58,17 @@ namespace DataFiles
 		public const double MaxDamageReduction = 0.40;
 		public const int EscapeLeggingsFleeBonus = 50;
 		public const int CaptureNetChanceBonus = 25;
+		public const int CaptureNetLevelRangeBonus = 10;
 		public const double MudBodhisattvaExpMultiplier = 1.5;
+		public const int MudBodhisattvaCounterChancePct = 35;
+		public const byte MudBodhisattvaCounterWear = 5;
 		public const int VacuumCleanerDropChanceBonus = 25;
+		public const int RobberyMaskDropChanceBonus = 20;
 		public const double MaxCounterChance = 1.0;
 		public const double MaxDrainRatio = 0.50;
+		public const double MaxSpDrainWeaponRatio = 0.90;
+		public const byte SpDrainWeaponAttackWear = 3;
+		public const double MaxWeaponTypeDamageBonus = 0.30;
 
 		private sealed class ParsedPassive
 		{
@@ -59,12 +84,27 @@ namespace DataFiles
 			public int LowHpBoostPct;
 			public int UniversalDmgReducePct;
 			public int PhysicalDmgReducePct;
+			public int MagicDmgReducePct;
+			public int FireDmgReducePct;
+			public int WaterDmgReducePct;
+			public int NormalDmgReducePct;
+			public int RangedDmgReducePct;
+			public int BowDmgBoostPct;
+			public int SwordGunDmgBoostPct;
+			public double SpDrainRatio;
 			public bool IsFriendshipBrooch;
 			public bool HasDeathProtection;
 			public int FleeChanceBonus;
 			public int CaptureChanceBonus;
+			public int CaptureLevelRangeBonus;
 			public double ExpMultiplier;
+			public bool IsMudBodhisattvaCounter;
 			public bool IsVacuumCleaner;
+			public bool IsShopDiscountVip;
+			public bool IsPetNoFleeThread;
+			public bool IsRobberyMask;
+			public int WindSpdBonusPct;
+			public bool IsAntiSleepBracelet;
 			public int CounterChancePct;
 			public bool IsUncounterable;
 			public int LifestealPct;
@@ -179,6 +219,13 @@ namespace DataFiles
 			if (string.IsNullOrEmpty(text)) return 0;
 			int pct;
 			return TryExtractPercentAfter(text, 0, text.Length, out pct) ? pct : 0;
+		}
+
+		private static bool TryExtractFirstPercent(string text, out int pct)
+		{
+			pct = 0;
+			if (string.IsNullOrEmpty(text)) return false;
+			return TryExtractPercentAfter(text, 0, text.Length, out pct);
 		}
 
 		private static int ParseInnateCritPct(string desc, byte specialStatus)
@@ -309,7 +356,39 @@ namespace DataFiles
 				p.LowHpBoostPct = boostPct;
 			}
 
-			// 7. Damage reduction (sub=190 or desc contains "降低所受傷害" / "受到的物理傷害減少" / "傷害減少")
+			// 7. Damage reduction: elemental (166/188 fire, 169/189 water, 170 normal), physical/magic (193), universal (190), ranged (119)
+			bool matchedSpecificDmgReduce = false;
+			if (info.SpecialStatus == SubFireDmgReduceA || info.SpecialStatus == SubFireDmgReduceB)
+			{
+				int firePct = 0;
+				int redPos = desc.IndexOf("傷害減少", StringComparison.Ordinal);
+				if (redPos >= 0) TryExtractPercentAfter(desc, redPos + 4, 10, out firePct);
+				if (firePct <= 0) TryExtractFirstPercent(desc, out firePct);
+				if (firePct <= 0) firePct = (info.SpecialStatus == SubFireDmgReduceB) ? 3 : 2;
+				p.FireDmgReducePct = firePct;
+				matchedSpecificDmgReduce = true;
+			}
+			else if (info.SpecialStatus == SubWaterDmgReduceA || info.SpecialStatus == SubWaterDmgReduceB)
+			{
+				int waterPct = 0;
+				int redPos = desc.IndexOf("傷害減少", StringComparison.Ordinal);
+				if (redPos >= 0) TryExtractPercentAfter(desc, redPos + 4, 10, out waterPct);
+				if (waterPct <= 0) TryExtractFirstPercent(desc, out waterPct);
+				if (waterPct <= 0) waterPct = (info.SpecialStatus == SubWaterDmgReduceB) ? 3 : 2;
+				p.WaterDmgReducePct = waterPct;
+				matchedSpecificDmgReduce = true;
+			}
+			else if (info.SpecialStatus == SubNormalDmgReduce)
+			{
+				int normPct = 0;
+				int redPos = desc.IndexOf("傷害減少", StringComparison.Ordinal);
+				if (redPos >= 0) TryExtractPercentAfter(desc, redPos + 4, 10, out normPct);
+				if (normPct <= 0) TryExtractFirstPercent(desc, out normPct);
+				if (normPct <= 0) normPct = 2;
+				p.NormalDmgReducePct = normPct;
+				matchedSpecificDmgReduce = true;
+			}
+
 			int physRedIdx = desc.IndexOf("物理傷害減少", StringComparison.Ordinal);
 			if (physRedIdx >= 0)
 			{
@@ -320,8 +399,23 @@ namespace DataFiles
 				}
 				if (physPct <= 0) physPct = 5;
 				p.PhysicalDmgReducePct = physPct;
+				matchedSpecificDmgReduce = true;
 			}
-			else
+
+			int magRedIdx = desc.IndexOf("魔法傷害減少", StringComparison.Ordinal);
+			if (magRedIdx >= 0)
+			{
+				int magPct = 0;
+				if (!TryExtractPercentAfter(desc, magRedIdx + 6, 10, out magPct))
+				{
+					TryExtractPercentBefore(desc, magRedIdx, out magPct);
+				}
+				if (magPct <= 0) magPct = 5;
+				p.MagicDmgReducePct = magPct;
+				matchedSpecificDmgReduce = true;
+			}
+
+			if (!matchedSpecificDmgReduce)
 			{
 				int redIdx1 = desc.IndexOf("降低所受傷害", StringComparison.Ordinal);
 				int redIdx2 = desc.IndexOf("傷害減少", StringComparison.Ordinal);
@@ -344,6 +438,30 @@ namespace DataFiles
 				}
 			}
 
+			// 7b. Bulletproof vests (sub=119: 25148/25151/25220/25617/25618) - ranged damage reduction
+			if (info.SpecialStatus == SubBulletproofVest ||
+				info.ItemID == 25148 || info.ItemID == 25151 || info.ItemID == 25220 ||
+				info.ItemID == 25617 || info.ItemID == 25618)
+			{
+				bool isStrong = (info.ItemID == 25151 || info.ItemID == 25618 ||
+					name.IndexOf("強力", StringComparison.Ordinal) >= 0);
+				p.RangedDmgReducePct = isStrong ? 40 : 25;
+			}
+
+			// 7c. Weapon-type damage boost (sub=167 bow +3%, sub=181 blade/sword/gun +3%)
+			if (info.SpecialStatus == SubBowDmgBoost)
+			{
+				int bowPct = 0;
+				TryExtractFirstPercent(desc, out bowPct);
+				p.BowDmgBoostPct = (bowPct > 0) ? bowPct : 3;
+			}
+			if (info.SpecialStatus == SubSwordGunDmgBoost)
+			{
+				int sgPct = 0;
+				TryExtractFirstPercent(desc, out sgPct);
+				p.SwordGunDmgBoostPct = (sgPct > 0) ? sgPct : 3;
+			}
+
 			// 8. Friendship brooch (sub=136 or name contains "友達胸針")
 			if (info.SpecialStatus == SubFriendshipBrooch ||
 				name.IndexOf("友達胸針", StringComparison.Ordinal) >= 0)
@@ -363,16 +481,86 @@ namespace DataFiles
 				p.FleeChanceBonus = EscapeLeggingsFleeBonus;
 			}
 
-			// 11. Capture net (sub=140: 捕捉網 / 捕寵網)
-			if (info.SpecialStatus == SubCaptureNet)
+			// 11. Capture net (sub=140: 捕捉網 / 捕寵網: +25% catch chance & +10 catch level range)
+			if (info.SpecialStatus == SubCaptureNet || info.ItemID == 25218 || info.ItemID == 25225)
 			{
 				p.CaptureChanceBonus = CaptureNetChanceBonus;
+				p.CaptureLevelRangeBonus = CaptureNetLevelRangeBonus;
 			}
 
-			// 12. Smiling Mud Bodhisattva / Mud Bodhisattva (sub=127 / 126: 1.5x EXP, consumes 1 durability per win)
-			if (info.SpecialStatus == SubSmilingMudBodhisattva || info.SpecialStatus == SubMudBodhisattva)
+			// 12. Smiling Mud Bodhisattva ONLY (sub=127: 1.5x EXP, consumes 1 durability per win)
+			// Note: sub=126 (34087 泥菩薩) is a counter-attack charm, NOT an EXP multiplier!
+			if (info.SpecialStatus == SubSmilingMudBodhisattva)
 			{
 				p.ExpMultiplier = MudBodhisattvaExpMultiplier;
+			}
+
+			// 12b. Mud Bodhisattva (sub=126: 34087 泥菩薩) counter-attack charm
+			if (info.SpecialStatus == SubMudBodhisattva || info.ItemID == 34087)
+			{
+				p.IsMudBodhisattvaCounter = true;
+				if (p.CounterChancePct < MudBodhisattvaCounterChancePct)
+				{
+					p.CounterChancePct = MudBodhisattvaCounterChancePct;
+				}
+			}
+
+			// 12c. Shop discount VIP card (sub=135: 25196 / 25202)
+			if (info.SpecialStatus == SubShopDiscountVip || info.ItemID == 25196 || info.ItemID == 25202)
+			{
+				p.IsShopDiscountVip = true;
+			}
+
+			// 12d. Pet no-flee red thread (sub=122: 34084 月老的紅絲線)
+			if (info.SpecialStatus == SubPetNoFleeThread || info.ItemID == 34084)
+			{
+				p.IsPetNoFleeThread = true;
+			}
+
+			// 12e. Robbery mask (sub=133: 25195 / 25201)
+			if (info.SpecialStatus == SubRobberyMask || info.ItemID == 25195 || info.ItemID == 25201)
+			{
+				p.IsRobberyMask = true;
+			}
+
+			// 12f. SP-drain weapon (sub=134: 18063 通浦 / 18066..18069 通浦+1..+4)
+			if (info.SpecialStatus == SubSpDrainWeapon ||
+				info.ItemID == 18063 || (info.ItemID >= 18066 && info.ItemID <= 18069))
+			{
+				double ratio = 0.0;
+				int pctVal = 0;
+				if (desc.IndexOf("九成", StringComparison.Ordinal) >= 0) ratio = 0.90;
+				else if (desc.IndexOf("八成", StringComparison.Ordinal) >= 0) ratio = 0.80;
+				else if (desc.IndexOf("七成", StringComparison.Ordinal) >= 0) ratio = 0.70;
+				else if (desc.IndexOf("六成", StringComparison.Ordinal) >= 0) ratio = 0.60;
+				else if (desc.IndexOf("一半", StringComparison.Ordinal) >= 0 || desc.IndexOf("五成", StringComparison.Ordinal) >= 0) ratio = 0.50;
+				else if (TryExtractFirstPercent(desc, out pctVal) && pctVal > 0) ratio = (double)pctVal / 100.0;
+				if (ratio <= 0.0)
+				{
+					switch (info.ItemID)
+					{
+						case 18066: ratio = 0.70; break;
+						case 18067: ratio = 0.75; break;
+						case 18068: ratio = 0.80; break;
+						case 18069: ratio = 0.90; break;
+						default: ratio = 0.50; break;
+					}
+				}
+				if (ratio > MaxSpDrainWeaponRatio) ratio = MaxSpDrainWeaponRatio;
+				p.SpDrainRatio = ratio;
+			}
+
+			// 12g. Wind SPD accessory (sub=138: 25210 風敏項鍊 / 25211 極風之戒)
+			if (info.SpecialStatus == SubWindSpdAccessory || info.ItemID == 25210 || info.ItemID == 25211)
+			{
+				p.WindSpdBonusPct = (info.ItemID == 25211) ? 25 : 15;
+			}
+
+			// 12h. Anti-sleep bracelet (sub=202: 23315 數羊手環 / 23343 雨天手環 / 23400 可可協奏曲)
+			if (info.SpecialStatus == SubAntiSleepBracelet ||
+				info.ItemID == 23315 || info.ItemID == 23343 || info.ItemID == 23400)
+			{
+				p.IsAntiSleepBracelet = true;
 			}
 
 			// 13. Vacuum cleaner (sub=117 or name contains "吸塵器")
@@ -382,7 +570,7 @@ namespace DataFiles
 				p.IsVacuumCleaner = true;
 			}
 
-			// 14. Uncounterable weapon/equip passive
+			// 14. Uncounterable weapon/equip passive & counter chance (sub=160, sub=126, or keyword)
 			if (desc.IndexOf("不被反擊", StringComparison.Ordinal) >= 0 ||
 				desc.IndexOf("不可反擊", StringComparison.Ordinal) >= 0 ||
 				desc.IndexOf("無法反擊", StringComparison.Ordinal) >= 0 ||
@@ -400,8 +588,14 @@ namespace DataFiles
 					{
 						TryExtractPercentAfter(desc, counterIdx + 2, 10, out counterPct);
 					}
-					if (counterPct <= 0) counterPct = 25;
-					p.CounterChancePct = counterPct;
+					if (counterPct <= 0) counterPct = (info.SpecialStatus == SubMudBodhisattva) ? MudBodhisattvaCounterChancePct : 25;
+					if (counterPct > p.CounterChancePct) p.CounterChancePct = counterPct;
+				}
+				if (info.SpecialStatus == SubCounterEquip && p.CounterChancePct <= 0)
+				{
+					int cPct = 0;
+					TryExtractFirstPercent(desc, out cPct);
+					p.CounterChancePct = (cPct > 0) ? cPct : 15;
 				}
 			}
 
@@ -607,7 +801,46 @@ namespace DataFiles
 			return GetLowHpDamageBonus(CollectPetEquipIds(pet), pet.CurHP, pet.FullHP);
 		}
 
+		private static ushort[] CollectPlayerUndamagedEquipIds(Player p)
+		{
+			ushort[] ids = new ushort[6];
+			if (p == null) return ids;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq != null && eq.ItemID != 0 && eq.Damage < 100)
+				{
+					ids[slot - 1] = eq.ItemID;
+				}
+			}
+			return ids;
+		}
+
+		private static ushort[] CollectPetUndamagedEquipIds(PetData pet)
+		{
+			ushort[] ids = new ushort[6];
+			if (pet == null) return ids;
+			for (int i = 0; i < 6; i++)
+			{
+				ushort iid = pet.GetEquipId(i);
+				if (iid == 0) continue;
+				if (pet.GetEquipDamage(i) >= 100) continue;
+				ids[i] = iid;
+			}
+			return ids;
+		}
+
 		public static double GetDamageReduction(ushort[] equipIds, bool isMagic)
+		{
+			return GetDamageReductionInternal(equipIds, isMagic, Affinity.Normal, false, false);
+		}
+
+		public static double GetDamageReduction(ushort[] equipIds, bool isMagic, Affinity attackElement, bool isRanged)
+		{
+			return GetDamageReductionInternal(equipIds, isMagic, attackElement, isRanged, true);
+		}
+
+		private static double GetDamageReductionInternal(ushort[] equipIds, bool isMagic, Affinity attackElement, bool isRanged, bool includeElemental)
 		{
 			if (equipIds == null) return 0.0;
 			int totalPct = 0;
@@ -623,6 +856,20 @@ namespace DataFiles
 				{
 					totalPct += p.PhysicalDmgReducePct;
 				}
+				if (isMagic && p.MagicDmgReducePct > 0)
+				{
+					totalPct += p.MagicDmgReducePct;
+				}
+				if (includeElemental)
+				{
+					if (attackElement == Affinity.Fire && p.FireDmgReducePct > 0) totalPct += p.FireDmgReducePct;
+					else if (attackElement == Affinity.Water && p.WaterDmgReducePct > 0) totalPct += p.WaterDmgReducePct;
+					else if (attackElement == Affinity.Normal && p.NormalDmgReducePct > 0) totalPct += p.NormalDmgReducePct;
+				}
+				if (isRanged && p.RangedDmgReducePct > 0)
+				{
+					totalPct += p.RangedDmgReducePct;
+				}
 			}
 			if (totalPct <= 0) return 0.0;
 			double reduce = (double)totalPct / 100.0;
@@ -631,12 +878,54 @@ namespace DataFiles
 
 		public static double GetPlayerDamageReduction(Player p, bool isMagic)
 		{
-			return GetDamageReduction(CollectPlayerEquipIds(p), isMagic);
+			return GetDamageReductionInternal(CollectPlayerUndamagedEquipIds(p), isMagic, Affinity.Normal, false, false);
+		}
+
+		public static double GetPlayerDamageReduction(Player p, bool isMagic, Affinity attackElement, bool isRanged)
+		{
+			return GetDamageReductionInternal(CollectPlayerUndamagedEquipIds(p), isMagic, attackElement, isRanged, true);
 		}
 
 		public static double GetPetDamageReduction(PetData pet, bool isMagic)
 		{
-			return GetDamageReduction(CollectPetEquipIds(pet), isMagic);
+			return GetDamageReductionInternal(CollectPetUndamagedEquipIds(pet), isMagic, Affinity.Normal, false, false);
+		}
+
+		public static double GetPetDamageReduction(PetData pet, bool isMagic, Affinity attackElement, bool isRanged)
+		{
+			return GetDamageReductionInternal(CollectPetUndamagedEquipIds(pet), isMagic, attackElement, isRanged, true);
+		}
+
+		public static double GetPlayerRangedDamageReduction(Player p)
+		{
+			if (p == null) return 0.0;
+			int totalPct = 0;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.RangedDmgReducePct > 0) totalPct += pp.RangedDmgReducePct;
+			}
+			if (totalPct <= 0) return 0.0;
+			double red = (double)totalPct / 100.0;
+			return (red > MaxDamageReduction) ? MaxDamageReduction : red;
+		}
+
+		public static double GetPetRangedDamageReduction(PetData pet)
+		{
+			if (pet == null) return 0.0;
+			int totalPct = 0;
+			for (int i = 0; i < 6; i++)
+			{
+				ushort iid = pet.GetEquipId(i);
+				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
+				ParsedPassive pp = GetParsed(iid);
+				if (pp != null && pp.RangedDmgReducePct > 0) totalPct += pp.RangedDmgReducePct;
+			}
+			if (totalPct <= 0) return 0.0;
+			double red = (double)totalPct / 100.0;
+			return (red > MaxDamageReduction) ? MaxDamageReduction : red;
 		}
 
 		public static bool HasFriendshipBrooch(ushort[] equipIds)
@@ -742,6 +1031,296 @@ namespace DataFiles
 		}
 
 		/// <summary>
+		/// Returns capture level-range bonus (+10 levels) from equipped SpecialStatus == 140 (捕捉網 / 捕寵網) with Damage &lt; 100.
+		/// </summary>
+		public static int GetCaptureLevelRangeBonus(Player p)
+		{
+			if (p == null) return 0;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.CaptureLevelRangeBonus > 0)
+				{
+					return pp.CaptureLevelRangeBonus;
+				}
+			}
+			return 0;
+		}
+
+		public static bool IsShopDiscountVipItem(ushort itemId)
+		{
+			if (itemId == 0) return false;
+			if (itemId == 25196 || itemId == 25202) return true;
+			ParsedPassive pp = GetParsed(itemId);
+			return (pp != null && pp.IsShopDiscountVip);
+		}
+
+		/// <summary>
+		/// Checks equipped slots 1..6 for undamaged (Damage &lt; 100) VIP discount card (sub=135: 25196 / 25202).
+		/// </summary>
+		public static bool HasShopDiscountVip(Player p)
+		{
+			if (p == null) return false;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				if (IsShopDiscountVipItem(eq.ItemID)) return true;
+			}
+			return false;
+		}
+
+		/// <summary>
+		/// Checks pet equip slots 0..5 for undamaged (Damage &lt; 100) Red Thread of Fate (sub=122: 34084 月老的紅絲線).
+		/// </summary>
+		public static bool HasPetNoFleeThread(PetData pet)
+		{
+			if (pet == null) return false;
+			for (int i = 0; i < 6; i++)
+			{
+				ushort iid = pet.GetEquipId(i);
+				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
+				if (iid == 34084) return true;
+				ParsedPassive pp = GetParsed(iid);
+				if (pp != null && pp.IsPetNoFleeThread) return true;
+			}
+			return false;
+		}
+
+		/// <summary>
+		/// Returns extra mob drop chance bonus (%) from undamaged Robbery Mask (sub=133: 25195 / 25201).
+		/// </summary>
+		public static int GetRobberyMaskDropBonusPct(Player p)
+		{
+			if (p == null) return 0;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.IsRobberyMask) return RobberyMaskDropChanceBonus;
+			}
+			return 0;
+		}
+
+		/// <summary>
+		/// Returns SP-drain ratio (0.50..0.90) when wielding undamaged Tongpu weapon (sub=134: 18063 / 18066..18069).
+		/// </summary>
+		public static double GetPlayerSpDrainWeaponRatio(Player p)
+		{
+			if (p == null) return 0.0;
+			Equip weapon = p[(byte)3];
+			if (weapon == null || weapon.ItemID == 0 || weapon.Damage >= 100) return 0.0;
+			ParsedPassive pp = GetParsed(weapon.ItemID);
+			return (pp != null && pp.SpDrainRatio > 0.0) ? pp.SpDrainRatio : 0.0;
+		}
+
+		public static double GetPetSpDrainWeaponRatio(PetData pet)
+		{
+			if (pet == null) return 0.0;
+			ushort iid = pet.GetEquipId(2);
+			if (iid == 0 || pet.GetEquipDamage(2) >= 100) return 0.0;
+			ParsedPassive pp = GetParsed(iid);
+			return (pp != null && pp.SpDrainRatio > 0.0) ? pp.SpDrainRatio : 0.0;
+		}
+
+		public static bool ConsumePlayerSpDrainWeaponDurability(Player p, byte wear)
+		{
+			if (p == null || wear == 0) return false;
+			Equip weapon = p[(byte)3];
+			if (weapon == null || weapon.ItemID == 0 || weapon.Damage >= 100) return false;
+			ParsedPassive pp = GetParsed(weapon.ItemID);
+			if (pp == null || pp.SpDrainRatio <= 0.0) return false;
+			byte next = (byte)Math.Min(100, (int)weapon.Damage + (int)wear);
+			if (next == weapon.Damage) return false;
+			weapon.Damage = next;
+			Action<uint, Player> dirtyCb = Player.OnPlayerDirty;
+			if (dirtyCb != null && p.CharID > 0)
+			{
+				try { dirtyCb(p.CharID, p); } catch { }
+			}
+			return true;
+		}
+
+		public static bool ConsumePetSpDrainWeaponDurability(PetData pet, byte wear)
+		{
+			if (pet == null || wear == 0 || pet.EquipDamages == null || pet.EquipDamages.Length <= 2) return false;
+			ushort iid = pet.GetEquipId(2);
+			if (iid == 0 || pet.EquipDamages[2] >= 100) return false;
+			ParsedPassive pp = GetParsed(iid);
+			if (pp == null || pp.SpDrainRatio <= 0.0) return false;
+			byte next = (byte)Math.Min(100, (int)pet.EquipDamages[2] + (int)wear);
+			if (next == pet.EquipDamages[2]) return false;
+			pet.EquipDamages[2] = next;
+			return true;
+		}
+
+		public static bool ConsumePlayerMudBodhisattvaOnCounter(Player p, byte wear)
+		{
+			if (p == null || wear == 0) return false;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.IsMudBodhisattvaCounter)
+				{
+					eq.Damage = (byte)Math.Min(100, (int)eq.Damage + (int)wear);
+					Action<uint, Player> dirtyCb = Player.OnPlayerDirty;
+					if (dirtyCb != null && p.CharID > 0)
+					{
+						try { dirtyCb(p.CharID, p); } catch { }
+					}
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public static bool ConsumePetMudBodhisattvaOnCounter(PetData pet, byte wear)
+		{
+			if (pet == null || wear == 0 || pet.EquipDamages == null) return false;
+			int len = Math.Min(6, pet.EquipDamages.Length);
+			for (int i = 0; i < len; i++)
+			{
+				ushort iid = pet.GetEquipId(i);
+				if (iid == 0 || pet.EquipDamages[i] >= 100) continue;
+				ParsedPassive pp = GetParsed(iid);
+				if (pp != null && pp.IsMudBodhisattvaCounter)
+				{
+					pet.EquipDamages[i] = (byte)Math.Min(100, (int)pet.EquipDamages[i] + (int)wear);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public static int GetPlayerWindSpdBonusPct(Player p)
+		{
+			if (p == null || p.Element != Affinity.Wind) return 0;
+			int pct = 0;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.WindSpdBonusPct > 0) pct += pp.WindSpdBonusPct;
+			}
+			return (pct > 40) ? 40 : pct;
+		}
+
+		public static int GetPetWindSpdBonusPct(PetData pet)
+		{
+			if (pet == null || pet.Element != Affinity.Wind) return 0;
+			int pct = 0;
+			for (int i = 0; i < 6; i++)
+			{
+				ushort iid = pet.GetEquipId(i);
+				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
+				ParsedPassive pp = GetParsed(iid);
+				if (pp != null && pp.WindSpdBonusPct > 0) pct += pp.WindSpdBonusPct;
+			}
+			return (pct > 40) ? 40 : pct;
+		}
+
+		private static byte ResolveWeaponItemType(ushort weaponId, byte fallbackType)
+		{
+			if (weaponId != 0)
+			{
+				ItemPriceInfo info = ItemDatLoader.Get(weaponId);
+				if (info != null && info.Type != 0) return info.Type;
+			}
+			return fallbackType;
+		}
+
+		/// <summary>
+		/// Returns weapon-type damage boost ratio (0.0..0.30) from sub=167 (bow) and sub=181 (blade/sword/gun).
+		/// </summary>
+		public static double GetPlayerWeaponTypeDamageBonus(Player p)
+		{
+			if (p == null) return 0.0;
+			Equip weapon = p[(byte)3];
+			if (weapon == null || weapon.ItemID == 0 || weapon.Damage >= 100) return 0.0;
+			byte wType = ResolveWeaponItemType(weapon.ItemID, (byte)weapon.Type);
+			bool isBow = (wType == 4);
+			bool isSwordGun = (wType == 1 || wType == 2 || wType == 11);
+			if (!isBow && !isSwordGun) return 0.0;
+			int totalPct = 0;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp == null) continue;
+				if (isBow && pp.BowDmgBoostPct > 0) totalPct += pp.BowDmgBoostPct;
+				if (isSwordGun && pp.SwordGunDmgBoostPct > 0) totalPct += pp.SwordGunDmgBoostPct;
+			}
+			if (totalPct <= 0) return 0.0;
+			double bonus = (double)totalPct / 100.0;
+			return (bonus > MaxWeaponTypeDamageBonus) ? MaxWeaponTypeDamageBonus : bonus;
+		}
+
+		public static double GetPetWeaponTypeDamageBonus(PetData pet)
+		{
+			if (pet == null) return 0.0;
+			ushort weaponId = pet.GetEquipId(2);
+			if (weaponId == 0 || pet.GetEquipDamage(2) >= 100) return 0.0;
+			byte wType = ResolveWeaponItemType(weaponId, 0);
+			bool isBow = (wType == 4);
+			bool isSwordGun = (wType == 1 || wType == 2 || wType == 11);
+			if (!isBow && !isSwordGun) return 0.0;
+			int totalPct = 0;
+			for (int i = 0; i < 6; i++)
+			{
+				ushort iid = pet.GetEquipId(i);
+				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
+				ParsedPassive pp = GetParsed(iid);
+				if (pp == null) continue;
+				if (isBow && pp.BowDmgBoostPct > 0) totalPct += pp.BowDmgBoostPct;
+				if (isSwordGun && pp.SwordGunDmgBoostPct > 0) totalPct += pp.SwordGunDmgBoostPct;
+			}
+			if (totalPct <= 0) return 0.0;
+			double bonus = (double)totalPct / 100.0;
+			return (bonus > MaxWeaponTypeDamageBonus) ? MaxWeaponTypeDamageBonus : bonus;
+		}
+
+		/// <summary>
+		/// Checks player equip slots 1..6 for undamaged anti-sleep bracelet (sub=202: 23315/23343/23400)
+		/// with SewID == 0 (changing bracelet appearance disables the effect per official description).
+		/// </summary>
+		public static bool HasPlayerAntiSleep(Player p)
+		{
+			if (p == null) return false;
+			for (byte slot = 1; slot <= 6; slot++)
+			{
+				Equip eq = p[slot];
+				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100 || eq.SewID != 0) continue;
+				ParsedPassive pp = GetParsed(eq.ItemID);
+				if (pp != null && pp.IsAntiSleepBracelet) return true;
+			}
+			return false;
+		}
+
+		/// <summary>
+		/// Checks pet equip slots 0..5 for undamaged anti-sleep bracelet (sub=202) with EquipSewIds[i] == 0.
+		/// </summary>
+		public static bool HasPetAntiSleep(PetData pet)
+		{
+			if (pet == null) return false;
+			for (int i = 0; i < 6; i++)
+			{
+				ushort iid = pet.GetEquipId(i);
+				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
+				if (pet.EquipSewIds != null && i < pet.EquipSewIds.Length && pet.EquipSewIds[i] != 0) continue;
+				ParsedPassive pp = GetParsed(iid);
+				if (pp != null && pp.IsAntiSleepBracelet) return true;
+			}
+			return false;
+		}
+
+		/// <summary>
 		/// Returns EXP multiplier (1.5x) and equip slot (1..6) for SpecialStatus == 127/126 (笑臉泥菩薩 / 泥菩薩)
 		/// when Damage &lt; 100. Returns 1.0 and wearSlot = 0 if not equipped or broken (Damage &gt;= 100).
 		/// </summary>
@@ -824,8 +1403,10 @@ namespace DataFiles
 			return st == SubDeathProtection ||
 				st == SubEscapeLeggings ||
 				st == SubVacuumCleaner ||
+				st == SubPetNoFleeThread ||
 				st == SubMudBodhisattva ||
 				st == SubSmilingMudBodhisattva ||
+				st == SubShopDiscountVip ||
 				st == SubFriendshipBrooch ||
 				st == SubCaptureNet ||
 				pp.IsVacuumCleaner;

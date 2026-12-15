@@ -5502,4 +5502,356 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+	private static ushort FindItemIdBySpecialStatus(PhxItemDat itemDat, byte specialStatus)
+	{
+		if (itemDat == null) return 0;
+		for (int id = 10000; id <= 60000; id++)
+		{
+			ItemPriceInfo info = ItemDatLoader.Get((ushort)id);
+			if (info != null && info.SpecialStatus == specialStatus)
+			{
+				return (ushort)id;
+			}
+		}
+		return 0;
+	}
+
+	public static void T188_Battle_EquipPassives_Sub126FixAndAllOfficialAccessories(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 188] sub=126 Fix, Official Accessories (135/140/122/133/134/138/119) & Combat/Forge Passives (160/166/167/169/170/172/181/184/188/189/193/202)");
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+		Affinity origElem = p1.Element;
+		IMap origMap = p1.CurMap;
+		uint origGold = p1.Gold;
+		try
+		{
+			// 188a. sub=126 (34087 泥菩薩) gives counter chance & wears on counter, NO EXP bonus; sub=127 (25150) keeps 1.5x EXP
+			SetTestEquipSlot(p1, 6, 34087, 0);
+			byte expSlot;
+			double exp126 = EquipmentPassiveHelper.GetEquipExpMultiplier(p1, out expSlot);
+			Assert(Math.Abs(exp126 - 1.0) < 0.001 && expSlot == 0,
+				"188a 34087 (sub=126) no longer grants EXP multiplier (got " + exp126 + ")");
+			double counter126 = EquipmentPassiveHelper.GetPlayerCounterChance(p1);
+			Assert(counter126 > 0.0, "188a 34087 (sub=126) grants counter chance (" + counter126 + ")");
+			Assert(EquipmentPassiveHelper.ConsumePlayerMudBodhisattvaOnCounter(p1, EquipmentPassiveHelper.MudBodhisattvaCounterWear) &&
+				p1[(byte)6].Damage == EquipmentPassiveHelper.MudBodhisattvaCounterWear,
+				"188a 34087 wears durability on counter trigger (dmg=" + p1[(byte)6].Damage + ")");
+
+			PetData pet = new PetData();
+			pet.Slot = 1;
+			pet.NpcID = 14162;
+			pet.Name = "TestPet188";
+			pet.Level = 30;
+			pet.Str = 40;
+			pet.Con = 30;
+			pet.Agi = 40;
+			pet.Element = Affinity.Fire;
+			pet.EnsureArrays();
+			pet.EquipIds[5] = 34087;
+			pet.EquipDamages[5] = 0;
+			int petExpIdx;
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPetEquipExpMultiplier(pet, out petExpIdx) - 1.0) < 0.001,
+				"188a Pet 34087 grants no EXP multiplier");
+			Assert(EquipmentPassiveHelper.GetPetCounterChance(pet) > 0.0,
+				"188a Pet 34087 grants counter chance");
+			Assert(EquipmentPassiveHelper.ConsumePetMudBodhisattvaOnCounter(pet, EquipmentPassiveHelper.MudBodhisattvaCounterWear) &&
+				pet.EquipDamages[5] == EquipmentPassiveHelper.MudBodhisattvaCounterWear,
+				"188a Pet 34087 wears durability on counter trigger");
+
+			SetTestEquipSlot(p1, 6, 25150, 0);
+			double exp127 = EquipmentPassiveHelper.GetEquipExpMultiplier(p1, out expSlot);
+			Assert(Math.Abs(exp127 - 1.5) < 0.001 && expSlot == 6,
+				"188a 25150 (sub=127) still grants 1.5x EXP");
+			SetTestEquipSlot(p1, 6, 0, 0);
+
+			// 188b. sub=135 (25196 / 25202 VIP discount card): equipped undamaged -> 50% off NPC shop, broken -> no discount
+			SetTestEquipSlot(p1, 6, 25196, 0);
+			Assert(EquipmentPassiveHelper.HasShopDiscountVip(p1), "188b HasShopDiscountVip true for undamaged 25196");
+			SetTestEquipSlot(p1, 6, 25196, 100);
+			Assert(!EquipmentPassiveHelper.HasShopDiscountVip(p1), "188b HasShopDiscountVip false for broken 25196 (Damage=100)");
+			SetTestEquipSlot(p1, 6, 25202, 0);
+			Assert(EquipmentPassiveHelper.HasShopDiscountVip(p1), "188b HasShopDiscountVip true for undamaged 25202");
+
+			ushort shopMapId = 0, shopItemId = 0;
+			ushort shopGroupId = 0;
+			uint shopBuyPrice = 0;
+			ushort[] probeMaps = new ushort[] { 12000, 12053, 11006, 12102, 12111, 12807 };
+			for (int mi = 0; mi < probeMaps.Length && shopItemId == 0; mi++)
+			{
+				List<EvShopGroup> shops = EveEventLoader.GetShops(probeMaps[mi]);
+				if (shops == null) continue;
+				for (int sgIdx = 0; sgIdx < shops.Count && shopItemId == 0; sgIdx++)
+				{
+					EvShopGroup sg = shops[sgIdx];
+					if (sg == null || sg.kind < 2 || sg.clickId == 0 || sg.items == null) continue;
+					foreach (KeyValuePair<byte, ushort> ikv in sg.items)
+					{
+						ushort iid = ikv.Value;
+						ItemPriceInfo pi = ItemDatLoader.Get(iid);
+						if (pi != null && pi.BuyPrice >= 20u && pi.BuyPrice <= 50000u)
+						{
+							shopMapId = probeMaps[mi];
+							shopGroupId = sg.clickId;
+							shopItemId = iid;
+							shopBuyPrice = pi.BuyPrice;
+							break;
+						}
+					}
+				}
+			}
+			if (shopItemId != 0)
+			{
+				Wonderland_Private_Server.ActionCodes.AC27 ac27 = new Wonderland_Private_Server.ActionCodes.AC27();
+				p1.CurMap = new GenericMap(shopMapId);
+				FieldInfo lastShopFi = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetField("_lastShopGroupId", BindingFlags.Static | BindingFlags.NonPublic);
+				object shopDict = lastShopFi.GetValue(null);
+				shopDict.GetType().GetProperty("Item").SetValue(shopDict, shopGroupId, new object[] { p1.CharID });
+				uint startGold = shopBuyPrice * 4u + 500u;
+				p1.SetGold((int)startGold);
+				DrainOutgoingPackets(p1);
+				DispatchAC27(ac27, p1, new byte[] { 244, 68, 6, 0, 27, 1, 1, (byte)(shopItemId & 0xFF), (byte)((shopItemId >> 8) & 0xFF), 2 });
+				List<byte[]> buyPkts = DrainOutgoingPackets(p1);
+				uint expectedHalf = (uint)Math.Max(1L, ((long)shopBuyPrice * 2L) / 2L);
+				Assert(FindAC27Reply(buyPkts, 1) == 0 && p1.Gold == startGold - expectedHalf,
+					"188b Equipped 25202 VIP card applied 50% NPC shop discount");
+			}
+			SetTestEquipSlot(p1, 6, 0, 0);
+
+			// 188c. sub=140 (25218 捕捉網): +10 capture level range
+			Assert(EquipmentPassiveHelper.GetCaptureLevelRangeBonus(p1) == 0, "188c No capture net -> 0 range bonus");
+			Assert(BattleManager.CalcCaptureChance(10, 20, 1, 100, false, 0, 0) == 0, "188c Lv.10 cannot catch Lv.20 without net");
+			SetTestEquipSlot(p1, 6, 25218, 0);
+			int capRange = EquipmentPassiveHelper.GetCaptureLevelRangeBonus(p1);
+			Assert(capRange == 10, "188c 25218 grants +10 capture level range");
+			Assert(BattleManager.CalcCaptureChance(10, 20, 1, 100, false, 25, capRange) > 0, "188c Lv.10 CAN catch Lv.20 with 25218 (+10 range)");
+			Assert(BattleManager.CalcCaptureChance(10, 26, 1, 100, false, 25, capRange) == 0, "188c Lv.10 still cannot catch Lv.26 (>10+5+10)");
+			SetTestEquipSlot(p1, 6, 0, 0);
+
+			// 188d. sub=122 (34084 月老的紅絲線) & sub=133 (25195 搶劫口罩)
+			pet.Amity = 0;
+			pet.EquipIds[5] = 0;
+			Assert(BattleManager.ShouldPetFleeOnLowAmity(pet), "188d Pet with Amity=0 flees without 34084");
+			pet.EquipIds[5] = 34084;
+			pet.EquipDamages[5] = 0;
+			Assert(EquipmentPassiveHelper.HasPetNoFleeThread(pet) && !BattleManager.ShouldPetFleeOnLowAmity(pet),
+				"188d Pet with 34084 is protected from low-amity betrayal");
+			pet.EquipIds[5] = 0;
+
+			int dropBase = BattleManager.GetMobDropChancePct(p1);
+			SetTestEquipSlot(p1, 6, 25195, 0);
+			int robberyBonus = EquipmentPassiveHelper.GetRobberyMaskDropBonusPct(p1);
+			int dropWithMask = BattleManager.GetMobDropChancePct(p1);
+			Assert(robberyBonus == 20 && dropWithMask == Math.Min(100, dropBase + 20),
+				"188d 25195 Robbery Mask adds +20% mob drop chance (" + dropBase + " -> " + dropWithMask + ")");
+			SetTestEquipSlot(p1, 6, 0, 0);
+
+			// 188e. sub=134 (18063 / 18066 通浦): halves HP damage, drains target SP, wears weapon fast
+			SetTestEquipSlot(p1, 3, 18063, 0);
+			double ratio18063 = EquipmentPassiveHelper.GetPlayerSpDrainWeaponRatio(p1);
+			Assert(ratio18063 >= 0.50, "188e 18063 SP-drain ratio >= 0.50 (got " + ratio18063 + ")");
+			SetTestEquipSlot(p1, 3, 18066, 0);
+			double ratio18066 = EquipmentPassiveHelper.GetPlayerSpDrainWeaponRatio(p1);
+			Assert(ratio18066 >= 0.70, "188e 18066 (+1) SP-drain ratio >= 0.70 (got " + ratio18066 + ")");
+			pet.EquipIds[2] = 18063;
+			pet.EquipDamages[2] = 0;
+			Assert(EquipmentPassiveHelper.GetPetSpDrainWeaponRatio(pet) >= 0.50, "188e Pet 18063 SP-drain ratio >= 0.50");
+			pet.EquipIds[2] = 0;
+
+			SetTestEquipSlot(p1, 3, 18063, 0);
+			p1.FillHP();
+			p1.FillSP();
+			BattleManager.ForceClear(p1.CharID);
+			NpcInfo spMobInfo = new NpcInfo();
+			spMobInfo.NpcID = 17001; spMobInfo.Name = "SpTestMob"; spMobInfo.Level = 10;
+			spMobInfo.HP = 5000; spMobInfo.SP = 200; spMobInfo.STR = 5; spMobInfo.CON = 1; spMobInfo.AGI = 1;
+			List<NpcInfo> spMobList = new List<NpcInfo>();
+			spMobList.Add(spMobInfo);
+			Assert(BattleManager.StartWildBattle(p1, spMobList, 140), "188e Started wild battle for Tongpu test");
+			FieldInfo spSessField = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			object spSessDict = spSessField.GetValue(null);
+			object[] spArgs = new object[] { p1.CharID, null };
+			Assert((bool)spSessDict.GetType().GetMethod("TryGetValue").Invoke(spSessDict, spArgs) && spArgs[1] != null, "188e Retrieved Tongpu session");
+			object spSess = spArgs[1];
+			Type spSessType = typeof(BattleManager).GetNestedType("BattleSession", BindingFlags.NonPublic);
+			List<Game.Battle.MobFighter> spMobs = (List<Game.Battle.MobFighter>)spSessType.GetField("Mobs").GetValue(spSess);
+			Assert(spMobs != null && spMobs.Count > 0, "188e Session has mob");
+			Game.Battle.MobFighter spMob = spMobs[0];
+			BattleManager.OnPlayerAction(p1, 4, 2, spMob.GridX, spMob.GridY, 10003);
+			int guardSp = 20;
+			AdvanceBattleQueueToAction(spSess, p1, ref guardSp);
+			Assert(spMob.CurSP < 200 && spMob.CurSP >= 0, "188e 18063 drained mob SP (" + spMob.CurSP + "/200)");
+			Assert(p1[(byte)3].Damage >= EquipmentPassiveHelper.SpDrainWeaponAttackWear,
+				"188e 18063 accelerated weapon durability wear (dmg=" + p1[(byte)3].Damage + ")");
+			BattleManager.ForceClear(p1.CharID);
+			SetTestEquipSlot(p1, 3, 0, 0);
+
+			// 188f. sub=138 (25210 風敏項鍊 / 25211 極風之戒): Wind-only SPD bonus on Player & Pet
+			p1.Element = Affinity.Fire;
+			int fireSpdBase = p1.FullSpd;
+			SetTestEquipSlot(p1, 6, 25210, 0);
+			Assert(EquipmentPassiveHelper.GetPlayerWindSpdBonusPct(p1) == 0 && p1.FullSpd == fireSpdBase,
+				"188f Non-Wind player gets no SPD bonus from 25210");
+			p1.Element = Affinity.Wind;
+			SetTestEquipSlot(p1, 6, 0, 0);
+			int windSpdBase = p1.FullSpd;
+			SetTestEquipSlot(p1, 6, 25210, 0);
+			int windSpd25210 = p1.FullSpd;
+			Assert(EquipmentPassiveHelper.GetPlayerWindSpdBonusPct(p1) == 15 && windSpd25210 > windSpdBase,
+				"188f Wind player gets SPD bonus from 25210 (" + windSpdBase + " -> " + windSpd25210 + ")");
+			SetTestEquipSlot(p1, 6, 25211, 0);
+			int windSpd25211 = p1.FullSpd;
+			Assert(EquipmentPassiveHelper.GetPlayerWindSpdBonusPct(p1) == 25 && windSpd25211 >= windSpd25210,
+				"188f Wind player gets higher SPD bonus from 25211 (" + windSpd25211 + ")");
+			SetTestEquipSlot(p1, 6, 0, 0);
+
+			pet.Element = Affinity.Fire;
+			int petFireSpd = pet.FullSpd;
+			pet.EquipIds[5] = 25210;
+			pet.EquipDamages[5] = 0;
+			Assert(pet.FullSpd == petFireSpd, "188f Non-Wind pet gets no SPD bonus from 25210");
+			pet.Element = Affinity.Wind;
+			pet.EquipIds[5] = 0;
+			int petWindBase = pet.FullSpd;
+			pet.EquipIds[5] = 25210;
+			Assert(pet.FullSpd > petWindBase, "188f Wind pet gets SPD bonus from 25210 (" + petWindBase + " -> " + pet.FullSpd + ")");
+			pet.EquipIds[5] = 0;
+
+			// 188g. sub=119 (25148 / 25151 防彈衣) ranged reduction & sub=193 (21501 magic vs 21500 physical)
+			SetTestEquipSlot(p1, 2, 25148, 0);
+			Assert(EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Normal, true) >= 0.25 &&
+				EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Normal, false) == 0.0,
+				"188g 25148 grants 25% ranged reduction only");
+			SetTestEquipSlot(p1, 2, 25151, 0);
+			Assert(EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Normal, true) >= 0.40,
+				"188g 25151 grants 40% ranged reduction");
+			SetTestEquipSlot(p1, 2, 25151, 100);
+			Assert(EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Normal, true) == 0.0,
+				"188g Broken 25151 grants 0% ranged reduction");
+
+			SetTestEquipSlot(p1, 2, 21501, 0);
+			Assert(EquipmentPassiveHelper.GetPlayerDamageReduction(p1, true) > 0.0 &&
+				EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false) == 0.0,
+				"188g 21501 grants magic-only reduction (0% physical)");
+			SetTestEquipSlot(p1, 2, 21500, 0);
+			Assert(EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false) > 0.0 &&
+				EquipmentPassiveHelper.GetPlayerDamageReduction(p1, true) == 0.0,
+				"188g 21500 grants physical-only reduction (0% magic)");
+			SetTestEquipSlot(p1, 2, 0, 0);
+
+			// 188h. sub=166/188 (fire), 169/189 (water), 170 (normal), 167 (bow), 181 (sword/gun), 160 (counter), 172/184 (forge)
+			ushort idFireRed = FindItemIdBySpecialStatus(itemDat, 166);
+			if (idFireRed == 0) idFireRed = FindItemIdBySpecialStatus(itemDat, 188);
+			if (idFireRed != 0)
+			{
+				SetTestEquipSlot(p1, 2, idFireRed, 0);
+				Assert(EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Fire, false) > 0.0 &&
+					EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Water, false) == 0.0,
+					"188h sub=166/188 item " + idFireRed + " reduces Fire damage only");
+				SetTestEquipSlot(p1, 2, 0, 0);
+			}
+			ushort idWaterRed = FindItemIdBySpecialStatus(itemDat, 169);
+			if (idWaterRed == 0) idWaterRed = FindItemIdBySpecialStatus(itemDat, 189);
+			if (idWaterRed != 0)
+			{
+				SetTestEquipSlot(p1, 2, idWaterRed, 0);
+				Assert(EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Water, false) > 0.0 &&
+					EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Fire, false) == 0.0,
+					"188h sub=169/189 item " + idWaterRed + " reduces Water damage only");
+				SetTestEquipSlot(p1, 2, 0, 0);
+			}
+			ushort idNormRed = FindItemIdBySpecialStatus(itemDat, 170);
+			if (idNormRed != 0)
+			{
+				SetTestEquipSlot(p1, 2, idNormRed, 0);
+				Assert(EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Normal, false) > 0.0 &&
+					EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Fire, false) == 0.0,
+					"188h sub=170 item " + idNormRed + " reduces Normal damage only");
+				SetTestEquipSlot(p1, 2, 0, 0);
+			}
+			ushort idBowBoost = FindItemIdBySpecialStatus(itemDat, 167);
+			if (idBowBoost != 0)
+			{
+				SetTestEquipSlot(p1, 2, idBowBoost, 0);
+				SetTestEquipSlot(p1, 3, 13038, 0); // Bow (type 4)
+				Assert(EquipmentPassiveHelper.GetPlayerWeaponTypeDamageBonus(p1) > 0.0, "188h sub=167 boosts Bow damage");
+				SetTestEquipSlot(p1, 3, 11033, 0); // Sword (type 2)
+				Assert(EquipmentPassiveHelper.GetPlayerWeaponTypeDamageBonus(p1) == 0.0, "188h sub=167 does not boost Sword");
+				SetTestEquipSlot(p1, 2, 0, 0);
+				SetTestEquipSlot(p1, 3, 0, 0);
+			}
+			ushort idSgBoost = FindItemIdBySpecialStatus(itemDat, 181);
+			if (idSgBoost != 0)
+			{
+				SetTestEquipSlot(p1, 2, idSgBoost, 0);
+				SetTestEquipSlot(p1, 3, 11033, 0); // Sword (type 2)
+				Assert(EquipmentPassiveHelper.GetPlayerWeaponTypeDamageBonus(p1) > 0.0, "188h sub=181 boosts Sword damage");
+				SetTestEquipSlot(p1, 3, 13038, 0); // Bow (type 4)
+				Assert(EquipmentPassiveHelper.GetPlayerWeaponTypeDamageBonus(p1) == 0.0, "188h sub=181 does not boost Bow");
+				SetTestEquipSlot(p1, 2, 0, 0);
+				SetTestEquipSlot(p1, 3, 0, 0);
+			}
+			ushort idCounter160 = FindItemIdBySpecialStatus(itemDat, 160);
+			if (idCounter160 != 0)
+			{
+				SetTestEquipSlot(p1, 3, idCounter160, 0);
+				Assert(EquipmentPassiveHelper.GetPlayerCounterChance(p1) >= 0.15, "188h sub=160 grants >=15% counter chance");
+				SetTestEquipSlot(p1, 3, 0, 0);
+			}
+			ushort idForge172 = FindItemIdBySpecialStatus(itemDat, 172);
+			if (idForge172 != 0)
+			{
+				PhxItemInfo fi172 = itemDat.GetItemByID(idForge172);
+				if (fi172 != null)
+				{
+					Equip eq172 = new Equip();
+					eq172.CopyFrom(fi172);
+					int spdF0 = eq172.SPD;
+					eq172.Forge = 4;
+					Assert(eq172.SPD >= spdF0 + 2, "188h sub=172 +4 forge grants at least +2 extra SPD");
+				}
+			}
+			ushort idForge184 = FindItemIdBySpecialStatus(itemDat, 184);
+			if (idForge184 != 0)
+			{
+				PhxItemInfo fi184 = itemDat.GetItemByID(idForge184);
+				if (fi184 != null)
+				{
+					Equip eq184 = new Equip();
+					eq184.CopyFrom(fi184);
+					int sum0 = eq184.HP + eq184.SP + eq184.ATK + eq184.DEF + eq184.MAT + eq184.MDF + eq184.SPD;
+					eq184.Forge = 4;
+					int sum4 = eq184.HP + eq184.SP + eq184.ATK + eq184.DEF + eq184.MAT + eq184.MDF + eq184.SPD;
+					Assert(sum4 > sum0, "188h sub=184 +4 forge boosts native non-zero stats");
+				}
+			}
+
+			// 188i. sub=202 (23315 數羊手環): anti-sleep ONLY when SewID == 0 (both Player & Pet)
+			SetTestEquipSlot(p1, 4, 23315, 0);
+			p1[(byte)4].SewID = 0;
+			Assert(EquipmentPassiveHelper.HasPlayerAntiSleep(p1), "188i 23315 (SewID=0) grants sleep immunity");
+			p1[(byte)4].SewID = 23001;
+			Assert(!EquipmentPassiveHelper.HasPlayerAntiSleep(p1), "188i 23315 (SewID!=0) disables sleep immunity");
+			SetTestEquipSlot(p1, 4, 0, 0);
+
+			pet.EquipIds[3] = 23315;
+			pet.EquipDamages[3] = 0;
+			pet.EquipSewIds[3] = 0;
+			Assert(EquipmentPassiveHelper.HasPetAntiSleep(pet), "188i Pet 23315 (SewID=0) grants sleep immunity");
+			pet.EquipSewIds[3] = 23001;
+			Assert(!EquipmentPassiveHelper.HasPetAntiSleep(pet), "188i Pet 23315 (SewID!=0) disables sleep immunity");
+			pet.EquipIds[3] = 0;
+			pet.EquipSewIds[3] = 0;
+		}
+		finally
+		{
+			BattleManager.ForceClear(p1.CharID);
+			for (byte s = 1; s <= 6; s++) SetTestEquipSlot(p1, s, 0, 0);
+			p1.Element = origElem;
+			p1.CurMap = origMap;
+			p1.SetGold((int)origGold);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

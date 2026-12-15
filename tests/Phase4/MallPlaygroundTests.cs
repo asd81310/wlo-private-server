@@ -4969,4 +4969,114 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+	public static void T189_Mall_MissingFunctionalItems_34487_34477_30522_34083_34153(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 189] Missing Functional Items: 34487 RebornPill, 34477 SaddleForgePill, 30522 RenameEraser, 34083 LanternRiddle, 34153 Firework");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		ClearAllPets(p1);
+		try
+		{
+			// 189a. 34487 小青龍轉生丹: registered as functional item & emits AC 23,15 unlock
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34487), "189a 34487 is registered in IsKnownFunctionalItem");
+			p1.Inv.AddItem((ushort)34487, 1);
+			byte slot34487 = FindSlot(p1, 34487);
+			Assert(slot34487 >= 1, "189a 34487 added to bag");
+			DrainOutgoingPackets(p1);
+			bool handled34487 = MallBoxHelper.TryUseFunctionalItem(p1, slot34487, 34487, 0);
+			List<byte[]> pkts34487 = DrainOutgoingPackets(p1);
+			Assert(handled34487 && HasAC23Unlock15(pkts34487), "189a 34487 handled cleanly and emitted AC 23,15 unlock");
+			ClearBag(p1);
+
+			// 189b. 34477 馬鞍強化丸: +1 forge, live mounted saddle bonus refresh, cap 200 guard
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34477), "189b 34477 is registered in IsKnownFunctionalItem");
+			PetData mountPet = new PetData();
+			mountPet.NpcID = 17001;
+			mountPet.Name = "SaddlePet";
+			mountPet.Level = 50;
+			mountPet.Str = 90;
+			mountPet.Con = 50;
+			mountPet.Agi = 50;
+			mountPet.EnsureArrays();
+			mountPet.CurHP = mountPet.FullHP;
+			mountPet.CurSP = mountPet.FullSP;
+			mountPet.EquipIds[5] = 25535; // 猛擊馬鞍 (+33.3% ATK)
+			mountPet.EquipDamages[5] = 0;
+			mountPet.EquipForges[5] = 0;
+			Assert(p1.AddPet(mountPet, false), "189b Added mount pet");
+			Assert(p1.MountPet(mountPet.Slot, false), "189b Mounted pet");
+			int atkBeforeForge = p1.FullAtk;
+
+			p1.Inv.AddItem((ushort)34477, 2);
+			byte slot34477 = FindSlot(p1, 34477);
+			Assert(slot34477 >= 1, "189b 34477 added to bag");
+			DrainOutgoingPackets(p1);
+			bool handled34477 = MallBoxHelper.TryUseFunctionalItem(p1, slot34477, 34477, mountPet.Slot);
+			List<byte[]> pkts34477 = DrainOutgoingPackets(p1);
+			Assert(handled34477 && HasAC23Unlock15(pkts34477), "189b 34477 used and emitted AC 23,15");
+			Assert(mountPet.EquipForges[5] == 1 && CountItem(p1, 34477) == 1,
+				"189b 34477 incremented saddle forge 0->1 and consumed 1");
+			Assert(p1.FullAtk > atkBeforeForge,
+				"189b Mounted saddle ATK refreshed immediately (" + atkBeforeForge + " -> " + p1.FullAtk + ")");
+
+			// Cap 200 guard
+			mountPet.EquipForges[5] = 200;
+			byte slot34477Cap = FindSlot(p1, 34477);
+			DrainOutgoingPackets(p1);
+			bool handledCap = MallBoxHelper.TryUseFunctionalItem(p1, slot34477Cap, 34477, mountPet.Slot);
+			List<byte[]> pktsCap = DrainOutgoingPackets(p1);
+			Assert(handledCap && HasAC23Unlock15(pktsCap) && mountPet.EquipForges[5] == 200 && CountItem(p1, 34477) == 1,
+				"189b 34477 blocked at forge cap 200 without consuming item");
+			p1.DismountPet(false);
+			ClearBag(p1);
+
+			// 189c. 30522 更名橡皮擦: safe notice & AC 23,15 unlock without consuming
+			Assert(MallBoxHelper.IsKnownFunctionalItem(30522), "189c 30522 is registered in IsKnownFunctionalItem");
+			p1.Inv.AddItem((ushort)30522, 1);
+			byte slot30522 = FindSlot(p1, 30522);
+			DrainOutgoingPackets(p1);
+			bool handled30522 = MallBoxHelper.TryUseFunctionalItem(p1, slot30522, 30522, 0);
+			List<byte[]> pkts30522 = DrainOutgoingPackets(p1);
+			Assert(handled30522 && HasAC23Unlock15(pkts30522) && CountItem(p1, 30522) == 1,
+				"189c 30522 emitted AC 23,15 without consuming item");
+			ClearBag(p1);
+
+			// 189d. 34083 燈謎籤: consumes 1, grants valid festival reward, emits AC 23,15
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34083), "189d 34083 is registered in IsKnownFunctionalItem");
+			p1.Inv.AddItem((ushort)34083, 1);
+			byte slot34083 = FindSlot(p1, 34083);
+			DrainOutgoingPackets(p1);
+			bool handled34083 = MallBoxHelper.TryUseFunctionalItem(p1, slot34083, 34083, 0);
+			List<byte[]> pkts34083 = DrainOutgoingPackets(p1);
+			bool gotFestivalPrize = false;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s].ItemID != 0 && p1.Inv[s].ItemID != 34083 && p1.Inv[s].Ammt > 0)
+				{
+					gotFestivalPrize = true;
+					break;
+				}
+			}
+			Assert(handled34083 && HasAC23Unlock15(pkts34083) && CountItem(p1, 34083) == 0 && gotFestivalPrize,
+				"189d 34083 consumed 1, granted festival prize, and emitted AC 23,15");
+			ClearBag(p1);
+
+			// 189e. 34153 沖天炮 (sub=143/144 煙火): consumes 1 and emits AC 23,15
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34153), "189e 34153 is registered in IsKnownFunctionalItem");
+			p1.Inv.AddItem((ushort)34153, 1);
+			byte slot34153 = FindSlot(p1, 34153);
+			DrainOutgoingPackets(p1);
+			bool handled34153 = MallBoxHelper.TryUseFunctionalItem(p1, slot34153, 34153, 0);
+			List<byte[]> pkts34153 = DrainOutgoingPackets(p1);
+			Assert(handled34153 && HasAC23Unlock15(pkts34153) && CountItem(p1, 34153) == 0,
+				"189e 34153 consumed 1 and emitted AC 23,15");
+		}
+		finally
+		{
+			p1.DismountPet(false);
+			ClearBag(p1);
+			ClearAllPets(p1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

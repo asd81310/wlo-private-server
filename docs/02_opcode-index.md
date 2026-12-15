@@ -33,7 +33,7 @@
 | **27** | `0x1b` | C↔S | 商店買賣（`1`買、`2`賣） | `0x006dd6c7` | `0x006c44a6` | `ActionCodes/AC27.cs` |
 | **29** | `0x1d` | C↔S | **錢莊／金幣銀行與倉庫開窗**（C→S：`1`存款、`2`提款、`3/4/5`餘額同步與解鎖；S→C：`1`存款回執、`2`提款回執、`3`提示、`4`餘額同步、`5`開錢莊、`6`開道具倉庫、`7/8`解鎖） | `0x006dd99b` | `0x006c45e6` | `ActionCodes/AC29.cs`、`AC30.cs` |
 | **30** | `0x1e` | C↔S | 倉庫存取（`1..5` 開啟/存入/取出/移動） | `0x006ddb93` | `0x006c47bc` | `ActionCodes/AC30.cs` |
-| **31** | `0x1f` | C↔S | **寵物倉庫／寄放（10 格）**（S→C：`3`寄放、`4`清空、`5`領回、`6`整批、`7`開窗、`8/9/12`解鎖刷新、`11`寫入、`15`交換；C→S `1..4` 實作體待補，現安全解鎖 `31,8/9/12`） | `0x006ddd11` | `0x006c4ba1` | `ActionCodes/AC31.cs` |
+| **31** | `0x1f` | C↔S | **寵物倉庫／寄放（10 格）**（C→S：`1`寄放、`2`領回、`3`交換、`4`刪除／清空；S→C：`3`寄放、`4`清空、`5`領回、`6`整批、`7`開窗、`8/9/12`解鎖刷新、`11`寫入、`15`交換；完整持久化 `charpetstorage`） | `0x006ddd11` | `0x006c4ba1` | `ActionCodes/AC31.cs` |
 | **32** | `0x20` | C↔S | 表情動作（`2`表情、`3`姿勢/坐下） | `0x006de117` | `0x006c4edb` | `ActionCodes/AC32.cs` |
 | **34** | `0x22` | C↔S | **商城／點數餘額與目錄同步請求**（C→S `sub 1`：開啟商城／遊樂場機台前查詢，伺服端回覆 `AC 35,4` ＋ `AC 75,1/3/9`；另含 `sub 2`；**非載具上下車**，載具上下車為 `AC 15`） | `0x006de3d8` | `0x006c53a6` | `ActionCodes/AC34.cs`、`AC75.cs` |
 | **35** | `0x23` | C↔S | 創角/選角/登入流程控制（`2`登入完成確認） | `0x006de498` | `0x006c54c1` | `Network.ActionCodes/AC35.cs` |
@@ -43,7 +43,7 @@
 | **63** | `0x3f` | C↔S | 帳號登入驗證、伺服器列表、選角進遊戲（`sub 0..4`） | `0x006e1337` | `0x006cc882` | `Network.ActionCodes/AC63.cs`、`UserDataBase.cs` |
 | **64** | `0x40` | C↔S | 工作台製作（`Compound2.dat` 依 1-based record index 製造：`sub 1..4` / `S→C 1..5, 11`） | `0x006e140b` | `0x006cce7b` | `ActionCodes/AC64.cs`、`Compound2DatLoader.cs` |
 | **65** | `0x41` | C↔S | 帳篷/小屋進出與收起（C→S：`1`進入、`2`收起 `65,2,invSlot`、`3`開啟、`4`關閉、`5`離開、`14`上鎖；S→C：`4`通知收起並清除客戶端狀態 `0x005a75d4`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
-| **71** | `0x47` | C↔S | **遊樂場機台抽獎**（已實作：`6`轉蛋1代、`7`夾娃娃、`8`彩鑽拉霸、`9`拳擊、`10`爆鑽拉霸、`16`翻翻樂、`19`藥水拉霸、`20`戳戳樂、`21`轉轉樂、`22`轉蛋2代；**已完成逆向待實裝**：`11`經驗藥水小瑪莉 `TSportMario`、`12`彩鑽小瑪莉 `TSportMarioSec`、`14`爆鑽裝備小瑪莉 `TSportMarioThird`；Client 預設忽略：`13,15,17,18`） | `0x006e1ad8` | `0x006cdc35` | `ActionCodes/AC71.cs` |
+| **71** | `0x47` | C↔S | **遊樂場機台抽獎**（已實作：`6`轉蛋1代、`7`夾娃娃、`8`彩鑽拉霸、`9`拳擊、`10`爆鑽拉霸、`16`翻翻樂、`19`藥水拉霸、`20`戳戳樂、`21`轉轉樂、`22`轉蛋2代；**已完成逆向待實裝**：`11`經驗藥水小瑪莉 `TSportMario`、`12`彩鑽小瑪莉 `TSportMarioSec`、`14`爆鑽裝備小瑪莉 `TSportMarioThird`；Client 預設忽略：`13,15,17,18`；支援 `payMode=0/1`點數與 `2`代幣 `34007/34008/34157`） | `0x006e1ad8` | `0x006cdc35` | `ActionCodes/AC71.cs` |
 | **75** | `0x4b` | C↔S | **點數商城**（C→S：`1/5`購買、`2/4`目錄與餘額、`3`餘額；S→C：`1`目錄 10B/筆、`3/9`餘額、`4`購買回執、`7`開放狀態） | `0x006e2215` | `0x006ce8e2` | `ActionCodes/AC75.cs` |
 | **89** | `0x59` | C↔S | **登入/活動通知封包**（C→S `0, param(4)` 登入固定送 `59 00 5f 00 00 00`、另有 `sub 1`；S→C 僅處理 `1, 1, val(4)` 聊天訊息+頭頂氣泡，無輸入鎖，單機靜默消費） | `0x006e305b` | `0x006d069c` | `ActionCodes/AC89.cs` |
 | **91** | `0x5b` | C↔S | **福袋內容右鍵預覽**（C→S `1, bagItemId(2), cachedVer(1)`；S→C `2, bagItemId(2), version(1), [itemId(2), qty(1)]*N` → `RE_0058474c`） | `0x006e3153` | `0x006d088e` | `ActionCodes/AC91.cs`、`MallBoxHelper.cs` |
@@ -85,7 +85,7 @@
 
 ### `AC = 23` 丟棄、地上撿取與煉金／鑲嵌／鍛造（Client SEND `0x006bc093` / RECV `0x006d960e`）
 - **C→S `sub = 3`**（`0x006bc497`）：`23, 3, slot(1), qty(1), flag(1)` — 拖出背包丟棄物品（多格道具需先透過 `Inv[slot].Parent` 還原主格）。
-- **C→S `sub = 14`**（煉金／鑲嵌／鍛造）：`23, 14, count(1), slot1(1), slot2(1)...`（無雙重 count）；優先處理裝備＋寶石（`Type=52/54`）鑲嵌、裝備＋鍛造卷強化、`34155 拆卸小鉗子` 拆寶石；一般鍊金支援 2~5 件一般材料（所有不重複 3 物／2 物組合匹配 `Compound.dat`）、最多 1 本鍊金百科觸媒（`34009~34012`）、鍊金技能（`15997/15998/15999`）物等上限與熟練度經驗（`AC 8, 1`）、以及可鍊金產出池過濾（`Item.dat` `+112 == 0` 且 `+123 & 0x0008 == 0`）與失敗降階。
+- **C→S `sub = 14`**（煉金／鑲嵌／鍛造／外觀縫合）：`23, 14, count(1), slot1(1), slot2(1)...`（無雙重 count）；優先處理裝備＋寶石（`Type=52/54`）鑲嵌、裝備＋鍛造卷（`34238/34239/34246/34247`）強化、`34152 拆卸鉗子`／`34155 拆卸小鉗子` 拆寶石、以及 3 格外觀縫合（`34167 針線包` 同部位裝備、`34170 武器鑄模` 同類型武器）；一般鍊金支援 2~5 件一般材料（所有不重複 3 物／2 物組合匹配 `Compound.dat`）、最多 1 本鍊金百科觸媒（`34009~34012`）、鍊金技能（`15997/15998/15999`）物等上限與熟練度經驗（`AC 8, 1`）、以及可鍊金產出池過濾（`Item.dat` `+112 == 0` 且 `+123 & 0x0008 == 0`）與失敗降階。
 - **C→S `sub = 15`**（使用物品／商城與活動禮盒 `type=17/26/41`／20 種人寵轉生丹／功能道具）：`23, 15, slot(1), qty(1), target(1), extra(1)` — 由 `Inventory.onItemUsed` 優先路由至 `MallBoxHelper.TryOpenBox`（固定禮盒、動態禮盒／福袋三層解析、兌換卷／兌換卡與 `TryUseFunctionalItem`，涵蓋 20 種人寵轉生丹、洗點／回點卷 `34089/34122/34137/34139`、夥伴強化點心 `type=20` `27000..27022/27025`、通用果凍與夥伴專屬飯糰 `34014/34070/34096..34098/34126/34202..34227/34361/34362/34364`、高階百分比與固定經驗膠囊／泥金菩薩像 `34061..34065/34419/34443/34437/34503/34605/34453/34087/34191`、全系列補血／補魔劑 `34281..34286/34330..34331/34335..34340`、和平拉麵 `34073`、逃生按鈕 `34164`、記憶晶片 `37257` + 衛星定位器 `34006`，以及戰用投擲物 `33052..33055` 非戰提示防呆）；回覆 `23, 9` 扣物 + `23, 6` 給獎（或 `AC 8,1`/`SendPetAdd`/`SendPetAllStats`/`AC 20,8`）+ `23, 15` 解鎖音效（`0x006d9a92` 播放 `sound\wav0152.wav`）。
 - **C→S `sub = 53` / `54`（釣魚系統，`0x006bdab3` / `0x006bdb99`，`client_re/ac_handlers/AC23_fishing_51_56_and_remote_77_82.txt`）**：
   - `23, 53, param1(1), param2(1)`（讀取 `Player+0x20b6` 與 `+0x20b7`）— 開始釣魚／拋竿；`23, 54`（2B）— 取消／停止釣魚（對應 `0x00841FDE..0x00842214` 釣魚檢查與狀態管理）。
@@ -95,7 +95,7 @@
 - **C→S `sub = 75` / `128`**（開啟商城福袋／活動禮盒／寵物蛋／琉璃石袋 `type=17/25/26/41`）：`23, 75|128, slot(1), extra(1)` — `AC23.RecvOpenLuckyBag` 轉交 `MallBoxHelper.TryOpenBox(..., allowFallback: false)`，優先走既有 `_fixedBoxes`/`_randomBags`（官網 `mall_p2.asp` 機率），未列名之 `type=17/26/41` 或 `type=25` 禮盒／福袋走 `TryResolveDynamicBoxRewards`（名稱去尾→說明文字頭獎→分類動態獎池）並發送 `23, 9` + `23, 6` + `23, 15`；非禮盒道具仍維持拒絕不誤用（新版福袋如幽冥戰馬／雪女／帝國蘿卡福袋使用 `sub = 128`）。
 - **C→S `sub = 89`**（`神行卷軸 34163` / `竹蜻蜓 34169` 傳送）：`23, 89, slot(1), destId(1), extra(1)` — `AC23.RecvTeleportScroll` 轉交 `MallBoxHelper.TryUseTeleportScroll` 依 `aLogin.exe` `0x008a192c` 目的地索引 `1..19` 扣次並傳送至對應村莊。
 - **C→S `sub = 96`**（使用寵物／道具兌換卷 `type=21` 與活動／懷舊兌換卡 `type=40`）：`23, 96, slot(1)` — `AC23.RecvUseExchangeTicket` 轉交 `MallBoxHelper.TryUseExchangeTicket`，支援 Branch A（`ExclusiveNpcID > 0` 召喚夥伴並由 `PetHelper.TryGetDefaultEquip` 自動配專武）、Branch B（8 種原廠未命中特例含 `34005` 飄幣兌換卷加 `10000` 金幣並同步 `AC 26, 4`，以及去尾 `兌換卷`/`兌換券` 查 `ItemDatLoader.FindByName`）與 Branch C（全部 `type=40` / `兌換卡` 名稱解析與分類獎池，亦相容 `23, 15` 入口）。
-- **C→S `sub = 126`**（潛能藥丸 `34269/34289/34350/34351`）：`23, 126, slot(1), target(1)` — `AC23.RecvUsePotentialPill` 轉交 `MallBoxHelper.TryUsePotentialPill`，依 `aLogin.exe` `0x008a2834` 潛能累加表（`0,1,2,3,4,6,9,13,18,24,31,39,48`）直接加減主角或夥伴五維基礎屬性（`Str/Con/Int/Wis/Agi`），並回覆 `AC 8, 1`（或夥伴 `SendPetAllStats`）+ **`AC 23, 213`（`23, 213, 1, target, newPotential`）** + `AC 23, 15`。
+- **C→S `sub = 126` / `130`**（潛能藥丸 `34269/34289/34350/34351`，其中 `34351 潛能還原丸` 介面確認送 `sub = 130`）：`23, 126|130, slot(1), target(1)` — `AC23.RecvUsePotentialPill` 轉交 `MallBoxHelper.TryUsePotentialPill`，依 `aLogin.exe` `0x008a2834` 潛能累加表（`0,1,2,3,4,6,9,13,18,24,31,39,48`）直接加減主角或夥伴五維基礎屬性（`Str/Con/Int/Wis/Agi`），並回覆 `AC 8, 1`（或夥伴 `SendPetAllStats`）+ **`AC 23, 213`（`23, 213, 1, target, newPotential`）** + `AC 23, 15`。
 - **S→C `sub = 213`**（`0x006dc80e` → `FUN_005d8c04`）：`"bbbbb", 23, 213, 1, target(0=主角/1..4=寵物格), newPotential(0..12)` — 立即更新客戶端 `actor + 0x1f9a` 潛能等級、刷新潛能視窗（`FUN_005dad04`）並播放成功（`sound\SEB0300.wav`）或失敗（`sound\wav0152.wav`）音效。
 - **S→C `sub = 2`**（`0x006d99a0` → `FUN_007ca9d4`）：`"bbWb", 23, 2, clickId(2), 1` — 隱藏／移除地圖上的地上撿取物 `clickId`（注意是 `clickId` 而非 `itemId`）。
 - **S→C `sub = 3`**（`0x006d99b4` → `FUN_007ca6b0`）：`23, 3, clickId(2), x(2), y(2), itemId(4)` — 重生／顯示地圖上的地上撿取物。
@@ -185,7 +185,7 @@
 
 ### `AC = 57` & `AC = 71` 遊樂場機台（Map `11094`，`eve.Emg` `dp=9`，`client_re/ac_handlers/AC71.txt` / `AC57_open_007b07b0.txt`）
 - **開啟/關閉機台 (`AC 57`)**：`eve.Emg` `dp=9, d1=6..22` → Server 發 `S→C 57, 1, type(1), param(2), flag(1)`（`FUN_007b07b0`）；關閉時 Client 發 `C→S 57, 1, 0`（或 `57, 2`）→ Server 回 `S→C 57, 2` 與 `S→C 20, 8`。
-- **通用防呆與餘額同步**：發放任何獎品前均驗證 `ItemDatLoader.Get(itemId)`（不存在則安全回退至 `32162` 披薩），並先檢查 `CanAddBatch` 滿包防呆、戰鬥中／交易中攔截；`payMode=1` 扣點後同步發送 `AC 75, 3` 與 `AC 75, 9`，`payMode=2` 扣 `34007` 同步發送 `AC 23, 9`。
+- **通用防呆與餘額同步**：發放任何獎品前均驗證 `ItemDatLoader.Get(itemId)`（不存在則安全回退至 `32162` 披薩），並先檢查 `CanAddBatch` 滿包防呆、戰鬥中／交易中攔截；`payMode=0` 正規化為 `1`，`payMode=1` 扣點後同步發送 `AC 75, 3` 與 `AC 75, 9`，`payMode=2` 支援扣 `34007 遊樂代幣`／`34008 歡樂代幣`／`34157 遊樂場代幣` 並同步發送 `AC 23, 9`。
 - **`AC 71` 完整跳表對照（RECV `0x006e1af2` / SEND `0x006cdc4d`，`idx = sub - 6` 對應 `sub = 6..22`）**：
 
 | `sub` | `idx` | `AC57` 視窗指標 / 機台 | Client RECV (`S→C`) | Client SEND (`C→S`) | Wire Format 與伺服端狀態 |
@@ -259,7 +259,7 @@
 | S→C | `12` | `0x006de08c` → `FUN_00614204` | `"bb", 31, 12` | 清除 `[0x008b54a8]+0x4 = 0`、`[0x008b4584]+0x174 = 0` 並呼叫 `FUN_00614204` 刷新寵物倉庫列表 |
 | S→C | `13` / `14` | `0x006de0b6` / `0x006de0d8` | `"bb", 31, 13` / `"bb", 31, 14` | 顯示 2000ms 系統提示 `0x6e5bbc` / `0x6e5be8` |
 | S→C | `15` | `0x006de0fa` → `FUN_007a83ac` | `"bbbb", 31, 15, petSlot, storageSlot` | 交換隨身寵物 `petSlot (1..4)` 與倉庫 `storageSlot (1..10)`（注意參數順序與 `sub 3/5` 相反，`AC31.SendPetSwapAck`） |
-| C→S | `1..4` | `0x006c4ba1` (`0x006c4bc1` / `0x006c4c2b` / `0x006c4cd3` / `0x006c4d7b`) | *各分支體待匯出* | 僅確認分派頭 `sub = 1..4`；現 `AC31.ProcessPkt` 記錄並安全回覆 `31, 8` + `31, 9` + `31, 12` 解鎖 |
+| C→S | `1..4` | `0x006c4ba1` (`AC31_send_006c4bc1.txt`：`1`=`0x006c4bc1`、`2`=`0x006c4c2b`、`3`=`0x006c4cd3`、`4`=`0x006c4d7b`) | `1`: `31, 1, petSlot, storSlot`（寄放）；`2`: `31, 2, storSlot, petSlot`（領回）；`3`: `31, 3, petSlot, storSlot`（交換）；`4`: `31, 4, storSlot`（清空／刪除） | **已完整實作**並持久化至 `charpetstorage`（含 `equips`／`skills`／`potential`／`reborn`／`job`），戰鬥／交易中安全解鎖 `31, 8/9/12` ✅ |
 
 ### `AC = 44` 夥伴／寵物轉生（`OpenShop d1 = 27`，Client SEND `0x006c72e7` / RECV `0x006e0625`，`client_re/ac_handlers/AC44.txt`）
 | 方向 | Sub | Client 位址 / 函式 | Wire Format | 行為與驗證狀態 |

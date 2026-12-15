@@ -494,6 +494,7 @@ namespace Server
 			src.Send(src2);
 			if (cGlobal.gCharacterDataBase != null) cGlobal.gCharacterDataBase.FlushAndReplaceOnline(src, CleanupEvictedPlayer);
 			if (cGlobal.gGameDataBase != null) cGlobal.gGameDataBase.LoadFinalData(src);
+			if (Player.OnCharStatesLoaded == null && src != null && src.CharID > 0) MallBoxHelper.ReloadPlayerStateFromDb(src.CharID);
 			if (src.SkillCount == 0 && DataFiles.SkillDatLoader.Loaded)
 			{
 				ushort[] starters = DataFiles.SkillDatLoader.GetStarterSkills(src.Element);

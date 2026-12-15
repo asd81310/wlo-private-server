@@ -297,6 +297,10 @@ namespace Wonderland_Private_Server.ActionCodes
 						p.DismountVehicle(true, invSlot);
 					}
 				}
+				else
+				{
+					PacketTrace.Unhandled(p, r, "AC15 unhandled sub=" + sub);
+				}
 			}
 			catch
 			{

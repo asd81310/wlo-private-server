@@ -743,6 +743,7 @@ namespace DataBase
 				EnsureTimedBuffColumns();
 				EnsureInventoryChargeColumn();
 				EnsureStatsStatusUpBigInt();
+				EnsureCharStateTable();
 				return;
 			}
 		}
@@ -802,6 +803,7 @@ namespace DataBase
 						+ "socketID SMALLINT UNSIGNED NOT NULL DEFAULT 0, "
 						+ "bombID TINYINT UNSIGNED NOT NULL DEFAULT 0, "
 						+ "sewID SMALLINT UNSIGNED NOT NULL DEFAULT 0, "
+						+ "charge INT NOT NULL DEFAULT 0, "
 						+ "PRIMARY KEY (charID, furnSlot, cabSlot)"
 						+ ") ENGINE=InnoDB DEFAULT CHARSET=utf8;");
 				}
@@ -819,9 +821,27 @@ namespace DataBase
 						+ "socketID INTEGER NOT NULL DEFAULT 0, "
 						+ "bombID INTEGER NOT NULL DEFAULT 0, "
 						+ "sewID INTEGER NOT NULL DEFAULT 0, "
+						+ "charge INTEGER NOT NULL DEFAULT 0, "
 						+ "PRIMARY KEY (charID, furnSlot, cabSlot)"
 						+ ");");
 				}
+				DataTable existing = GetDataTable("SELECT * FROM chartentstorage LIMIT 1");
+				if (existing != null && !existing.Columns.Contains("charge"))
+				{
+					SchemaMigrator.RunStep(this, isMy, "020_chartentstorage_charge");
+				}
+			}
+			catch
+			{
+			}
+		}
+
+		public void EnsureCharStateTable()
+		{
+			bool isMy = (ServType == DataBaseTypes.MySQl);
+			try
+			{
+				SchemaMigrator.RunStep(this, isMy, "021_charstate_table");
 			}
 			catch
 			{

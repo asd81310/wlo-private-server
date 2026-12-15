@@ -877,20 +877,10 @@ namespace Server
 						}
 						else
 						{
-							// 2D bag placement check after freed slots are cleared
-							List<KeyValuePair<ushort, int>> batchForB = new List<KeyValuePair<ushort, int>>(removedFromA.Count);
-							for (int i = 0; i < removedFromA.Count; i++)
-							{
-								batchForB.Add(new KeyValuePair<ushort, int>(removedFromA[i].ItemID, (int)removedFromA[i].Ammt));
-							}
-							List<KeyValuePair<ushort, int>> batchForA = new List<KeyValuePair<ushort, int>>(removedFromB.Count);
-							for (int i = 0; i < removedFromB.Count; i++)
-							{
-								batchForA.Add(new KeyValuePair<ushort, int>(removedFromB[i].ItemID, (int)removedFromB[i].Ammt));
-							}
+							// 2D bag placement check after freed slots are cleared (Charge-aware: opened canisters require own slot)
 							bool spaceOk = true;
-							if (batchForB.Count > 0 && !b.Player.Inv.CanAddBatch(batchForB)) spaceOk = false;
-							if (spaceOk && batchForA.Count > 0 && !a.Player.Inv.CanAddBatch(batchForA)) spaceOk = false;
+							if (removedFromA.Count > 0 && !b.Player.Inv.CanAddItems(removedFromA)) spaceOk = false;
+							if (spaceOk && removedFromB.Count > 0 && !a.Player.Inv.CanAddItems(removedFromB)) spaceOk = false;
 
 							ushort[] beforeBIds, beforeAIds;
 							byte[] beforeBAmts, beforeAAmts;

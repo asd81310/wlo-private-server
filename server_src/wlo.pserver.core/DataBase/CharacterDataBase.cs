@@ -188,7 +188,7 @@ namespace DataBase
 		{
 			if (ID == 0) return;
 			DbParam cidParam = new DbParam("@cid", ID);
-			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "chartentitems", "chartentstorage", "charquest", "charunlocks", "charskills", "charpets", "charpetstorage" };
+			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "chartentitems", "chartentstorage", "charquest", "charunlocks", "charskills", "charpets", "charpetstorage", "charstate" };
 			foreach (string tbl in tables)
 			{
 				try

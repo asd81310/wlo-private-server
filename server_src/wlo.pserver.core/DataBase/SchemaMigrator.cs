@@ -140,6 +140,18 @@ namespace DataBase
 				"Widen charpetstorage.equips to VARCHAR(512) for 6 fully forged/socketed/sewn equips",
 				"ALTER TABLE charpetstorage MODIFY COLUMN equips VARCHAR(512) NOT NULL DEFAULT '';",
 				"",
+				true),
+			new MigrationStep(
+				"020_chartentstorage_charge",
+				"Add charge column to chartentstorage for HP/SP canister remaining capacity",
+				"ALTER TABLE chartentstorage ADD COLUMN charge INT NOT NULL DEFAULT 0;",
+				"ALTER TABLE chartentstorage ADD COLUMN charge INTEGER NOT NULL DEFAULT 0;",
+				true),
+			new MigrationStep(
+				"021_charstate_table",
+				"Create charstate KV table for persistent per-character state (packaged gifts, capsule vehicles, costumes, timed guards)",
+				"CREATE TABLE IF NOT EXISTS charstate (charID INT UNSIGNED NOT NULL, stateKey VARCHAR(64) NOT NULL, stateVal TEXT NOT NULL, PRIMARY KEY (charID, stateKey)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
+				"CREATE TABLE IF NOT EXISTS charstate (charID INTEGER NOT NULL, stateKey TEXT NOT NULL, stateVal TEXT NOT NULL, PRIMARY KEY (charID, stateKey));",
 				true)
 		};
 

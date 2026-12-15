@@ -47,7 +47,7 @@ public static class TestEnv
 	}
 	public static void CleanupAll(CharacterDataBase cdb, uint cid)
 	{
-		string[] tbls = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "chartentitems", "charquest", "charunlocks", "charskills", "charpets" };
+		string[] tbls = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "chartentitems", "chartentstorage", "charquest", "charunlocks", "charskills", "charpets", "charpetstorage", "charstate" };
 		for (int i = 0; i < tbls.Length; i++)
 		{
 			try { cdb.ExecuteNonQuery("DELETE FROM " + tbls[i] + " WHERE charID = " + cid + ";"); } catch { }

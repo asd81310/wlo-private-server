@@ -320,20 +320,16 @@ namespace Wonderland_Private_Server.ActionCodes
 		private static bool HasVipDiscountCard(Player p)
 		{
 			if (p == null) return false;
-			for (byte e = 1; e <= 6; e++)
+			if (EquipmentPassiveHelper.HasShopDiscountVip(p))
 			{
-				Equip eq = p[e];
-				if (eq != null && (eq.ItemID == 25196 || eq.ItemID == 25202))
-				{
-					return true;
-				}
+				return true;
 			}
 			if (p.Inv != null)
 			{
 				for (byte s = 1; s <= 50; s++)
 				{
 					InvItem it = p.Inv[s];
-					if (it != null && it.Ammt > 0 && (it.ItemID == 25196 || it.ItemID == 25202))
+					if (it != null && it.Ammt > 0 && it.Damage < 100 && EquipmentPassiveHelper.IsShopDiscountVipItem(it.ItemID))
 					{
 						return true;
 					}

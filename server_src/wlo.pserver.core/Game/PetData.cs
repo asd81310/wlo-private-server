@@ -305,7 +305,7 @@ namespace Game
 						}
 					}
 
-					// SpecialStatus == 182: extra MaxHP +2 per forge level (cap +200)
+					// Forge passive bonuses (182: MaxHP +2/forge cap 200; 172: SPD +1/2forge cap 50; 184: non-zero native stats +1/2forge cap 50)
 					if (forge > 0)
 					{
 						byte spStatus = itemDat.GetSpecialStatus(iid);
@@ -316,6 +316,39 @@ namespace Game
 						if (spStatus == 182)
 						{
 							hp += Math.Min(200, (int)forge * 2);
+						}
+						else if (spStatus == 172)
+						{
+							spd += Math.Min(50, (int)forge / 2);
+						}
+						else if (spStatus == 184)
+						{
+							int extra = Math.Min(50, (int)forge / 2);
+							if (extra > 0)
+							{
+								bool addHp = false, addSp = false, addAtk = false, addDef = false, addSpd = false, addMatk = false, addMdef = false;
+								for (int j = 0; j < stLen; j++)
+								{
+									if (info.StatusUp[j] == 0 || info.StatusUp[j] == 100) continue;
+									switch (info.StatusType[j])
+									{
+										case 207: addHp = true; break;
+										case 208: addSp = true; break;
+										case 210: addAtk = true; break;
+										case 211: addDef = true; break;
+										case 214: addSpd = true; break;
+										case 215: addMatk = true; break;
+										case 216: addMdef = true; break;
+									}
+								}
+								if (addHp) hp += extra;
+								if (addSp) sp += extra;
+								if (addAtk) atk += extra;
+								if (addDef) def += extra;
+								if (addSpd) spd += extra;
+								if (addMatk) matk += extra;
+								if (addMdef) mdef += extra;
+							}
 						}
 					}
 
@@ -484,7 +517,32 @@ namespace Game
 
 		public int FullSpd
 		{
-			get { return ClampStatInt((long)RawSpd + (long)EquipSpd, 2); }
+			get
+			{
+				int windSpdBonus = 0;
+				if (Element == Affinity.Wind && EquipIds != null)
+				{
+					int windPct = 0;
+					int len = Math.Min(EquipSlotCount, EquipIds.Length);
+					for (int i = 0; i < len; i++)
+					{
+						ushort iid = EquipIds[i];
+						if (iid == 0 || GetEquipDamage(i) >= 100) continue;
+						bool isWindAccessory = (iid == 25210 || iid == 25211 ||
+							(Game.Code.Item.SpecialStatusResolver != null && Game.Code.Item.SpecialStatusResolver(iid) == 138));
+						if (isWindAccessory)
+						{
+							windPct += (iid == 25211) ? 25 : 15;
+						}
+					}
+					if (windPct > 40) windPct = 40;
+					if (windPct > 0)
+					{
+						windSpdBonus = Math.Max(1, (int)Math.Round((double)Math.Max(1, RawSpd) * (double)windPct / 100.0));
+					}
+				}
+				return ClampStatInt((long)RawSpd + (long)EquipSpd + (long)windSpdBonus, 2);
+			}
 		}
 
 		public byte ApplyDeathPenalty(byte amityLoss = DefaultDeathAmityPenalty)

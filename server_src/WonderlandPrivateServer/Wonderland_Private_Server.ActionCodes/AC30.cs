@@ -274,12 +274,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				return 0;
 			}
 			int cap = 0;
-			if (item.Stackable)
+			if (item.Stackable && item.Charge == 0)
 			{
 				for (byte b = 1; b < 51; b++)
 				{
 					InvItem slotItem = p.Storage[b];
-					if (slotItem != null && slotItem.ItemID == item.ItemID && slotItem.Ammt < MaxStack)
+					if (slotItem != null && slotItem.ItemID == item.ItemID && slotItem.Charge == 0 && slotItem.Ammt < MaxStack)
 					{
 						cap += MaxStack - slotItem.Ammt;
 					}
@@ -380,7 +380,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					curSlot.CopyFrom(invItem);
 					curSlot.Parent = 0;
 				}
-				else if (curSlot != null && curSlot.ItemID == invItem.ItemID && invItem.Stackable && (int)curSlot.Ammt + (int)left <= 255)
+				else if (curSlot != null && curSlot.ItemID == invItem.ItemID && invItem.Stackable && invItem.Charge == 0 && curSlot.Charge == 0 && (int)curSlot.Ammt + (int)left <= 255)
 				{
 					curSlot.Ammt = (byte)(curSlot.Ammt + left);
 				}
@@ -409,7 +409,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return false;
 			}
-			if (src.Stackable && dst.ItemID == src.ItemID)
+			if (src.Stackable && src.Charge == 0 && dst.Charge == 0 && dst.ItemID == src.ItemID)
 			{
 				int space = (int)MaxStack - (int)dst.Ammt;
 				if (space <= 0)
@@ -489,7 +489,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				return false;
 			}
-			if (bagItem.Stackable && dst.ItemID == bagItem.ItemID && dst.Ammt < MaxStack)
+			if (bagItem.Stackable && bagItem.Charge == 0 && dst.Charge == 0 && dst.ItemID == bagItem.ItemID && dst.Ammt < MaxStack)
 			{
 				int space = (int)MaxStack - (int)dst.Ammt;
 				byte toMove = (byte)Math.Min((int)bagItem.Ammt, space);
@@ -528,12 +528,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				return 0;
 			}
 			int num = 0;
-			if (item.Stackable)
+			if (item.Stackable && item.Charge == 0)
 			{
 				for (byte b = 1; b < 51; b++)
 				{
 					InvItem slotItem = p.Storage[b];
-					if (slotItem != null && slotItem.ItemID == item.ItemID && slotItem.Ammt < MaxStack)
+					if (slotItem != null && slotItem.ItemID == item.ItemID && slotItem.Charge == 0 && slotItem.Ammt < MaxStack)
 					{
 						int num2 = Math.Min((int)ammt, (int)MaxStack - (int)slotItem.Ammt);
 						slotItem.Ammt += (byte)num2;

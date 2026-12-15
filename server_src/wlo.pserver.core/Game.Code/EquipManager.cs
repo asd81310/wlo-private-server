@@ -1012,7 +1012,29 @@ namespace Game.Code
 			{
 				lock (m_Lock)
 				{
-					return ClampSum((long)Spd + (long)EquippedSPD + (long)SaddleSpd, 1);
+					int windSpdBonus = 0;
+					if (Element == Affinity.Wind)
+					{
+						int windPct = 0;
+						for (byte b = 1; b < 7; b++)
+						{
+							Equip eq = this[b];
+							if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
+							ushort iid = eq.ItemID;
+							bool isWindAccessory = (iid == 25210 || iid == 25211 ||
+								(Item.SpecialStatusResolver != null && Item.SpecialStatusResolver(iid) == 138));
+							if (isWindAccessory)
+							{
+								windPct += (iid == 25211) ? 25 : 15;
+							}
+						}
+						if (windPct > 40) windPct = 40;
+						if (windPct > 0)
+						{
+							windSpdBonus = Math.Max(1, (int)Math.Round((double)Math.Max(1, (int)Spd) * (double)windPct / 100.0));
+						}
+					}
+					return ClampSum((long)Spd + (long)EquippedSPD + (long)SaddleSpd + (long)windSpdBonus, 1);
 				}
 			}
 		}

@@ -72,6 +72,7 @@ namespace Game
 
 		public static Action<uint, List<PetData>> OnPetsSaved;
 		public static Action<uint, Player> OnPlayerDirty;
+		public static Action<uint, Dictionary<string, string>> OnCharStatesLoaded;
 		public static Action<Player, byte, ushort> OnVehicleItemUsed;
 		public static Func<Player, byte, ushort, bool> OnSpecialItemUsed;
 		public static Func<Player, byte, byte, ushort, bool> OnSpecialItemUsedWithTarget;
@@ -1813,6 +1814,13 @@ namespace Game
 			}
 		}
 
+		private static int ApplySaddleForgeScale(int baseBonus, int forge)
+		{
+			if (baseBonus == 0 || forge <= 0) return baseBonus;
+			int delta = Math.Max(1, (int)Math.Round((double)Math.Abs(baseBonus) * (double)forge / 100.0));
+			return (baseBonus > 0) ? (baseBonus + delta) : (baseBonus - delta);
+		}
+
 		public void RecalcMountedSaddleBonuses(bool sendStats = true)
 		{
 			int hp = 0, atk = 0, def = 0, matk = 0, mdef = 0, spd = 0;
@@ -1833,6 +1841,16 @@ namespace Game
 					case 25625: mdef = pet.RawMdef / 5; break;  // 魔防馬鞍 (+20% MDEF)
 					case 25540: spd = -(pet.RawSpd / 3); break; // 降敏馬鞍 (-33.3% SPD)
 					case 25214: comfort = true; break;          // 舒適馬鞍
+				}
+				int saddleForge = (pet.EquipForges != null && pet.EquipForges.Length >= 6) ? Math.Min(200, (int)pet.EquipForges[5]) : 0;
+				if (saddleForge > 0)
+				{
+					hp = ApplySaddleForgeScale(hp, saddleForge);
+					atk = ApplySaddleForgeScale(atk, saddleForge);
+					def = ApplySaddleForgeScale(def, saddleForge);
+					matk = ApplySaddleForgeScale(matk, saddleForge);
+					mdef = ApplySaddleForgeScale(mdef, saddleForge);
+					spd = ApplySaddleForgeScale(spd, saddleForge);
 				}
 			}
 			SetSaddleBonuses(hp, atk, def, matk, mdef, spd, comfort);

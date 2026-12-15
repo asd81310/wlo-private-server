@@ -113,7 +113,7 @@ namespace DataBase
 								InvItem it = slotEntry.Value;
 								if (cSlot == 0 || cSlot > Tent.CabinetSlotCount || it == null || it.ItemID == 0 || it.Ammt == 0) continue;
 								ExecuteNonQueryInTx(conn, tx,
-									"INSERT INTO chartentstorage (charID, furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID) VALUES(@cid, @fs, @cs, @iid, @qty, @dmg, @fg, @sock, @bomb, @sew);",
+									"INSERT INTO chartentstorage (charID, furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID, charge) VALUES(@cid, @fs, @cs, @iid, @qty, @dmg, @fg, @sock, @bomb, @sew, @chg);",
 									new DbParam("@cid", charID),
 									new DbParam("@fs", fSlot),
 									new DbParam("@cs", cSlot),
@@ -123,7 +123,8 @@ namespace DataBase
 									new DbParam("@fg", it.Forge),
 									new DbParam("@sock", it.SocketID),
 									new DbParam("@bomb", it.BombID),
-									new DbParam("@sew", it.SewID));
+									new DbParam("@sew", it.SewID),
+									new DbParam("@chg", it.Charge));
 							}
 						}
 					}

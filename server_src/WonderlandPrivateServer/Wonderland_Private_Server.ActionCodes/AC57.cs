@@ -165,6 +165,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch (Exception ex)
 			{
 				DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "ProcessPkt", "AC57.cs", 0));
+				r.Send(Tools.FromFormat("bb", 20, 8));
 			}
 		}
 	}

@@ -26,6 +26,8 @@ public class Phase4Ctx
 		TestEnv.CleanupAll(Cdb, Cid2);
 		QuestEventEngine.ClearPlayerState(Cid1);
 		QuestEventEngine.ClearPlayerState(Cid2);
+		MallBoxHelper.ClearPlayerState(Cid1);
+		MallBoxHelper.ClearPlayerState(Cid2);
 		P1 = TestEnv.CreateTestPlayer(Cid1, "TestLeader", ItemDat);
 		P2 = TestEnv.CreateTestPlayer(Cid2, "TestMate", ItemDat);
 		Map = new GameMap();
@@ -45,6 +47,8 @@ public class Phase4Ctx
 		if (P2 != null) { try { Cdb.OnCharacterLeave(P2); } catch { } }
 		QuestEventEngine.ClearPlayerState(Cid1);
 		QuestEventEngine.ClearPlayerState(Cid2);
+		MallBoxHelper.ClearPlayerState(Cid1);
+		MallBoxHelper.ClearPlayerState(Cid2);
 		TestEnv.CleanupAll(Cdb, Cid1);
 		TestEnv.CleanupAll(Cdb, Cid2);
 		P1 = null;

@@ -624,6 +624,102 @@ namespace Game.Code
 			}
 		}
 
+		public bool CanAddItems(IList<InvItem> items)
+		{
+			if (items == null)
+			{
+				return false;
+			}
+			lock (mylock)
+			{
+				ushort[] simId = new ushort[51];
+				byte[] simAmt = new byte[51];
+				byte[] simParent = new byte[51];
+				int[] simCharge = new int[51];
+				for (byte s = 1; s < 51; s++)
+				{
+					simId[s] = this[s].ItemID;
+					simAmt[s] = this[s].Ammt;
+					simParent[s] = this[s].Parent;
+					simCharge[s] = this[s].Charge;
+				}
+				for (int idx = 0; idx < items.Count; idx++)
+				{
+					InvItem item = items[idx];
+					if (item == null || item.ItemID == 0 || item.Ammt == 0)
+					{
+						continue;
+					}
+					bool stackable = item.Stackable && item.Charge == 0;
+					int w = Math.Max(1, item.Width);
+					int h = Math.Max(1, item.Height);
+					int remaining = item.Ammt;
+					if (stackable)
+					{
+						for (byte b = 1; b < 51 && remaining > 0; b++)
+						{
+							if (simId[b] == item.ItemID && simParent[b] == 0 && simCharge[b] == 0 && simAmt[b] < 50)
+							{
+								int add = Math.Min(remaining, 50 - simAmt[b]);
+								simAmt[b] += (byte)add;
+								remaining -= add;
+							}
+						}
+					}
+					for (byte b = 1; b < 51 && remaining > 0; b++)
+					{
+						if (simId[b] != 0 || simParent[b] != 0)
+						{
+							continue;
+						}
+						byte[] rc = NumbertoMatrix(b);
+						int sr = rc[0];
+						int sc = rc[1];
+						if (sr < 1 || sr + h - 1 > 10 || sc < 1 || sc + w - 1 > 5)
+						{
+							continue;
+						}
+						bool clear = true;
+						for (int rr = 0; rr < h && clear; rr++)
+						{
+							for (int cc = 0; cc < w; cc++)
+							{
+								byte k = (byte)MatrixtoNumber(sr + rr, sc + cc);
+								if (simId[k] != 0 || simParent[k] != 0)
+								{
+									clear = false;
+									break;
+								}
+							}
+						}
+						if (!clear)
+						{
+							continue;
+						}
+						simId[b] = item.ItemID;
+						simCharge[b] = item.Charge;
+						int add = stackable ? Math.Min(remaining, 50) : 1;
+						simAmt[b] = (byte)add;
+						remaining -= add;
+						for (int rr = 0; rr < h; rr++)
+						{
+							for (int cc = 0; cc < w; cc++)
+							{
+								if (rr == 0 && cc == 0) continue;
+								byte k = (byte)MatrixtoNumber(sr + rr, sc + cc);
+								simParent[k] = b;
+							}
+						}
+					}
+					if (remaining > 0)
+					{
+						return false;
+					}
+				}
+				return true;
+			}
+		}
+
 		public void MoveItem(byte from, byte to, byte ammt)
 		{
 			lock (mylock)
@@ -814,6 +910,10 @@ namespace Game.Code
 				{
 					onItemUsed(slot, target, qty);
 				}
+				else if (owner != null)
+				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
+				}
 				break;
 			}
 			case 3:
@@ -867,6 +967,10 @@ namespace Game.Code
 					dropAck.Pack8(1);
 					if (owner != null) owner.Send(dropAck);
 					RemoveItem(b3, actual, true);
+				}
+				else if (owner != null)
+				{
+					owner.Send(Tools.FromFormat("bb", 23, 15));
 				}
 				break;
 			}

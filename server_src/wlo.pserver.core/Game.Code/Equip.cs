@@ -48,10 +48,25 @@ namespace Game.Code
 				num += (posStatSlots <= 1) ? ((int)base.Forge * 2) : (int)base.Forge;
 			}
 
-			// SpecialStatus == 182: extra MaxHP +2 per forge level (cap +200)
-			if (statType == 207 && base.Forge > 0 && base.ItemID != 0 && Item.SpecialStatusResolver != null && Item.SpecialStatusResolver(base.ItemID) == 182)
+			// Forge passive bonuses:
+			// - SpecialStatus == 182: extra MaxHP +2 per forge level (cap +200)
+			// - SpecialStatus == 172: extra SPD +1 per +2 forge levels (cap +50)
+			// - SpecialStatus == 184: extra +1 per +2 forge levels to each non-zero native stat (cap +50 each)
+			if (base.Forge > 0 && base.ItemID != 0 && Item.SpecialStatusResolver != null)
 			{
-				num += Math.Min(200, (int)base.Forge * 2);
+				byte spStatus = Item.SpecialStatusResolver(base.ItemID);
+				if (spStatus == 182 && statType == 207)
+				{
+					num += Math.Min(200, (int)base.Forge * 2);
+				}
+				else if (spStatus == 172 && statType == 214)
+				{
+					num += Math.Min(50, (int)base.Forge / 2);
+				}
+				else if (spStatus == 184 && GetRawStatBonus(d, statType) != 0)
+				{
+					num += Math.Min(50, (int)base.Forge / 2);
+				}
 			}
 
 			// Socketed gem / diamond bonus

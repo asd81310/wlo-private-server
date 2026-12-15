@@ -109,6 +109,7 @@ namespace Server
 		public static void WireDelegates(CharacterDataBase cdb)
 		{
 			Game.Player.OnQuestFlagChanged = MissionHelper.OnQuestFlagChanged;
+			Game.Player.OnCharStatesLoaded = MallBoxHelper.RestoreCharStates;
 			Game.Player.IsInBattleChecker = BattleManager.IsInBattle;
 			Game.Player.IsInTradeChecker = TradeManager.IsInTrade;
 			Game.Player.SkillSlotResolver = SkillDatLoader.GetLearnedSlotIdx;

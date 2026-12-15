@@ -369,7 +369,7 @@ namespace DataBase
 					}
 					try
 					{
-						DataTable csdt = GetDataTable("SELECT furnSlot, cabSlot, itemID, qty, damage, forge, socketID, bombID, sewID FROM chartentstorage WHERE charID = @cid ORDER BY furnSlot ASC, cabSlot ASC", new DbParam("@cid", c.CharID));
+						DataTable csdt = GetDataTable("SELECT * FROM chartentstorage WHERE charID = @cid ORDER BY furnSlot ASC, cabSlot ASC", new DbParam("@cid", c.CharID));
 						Dictionary<byte, Dictionary<byte, InvItem>> cabMap = new Dictionary<byte, Dictionary<byte, InvItem>>();
 						if (csdt != null && csdt.Rows.Count > 0)
 						{
@@ -405,6 +405,14 @@ namespace DataBase
 								ci.SocketID = sockVal;
 								ci.BombID = bombVal;
 								ci.SewID = sewVal;
+								if (csdt.Columns.Contains("charge") && row["charge"] != DBNull.Value)
+								{
+									int chgVal = 0;
+									if (int.TryParse(row["charge"].ToString(), out chgVal) && chgVal > 0)
+									{
+										ci.Charge = chgVal;
+									}
+								}
 
 								Dictionary<byte, InvItem> cabSlots;
 								if (!cabMap.TryGetValue(fSlot, out cabSlots))
@@ -420,6 +428,29 @@ namespace DataBase
 					catch
 					{
 					}
+				}
+			}
+			catch
+			{
+			}
+			try
+			{
+				if (c != null && c.CharID > 0 && Player.OnCharStatesLoaded != null)
+				{
+					Dictionary<string, string> loadedStates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+					DataTable stateTbl = GetDataTable("SELECT stateKey, stateVal FROM charstate WHERE charID = " + c.CharID + ";");
+					if (stateTbl != null)
+					{
+						for (int si = 0; si < stateTbl.Rows.Count; si++)
+						{
+							DataRow srow = stateTbl.Rows[si];
+							string sk = (srow["stateKey"] != null && srow["stateKey"] != DBNull.Value) ? srow["stateKey"].ToString() : null;
+							if (string.IsNullOrEmpty(sk)) continue;
+							string sv = (srow["stateVal"] != null && srow["stateVal"] != DBNull.Value) ? srow["stateVal"].ToString() : "";
+							loadedStates[sk] = sv;
+						}
+					}
+					Player.OnCharStatesLoaded(c.CharID, loadedStates);
 				}
 			}
 			catch

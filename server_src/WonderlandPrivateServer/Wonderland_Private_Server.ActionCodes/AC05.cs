@@ -64,6 +64,9 @@ namespace Wonderland_Private_Server.ActionCodes
 				case 17:
 					Recv17(r, p);
 					break;
+				default:
+					PacketTrace.Unhandled(r, p, "AC05 switch has no case for this sub");
+					break;
 				}
 			}
 			catch

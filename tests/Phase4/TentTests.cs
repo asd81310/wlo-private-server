@@ -1593,4 +1593,133 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T186_Tent_ChargeCabinetAndDbPersistence(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 186] Blind Spot G: Canister Charge Preservation in Tent Cabinet (AC62) & MariaDB");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		GameDataBase gdb = c.Gdb;
+		PhxItemDat itemDat = c.ItemDat;
+		List<TentItem> prevItems = p1.Tent.GetItemsSnapshot();
+		Dictionary<byte, Dictionary<byte, InvItem>> prevCabs = p1.Tent.GetCabinetSnapshot();
+		try
+		{
+			// Idempotent chartentstorage.charge migration check
+			cdb.EnsureTentStorageTable();
+			cdb.EnsureTentStorageTable();
+
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.ClearCabinetStorage();
+
+			TentItem cab;
+			Assert(p1.Tent.AddFurnitureDirect(39019, 34, 42, 1, 0, 0, out cab) && cab != null, "186a Placed storage cabinet 39019");
+
+			// Slot 1: opened HP canister (34281) with Charge=4321; Slot 2: full canister (Charge=0, Ammt=2)
+			PhxItemInfo canInfo = itemDat.GetItemByID(34281);
+			if (canInfo == null || canInfo.ItemID == 0) { canInfo = new PhxItemInfo { ItemID = 34281 }; }
+
+			InvItem opened = new InvItem();
+			opened.CopyFrom(canInfo);
+			opened.Ammt = 1;
+			opened.Charge = 4321;
+			Assert(p1.Inv.AddItem(opened, 1, false) == 1 && p1.Inv[1].Charge == 4321, "186b Placed opened 34281 (Charge=4321) in bag slot 1");
+
+			InvItem full = new InvItem();
+			full.CopyFrom(canInfo);
+			full.Ammt = 2;
+			full.Charge = 0;
+			Assert(p1.Inv.AddItem(full, 2, false) == 2 && p1.Inv[2].Charge == 0, "186b Placed full 34281 (Charge=0, Ammt=2) in bag slot 2");
+
+			Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+			p1.CurMap = p1.Tent;
+
+			// Deposit opened canister -> cabinet slot 1 via AC 62,7
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpDep1 = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 7, 1, 1, 1, cab.index, 0 });
+				rpDep1.Unpack8();
+				ac62.ProcessPkt(p1, rpDep1);
+			}
+			InvItem[] cabSlots = p1.Tent.GetCabinetSlots(cab.index);
+			Assert(cabSlots[1].ItemID == 34281 && cabSlots[1].Ammt == 1 && cabSlots[1].Charge == 4321,
+				"186c AC62 deposit preserved Charge=4321 in cabinet slot 1");
+
+			// Attempt to deposit full canister ONTO cabinet slot 1 (opened) -> MUST reject merge
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpMergeReject = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 7, 2, 1, 2, cab.index, 0 });
+				rpMergeReject.Unpack8();
+				ac62.ProcessPkt(p1, rpMergeReject);
+			}
+			cabSlots = p1.Tent.GetCabinetSlots(cab.index);
+			Assert(cabSlots[1].Ammt == 1 && cabSlots[1].Charge == 4321 && p1.Inv[2].Ammt == 2,
+				"186d Full canister refused to merge into opened canister in cabinet slot 1");
+
+			// Deposit full canister into cabinet slot 2 -> succeeds cleanly
+			{
+				RecievePacket rpDep2 = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 7, 2, 2, 2, cab.index, 0 });
+				rpDep2.Unpack8();
+				ac62.ProcessPkt(p1, rpDep2);
+			}
+			cabSlots = p1.Tent.GetCabinetSlots(cab.index);
+			Assert(cabSlots[2].ItemID == 34281 && cabSlots[2].Ammt == 2 && cabSlots[2].Charge == 0,
+				"186e Full canister stored separately in cabinet slot 2");
+
+			// Move cabinet slot 2 (full) onto cabinet slot 1 (opened) via AC 62,8 -> MUST swap, NOT merge
+			{
+				RecievePacket rpMove = new RecievePacket(new byte[] { 244, 68, 7, 0, 62, 8, 2, 1, 2, cab.index, 0 });
+				rpMove.Unpack8();
+				ac62.ProcessPkt(p1, rpMove);
+			}
+			cabSlots = p1.Tent.GetCabinetSlots(cab.index);
+			Assert(cabSlots[1].ItemID == 34281 && cabSlots[1].Ammt == 2 && cabSlots[1].Charge == 0
+				&& cabSlots[2].ItemID == 34281 && cabSlots[2].Ammt == 1 && cabSlots[2].Charge == 4321,
+				"186f AC62 cabinet move swapped full & opened canisters without merging");
+
+			// Persist to MariaDB chartentstorage and reload via LoadFinalData
+			Assert(cdb.SaveTent(cid1, p1.Tent), "186g SaveTent persisted chartentstorage with charge");
+			DataTable dt = cdb.GetDataTable(
+				"SELECT cabSlot, qty, charge FROM chartentstorage WHERE charID = @cid ORDER BY cabSlot ASC;",
+				new RCLibrary.Core.DbParam("@cid", cid1));
+			Assert(dt != null && dt.Rows.Count == 2
+				&& Convert.ToInt32(dt.Rows[0]["cabSlot"]) == 1 && Convert.ToInt32(dt.Rows[0]["charge"]) == 0
+				&& Convert.ToInt32(dt.Rows[1]["cabSlot"]) == 2 && Convert.ToInt32(dt.Rows[1]["charge"]) == 4321,
+				"186g chartentstorage persisted exact charge values (0 and 4321)");
+
+			Player pReload = CreateTestPlayer(cid1, "P1CabChgRel", itemDat);
+			gdb.LoadFinalData(pReload);
+			InvItem[] relSlots = pReload.Tent.GetCabinetSlots(cab.index);
+			Assert(relSlots != null
+				&& relSlots[1].ItemID == 34281 && relSlots[1].Ammt == 2 && relSlots[1].Charge == 0
+				&& relSlots[2].ItemID == 34281 && relSlots[2].Ammt == 1 && relSlots[2].Charge == 4321,
+				"186h GameDataBase.LoadFinalData restored cabinet Charge=4321 and Charge=0");
+
+			// Withdraw opened canister to bag when bag already has full canister at slot 1 -> must NOT merge
+			InvItem bagFull = new InvItem();
+			bagFull.CopyFrom(canInfo);
+			bagFull.Ammt = 3;
+			bagFull.Charge = 0;
+			p1.Inv.AddItem(bagFull, 1, false);
+			byte dstBagSlot;
+			InvItem withdrawn;
+			Assert(!p1.Tent.WithdrawFromCabinet(p1, cab.index, 2, 1, 1, out dstBagSlot, out withdrawn),
+				"186i Withdraw opened canister directly onto full bag slot 1 rejected");
+			Assert(p1.Tent.WithdrawFromCabinet(p1, cab.index, 2, 0, 1, out dstBagSlot, out withdrawn) && dstBagSlot != 1,
+				"186i Withdraw opened canister auto-placed into separate bag slot " + dstBagSlot);
+			Assert(p1.Inv[1].Ammt == 3 && p1.Inv[1].Charge == 0
+				&& p1.Inv[dstBagSlot].ItemID == 34281 && p1.Inv[dstBagSlot].Ammt == 1 && p1.Inv[dstBagSlot].Charge == 4321,
+				"186j Bag kept full (Ammt=3, Charge=0) and opened (Ammt=1, Charge=4321) canisters separate");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.LoadItems(prevItems);
+			p1.Tent.LoadCabinetItems(prevCabs);
+			p1.CurMap = c.Map;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

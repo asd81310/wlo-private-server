@@ -165,6 +165,23 @@ namespace DataFiles
 			return true;
 		}
 
+		public static List<NpcInfo> FindByName(string exactName)
+		{
+			List<NpcInfo> results = new List<NpcInfo>();
+			if (string.IsNullOrEmpty(exactName)) return results;
+			Dictionary<ushort, NpcInfo> npcs = _npcs;
+			if (npcs == null) return results;
+			foreach (NpcInfo info in npcs.Values)
+			{
+				if (info != null && string.Equals(info.Name, exactName, StringComparison.Ordinal))
+				{
+					results.Add(info);
+				}
+			}
+			results.Sort(delegate(NpcInfo a, NpcInfo b) { return a.NpcID.CompareTo(b.NpcID); });
+			return results;
+		}
+
 		public static NpcInfo Get(ushort id)
 		{
 			if (id == 0) return null;
