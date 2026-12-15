@@ -1832,6 +1832,48 @@ namespace Server
 			InvokePendingFinishCallback(session);
 		}
 
+		public static bool TryUseBattleDelayClock(Player p)
+		{
+			BattleSession session;
+			if (p == null || p.CurHP <= 0 || p.Inv == null || !_sessions.TryGetValue(p.CharID, out session) || session == null)
+			{
+				return false;
+			}
+			lock (session.Sync)
+			{
+				if (!session.WaitingForAction)
+				{
+					return false;
+				}
+				BattleParticipant part = FindParticipant(session, p.CharID);
+				if (part == null || part.Fled || part.Player == null || part.Player.isDisconnected())
+				{
+					return false;
+				}
+				byte clkSlot = 0;
+				for (byte s = 1; s <= 50; s++)
+				{
+					InvItem cand = p.Inv[s];
+					if (cand != null && cand.ItemID == 34166 && cand.Ammt > 0)
+					{
+						clkSlot = s;
+						break;
+					}
+				}
+				if (clkSlot == 0 || p.Inv.RemoveItem(clkSlot, 1, true) == null)
+				{
+					return false;
+				}
+				DateTime nowClk = DateTime.Now;
+				DateTime baseDeadline = (session.RoundDeadline > nowClk) ? session.RoundDeadline : nowClk;
+				session.RoundDeadline = baseDeadline.AddSeconds(20);
+				SendBattleChatNotice(p, "[戰鬥] 使用 延時鐘，本回合思考時間延長 20 秒！");
+				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
+				Log(string.Format("AC 23,107 34166 extended RoundDeadline +20s char={0} slot={1}", p.CharID, clkSlot));
+				return true;
+			}
+		}
+
 		public static void OnPlayerUseItem(Player p, byte srcX, byte srcY, byte dstX, byte dstY, ushort itemId, byte invSlot)
 		{
 			BattleSession session;

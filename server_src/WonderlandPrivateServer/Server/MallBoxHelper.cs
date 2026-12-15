@@ -4447,7 +4447,22 @@ namespace Server
 			{
 				PetData targetPet = null;
 				bool alreadyRebornMatch = false;
-				if (r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4)
+				if (useTarget >= 1 && useTarget <= 4)
+				{
+					PetData explicitPet = r.GetPet(useTarget);
+					if (explicitPet != null)
+					{
+						if (explicitPet.NpcID == pillInfo.BaseNpcID)
+						{
+							targetPet = explicitPet;
+						}
+						else if (explicitPet.NpcID == pillInfo.RebornNpcID && explicitPet.Reborn)
+						{
+							alreadyRebornMatch = true;
+						}
+					}
+				}
+				if (targetPet == null && r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4)
 				{
 					PetData activePet = r.GetPet(r.ActivePetSlot);
 					if (activePet != null)
@@ -4794,6 +4809,157 @@ namespace Server
 			r.Agi = AddClampedUShort(r.Agi, delta);
 			if (r.CurHP > r.FullHP) r.CurHP = r.FullHP;
 			if (r.CurSP > r.FullSP) r.CurSP = r.FullSP;
+		}
+
+		public static bool TryRepairItemByUi(Player r, ushort expectedItemId, byte targetSlot, byte toolSlot)
+		{
+			if (r == null || r.Inv == null) return false;
+			if (targetSlot < 1 || targetSlot > 50 || toolSlot < 1 || toolSlot > 50 || targetSlot == toolSlot)
+			{
+				return false;
+			}
+			if (r.MyBattle != null || (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))))
+			{
+				return false;
+			}
+
+			InvItem tool = r.Inv[toolSlot];
+			if (tool != null && tool.ItemID == 0 && tool.Parent >= 1 && tool.Parent <= 50)
+			{
+				toolSlot = tool.Parent;
+				tool = r.Inv[toolSlot];
+			}
+			InvItem target = r.Inv[targetSlot];
+			if (target != null && target.ItemID == 0 && target.Parent >= 1 && target.Parent <= 50)
+			{
+				targetSlot = target.Parent;
+				target = r.Inv[targetSlot];
+			}
+
+			if (tool == null || (tool.ItemID != 34104 && tool.ItemID != 34105) || tool.Ammt == 0)
+			{
+				return false;
+			}
+			if (target == null || target.ItemID == 0 || target.Ammt == 0)
+			{
+				return false;
+			}
+			if (expectedItemId != 0 && target.ItemID != expectedItemId)
+			{
+				return false;
+			}
+
+			bool isVehicle = (target.Type == eItemType.Vehicle ||
+				(target.ItemID >= 48000 && target.ItemID <= 48999) ||
+				VehicleHelper.ResolveVehicleId(target.ItemID) != 0);
+			bool isActiveVehicleSlot = isVehicle && r.ActiveVehicleId != 0 && r.ActiveVehicleSlot == targetSlot;
+			bool needsRepair = (target.Damage > 0) || (isActiveVehicleSlot && r.VehicleFuelTicks > 0);
+			if (!needsRepair)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[修復] 該物品耐久已滿，無需修復！");
+				return true;
+			}
+
+			if (r.Inv.RemoveItem(toolSlot, 1, true) == null)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+
+			ushort repairedItemId = target.ItemID;
+			target.Damage = 0;
+			if (isVehicle)
+			{
+				if (isActiveVehicleSlot)
+				{
+					r.ResetVehicleFuel();
+				}
+				r.SendVehicleDurabilityUpdate(targetSlot, 0u, 0);
+			}
+			else
+			{
+				r.Inv.SendSlotRefresh(targetSlot);
+			}
+
+			r.Send(Tools.FromFormat("bb", 23, 15));
+			SendChatNotice(r, string.Format("[修復] 已成功修復 {0}！", ResolveItemName(repairedItemId)));
+			if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+			return true;
+		}
+
+		public static bool TryCapsuleFurniture(Player r, byte capsuleSlot, byte furnSlot)
+		{
+			if (r == null || r.Inv == null) return false;
+			if (capsuleSlot < 1 || capsuleSlot > 50 || furnSlot < 1 || furnSlot > 50 || capsuleSlot == furnSlot)
+			{
+				return false;
+			}
+			if (r.MyBattle != null || (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))))
+			{
+				return false;
+			}
+
+			InvItem capItem = r.Inv[capsuleSlot];
+			if (capItem != null && capItem.ItemID == 0 && capItem.Parent >= 1 && capItem.Parent <= 50)
+			{
+				capsuleSlot = capItem.Parent;
+				capItem = r.Inv[capsuleSlot];
+			}
+			InvItem furnItem = r.Inv[furnSlot];
+			if (furnItem != null && furnItem.ItemID == 0 && furnItem.Parent >= 1 && furnItem.Parent <= 50)
+			{
+				furnSlot = furnItem.Parent;
+				furnItem = r.Inv[furnSlot];
+			}
+
+			if (capItem == null || capItem.ItemID != 34556 || capItem.Ammt == 0)
+			{
+				return false;
+			}
+			if (furnItem == null || furnItem.ItemID == 0 || furnItem.Ammt == 0)
+			{
+				return false;
+			}
+
+			ItemPriceInfo info = ItemDatLoader.Loaded ? ItemDatLoader.Get(furnItem.ItemID) : null;
+			ushort partnerId = (info != null && info.Type != 39) ? info.CapsulePartnerId : (ushort)0;
+			ItemPriceInfo partnerInfo = (partnerId != 0 && ItemDatLoader.Loaded) ? ItemDatLoader.Get(partnerId) : null;
+			if (partnerId == 0 || partnerId == furnItem.ItemID || partnerInfo == null)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[輕便膠囊] 該家具無法收納至輕便膠囊！");
+				return true;
+			}
+
+			ushort origFurnId = furnItem.ItemID;
+			byte savedDamage = furnItem.Damage;
+			if (r.Inv.RemoveItem(capsuleSlot, 1, true) == null)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+			InvItem removedFurn = r.Inv.RemoveItem(furnSlot, 1, true);
+			if (removedFurn == null || removedFurn.ItemID == 0)
+			{
+				r.Inv.AddItem((ushort)34556, 1);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				return true;
+			}
+			InvItem newCap = BuildInvItemFromState(partnerId, savedDamage, 0, 0, 0, 0, 0);
+			if (r.Inv.AddItem(newCap, 0, true) <= 0)
+			{
+				r.Inv.AddItem(BuildInvItemFromState(origFurnId, savedDamage, 0, 0, 0, 0, 0), 0, true);
+				r.Inv.AddItem((ushort)34556, 1);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[輕便膠囊] 背包空間不足，收納失敗！");
+				return true;
+			}
+			r.Send(Tools.FromFormat("bb", 23, 15));
+			SendChatNotice(r, string.Format("[輕便膠囊] 已將 {0} 收納為 {1}！",
+				ResolveItemName(origFurnId), ResolveItemName(partnerId)));
+			if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+			return true;
 		}
 
 		public static bool TryCapsuleVehicle(Player r, byte capsuleSlot, byte vehicleSlot)

@@ -245,11 +245,23 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 79:
 				RecvRemoteStop(r, p);
 				break;
+			case 84:
+				RecvRepairItemUi(r, p);
+				break;
+			case 86:
+				RecvUnsocketGemUi(r, p);
+				break;
 			case 89:
 				RecvTeleportScroll(r, p);
 				break;
 			case 96:
 				RecvUseExchangeTicket(r, p);
+				break;
+			case 107:
+				RecvBattleDelayClock(r, p);
+				break;
+			case 114:
+				RecvTransformRiceball(r, p);
 				break;
 			case 125:
 				RecvCapsuleVehicle(r, p);
@@ -260,6 +272,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				break;
 			case 133:
 				RecvChoiceCard(r, p);
+				break;
+			case 135:
+				RecvCompanionRebirthPill(r, p);
+				break;
+			case 137:
+				RecvCapsuleFurniture(r, p);
 				break;
 			}
 		}
@@ -1397,6 +1415,168 @@ namespace Wonderland_Private_Server.ActionCodes
 				ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
 				Log(string.Format("[{0}] RecvUseExchangeTicket FAIL char={1} slot={2} item={3}",
 					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, iid));
+				SendUnlock15(r);
+			}
+		}
+
+		private void RecvRepairItemUi(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 4))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			ushort expectedItemId = p.Unpack16();
+			byte targetSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			byte toolSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			if (!MallBoxHelper.TryRepairItemByUi(r, expectedItemId, targetSlot, toolSlot))
+			{
+				Log(string.Format("[{0}] RecvRepairItemUi FAIL char={1} item={2} targetSlot={3} toolSlot={4}",
+					DateTime.Now.ToString("HH:mm:ss"), r.CharID, expectedItemId, targetSlot, toolSlot));
+				SendUnlock15(r);
+			}
+		}
+
+		private void RecvUnsocketGemUi(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 2))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			byte eqSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			byte plierSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			byte mode = HasBytes(p, 1) ? p.Unpack8() : (byte)0;
+			if (eqSlot < 1 || eqSlot > 50 || plierSlot < 1 || plierSlot > 50 || eqSlot == plierSlot)
+			{
+				SendUnlock15(r);
+				return;
+			}
+			InvItem eq = r.Inv[eqSlot];
+			InvItem plier = r.Inv[plierSlot];
+			if (plier == null || (plier.ItemID != 34152 && plier.ItemID != 34155) || plier.Ammt == 0 ||
+				eq == null || eq.ItemID == 0 || eq.Ammt == 0 || (byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6 || eq.SocketID == 0)
+			{
+				SendUnlock15(r);
+				SendChatNotice(r, "[拆卸] 請放入已鑲嵌寶石的裝備與拆卸鉗子／拆卸小鉗子！");
+				return;
+			}
+			if (plier.ItemID == 34155 || mode == 2)
+			{
+				ItemPriceInfo gemChk = ItemDatLoader.Loaded ? ItemDatLoader.Get(eq.SocketID) : null;
+				if (gemChk != null && gemChk.Rank > 25 && plier.ItemID == 34155)
+				{
+					SendUnlock15(r);
+					SendChatNotice(r, "[拆卸] 拆卸小鉗子僅能拆卸加 50 以內（Rank <= 25）之寶石，請使用拆卸鉗子！");
+					return;
+				}
+			}
+			List<KeyValuePair<ushort, int>> gemBatch = new List<KeyValuePair<ushort, int>>(1);
+			gemBatch.Add(new KeyValuePair<ushort, int>(eq.SocketID, 1));
+			if (!r.Inv.CanAddBatch(gemBatch))
+			{
+				SendUnlock15(r);
+				SendChatNotice(r, "[拆卸] 背包空間不足，無法拆下寶石！");
+				return;
+			}
+			ushort removedGem = eq.SocketID;
+			ushort eqItemId = eq.ItemID;
+			InvItem removedPlier = r.Inv.RemoveItem(plierSlot, 1, true);
+			if (removedPlier == null || removedPlier.ItemID == 0)
+			{
+				SendUnlock15(r);
+				return;
+			}
+			if (r.Inv.AddItem(removedGem, 1) <= 0)
+			{
+				r.Inv.AddItem(removedPlier, plierSlot, true);
+				SendUnlock15(r);
+				SendChatNotice(r, "[拆卸] 背包空間不足，無法拆下寶石！");
+				return;
+			}
+			eq.SocketID = 0;
+			// S->C AC 23, 143 (FUN_005e7748 + FUN_007c8600): updates damage in-place, clears client bag SocketID (+0x26=0), shows popup
+			r.Send(Tools.FromFormat("bbbbbDb", 23, 143, (byte)1, (byte)1, eqSlot, (uint)eq.Damage, (byte)0));
+			SendUnlock15(r);
+			PersistPlayer(r);
+			ItemPriceInfo gemInfo = ItemDatLoader.Loaded ? ItemDatLoader.Get(removedGem) : null;
+			string gemName = (gemInfo != null && !string.IsNullOrEmpty(gemInfo.Name)) ? gemInfo.Name : removedGem.ToString();
+			SendChatNotice(r, string.Format("[拆卸] 成功拆下 {0}！", gemName));
+			Log(string.Format("[{0}] RecvUnsocketGemUi OK char={1} eq={2} gem={3} eqSlot={4} plier={5}",
+				DateTime.Now.ToString("HH:mm:ss"), r.CharID, eqItemId, removedGem, eqSlot, removedPlier.ItemID));
+		}
+
+		private void RecvBattleDelayClock(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (HasBytes(p, 1)) p.Unpack8();
+			if (!BattleManager.TryUseBattleDelayClock(r))
+			{
+				SendChatNotice(r, "[道具] 僅能在戰鬥等待操作階段使用延時鐘！");
+			}
+			SendUnlock15(r);
+		}
+
+		private void RecvTransformRiceball(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 2))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			byte mode = p.Unpack8();
+			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			if (mode != 1 || slot < 1 || slot > 50)
+			{
+				SendUnlock15(r);
+				return;
+			}
+			InvItem it = r.Inv[slot];
+			if (it == null || it.ItemID == 0 || it.Ammt == 0 || !MallBoxHelper.TryUseFunctionalItem(r, slot, it.ItemID, 0))
+			{
+				SendUnlock15(r);
+			}
+		}
+
+		private void RecvCompanionRebirthPill(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 3))
+			{
+				// S->C AC 23, 211, 10 (FUN_00601734): clears client 0x1f bag slot lock
+				r.Send(Tools.FromFormat("bbb", 23, 211, (byte)10));
+				SendUnlock15(r);
+				return;
+			}
+			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			byte qty = p.Unpack8();
+			byte petSlot = p.Unpack8();
+			if (HasBytes(p, 1)) p.Unpack8();
+			InvItem it = (slot >= 1 && slot <= 50) ? r.Inv[slot] : null;
+			bool handled = (it != null && it.ItemID > 0 && it.Ammt > 0 && qty > 0 &&
+				MallBoxHelper.TryUseFunctionalItem(r, slot, it.ItemID, petSlot));
+			r.Send(Tools.FromFormat("bbb", 23, 211, (byte)10));
+			if (!handled)
+			{
+				SendUnlock15(r);
+			}
+		}
+
+		private void RecvCapsuleFurniture(Player r, RecievePacket p)
+		{
+			if (r == null || p == null) return;
+			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 2))
+			{
+				SendUnlock15(r);
+				return;
+			}
+			byte capsuleSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			byte furnSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+			if (!MallBoxHelper.TryCapsuleFurniture(r, capsuleSlot, furnSlot))
+			{
 				SendUnlock15(r);
 			}
 		}

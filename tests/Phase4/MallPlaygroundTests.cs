@@ -5439,4 +5439,138 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T194_Mall_CustomUiAC23Subcodes(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("  [T194] Custom-UI AC 23 subcodes 84 (repair), 86 (pliers+143), 107 (34166), 114 (riceball), 135 (rebirth+211), 137 (34556)...");
+		Wonderland_Private_Server.ActionCodes.AC23 ac23 = new Wonderland_Private_Server.ActionCodes.AC23();
+		try
+		{
+			ClearBag(p1);
+			ClearAllPets(p1);
+			p1.DismountVehicle(false);
+
+			// 1. AC 23, 84 (0x54): Repair Wrench (34104) / Universal Glue (34105) repairs damaged bag item in targetSlot
+			Assert(p1.Inv.AddItem((ushort)11101, 1) > 0 && p1.Inv.AddItem((ushort)34105, 1) > 0, "194a Added 11101 & 34105");
+			byte eqSlot = FindSlot(p1, 11101);
+			byte glueSlot = FindSlot(p1, 34105);
+			p1.Inv[eqSlot].Damage = 45;
+			DrainOutgoingPackets(p1);
+			{
+				byte lo = (byte)(11101 & 0xFF);
+				byte hi = (byte)((11101 >> 8) & 0xFF);
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 6, 0, 23, 84, lo, hi, eqSlot, glueSlot });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> repairOut = DrainOutgoingPackets(p1);
+			byte repairedSlot = FindSlot(p1, 11101);
+			Assert(repairedSlot >= 1 && p1.Inv[repairedSlot].Damage == 0 && CountItem(p1, 34105) == 0,
+				"194a AC 23,84 consumed 34105 and repaired 11101 Damage 45->0");
+			Assert(repairOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+				"194a AC 23,84 emitted AC 23,15 unlock");
+
+			// 2. AC 23, 86 (0x56): Pliers (34152/34155) unsocket gem & emit S->C AC 23, 143 (0x8F)
+			// 2a. 34155 (small pliers) rejects Rank > 25 gem (61049 幽影彩鑽 Rank=30)
+			p1.Inv[repairedSlot].SocketID = 61049;
+			Assert(p1.Inv.AddItem((ushort)34155, 1) > 0 && p1.Inv.AddItem((ushort)34152, 1) > 0, "194b Added 34155 & 34152");
+			byte smallPlierSlot = FindSlot(p1, 34155);
+			byte fullPlierSlot = FindSlot(p1, 34152);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpSmall = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 86, repairedSlot, smallPlierSlot, 2 });
+				rpSmall.Unpack8();
+				ac23.ProcessPkt(p1, rpSmall);
+			}
+			Assert(p1.Inv[repairedSlot].SocketID == 61049 && CountItem(p1, 34155) == 1,
+				"194b AC 23,86 rejected 34155 on Rank>25 gem without consuming plier");
+
+			// 2b. 34152 (full pliers) unsockets 61049, returns gem, clears SocketID, emits S->C AC 23, 143
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpFull = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 86, repairedSlot, fullPlierSlot, 1 });
+				rpFull.Unpack8();
+				ac23.ProcessPkt(p1, rpFull);
+			}
+			List<byte[]> plierOut = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[repairedSlot].SocketID == 0 && CountItem(p1, 61049) == 1 && CountItem(p1, 34152) == 0,
+				"194b AC 23,86 consumed 34152, returned gem 61049, cleared SocketID");
+			Assert(plierOut.Exists(delegate(byte[] b) { return b.Length >= 13 && b[4] == 23 && b[5] == 143 && b[7] == 1 && b[8] == repairedSlot; }),
+				"194b AC 23,86 emitted S->C AC 23,143 in-place unsocket packet");
+
+			// 3. AC 23, 114 (0x72): Transform Riceball (34202)
+			Assert(p1.Inv.AddItem((ushort)34202, 1) > 0, "194c Added 34202 聖靈飯糰");
+			byte riceSlot = FindSlot(p1, 34202);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpRice = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 114, 1, riceSlot });
+				rpRice.Unpack8();
+				ac23.ProcessPkt(p1, rpRice);
+			}
+			List<byte[]> riceOut = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34202) == 0, "194c AC 23,114 consumed 34202 transform riceball");
+			Assert(riceOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+				"194c AC 23,114 emitted AC 23,15 unlock");
+
+			// 4. AC 23, 135 (0x87): Companion Rebirth Pill (34421 帝國蘿卡轉生丹) + S->C AC 23, 211, 10 lock clear
+			PetData impLoca = PetHelper.CreateByNpcId(17999);
+			Assert(impLoca != null && p1.AddPet(impLoca, false), "194d Added 17999 Imperial Loca");
+			p1.SetActivePet(impLoca.Slot, false);
+			Assert(p1.Inv.AddItem((ushort)34421, 1) > 0, "194d Added 34421");
+			byte pillSlot = FindSlot(p1, 34421);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpReb = new RecievePacket(new byte[] { 244, 68, 6, 0, 23, 135, pillSlot, 1, impLoca.Slot, 0 });
+				rpReb.Unpack8();
+				ac23.ProcessPkt(p1, rpReb);
+			}
+			List<byte[]> rebOut = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34421) == 0 && impLoca.NpcID == 31082 && impLoca.Reborn,
+				"194d AC 23,135 transformed 17999 -> 31082 (Reborn=true)");
+			Assert(rebOut.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 23 && b[5] == 211 && b[6] == 10; }),
+				"194d AC 23,135 emitted S->C AC 23,211,10 to unlock client 0x1f bag slot");
+
+			// 5. AC 23, 107 (0x6B): Battle Delay Clock (34166 延時鐘) in battle extends RoundDeadline +20s
+			Assert(p1.Inv.AddItem((ushort)34166, 1) > 0, "194e Added 34166");
+			List<DataFiles.NpcInfo> wildMobs = new List<DataFiles.NpcInfo>();
+			wildMobs.Add(NpcDatLoader.Get(17000));
+			BattleManager.StartWildBattle(p1, wildMobs, 10003);
+			Assert(BattleManager.IsInBattle(p1.CharID), "194e Entered battle for AC 23,107 test");
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpClk = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 107, 1 });
+				rpClk.Unpack8();
+				ac23.ProcessPkt(p1, rpClk);
+			}
+			List<byte[]> clkOut = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34166) == 0, "194e AC 23,107 consumed 34166 in battle");
+			Assert(clkOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+				"194e AC 23,107 emitted AC 23,15 unlock");
+			BattleManager.ForceClear(p1.CharID);
+
+			// 6. AC 23, 137 (0x89): Furniture Capsule (34556) safely rejects non-capsulable furniture & unlocks
+			Assert(p1.Inv.AddItem((ushort)34556, 1) > 0 && p1.Inv.AddItem((ushort)38007, 1) > 0, "194f Added 34556 & 38007");
+			byte fcSlot = FindSlot(p1, 34556);
+			byte fnSlot = FindSlot(p1, 38007);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpFc = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 137, fcSlot, fnSlot });
+				rpFc.Unpack8();
+				ac23.ProcessPkt(p1, rpFc);
+			}
+			List<byte[]> fcOut = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34556) == 1 && CountItem(p1, 38007) == 1,
+				"194f AC 23,137 rejected non-capsulable furniture without consuming");
+			Assert(fcOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
+				"194f AC 23,137 emitted AC 23,15 unlock");
+		}
+		finally
+		{
+			BattleManager.ForceClear(p1.CharID);
+			ClearAllPets(p1);
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }
