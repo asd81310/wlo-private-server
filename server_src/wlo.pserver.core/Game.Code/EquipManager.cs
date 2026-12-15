@@ -1143,7 +1143,8 @@ namespace Game.Code
 						{
 							if (this[b].ItemID > 0)
 							{
-								packetBuilder.Add(this[b].ItemID);
+								ushort displayId = (this[b].SewID != 0) ? this[b].SewID : this[b].ItemID;
+								packetBuilder.Add(displayId);
 							}
 						}
 					}
@@ -1164,7 +1165,8 @@ namespace Game.Code
 					{
 						if (this[b].ItemID != 0)
 						{
-							packetBuilder.Add(this[b].ItemID);
+							ushort displayId = (this[b].SewID != 0) ? this[b].SewID : this[b].ItemID;
+							packetBuilder.Add(displayId);
 						}
 						else
 						{
@@ -1645,7 +1647,7 @@ namespace Game.Code
 					eqPkt.Pack8(5);
 					eqPkt.Pack8(2);
 					eqPkt.Pack32(src.CharID);
-					eqPkt.Pack16(item2.ItemID);
+					eqPkt.Pack16((item2.SewID != 0) ? item2.SewID : item2.ItemID);
 					src.CurMap.Broadcast(eqPkt, "Ex", src.CharID);
 				}
 				if (Player.OnPlayerDirty != null)
@@ -1704,6 +1706,8 @@ namespace Game.Code
 					SendUnlock15();
 					break;
 				}
+				if (CurHP > FullHP) CurHP = FullHP;
+				if (CurSP > FullSP) CurSP = FullSP;
 				Send8_1();
 				SendPacket ackPkt = new SendPacket(17652);
 				ackPkt.Pack8(23);

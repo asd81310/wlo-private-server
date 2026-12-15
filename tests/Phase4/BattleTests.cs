@@ -2571,7 +2571,7 @@ static partial class Phase4Tests
 			BattleManager.OnClientAnimDone(p1);
 			Assert(!BattleManager.IsInBattle(cid1), "95e: Battle ended cleanly after OnClientAnimDone");
 
-			// 95f. 34164 逃生按鈕 in normal wild battle -> guaranteed flee & consumes 1
+			// 95f. [A-03] 34164 逃生按鈕 in normal wild battle -> guaranteed flee & 125-use Damage tracking
 			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
 			p1.Inv.AddItem((ushort)34164, 1);
 			NpcInfo wildMob = new NpcInfo();
@@ -2584,10 +2584,10 @@ static partial class Phase4Tests
 			byte sEsc = FindSlot(p1, 34164);
 			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, (byte)(34164 & 0xFF), (byte)(34164 >> 8), 0, 0, sEsc }));
 			List<byte[]> escOut = DrainOutgoingPackets(p1);
-			Assert(CountItem(p1, 34164) == 0 &&
+			Assert(CountItem(p1, 34164) == 1 && p1.Inv[sEsc].Damage == 1 &&
 				FindAC50ActionBlock(escOut, 4, 2, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
 				skOut == 18001 && hitOut == 1 && atkTypeOut == 17,
-				"95f: 34164 consumed and emitted flee success (skill=18001, hit=1, atkType=17)");
+				"95f: [A-03] 34164 incremented Damage to 1/125 and emitted flee success (skill=18001, hit=1, atkType=17)");
 			object[] tArgsEsc = new object[] { cid1, null };
 			if ((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgsEsc) && tArgsEsc[1] != null)
 			{
@@ -2595,6 +2595,20 @@ static partial class Phase4Tests
 			}
 			BattleManager.OnClientAnimDone(p1);
 			Assert(!BattleManager.IsInBattle(cid1), "95f: 34164 exited wild battle cleanly");
+
+			// 95f-2. [A-03] 34164 on 125th use (Damage=124 -> 125) removes item
+			p1.Inv[sEsc].Damage = 124;
+			Assert(BattleManager.StartWildBattle(p1, wildList, 140), "95f-2: Started 2nd wild battle for 34164 125th use");
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, (byte)(34164 & 0xFF), (byte)(34164 >> 8), 0, 0, sEsc }));
+			Assert(CountItem(p1, 34164) == 0, "95f-2: [A-03] 34164 removed after 125th use");
+			object[] tArgsEsc2 = new object[] { cid1, null };
+			if ((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgsEsc2) && tArgsEsc2[1] != null)
+			{
+				sessType.GetField("LastActionSentAt").SetValue(tArgsEsc2[1], DateTime.Now.AddSeconds(-5));
+			}
+			BattleManager.OnClientAnimDone(p1);
+			Assert(!BattleManager.IsInBattle(cid1), "95f-2: 34164 125th use exited battle cleanly");
 
 			// 95g. 34164 逃生按鈕 in quest battle -> blocked, NOT consumed, stays in battle
 			p1.Inv.AddItem((ushort)34164, 1);
@@ -5385,4 +5399,107 @@ static partial class Phase4Tests
 		p[slot].Damage = dmg;
 	}
 
+
+	public static void T183_Battle_Batch3_VictoryMedal34165Clock34166AndAC50SafeFallback(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 183] Batch 3: 34166 DelayClock, 34165 VictoryMedal, DreamGuard, Clover 2x Drop & AC50 Safe Fallback");
+		Player p1 = c.P1;
+		uint cid1 = p1.CharID;
+		byte prevActivePet = p1.ActivePetSlot;
+		MallBoxHelper.ClearPlayerState(cid1);
+		BattleManager.ForceClear(cid1);
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+		p1.SetActivePet(0, false);
+
+		try
+		{
+			Wonderland_Private_Server.ActionCodes.AC50 ac50 = new Wonderland_Private_Server.ActionCodes.AC50();
+			FieldInfo sessField = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			object sessDict = sessField.GetValue(null);
+			Type sessType = typeof(BattleManager).GetNestedType("BattleSession", BindingFlags.NonPublic);
+			FieldInfo deadlineField = sessType.GetField("RoundDeadline");
+			FieldInfo lastAnimField = sessType.GetField("LastActionSentAt");
+
+			NpcInfo mob = new NpcInfo();
+			mob.NpcID = 17001; mob.Name = "Batch3Mob"; mob.Level = 10;
+			mob.HP = 500; mob.SP = 10; mob.STR = 5; mob.CON = 1; mob.AGI = 1;
+			List<NpcInfo> mobList = new List<NpcInfo>();
+			mobList.Add(mob);
+
+			// 183a. [A-03] 34166 延時鐘 extends RoundDeadline by +20s in battle
+			p1.Inv.AddItem((ushort)34166, 1);
+			byte sClock = FindSlot(p1, 34166);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "183a: Started wild battle for 34166");
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "183a: Retrieved session");
+			object sess = tArgs[1];
+			DateTime beforeDeadline = (DateTime)deadlineField.GetValue(sess);
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, (byte)(34166 & 0xFF), (byte)(34166 >> 8), 0, 0, sClock }));
+			DateTime afterDeadline = (DateTime)deadlineField.GetValue(sess);
+			Assert(CountItem(p1, 34166) == 0 && (afterDeadline - beforeDeadline).TotalSeconds >= 18.0 && BattleManager.IsInBattle(cid1),
+				"183a [A-03]: 34166 consumed and extended RoundDeadline by >= 18s while staying in battle");
+
+			// 183b. [A-04] 34165 勝利金牌 instant win in normal wild battle
+			p1.SetBaseStat((byte)30, (ushort)80);
+			p1.Inv.AddItem((ushort)34165, 1);
+			byte sMedal = FindSlot(p1, 34165);
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, (byte)(34165 & 0xFF), (byte)(34165 >> 8), 0, 0, sMedal }));
+			int medalGuard = 5;
+			AdvanceBattleQueueToAction(sess, p1, ref medalGuard);
+			Assert(CountItem(p1, 34165) == 0, "183b [A-04]: 34165 consumed in normal wild battle");
+			lastAnimField.SetValue(sess, DateTime.Now.AddSeconds(-5));
+			BattleManager.OnClientAnimDone(p1);
+			Assert(!BattleManager.IsInBattle(cid1), "183b [A-04]: 34165 finished normal wild battle immediately as victory");
+
+			// 183c. [A-04] 34165 勝利金牌 blocked in quest battle without consuming
+			p1.Inv.AddItem((ushort)34165, 1);
+			byte sMedalQ = FindSlot(p1, 34165);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140, null, eBattleType.quest), "183c: Started quest battle for 34165");
+			DrainOutgoingPackets(p1);
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 4, 2, 4, 2, (byte)(34165 & 0xFF), (byte)(34165 >> 8), 0, 0, sMedalQ }));
+			Assert(CountItem(p1, 34165) == 1 && BattleManager.IsInBattle(cid1),
+				"183c [A-04]: 34165 blocked in quest battle without consuming");
+			BattleManager.ForceClear(cid1);
+
+			// 183d. [D-06] AC50 desynced actor grid safely falls back and emits AC 53,5 (never hangs)
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "183d: Started wild battle for AC50 safe fallback");
+			DrainOutgoingPackets(p1);
+			// Send validly framed sub=2 with desynced src grid (9,9) -> triggers ApplySafeFallbackActionLocked
+			ac50.ProcessPkt(p1, BuildPacketForHandler(50, new byte[] { 2, 9, 9, 4, 2, (byte)(31001 & 0xFF), (byte)(31001 >> 8), 0, 0, 1 }));
+			List<byte[]> fbOut = DrainOutgoingPackets(p1);
+			bool hasAc50Or53 = false;
+			for (int i = 0; i < fbOut.Count; i++)
+			{
+				byte[] raw = fbOut[i];
+				if (raw != null && raw.Length >= 6 && ((raw[4] == 50 && raw[5] == 1) || (raw[4] == 53 && raw[5] == 5)))
+				{
+					hasAc50Or53 = true;
+					break;
+				}
+			}
+			Assert(hasAc50Or53, "183d [D-06]: AC50 invalid item slot safely fell back and emitted battle resolution packet");
+			BattleManager.ForceClear(cid1);
+
+			// 183e. [A-13] Clover 2x drop multiplier reflected in GetMobDropChancePct
+			MallBoxHelper.ClearPlayerState(cid1);
+			int basePct = BattleManager.GetMobDropChancePct(p1);
+			p1.Inv.AddItem((ushort)34125, 1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34125), 0, 1);
+			int cloverPct = BattleManager.GetMobDropChancePct(p1);
+			Assert(cloverPct >= basePct * 2 || cloverPct == 100,
+				"183e [A-13]: 34125 Clover doubled GetMobDropChancePct (" + basePct + " -> " + cloverPct + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			MallBoxHelper.ClearPlayerState(cid1);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

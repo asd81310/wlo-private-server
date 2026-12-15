@@ -74,7 +74,7 @@ namespace Wonderland_Private_Server.ActionCodes
 		private void Recv17(Player r, RecievePacket p)
 		{
 			if (r == null || p == null || p.Buffer == null || r.CurMap == null) return;
-			if (BattleManager.IsInBattle(r.CharID) || r.MyBattle != null)
+			if (r.IsInActiveBattle() || r.IsInActiveTrade() || (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))))
 			{
 				r.Send(Tools.FromFormat("bb", 20, 8));
 				return;
@@ -117,7 +117,18 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			else
 			{
+				GameMap dst = (cGlobal.gWorld != null) ? cGlobal.gWorld.GetMap(wd.DstMap) : null;
+				if (dst == null)
+				{
+					r.Send(Tools.FromFormat("bb", 20, 8));
+					return;
+				}
 				r.CurMap.Teleport(TeleportType.CmD, r, 0, wd);
+				if (r.CurMap == null || r.CurMap.MapID != wd.DstMap)
+				{
+					r.Send(Tools.FromFormat("bb", 20, 8));
+					return;
+				}
 			}
 
 			AC23._lastTeleport[r.CharID] = DateTime.Now;

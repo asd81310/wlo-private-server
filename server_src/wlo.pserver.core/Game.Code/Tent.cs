@@ -120,6 +120,28 @@ namespace Game.Code
 			}
 		}
 
+		public void ResetToDefaults()
+		{
+			lock (_tentLock)
+			{
+				_ownerMap = null;
+				_mapx = 0u;
+				_mapy = 0u;
+				_locked = false;
+				_enlarged = false;
+				_tentType = 36002;
+				firstime = true;
+				_closed = true;
+				_starterSeeded = false;
+				_floorcolor = 39062;
+				_wallcolor = 39064;
+				_floor2color = 39062;
+				_wall2color = 39064;
+				_items.Clear();
+				_cabinetStorage.Clear();
+			}
+		}
+
 		public override uint MapID
 		{
 			get

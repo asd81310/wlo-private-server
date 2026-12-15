@@ -136,7 +136,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				PersistPlayer(p);
 			}
-			// PerformReborn already syncs Send8_1(true), Send_5_3(), SendCharacterData() and triggers Player.OnPlayerDirty.
+			// PerformReborn already syncs Send_5_3(), Send8_1(true) and triggers Player.OnPlayerDirty.
 			// Fallback to direct DB persistence only when OnPlayerDirty is not wired.
 			if (Player.OnPlayerDirty == null && global::System.cGlobal.gCharacterDataBase != null && p.CharID > 0)
 			{
@@ -228,9 +228,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			// Grant new job's exclusive skills + goddess skill (without overwriting existing skills)
 			GrantRebornJobSkillsAndGoddess(p, targetJob, false);
 
-			p.Send8_1(false);
 			p.Send_5_3();
-			p.SendCharacterData();
+			p.Send8_1(true);
 			PersistPlayer(p);
 
 			LogDebug(string.Format("C->S AC79 sub=2 OK CharID={0} {1}->{2} slot={3} itemId={4} extra={5}",
@@ -413,6 +412,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (added > 0 && syncClient)
 			{
 				p.Send_5_3();
+				p.Send8_1(false);
 			}
 			if (added > 0)
 			{

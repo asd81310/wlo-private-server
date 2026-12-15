@@ -476,7 +476,6 @@ namespace Server
 			src.Send(Tools.FromFormat("bbWb", 24, 5, (ushort)54, (byte)0));
 			src.Send(Tools.FromFormat("bbbswb", 70, 1, 23, "Something", 194, 0));
 			src.Send(Tools.FromFormat("bbb", 20, 33, 0));
-			src.Send8_1();
 			src.Send(Tools.FromFormat("bbb", 14, 13, 3));
 			src.Send(AC75.CatalogPacket());
 			src.Send(Tools.FromFormat("bbb", 75, 7, 1));
@@ -493,7 +492,7 @@ namespace Server
 				133, 1, 88, 133, 1
 			});
 			src.Send(src2);
-			if (cGlobal.gCharacterDataBase != null) cGlobal.gCharacterDataBase.FlushAndReplaceOnline(src);
+			if (cGlobal.gCharacterDataBase != null) cGlobal.gCharacterDataBase.FlushAndReplaceOnline(src, CleanupEvictedPlayer);
 			if (cGlobal.gGameDataBase != null) cGlobal.gGameDataBase.LoadFinalData(src);
 			if (src.SkillCount == 0 && DataFiles.SkillDatLoader.Loaded)
 			{
@@ -562,10 +561,7 @@ namespace Server
 				244, 68, 13, 0, 66, 1, 1, 12, 43, 0,
 				0, 0, 0, 0, 0, 0, 0
 			}));
-			for (byte b = 1; b < 11; b++)
-			{
-				src.Send(Tools.FromFormat("bbbw", 5, 13, b, 0));
-			}
+			// AC 5, 13 hotbar states are already sent as enabled (1) by GenericMap.SendMapInfo during Teleport.
 			for (byte b = 1; b < 11; b++)
 			{
 				src.Send(Tools.FromFormat("bbbw", 5, 24, b, 0));
@@ -583,7 +579,7 @@ namespace Server
 				1, 91, 2, 1, 189, 2, 2, 190, 2, 1,
 				191, 2, 1
 			}));
-			src.Send(Tools.FromFormat("bbdddd", 35, 4, 0, 0, 0, 0));
+			src.Send(Tools.FromFormat("bbdddd", 35, 4, (uint)Math.Max(0, im), 0u, 0u, 0u));
 			src.Send(Tools.FromFormat("bbbbbb", 90, 1, 0, 2, 2, 3));
 			src.Send(Tools.FromFormat("bb", 5, 4));
 			if (src.Flags != null) src.Flags.Add(PlayerFlag.InMap);
@@ -606,7 +602,17 @@ namespace Server
 			CleanupDisconnectedPlayer(p);
 		}
 
-		public static void CleanupDisconnectedPlayer(Player p)
+		static WorldServer()
+		{
+			DataBase.CharacterDataBase.OnSessionEvicted = CleanupEvictedPlayer;
+		}
+
+		public static void CleanupEvictedPlayer(Player p)
+		{
+			CleanupPlayerSession(p, false, false);
+		}
+
+		public static void CleanupPlayerSession(Player p, bool notifyOffline, bool callOnCharacterLeave)
 		{
 			if (p == null) return;
 			uint charId = p.CharID;
@@ -615,19 +621,50 @@ namespace Server
 			try { if (charId > 0) BattleManager.CleanupPlayer(charId); } catch { }
 			try { if (charId > 0) AC20.CleanupPlayer(charId); } catch { }
 			try { if (charId > 0) AC23.CleanupPlayer(charId); } catch { }
+			try { if (charId > 0) MallBoxHelper.ClearPlayerState(charId); } catch { }
+			try { if (charId > 0) FishingManager.ClearPlayer(charId); } catch { }
+			try { if (charId > 0) RemoteControlManager.ClearPlayer(charId); } catch { }
 			try { if (charId > 0) AC31.CleanupPlayer(charId); } catch { }
 			try { if (charId > 0) AC32.CleanupPlayer(charId); } catch { }
 			try { if (charId > 0) PartyManager.OnPlayerDisconnect(charId); } catch { }
 			try { if (charId > 0) TradeManager.OnPlayerDisconnect(charId); } catch { }
 			try { if (p.Tent != null) p.Tent.Close(); } catch { }
-			try { AC14.NotifyOnlineStatus(p, false); } catch { }
+			if (notifyOffline)
+			{
+				try { AC14.NotifyOnlineStatus(p, false); } catch { }
+			}
 			try
 			{
 				GameMap gm = p.CurMap as GameMap;
 				if (gm != null) gm.RemovePlayer(p);
 			}
 			catch { }
-			try { if (cGlobal.gCharacterDataBase != null) cGlobal.gCharacterDataBase.OnCharacterLeave(p); } catch { }
+			if (callOnCharacterLeave)
+			{
+				try { if (cGlobal.gCharacterDataBase != null) cGlobal.gCharacterDataBase.OnCharacterLeave(p); } catch { }
+			}
+		}
+
+		public static void CleanupDisconnectedPlayer(Player p)
+		{
+			if (p == null) return;
+			uint charId = p.CharID;
+			Player currentOnline = (cGlobal.gCharacterDataBase != null && charId > 0)
+				? cGlobal.gCharacterDataBase.GetOnlinePlayer(charId)
+				: null;
+			if (currentOnline != null && !object.ReferenceEquals(currentOnline, p))
+			{
+				// Evicted old connection: never touch charId-keyed managers or broadcast offline for the new session
+				try { if (p.Tent != null) p.Tent.Close(); } catch { }
+				try
+				{
+					GameMap gm = p.CurMap as GameMap;
+					if (gm != null) gm.RemovePlayer(p);
+				}
+				catch { }
+				return;
+			}
+			CleanupPlayerSession(p, true, true);
 		}
 	}
 }

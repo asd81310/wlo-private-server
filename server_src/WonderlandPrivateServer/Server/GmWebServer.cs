@@ -1010,7 +1010,28 @@ namespace Server
 			if (p.CurHP > p.FullHP) p.CurHP = p.FullHP;
 			if (p.CurSP > p.FullSP) p.CurSP = p.FullSP;
 
-			p.Send8_1(false);
+			bool rebornOrJobChanged = obj.ContainsKey("reborn") || obj.ContainsKey("job");
+			bool levelChanged = obj.ContainsKey("level") || obj.ContainsKey("addExp");
+			bool potentialChanged = obj.ContainsKey("potential");
+			if (rebornOrJobChanged)
+			{
+				p.Send_5_3();
+				p.Send8_1(true);
+			}
+			else
+			{
+				p.Send8_1(levelChanged);
+			}
+			if (potentialChanged)
+			{
+				SendPacket potPkt = new SendPacket(17652);
+				potPkt.Pack8(23);
+				potPkt.Pack8(213);
+				potPkt.Pack8(1);
+				potPkt.Pack8(0);
+				potPkt.Pack8((byte)Math.Min(255, (int)p.Potential));
+				p.Send(potPkt);
+			}
 			SavePlayerSafe(p);
 
 			StringBuilder sb = new StringBuilder();
@@ -1630,6 +1651,7 @@ namespace Server
 				pet.CurHP = pet.FullHP;
 				pet.CurSP = pet.FullSP;
 			}
+			bool didReborn = false;
 			if (obj.ContainsKey("rebornNpcId"))
 			{
 				ushort rebornNpcId = GetUShort(obj, "rebornNpcId", 0);
@@ -1641,21 +1663,18 @@ namespace Server
 				{
 					return GmApiResponse.Error(400, "夥伴原地轉生失敗（找不到 NpcID=" + rebornNpcId + "）");
 				}
-				for (int eq = 0; eq < 6; eq++)
-				{
-					ushort eqId = pet.GetEquipId(eq);
-					if (eqId > 0)
-					{
-						p.SendPetEquipLogin(pet.Slot, eqId, pet.GetEquipDamage(eq));
-					}
-				}
+				p.RefreshRebornPetClient(pet);
+				didReborn = true;
 			}
 			if (GetBool(obj, "setActive", false))
 			{
 				p.SetActivePet(slot, true);
 			}
 
-			p.SendPetAllStats(pet);
+			if (!didReborn)
+			{
+				p.SendPetAllStats(pet);
+			}
 			p.SavePetsNow();
 
 			StringBuilder sb = new StringBuilder();
@@ -1786,10 +1805,22 @@ namespace Server
 			int value = GetInt(obj, "value", 0);
 			if (questId == 0) return GmApiResponse.Error(400, "請提供有效的 questId");
 
+			int oldVal = p.GetQuestFlag(questId);
 			p.SetQuestFlag(questId, value);
 			if (global::System.cGlobal.gCharacterDataBase != null && p.CharID > 0)
 			{
 				global::System.cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, questId, value);
+			}
+			if (MarkDatLoader.Loaded && MarkDatLoader.Get(questId) != null)
+			{
+				MissionHelper.OnQuestFlagChanged(p, questId, oldVal, value);
+			}
+			else
+			{
+				SendPacket qPkt = (value <= 0)
+					? Network.Packets.MissionPackets.Clear(questId)
+					: Network.Packets.MissionPackets.ProgressAdd(questId, (byte)ClampInt(value, 1, 255));
+				if (qPkt != null) p.Send(qPkt);
 			}
 
 			StringBuilder sb = new StringBuilder();

@@ -4,6 +4,7 @@ using Game;
 using Game.Code;
 using Network;
 using Network.ActionCodes;
+using Server;
 
 namespace Wonderland_Private_Server.ActionCodes
 {
@@ -54,6 +55,11 @@ namespace Wonderland_Private_Server.ActionCodes
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
 			if (r == null) return;
+			if (r.IsInActiveBattle() || r.IsInActiveTrade() || (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))))
+			{
+				SendUnlock(r);
+				return;
+			}
 			if (p == null || p.Buffer == null || !HasRemaining(p, 1))
 			{
 				SendUnlock(r);

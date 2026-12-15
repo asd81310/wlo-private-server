@@ -393,11 +393,11 @@ namespace Game
 			packetBuilder.Add(base.TotalExp);
 			packetBuilder.Add(base.FullHP);
 			packetBuilder.Add((ushort)base.FullSP);
-			packetBuilder.Add(417);
-			packetBuilder.Add(0);
-			packetBuilder.Add(0);
-			packetBuilder.Add(240);
-			packetBuilder.Add(0);
+			packetBuilder.Add(base.FullAtk);
+			packetBuilder.Add(base.FullDef);
+			packetBuilder.Add(base.FullMatk);
+			packetBuilder.Add(base.FullMdef);
+			packetBuilder.Add(base.FullSpd);
 			packetBuilder.Add(0);
 			packetBuilder.Add(0);
 			List<KeyValuePair<ushort, byte>> skillEntries = GetSend53Skills();
@@ -408,7 +408,8 @@ namespace Game
 				packetBuilder.Add(skillEntries[si].Value);
 				packetBuilder.Add(GetSend53SkillExp(skillEntries[si].Key));
 			}
-			packetBuilder.Add(0);
+			packetBuilder.Add(base.SkillPoints);
+			packetBuilder.Add((ushort)0);
 			packetBuilder.Add(base.Reborn);
 			packetBuilder.Add((byte)base.Job);
 			packetBuilder.Add((byte)base.Potential);

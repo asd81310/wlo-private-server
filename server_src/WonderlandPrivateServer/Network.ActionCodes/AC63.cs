@@ -111,41 +111,15 @@ namespace Network.ActionCodes
 				{
 				}
 			}
-			try { Server.QuestEventEngine.ClearPlayerState(p.CharID); } catch { }
 			try
 			{
-				Server.BattleManager.ForceClear(p.CharID);
-			}
-			catch
-			{
-			}
-			try { Server.PartyManager.OnPlayerDisconnect(p.CharID); } catch { }
-			try { Server.TradeManager.OnPlayerDisconnect(p.CharID); } catch { }
-			try { if (p.Tent != null) p.Tent.Close(); } catch { }
-			try { Wonderland_Private_Server.ActionCodes.AC14.NotifyOnlineStatus(p, false); } catch { }
-			try
-			{
-				GameMap gm = p.CurMap as GameMap;
-				if (gm != null)
-				{
-					gm.RemovePlayer(p);
-				}
-			}
-			catch
-			{
-			}
-			try
-			{
-				if (cGlobal.gCharacterDataBase != null)
-				{
-					cGlobal.gCharacterDataBase.OnCharacterLeave(p);
-				}
+				Server.WorldServer.CleanupPlayerSession(p, true, true);
 			}
 			catch (Exception ex)
 			{
 				try
 				{
-					File.AppendAllText(System.ServerLog.LogPath("_ac63_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] OnCharacterLeave EX: " + ex.Message + "\r\n");
+					File.AppendAllText(System.ServerLog.LogPath("_ac63_debug.log"), "[" + DateTime.Now.ToString("HH:mm:ss") + "] CleanupPlayerSession EX: " + ex.Message + "\r\n");
 				}
 				catch
 				{

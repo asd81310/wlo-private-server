@@ -342,8 +342,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 			PetHelper.RebornPetInPlace(pet, rebornNpcId);
 
-			p.SendPetAdd(pet);
-			p.SendPetAllStats(pet);
+			p.RefreshRebornPetClient(pet);
 			PersistPets(p);
 
 			SendPetRebornResult(p, ResultSuccess);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -22,6 +23,92 @@ namespace Server
 
 	public static class MallBoxHelper
 	{
+		public sealed class PausedExpBoostState
+		{
+			public double Multiplier;
+			public double RemainingSeconds;
+		}
+
+		public const ushort MarriageQuestFlagId = 65001;
+
+		private static readonly ConcurrentDictionary<uint, PausedExpBoostState> _pausedExpBoost = new ConcurrentDictionary<uint, PausedExpBoostState>();
+		private static readonly ConcurrentDictionary<uint, DateTime> _dreamGuardUntilUtc = new ConcurrentDictionary<uint, DateTime>();
+		private static readonly ConcurrentDictionary<uint, DateTime> _cloverDropUntilUtc = new ConcurrentDictionary<uint, DateTime>();
+		private static readonly ConcurrentDictionary<uint, ushort> _storedCapsuleVehicles = new ConcurrentDictionary<uint, ushort>();
+		private static readonly ConcurrentDictionary<uint, ushort> _activeMaidCostumes = new ConcurrentDictionary<uint, ushort>();
+		private static readonly ConcurrentDictionary<uint, ushort> _packagedGifts = new ConcurrentDictionary<uint, ushort>();
+		private static readonly ConcurrentDictionary<uint, int> _tentCraftQueueCount = new ConcurrentDictionary<uint, int>();
+
+		public static void ClearPlayerState(uint charId)
+		{
+			if (charId == 0) return;
+			PausedExpBoostState pExp;
+			_pausedExpBoost.TryRemove(charId, out pExp);
+			DateTime dt;
+			_dreamGuardUntilUtc.TryRemove(charId, out dt);
+			_cloverDropUntilUtc.TryRemove(charId, out dt);
+			ushort u;
+			_storedCapsuleVehicles.TryRemove(charId, out u);
+			_activeMaidCostumes.TryRemove(charId, out u);
+			_packagedGifts.TryRemove(charId, out u);
+			int q;
+			_tentCraftQueueCount.TryRemove(charId, out q);
+		}
+
+		public static bool HasPausedExpBoost(uint charId)
+		{
+			PausedExpBoostState st;
+			return charId > 0 && _pausedExpBoost.TryGetValue(charId, out st) && st != null && st.RemainingSeconds > 0.0;
+		}
+
+		public static bool HasDreamGuard(uint charId)
+		{
+			DateTime until;
+			return charId > 0 && _dreamGuardUntilUtc.TryGetValue(charId, out until) && until > DateTime.UtcNow;
+		}
+
+		public static double GetCloverDropMultiplier(uint charId)
+		{
+			DateTime until;
+			if (charId > 0 && _cloverDropUntilUtc.TryGetValue(charId, out until) && until > DateTime.UtcNow)
+			{
+				return 2.0;
+			}
+			return 1.0;
+		}
+
+		public static ushort GetStoredCapsuleVehicle(uint charId)
+		{
+			ushort vehId;
+			return (charId > 0 && _storedCapsuleVehicles.TryGetValue(charId, out vehId)) ? vehId : (ushort)0;
+		}
+
+		public static ushort GetActiveMaidCostume(uint charId)
+		{
+			ushort costumeId;
+			return (charId > 0 && _activeMaidCostumes.TryGetValue(charId, out costumeId)) ? costumeId : (ushort)0;
+		}
+
+		public static void SetTentCraftingQueue(uint charId, int count)
+		{
+			if (charId == 0) return;
+			if (count <= 0)
+			{
+				int removed;
+				_tentCraftQueueCount.TryRemove(charId, out removed);
+			}
+			else
+			{
+				_tentCraftQueueCount[charId] = count;
+			}
+		}
+
+		public static int GetTentCraftingQueue(uint charId)
+		{
+			int count;
+			return (charId > 0 && _tentCraftQueueCount.TryGetValue(charId, out count)) ? count : 0;
+		}
+
 		public struct BoxReward
 		{
 			public ushort ItemID;
@@ -678,37 +765,39 @@ namespace Server
 		{
 			public ushort BaseNpcID;
 			public ushort RebornNpcID;
+			public byte MinLevel;
 
-			public PetRebornPillInfo(ushort baseNpcId, ushort rebornNpcId)
+			public PetRebornPillInfo(ushort baseNpcId, ushort rebornNpcId, byte minLevel)
 			{
 				BaseNpcID = baseNpcId;
 				RebornNpcID = rebornNpcId;
+				MinLevel = minLevel;
 			}
 		}
 
-		// 20 verified companion rebirth pills: PillItemID -> (BaseNpcID, RebornNpcID)
+		// 20 verified companion rebirth pills: PillItemID -> (BaseNpcID, RebornNpcID, MinLevel)
 		private static readonly Dictionary<ushort, PetRebornPillInfo> _petRebornPills = new Dictionary<ushort, PetRebornPillInfo>
 		{
-			{ 34421, new PetRebornPillInfo(17999, 31082) }, // 帝國蘿卡轉生丹
-			{ 34427, new PetRebornPillInfo(12217, 12218) }, // 影弗雷德轉生丹
-			{ 34428, new PetRebornPillInfo(12219, 12220) }, // 聖安琪拉轉生丹
-			{ 34486, new PetRebornPillInfo(12222, 12223) }, // 闇夜依娃轉生丹
-			{ 34500, new PetRebornPillInfo(31148, 31153) }, // 雪女轉生丹
-			{ 34590, new PetRebornPillInfo(31185, 34007) }, // 冰霜龍轉生丹
-			{ 34604, new PetRebornPillInfo(31193, 34019) }, // 冰雪麋鹿轉生丹
-			{ 34621, new PetRebornPillInfo(31199, 34029) }, // 鎮星轉生丹
-			{ 34632, new PetRebornPillInfo(31202, 34030) }, // 海灘螃蟹轉生丹
-			{ 34633, new PetRebornPillInfo(31211, 34031) }, // 河谷小蘭轉生丹
-			{ 34660, new PetRebornPillInfo(31213, 34032) }, // 絡新婦轉生丹
-			{ 34670, new PetRebornPillInfo(31219, 34033) }, // 玫瑰舞者轉生丹
-			{ 34678, new PetRebornPillInfo(31222, 34036) }, // 討鬼團轉生丹
-			{ 34691, new PetRebornPillInfo(31224, 34049) }, // 戰甲白熊轉生丹
-			{ 34704, new PetRebornPillInfo(31229, 34051) }, // 兔女郎轉生丹
-			{ 34706, new PetRebornPillInfo(31237, 34055) }, // 新月巫女轉生丹
-			{ 34712, new PetRebornPillInfo(31241, 34057) }, // 埃及豔后轉生丹
-			{ 34732, new PetRebornPillInfo(31246, 34062) }, // 艾維蘿亞轉生丹
-			{ 34744, new PetRebornPillInfo(31251, 34065) }, // 幻羽哈比轉生丹
-			{ 34760, new PetRebornPillInfo(31264, 34073) }  // 虎獸戰士轉生丹
+			{ 34421, new PetRebornPillInfo(17999, 31082, 0) },   // 帝國蘿卡轉生丹
+			{ 34427, new PetRebornPillInfo(12217, 12218, 100) }, // 影弗雷德轉生丹
+			{ 34428, new PetRebornPillInfo(12219, 12220, 100) }, // 聖安琪拉轉生丹
+			{ 34486, new PetRebornPillInfo(12222, 12223, 100) }, // 闇夜依娃轉生丹
+			{ 34500, new PetRebornPillInfo(31148, 31153, 100) }, // 雪女轉生丹
+			{ 34590, new PetRebornPillInfo(31185, 34007, 100) }, // 冰霜龍轉生丹
+			{ 34604, new PetRebornPillInfo(31193, 34019, 100) }, // 冰雪麋鹿轉生丹
+			{ 34621, new PetRebornPillInfo(31199, 34029, 100) }, // 鎮星轉生丹
+			{ 34632, new PetRebornPillInfo(31202, 34030, 100) }, // 海灘螃蟹轉生丹
+			{ 34633, new PetRebornPillInfo(31211, 34031, 100) }, // 河谷小蘭轉生丹
+			{ 34660, new PetRebornPillInfo(31213, 34032, 100) }, // 絡新婦轉生丹
+			{ 34670, new PetRebornPillInfo(31219, 34033, 100) }, // 玫瑰舞者轉生丹
+			{ 34678, new PetRebornPillInfo(31222, 34036, 100) }, // 討鬼團轉生丹
+			{ 34691, new PetRebornPillInfo(31224, 34049, 100) }, // 戰甲白熊轉生丹
+			{ 34704, new PetRebornPillInfo(31229, 34051, 100) }, // 兔女郎轉生丹
+			{ 34706, new PetRebornPillInfo(31237, 34055, 100) }, // 新月巫女轉生丹
+			{ 34712, new PetRebornPillInfo(31241, 34057, 100) }, // 埃及豔后轉生丹
+			{ 34732, new PetRebornPillInfo(31246, 34062, 100) }, // 艾維蘿亞轉生丹
+			{ 34744, new PetRebornPillInfo(31251, 34065, 100) }, // 幻羽哈比轉生丹
+			{ 34760, new PetRebornPillInfo(31264, 34073, 100) }  // 虎獸戰士轉生丹
 		};
 
 		// Special exchange ticket overrides where Item.dat name differs from target item name
@@ -805,6 +894,10 @@ namespace Server
 		public static bool IsDynamicBoxItem(ItemPriceInfo info)
 		{
 			if (info == null || info.ItemID == 0)
+			{
+				return false;
+			}
+			if (IsKnownFunctionalItem(info.ItemID))
 			{
 				return false;
 			}
@@ -1009,11 +1102,6 @@ namespace Server
 		{
 			if (iid >= 34202 && iid <= 34227)
 			{
-				// 34207 (弗雷德飯糰), 34208 (蘿卡飯糰), 34214 (妮絲飯糰) keep companion-amity behavior
-				if (iid == 34207 || iid == 34208 || iid == 34214)
-				{
-					return false;
-				}
 				return true;
 			}
 			if (info != null && info.ExclusiveNpcID == 0 && !string.IsNullOrEmpty(info.Name))
@@ -1200,7 +1288,7 @@ namespace Server
 			switch (iid)
 			{
 				// Stat reset / reallocation scrolls
-				case 34089: case 34122: case 34137: case 34139:
+				case 34089: case 34122: case 34137: case 34139: case 34514:
 				// EXP capsules (% and fixed - player)
 				case 34136: case 34145: case 34086:
 				case 34443: case 34061: case 34062: case 34063: case 34064: case 34065: case 34419:
@@ -1211,7 +1299,7 @@ namespace Server
 				case 34138: case 34440: case 34090: case 34091: case 34092: case 34093: case 34094: case 34095:
 				case 34438: case 34504: case 34606: case 34420: case 34454:
 				// EXP potions, holy waters & statues
-				case 34099: case 34100: case 34101: case 34124: case 34087: case 34191:
+				case 34099: case 34100: case 34101: case 34124: case 34191:
 				case 34107: case 34108: case 34109: case 34110: case 34111: case 34112:
 				case 34113: case 34114: case 34115: case 34116: case 34123: case 34173:
 				case 34457: case 34458: case 34459: case 34460:
@@ -1236,8 +1324,14 @@ namespace Server
 				case 34181: case 34073: case 34164: case 34006: case 37257:
 				// Battle-only throwables (handled safely outside battle)
 				case 33052: case 33053: case 33054: case 33055:
-				// Remote control companion items (D4-02)
+				// Multi-use & official utility items (A-02, A-03, A-04, A-13)
 				case 34166: case 34168: case 34180:
+				case 34194: case 34196: case 34233: case 25604:
+				case 34175: case 34176: case 34177:
+				case 34165: case 34270: case 30334: case 34029: case 34026:
+				case 34024: case 34258: case 34332: case 34103: case 34125:
+				case 34068: case 34069: case 34085: case 34088:
+				case 34445: case 34446: case 34447: case 34448: case 34449: case 34450:
 					return true;
 				default:
 					return false;
@@ -2088,7 +2182,7 @@ namespace Server
 			// Parse candidate item names from description (e.g. "雙點後可自行選擇兌換A、B或C等優質物品")
 			if (!string.IsNullOrEmpty(desc))
 			{
-				string clean = desc;
+				string clean = desc.Replace("。", "").Replace(".", "");
 				int idx = clean.IndexOf("兌換", StringComparison.Ordinal);
 				if (idx >= 0) clean = clean.Substring(idx + 2);
 				int endIdx = clean.IndexOf("等", StringComparison.Ordinal);
@@ -2096,9 +2190,13 @@ namespace Server
 				string[] tokens = clean.Split(new char[] { '、', '，', ',', '或', '與', '及', '/', ' ' }, StringSplitOptions.RemoveEmptyEntries);
 				for (int i = 0; i < tokens.Length; i++)
 				{
-					string tok = tokens[i].Trim();
+					string tok = tokens[i].Trim().TrimEnd('。', '.');
 					if (tok.Length < 2) continue;
 					ushort found = ItemDatLoader.FindByName(tok);
+					if (found == 0 && tok.IndexOf('卷') >= 0) found = ItemDatLoader.FindByName(tok.Replace('卷', '捲'));
+					if (found == 0 && tok.IndexOf('捲') >= 0) found = ItemDatLoader.FindByName(tok.Replace('捲', '卷'));
+					if (found == 0 && tok.EndsWith("卷軸", StringComparison.Ordinal)) found = ItemDatLoader.FindByName(tok.Substring(0, tok.Length - 1));
+					if (found == 0 && tok.EndsWith("捲軸", StringComparison.Ordinal)) found = ItemDatLoader.FindByName(tok.Substring(0, tok.Length - 2) + "卷");
 					if (found > 0 && found != cardItemId && seen.Add(found))
 					{
 						list.Add(new BoxReward(found, 1));
@@ -2494,7 +2592,7 @@ namespace Server
 					return true;
 				}
 				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
-				int take = Math.Min(5, bestVal - minBase);
+				int take = 1;
 				r.SetBaseStat(statIds[bestIdx], (ushort)(bestVal - take));
 				int nextSp = (int)r.SkillPoints + take;
 				r.SkillPoints = (nextSp > (int)ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
@@ -2507,7 +2605,7 @@ namespace Server
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}
-			if (iid == 34137 || iid == 34139)
+			if (iid == 34137 || iid == 34139 || iid == 34514)
 			{
 				PetData pet = (useTarget >= 1 && useTarget <= 4)
 					? r.GetPet(useTarget)
@@ -2518,12 +2616,18 @@ namespace Server
 					SendChatNotice(r, (useTarget >= 1 && useTarget <= 4) ? "[洗點] 找不到指定的夥伴！" : "[洗點] 請先設定出戰夥伴！");
 					return true;
 				}
+				if (pet.Level < 20)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[洗點] {0} 等級須達 Lv.20（含）以上才能使用 {1}！", pet.Name, ResolveItemName(iid)));
+					return true;
+				}
 				string[] statNames = new string[5] { "STR", "CON", "INT", "WIS", "AGI" };
 				ushort[] vals = new ushort[5] { pet.Str, pet.Con, pet.Int, pet.Wis, pet.Agi };
 				int minBase = 1 + GetPotentialCumulativePoints(pet.Potential);
 				int srcIdx = -1;
 				int dstIdx = -1;
-				if (iid == 34137)
+				if (iid == 34137 || iid == 34514)
 				{
 					int maxVal = minBase;
 					for (int i = 0; i < vals.Length; i++)
@@ -2932,6 +3036,7 @@ namespace Server
 				}
 				byte prevPetLv = targetPet.Level;
 				bool petLeveled = targetPet.GainExp(petGain);
+				if (petLeveled && r.MountedPetSlot == targetPet.Slot) r.RecalcMountedSaddleBonuses(true);
 				r.SendPetAllStats(targetPet);
 				r.SavePetsNow();
 				r.Send(Tools.FromFormat("bb", 23, 15));
@@ -2954,11 +3059,10 @@ namespace Server
 			int hours = 2;
 			switch (iid)
 			{
-				case 34087: expMult = 1.5; hours = 4; break; // 泥菩薩
 				case 34099: case 34124: expMult = 2.0; hours = 2; break; // 銅菩薩卷 / 銅菩薩像
 				case 34100: expMult = 2.0; hours = 4; break; // 銀菩薩卷
 				case 34101: expMult = 2.0; hours = 8; break; // 金菩薩卷
-				case 34191: expMult = 2.0; hours = 12; break; // 金菩薩像
+				case 34191: expMult = 2.0; hours = 8; break; // 金菩薩像
 				case 34107: case 34140: expMult = 1.5; break; // 1.5倍經驗藥水 / 聖水
 				case 34108: case 34146: expMult = 2.0; break; // 2倍經驗藥水 / 聖水
 				case 34109: case 34147: expMult = 2.5; break; // 2.5倍經驗藥水 / 聖水
@@ -2991,8 +3095,8 @@ namespace Server
 			int amityDelta = 0;
 			switch (iid)
 			{
-				case 34096: amityDelta = 2; break; // 微笑果凍
-				case 34014: case 34097: case 34119: case 34126: amityDelta = 5; break; // 桃太郎飯糰/滿足果凍/點頭果凍/粉嫩果凍
+				case 34096: case 34085: amityDelta = 2; break; // 微笑果凍 / 黑巧克力
+				case 34014: case 34068: case 34069: case 34088: case 34097: case 34119: case 34126: amityDelta = 5; break; // 桃太郎飯糰/愛心便當/愛的花束/小小愛心花束/滿足果凍/點頭果凍/粉嫩果凍
 				case 34070: case 34098: case 34120: amityDelta = 10; break; // 主人御飯糰/大滿足果凍/進階果凍
 				case 34121: amityDelta = 20; break; // 超滿足果凍
 			}
@@ -3021,72 +3125,110 @@ namespace Server
 				return true;
 			}
 
-			// 4. Equipment & Vehicle Repair (34105 萬用接著劑, 34104 修復扳手)
+			// 4. Equipment, Pet Equipment & Vehicle Repair (34105 萬用接著劑, 34104 修復扳手)
 			if (iid == 34105 || iid == 34104)
 			{
 				int repairedEquip = 0;
+				int repairedPetEquip = 0;
 				int repairedVehicle = 0;
 				bool repairedActiveFuel = false;
-				for (byte e = 1; e <= 6; e++)
+				List<PetData> repairedPets = new List<PetData>();
+				if (useTarget < 1 || useTarget > 4)
 				{
-					Equip eq = r[e];
-					if (eq != null && eq.ItemID > 0 && eq.Damage > 0)
+					for (byte e = 1; e <= 6; e++)
 					{
-						eq.Damage = 0;
-						repairedEquip++;
-					}
-				}
-				for (byte s = 1; s <= 50; s++)
-				{
-					InvItem it = r.Inv[s];
-					if (it == null || it.ItemID == 0) continue;
-					bool isVehicle = (it.Type == eItemType.Vehicle ||
-						(it.ItemID >= 48000 && it.ItemID <= 48999) ||
-						VehicleHelper.ResolveVehicleId(it.ItemID) != 0);
-					if (!isVehicle) continue;
-					bool isActiveSlot = (r.ActiveVehicleId != 0 && r.ActiveVehicleSlot == s);
-					if (it.Damage > 0 || (isActiveSlot && r.VehicleFuelTicks > 0))
-					{
-						it.Damage = 0;
-						if (isActiveSlot)
+						Equip eq = r[e];
+						if (eq != null && eq.ItemID > 0 && eq.Damage > 0)
 						{
-							r.ResetVehicleFuel();
-							repairedActiveFuel = true;
+							eq.Damage = 0;
+							repairedEquip++;
 						}
-						r.SendVehicleDurabilityUpdate(s, 0u, 0);
+					}
+					for (byte s = 1; s <= 50; s++)
+					{
+						InvItem it = r.Inv[s];
+						if (it == null || it.ItemID == 0) continue;
+						bool isVehicle = (it.Type == eItemType.Vehicle ||
+							(it.ItemID >= 48000 && it.ItemID <= 48999) ||
+							VehicleHelper.ResolveVehicleId(it.ItemID) != 0);
+						if (!isVehicle) continue;
+						bool isActiveSlot = (r.ActiveVehicleId != 0 && r.ActiveVehicleSlot == s);
+						if (it.Damage > 0 || (isActiveSlot && r.VehicleFuelTicks > 0))
+						{
+							it.Damage = 0;
+							if (isActiveSlot)
+							{
+								r.ResetVehicleFuel();
+								repairedActiveFuel = true;
+							}
+							r.SendVehicleDurabilityUpdate(s, 0u, 0);
+							repairedVehicle++;
+						}
+					}
+					if (!repairedActiveFuel && r.ActiveVehicleId != 0 && r.VehicleFuelTicks > 0)
+					{
+						r.ResetVehicleFuel();
+						if (r.ActiveVehicleSlot >= 1 && r.ActiveVehicleSlot <= 50)
+						{
+							r.SendVehicleDurabilityUpdate(r.ActiveVehicleSlot, 0u, 0);
+						}
 						repairedVehicle++;
 					}
 				}
-				if (!repairedActiveFuel && r.ActiveVehicleId != 0 && r.VehicleFuelTicks > 0)
+				byte psStart = (useTarget >= 1 && useTarget <= 4) ? useTarget : (byte)1;
+				byte psEnd = (useTarget >= 1 && useTarget <= 4) ? useTarget : (byte)4;
+				for (byte ps = psStart; ps <= psEnd; ps++)
 				{
-					r.ResetVehicleFuel();
-					if (r.ActiveVehicleSlot >= 1 && r.ActiveVehicleSlot <= 50)
+					PetData pet = r.GetPet(ps);
+					if (pet == null || pet.NpcID == 0 || pet.EquipIds == null || pet.EquipDamages == null) continue;
+					bool petRepaired = false;
+					int eqLen = Math.Min(PetData.EquipSlotCount, Math.Min(pet.EquipIds.Length, pet.EquipDamages.Length));
+					for (int pe = 0; pe < eqLen; pe++)
 					{
-						r.SendVehicleDurabilityUpdate(r.ActiveVehicleSlot, 0u, 0);
+						if (pet.EquipIds[pe] > 0 && pet.EquipDamages[pe] > 0)
+						{
+							pet.EquipDamages[pe] = 0;
+							repairedPetEquip++;
+							petRepaired = true;
+						}
 					}
-					repairedVehicle++;
+					if (petRepaired)
+					{
+						repairedPets.Add(pet);
+					}
 				}
-				if (repairedEquip == 0 && repairedVehicle == 0)
+				if (repairedEquip == 0 && repairedPetEquip == 0 && repairedVehicle == 0)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, "[道具] 目前身上沒有損壞的裝備或載具需要修復！");
+					SendChatNotice(r, "[道具] 目前身上與夥伴沒有損壞的裝備或載具需要修復！");
 					return true;
 				}
 				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				for (int pi = 0; pi < repairedPets.Count; pi++)
+				{
+					PetData pet = repairedPets[pi];
+					PetHelper.RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
+					if (r.MountedPetSlot == pet.Slot) r.RecalcMountedSaddleBonuses(true);
+					int eqLen = Math.Min(PetData.EquipSlotCount, pet.EquipIds.Length);
+					for (int pe = 0; pe < eqLen; pe++)
+					{
+						if (pet.EquipIds[pe] > 0)
+						{
+							byte dmg = (pet.EquipDamages != null && pe < pet.EquipDamages.Length) ? pet.EquipDamages[pe] : (byte)0;
+							byte forge = (pet.EquipForges != null && pe < pet.EquipForges.Length) ? pet.EquipForges[pe] : (byte)0;
+							byte bombId = (pet.EquipBombIds != null && pe < pet.EquipBombIds.Length) ? pet.EquipBombIds[pe] : (byte)0;
+							ushort socketId = (pet.EquipSockets != null && pe < pet.EquipSockets.Length) ? pet.EquipSockets[pe] : (ushort)0;
+							ushort sewId = (pet.EquipSewIds != null && pe < pet.EquipSewIds.Length) ? pet.EquipSewIds[pe] : (ushort)0;
+							r.SendPetEquipLogin(pet.Slot, pet.EquipIds[pe], dmg, forge, bombId, socketId, sewId);
+						}
+					}
+					r.SendPetAllStats(pet);
+				}
+				if (repairedPets.Count > 0) r.SavePetsNow();
 				r.Send8_1(false);
 				r.Send(Tools.FromFormat("bb", 23, 15));
-				if (repairedEquip > 0 && repairedVehicle > 0)
-				{
-					SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復 {1} 件裝備與 {2} 台載具（耐久與燃料已重置）！", ResolveItemName(iid), repairedEquip, repairedVehicle));
-				}
-				else if (repairedVehicle > 0)
-				{
-					SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復 {1} 台載具（耐久與燃料已重置）！", ResolveItemName(iid), repairedVehicle));
-				}
-				else
-				{
-					SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復 {1} 件裝備！", ResolveItemName(iid), repairedEquip));
-				}
+				SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復主角裝備 {1} 件、夥伴裝備 {2} 件、載具 {3} 台！",
+					ResolveItemName(iid), repairedEquip, repairedPetEquip, repairedVehicle));
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}
@@ -3272,8 +3414,8 @@ namespace Server
 				return true;
 			}
 
-			// 6. 練功島招待卷 (34181)
-			if (iid == 34181)
+			// 6. 練功島招待卷 (34181) & 練功島試用卷 (34258)
+			if (iid == 34181 || iid == 34258)
 			{
 				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				if (r.CurMap != null)
@@ -3286,18 +3428,29 @@ namespace Server
 					try { r.CurMap.Teleport(TeleportType.CmD, r, 0, warpData); } catch { }
 				}
 				r.Send(Tools.FromFormat("bb", 23, 15));
-				SendChatNotice(r, "[傳送] 使用 練功島招待卷，已傳送至 練功中央島！");
+				SendChatNotice(r, string.Format("[傳送] 使用 {0}，已傳送至 練功中央島！", ResolveItemName(iid)));
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}
 
-			// 6b. 和平拉麵 (34073) — 30 min no-random-encounter buff (extends if active)
-			if (iid == 34073)
+			// 6a2. 神奇竹蜻蜓 (34332) — 1-use teleport back to town (12000)
+			if (iid == 34332)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				SafeTeleportTo(r, 12000, 1634, 1526);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[傳送] 使用 神奇竹蜻蜓，已返回主城！");
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 6b. 和平拉麵 (34073) & 海鮮和平拉麵 (34024) — 1 min no-random-encounter buff (official parity)
+			if (iid == 34073 || iid == 34024)
 			{
 				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				DateTime nowUtc = DateTime.UtcNow;
 				DateTime baseUtc = (r.PeaceRamenUntilUtc > nowUtc) ? r.PeaceRamenUntilUtc : nowUtc;
-				r.PeaceRamenUntilUtc = baseUtc.AddMinutes(30);
+				r.PeaceRamenUntilUtc = baseUtc.AddMinutes(1);
 				int remMins = (int)Math.Ceiling((r.PeaceRamenUntilUtc - nowUtc).TotalMinutes);
 				r.Send(Tools.FromFormat("bb", 23, 15));
 				SendChatNotice(r, string.Format("[道具] 使用 {0}，{1} 分鐘內不會隨機遇怪！", ResolveItemName(iid), remMins));
@@ -3305,10 +3458,18 @@ namespace Server
 				return true;
 			}
 
-			// 6c. 逃生按鈕 (34164) — non-battle safe teleport back to town (12000)
+			// 6c. 逃生按鈕 (34164) — 125 uses via src.Damage, non-battle safe teleport back to town (12000)
 			if (iid == 34164)
 			{
-				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				if (src.Damage + 1 >= 125)
+				{
+					if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				}
+				else
+				{
+					src.Damage++;
+					r.Inv.SendSlotRefresh(slot);
+				}
 				SafeTeleportTo(r, 12000, 1634, 1526);
 				r.Send(Tools.FromFormat("bb", 23, 15));
 				SendChatNotice(r, "[傳送] 使用 逃生按鈕，已安全返回主城！");
@@ -3360,50 +3521,358 @@ namespace Server
 				return true;
 			}
 
-			// 6f. 延時鐘 (34166) — +3600s (+60 min) remote control time, capped at 86400s
+			// 6f. 延時鐘 (34166) — battle-only round time extension (do not consume outside battle)
 			if (iid == 34166)
 			{
-				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
-				int newSec = RemoteControlManager.AddRemoteSeconds(r, RemoteControlManager.ExtensionClockAddSeconds);
-				int newMins = (int)Math.Ceiling(newSec / 60.0);
 				r.Send(Tools.FromFormat("bb", 23, 15));
-				SendChatNotice(r, string.Format("[遙控器] 使用 {0}，遙控器剩餘時間增加 60 分鐘，目前共 {1} 分鐘！", ResolveItemName(iid), newMins));
-				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				SendChatNotice(r, "[道具] 請在戰鬥中使用延時鐘！");
 				return true;
 			}
 
-			// 6g. 時光斗篷 (34168) — +1800s (30 min) remote protection / anti-encounter cloak
+			// 6f2. 勝利金牌 (34165) — battle-only instant victory (do not consume outside battle)
+			if (iid == 34165)
+			{
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[道具] 勝利金牌 僅限於戰鬥中使用！");
+				return true;
+			}
+
+			// 6g. 時光斗篷 (34168) — 5 uses via src.Damage; completes active tent crafting queue
 			if (iid == 34168)
 			{
-				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
-				int cloakSec = RemoteControlManager.AddCloakSeconds(r, RemoteControlManager.TimeCloakAddSeconds);
-				int cloakMins = (int)Math.Ceiling(cloakSec / 60.0);
-				r.Send(Tools.FromFormat("bb", 23, 15));
-				SendChatNotice(r, string.Format("[遙控器] 使用 {0}，獲得 30 分鐘防遇敵／遙控保護，目前剩餘 {1} 分鐘！", ResolveItemName(iid), cloakMins));
-				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
-				return true;
-			}
-
-			// 6h. 經驗碼錶 (34180) — start or report & reset EXP stopwatch
-			if (iid == 34180)
-			{
-				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
-				if (!r.ExpStopwatchActive)
+				int queueCount = GetTentCraftingQueue(r.CharID);
+				if (queueCount <= 0)
 				{
-					r.ExpStopwatchActive = true;
-					r.ExpStopwatchGained = 0L;
-					r.ExpStopwatchStartUtc = DateTime.UtcNow;
 					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, string.Format("[經驗碼錶] 使用 {0}，已啟動經驗效率計時器！", ResolveItemName(iid)));
+					SendChatNotice(r, "[帳篷] 目前沒有進行中的帳篷製作！");
+					return true;
+				}
+				SetTentCraftingQueue(r.CharID, 0);
+				int usedCount = src.Damage + 1;
+				if (usedCount >= 5)
+				{
+					if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
 				}
 				else
 				{
-					string report = RemoteControlManager.GetExpStopwatchReport(r);
-					r.ExpStopwatchStartUtc = DateTime.UtcNow;
-					r.ExpStopwatchGained = 0L;
-					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, report + " 已重新歸零計時。");
+					src.Damage++;
+					r.Inv.SendSlotRefresh(slot);
 				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[帳篷] 使用 {0}，已立即完成 {1} 項進行中的帳篷製作（已使用 {2}/5 次）！",
+					ResolveItemName(iid), queueCount, usedCount));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 6h. 經驗碼錶 (34180) — 25 uses via src.Damage; pause/resume EXP boost countdown
+			if (iid == 34180)
+			{
+				PausedExpBoostState paused;
+				if (r.CharID > 0 && _pausedExpBoost.TryGetValue(r.CharID, out paused) && paused != null && paused.RemainingSeconds > 0.0)
+				{
+					PausedExpBoostState removedState;
+					_pausedExpBoost.TryRemove(r.CharID, out removedState);
+					r.ExpBoostMultiplier = paused.Multiplier;
+					r.ExpBoostUntil = DateTime.Now.AddSeconds(paused.RemainingSeconds);
+					int usedCount = src.Damage + 1;
+					if (usedCount >= 25)
+					{
+						if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+					}
+					else
+					{
+						src.Damage++;
+						r.Inv.SendSlotRefresh(slot);
+					}
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[經驗碼錶] 已恢復 {0} 倍經驗加倍計時（剩餘約 {1} 分鐘，已使用 {2}/25 次）！",
+						paused.Multiplier, (int)Math.Ceiling(paused.RemainingSeconds / 60.0), usedCount));
+					if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+					return true;
+				}
+				if (r.ExpBoostMultiplier > 1.0 && r.ExpBoostUntil > DateTime.Now)
+				{
+					double remSec = (r.ExpBoostUntil - DateTime.Now).TotalSeconds;
+					PausedExpBoostState st = new PausedExpBoostState();
+					st.Multiplier = r.ExpBoostMultiplier;
+					st.RemainingSeconds = remSec;
+					if (r.CharID > 0) _pausedExpBoost[r.CharID] = st;
+					r.ExpBoostMultiplier = 1.0;
+					r.ExpBoostUntil = DateTime.MinValue;
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[經驗碼錶] 已暫停 {0} 倍經驗加倍計時（保留 {1} 秒），再次使用即可恢復計時！",
+						st.Multiplier, (int)Math.Ceiling(remSec)));
+					if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+					return true;
+				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[經驗碼錶] 目前沒有生效或暫停中的經驗加倍效果！");
+				return true;
+			}
+
+			// 6i. A-02 商城 7 項補齊: 34194 包裝盒, 34196 離婚印章, 34233 愛情花束, 25604 快遞噴射器, 34175..34177 女僕裝
+			if (iid == 34194)
+			{
+				byte packSlot = 0;
+				for (byte s = 1; s <= 50; s++)
+				{
+					if (s == slot) continue;
+					InvItem cand = r.Inv[s];
+					if (IsWearableEquipment(cand))
+					{
+						packSlot = s;
+						break;
+					}
+				}
+				if (packSlot == 0)
+				{
+					ushort storedGift;
+					if (r.CharID > 0 && _packagedGifts.TryGetValue(r.CharID, out storedGift) && storedGift > 0)
+					{
+						List<KeyValuePair<ushort, int>> unpackBatch = new List<KeyValuePair<ushort, int>>(1);
+						unpackBatch.Add(new KeyValuePair<ushort, int>(storedGift, 1));
+						if (!r.Inv.CanAddBatch(unpackBatch))
+						{
+							r.Send(Tools.FromFormat("bb", 23, 15));
+							SendChatNotice(r, "[包裝盒] 背包空間不足，無法拆開已封裝的禮物！");
+							return true;
+						}
+						ushort removedGift;
+						_packagedGifts.TryRemove(r.CharID, out removedGift);
+						r.Inv.AddItem(storedGift, 1);
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						SendChatNotice(r, string.Format("[包裝盒] 已拆開包裝並取回 {0}！", ResolveItemName(storedGift)));
+						if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+						return true;
+					}
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[包裝盒] 背包中沒有可包裝的裝備道具！");
+					return true;
+				}
+				ushort packedItemId = r.Inv[packSlot].ItemID;
+				if (r.Inv.RemoveItem(packSlot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Inv.AddItem(packedItemId, 1); r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				if (r.CharID > 0) _packagedGifts[r.CharID] = packedItemId;
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[包裝盒] 已將 {0} 封裝為精美禮盒！", ResolveItemName(packedItemId)));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+			if (iid == 34196)
+			{
+				if (r.GetQuestFlag(MarriageQuestFlagId) == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[婚姻] 您目前尚未結婚，無法使用離婚印章！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				r.SetQuestFlag(MarriageQuestFlagId, 0);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, "[婚姻] 已使用 離婚印章 解除婚姻狀態！");
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+			if (iid == 34233)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				PetData activePet = (r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4) ? r.GetPet(r.ActivePetSlot) : null;
+				if (activePet != null && activePet.NpcID > 0)
+				{
+					activePet.Amity = (byte)Math.Min(100, (int)activePet.Amity + 5);
+					r.SendPetAllStats(activePet);
+					r.SavePetsNow();
+					SendChatNotice(r, string.Format("[愛情花束] 浪漫花語傳遞！出戰夥伴 {0} 好感度 +5（目前 {1}）！", activePet.Name, activePet.Amity));
+				}
+				else
+				{
+					SendChatNotice(r, "[愛情花束] 獻上浪漫祝福，願愛與好運常伴左右！");
+				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+			if (iid == 25604)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				if (r.SavedWarpMapId > 0)
+				{
+					SafeTeleportTo(r, r.SavedWarpMapId, r.SavedWarpX, r.SavedWarpY);
+					SendChatNotice(r, string.Format("[快遞噴射器] 已高速傳送至紀錄點（地圖 {0}）！", r.SavedWarpMapId));
+				}
+				else
+				{
+					SafeTeleportTo(r, 12000, 1634, 1526);
+					SendChatNotice(r, "[快遞噴射器] 已啟動高速噴射返回主城！");
+				}
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+			if (iid == 34175 || iid == 34176 || iid == 34177)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				if (r.CharID > 0) _activeMaidCostumes[r.CharID] = iid;
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[女僕換裝] 已套用 {0} 造型！", ResolveItemName(iid)));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 6j. A-04 獎池道具補齊: 34270 空間膠囊, 30334 紫金寶箱鑰匙, 34029 夢守丸, 34026 夢守丹
+			if (iid == 34270)
+			{
+				ushort storedVehId = GetStoredCapsuleVehicle(r.CharID);
+				if (storedVehId > 0)
+				{
+					List<KeyValuePair<ushort, int>> relBatch = new List<KeyValuePair<ushort, int>>(1);
+					relBatch.Add(new KeyValuePair<ushort, int>(storedVehId, 1));
+					if (!r.Inv.CanAddBatch(relBatch))
+					{
+						r.Send(Tools.FromFormat("bb", 23, 15));
+						SendChatNotice(r, "[空間膠囊] 背包空間不足，無法釋放已收納的載具！");
+						return true;
+					}
+					ushort removedVeh;
+					_storedCapsuleVehicles.TryRemove(r.CharID, out removedVeh);
+					r.Inv.AddItem(storedVehId, 1);
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[空間膠囊] 已從空間膠囊釋放載具 {0}！", ResolveItemName(storedVehId)));
+					if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+					return true;
+				}
+				byte vehSlot = 0;
+				for (byte s = 1; s <= 50; s++)
+				{
+					if (s == slot) continue;
+					InvItem cand = r.Inv[s];
+					if (cand == null || cand.ItemID == 0 || cand.Ammt == 0) continue;
+					bool isVehicle = (cand.Type == eItemType.Vehicle ||
+						(cand.ItemID >= 48000 && cand.ItemID <= 48999) ||
+						VehicleHelper.ResolveVehicleId(cand.ItemID) != 0);
+					if (!isVehicle) continue;
+					if (r.ActiveVehicleId != 0 && r.ActiveVehicleSlot == s) continue;
+					vehSlot = s;
+					break;
+				}
+				if (vehSlot == 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[空間膠囊] 背包中沒有可收納的閒置載具！");
+					return true;
+				}
+				ushort vehItemId = r.Inv[vehSlot].ItemID;
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				if (r.Inv.RemoveItem(vehSlot, 1, true) == null)
+				{
+					r.Inv.AddItem(34270, 1);
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
+				}
+				if (r.CharID > 0) _storedCapsuleVehicles[r.CharID] = vehItemId;
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[空間膠囊] 已將載具 {0} 收納至空間膠囊！", ResolveItemName(vehItemId)));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+			if (iid == 30334)
+			{
+				ushort[] vaultPool = new ushort[] { 30101, 34146, 34101, 34269, 33040, 33041, 33042, 33043 };
+				ushort prizeId = PickValidItem(vaultPool);
+				if (prizeId == 0) prizeId = 34146;
+				List<KeyValuePair<ushort, int>> keyBatch = new List<KeyValuePair<ushort, int>>(1);
+				keyBatch.Add(new KeyValuePair<ushort, int>(prizeId, 1));
+				if (!r.Inv.CanAddBatch(keyBatch))
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[紫金寶箱] 背包空間不足，無法開啟紫金寶箱！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				r.Inv.AddItem(prizeId, 1);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[紫金寶箱] 使用 紫金寶箱鑰匙，獲得 {0}！", ResolveItemName(prizeId)));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+			if (iid == 34029 || iid == 34026)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				DateTime nowUtc = DateTime.UtcNow;
+				DateTime curUntil;
+				DateTime baseUtc = (r.CharID > 0 && _dreamGuardUntilUtc.TryGetValue(r.CharID, out curUntil) && curUntil > nowUtc) ? curUntil : nowUtc;
+				if (r.CharID > 0) _dreamGuardUntilUtc[r.CharID] = baseUtc.AddHours(3);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[守護] 使用 {0}，3 小時內戰鬥死亡免扣經驗與夥伴好感度！", ResolveItemName(iid)));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// 6k. A-13 幸運草 (34103 五葉 6h / 34125 翠綠 2h) & 能力提升丸 (34445..34450)
+			if (iid == 34103 || iid == 34125)
+			{
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				int cloverHours = (iid == 34103) ? 6 : 2;
+				DateTime nowUtc = DateTime.UtcNow;
+				DateTime curUntil;
+				DateTime baseUtc = (r.CharID > 0 && _cloverDropUntilUtc.TryGetValue(r.CharID, out curUntil) && curUntil > nowUtc) ? curUntil : nowUtc;
+				if (r.CharID > 0) _cloverDropUntilUtc[r.CharID] = baseUtc.AddHours(cloverHours);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[幸運草] 使用 {0}，{1} 小時內戰鬥掉寶率提升為 2 倍！", ResolveItemName(iid), cloverHours));
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+			if (iid >= 34445 && iid <= 34450)
+			{
+				byte[] statIds = new byte[5] { 28, 29, 27, 33, 30 };
+				string[] statLabels = new string[5] { "STR(ATK)", "CON(DEF)", "INT(MAT)", "WIS(MDF)", "AGI(SPD)" };
+				ushort[] baseVals = new ushort[5];
+				List<long[]> stats = r.Stat_toSave;
+				for (int i = 0; i < stats.Count; i++)
+				{
+					long sid = stats[i][0];
+					long val = stats[i][1];
+					ushort uval = (val < 0L) ? (ushort)0 : ((val > 65535L) ? (ushort)65535 : (ushort)val);
+					for (int j = 0; j < statIds.Length; j++)
+					{
+						if (sid == statIds[j]) { baseVals[j] = uval; break; }
+					}
+				}
+				int targetIdx = -1;
+				if (iid == 34450)
+				{
+					List<int> eligible = new List<int>(5);
+					for (int i = 0; i < 5; i++)
+					{
+						if (baseVals[i] < 200) eligible.Add(i);
+					}
+					if (eligible.Count > 0)
+					{
+						lock (_rngLock) { targetIdx = eligible[_rng.Next(eligible.Count)]; }
+					}
+				}
+				else
+				{
+					int fixedIdx = (int)(iid - 34445);
+					if (fixedIdx >= 0 && fixedIdx < 5 && baseVals[fixedIdx] < 200)
+					{
+						targetIdx = fixedIdx;
+					}
+				}
+				if (targetIdx < 0)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, "[能力提升] 對應基礎屬性已達 200 上限，無法再提升！");
+					return true;
+				}
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
+				ushort nextVal = (ushort)(baseVals[targetIdx] + 1);
+				r.SetBaseStat(statIds[targetIdx], nextVal);
+				r.Send8_1(false);
+				r.Send(Tools.FromFormat("bb", 23, 15));
+				SendChatNotice(r, string.Format("[能力提升] 使用 {0}，{1} 永久 +1（目前基礎 {2}）！",
+					ResolveItemName(iid), statLabels[targetIdx], nextVal));
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}
@@ -3612,56 +4081,48 @@ namespace Server
 
 			if (iid == 34170)
 			{
-				Item targetWeapon = null;
-				bool isEquipped = false;
-				byte weaponBagSlot = 0;
-				Equip eqWeapon = r[3];
-				if (eqWeapon != null && eqWeapon.ItemID != 0)
+				byte baseSlot = 0;
+				byte lookSlot = 0;
+				for (byte s1 = 1; s1 <= 50 && baseSlot == 0; s1++)
 				{
-					targetWeapon = eqWeapon;
-					isEquipped = true;
-				}
-				else
-				{
-					for (byte s = 1; s <= 50; s++)
+					if (s1 == slot) continue;
+					InvItem cand1 = r.Inv[s1];
+					if (!IsWearableEquipment(cand1) || (byte)cand1.Wear_At != 3) continue;
+					for (byte s2 = (byte)(s1 + 1); s2 <= 50; s2++)
 					{
-						if (s == slot) continue;
-						InvItem cand = r.Inv[s];
-						if (cand != null && cand.ItemID != 0 && (byte)cand.Wear_At == 3)
+						if (s2 == slot) continue;
+						InvItem cand2 = r.Inv[s2];
+						if (!IsWearableEquipment(cand2) || (byte)cand2.Wear_At != 3) continue;
+						if (cand1.Type == cand2.Type)
 						{
-							targetWeapon = cand;
-							weaponBagSlot = s;
+							baseSlot = s1;
+							lookSlot = s2;
 							break;
 						}
 					}
 				}
-				if (targetWeapon == null)
+				if (baseSlot == 0 || lookSlot == 0)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, "[武器鑄模] 身上與背包中沒有可強化的武器！");
+					SendChatNotice(r, "[武器鑄模] 請在煉金或背包中放入兩把同類型武器（第1把保留數值、第2把作為外觀素材並消耗），再使用武器鑄模！");
 					return true;
 				}
-				string weaponName = ResolveItemName(targetWeapon.ItemID);
-				if (targetWeapon.Forge >= WeaponMoldMaxForge)
-				{
-					r.Send(Tools.FromFormat("bb", 23, 15));
-					SendChatNotice(r, string.Format("[武器鑄模] {0} 已達鑄模安全強化上限 (+{1})，無法繼續強化！", weaponName, WeaponMoldMaxForge));
-					return true;
-				}
+				InvItem baseItem = r.Inv[baseSlot];
+				InvItem lookItem = r.Inv[lookSlot];
+				ushort lookItemId = lookItem.ItemID;
+				string baseName = ResolveItemName(baseItem.ItemID);
+				string lookName = ResolveItemName(lookItemId);
 				if (r.Inv.RemoveItem(slot, 1, true) == null) { r.Send(Tools.FromFormat("bb", 23, 15)); return true; }
-				targetWeapon.Damage = 0;
-				targetWeapon.Forge = (byte)(targetWeapon.Forge + 1);
-				if (isEquipped)
+				if (r.Inv.RemoveItem(lookSlot, 1, true) == null)
 				{
-					SyncPlayerEquipState(r);
+					r.Inv.AddItem(34170, 1);
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					return true;
 				}
-				else if (weaponBagSlot >= 1 && weaponBagSlot <= 50)
-				{
-					r.Inv.SendSlotRefresh(weaponBagSlot);
-					r.Send8_1(false);
-				}
+				baseItem.SewID = lookItemId;
+				r.Inv.SendSlotRefresh(baseSlot);
 				r.Send(Tools.FromFormat("bb", 23, 15));
-				SendChatNotice(r, string.Format("[武器鑄模] 強化成功！{0} 耐久已修復且鍛造提升至 +{1}。", weaponName, targetWeapon.Forge));
+				SendChatNotice(r, string.Format("[武器鑄模] 武器外觀縫合成功！{0} 已套用 {1} 的外觀（保留原數值）。", baseName, lookName));
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}
@@ -3725,6 +4186,12 @@ namespace Server
 					SendChatNotice(r, "[轉生] 該夥伴已經轉生過了！");
 					return true;
 				}
+				if (pillInfo.MinLevel > 0 && targetPet.Level < pillInfo.MinLevel)
+				{
+					r.Send(Tools.FromFormat("bb", 23, 15));
+					SendChatNotice(r, string.Format("[轉生] {0} 等級須達 Lv.{1}（含）以上才能使用 {2}！", targetPet.Name, pillInfo.MinLevel, ResolveItemName(iid)));
+					return true;
+				}
 				if (NpcDatLoader.Get(pillInfo.RebornNpcID) == null)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
@@ -3743,6 +4210,7 @@ namespace Server
 					SendChatNotice(r, "[轉生] 夥伴轉生失敗，請稍後再試！");
 					return true;
 				}
+				if (r.MountedPetSlot == targetPet.Slot) r.RecalcMountedSaddleBonuses(true);
 				r.SendPetAdd(targetPet);
 				r.SendPetAllStats(targetPet);
 				r.SavePetsNow();
@@ -3841,14 +4309,43 @@ namespace Server
 				}
 				int sumPts = 0;
 				for (int i = 1; i <= cur && i < _potentialPointDelta.Length; i++) sumPts += _potentialPointDelta[i];
+				int minBase;
+				int baseSum;
+				if (pet != null)
+				{
+					minBase = Math.Min((int)pet.Str, Math.Min((int)pet.Con, Math.Min((int)pet.Int, Math.Min((int)pet.Wis, (int)pet.Agi))));
+					baseSum = (int)pet.Str + (int)pet.Con + (int)pet.Int + (int)pet.Wis + (int)pet.Agi;
+				}
+				else
+				{
+					minBase = Math.Min((int)r.Str, Math.Min((int)r.Con, Math.Min((int)r.Int, Math.Min((int)r.Wis, (int)r.Agi))));
+					baseSum = (int)r.Str + (int)r.Con + (int)r.Int + (int)r.Wis + (int)r.Agi;
+				}
+				int actualDeduct = sumPts;
+				if (minBase < sumPts)
+				{
+					if (pet != null)
+					{
+						int estNormalPetSum = 15 + Math.Max(0, (int)pet.Level - 1) * (pet.Reborn ? 5 : 3);
+						int extraPerStat = Math.Max(0, (baseSum - estNormalPetSum) / 5);
+						actualDeduct = Math.Min(sumPts, Math.Min(Math.Max(0, minBase - 1), extraPerStat));
+					}
+					else
+					{
+						int estNormalPlayerSum = 10 + Math.Max(0, (int)r.Level - 1) * (r.Reborn ? 5 : 3);
+						int extraPerStat = Math.Max(0, (baseSum - estNormalPlayerSum) / 5);
+						int safeCap = Math.Max(0, minBase - 5);
+						actualDeduct = Math.Min(sumPts, Math.Min(safeCap, extraPerStat));
+					}
+				}
 				if (r.Inv.RemoveItem(slot, 1, true) == null)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));
 					return true;
 				}
 				next = 0;
-				statDelta = -sumPts;
-				SendChatNotice(r, string.Format("[潛能] 對 {0} 使用潛能還原丸，潛能已重置為 0（全屬性 -{1}）！", targetLabel, sumPts));
+				statDelta = -actualDeduct;
+				SendChatNotice(r, string.Format("[潛能] 對 {0} 使用潛能還原丸，潛能已重置為 0（全屬性 -{1}）！", targetLabel, actualDeduct));
 			}
 			else if (iid == 34289) // 潛能祝福丸
 			{
@@ -3952,6 +4449,7 @@ namespace Server
 			if (pet != null)
 			{
 				pet.Potential = (byte)next;
+				if (r.MountedPetSlot == pet.Slot) r.RecalcMountedSaddleBonuses(true);
 				r.SendPetAllStats(pet);
 				r.Send(Tools.FromFormat("bbbbb", 23, 213, 1, target, (byte)next));
 				r.SavePetsNow();

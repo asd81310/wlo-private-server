@@ -4,6 +4,7 @@ using System.Linq;
 using Game;
 using Network;
 using Network.ActionCodes;
+using Server;
 
 namespace Wonderland_Private_Server.ActionCodes
 {
@@ -37,10 +38,23 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private static bool IsPlayerBusy(Player r)
+		{
+			if (r == null) return true;
+			if (r.IsInActiveBattle() || r.IsInActiveTrade()) return true;
+			if (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))) return true;
+			return false;
+		}
+
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
 			if (r == null || p == null)
 			{
+				return;
+			}
+			if (IsPlayerBusy(r))
+			{
+				SendBankUnlock(r);
 				return;
 			}
 			if (p.GetPtr() >= p.Count)
@@ -121,7 +135,14 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendBankUnlock(r);
 				return;
 			}
-			r.BankGold = curBank + amount;
+			if (!r.AddBankGold((int)amount))
+			{
+				r.AddGold((int)amount);
+				LogDebug(string.Format("Deposit AddBankGold FAILED (rolled back) CharID={0} amount={1} bankGold={2}",
+					r.CharID, amount, r.BankGold));
+				SendBankUnlock(r);
+				return;
+			}
 			r.SendGold();
 			SendBankDepositAck(r, amount);
 			SendBankUnlock(r);
@@ -142,14 +163,21 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendBankUnlock(r);
 				return;
 			}
+			if (!r.TakeBankGold((int)amount))
+			{
+				LogDebug(string.Format("Withdraw TakeBankGold FAILED CharID={0} amount={1} bankGold={2}",
+					r.CharID, amount, r.BankGold));
+				SendBankUnlock(r);
+				return;
+			}
 			if (!r.AddGold((int)amount))
 			{
-				LogDebug(string.Format("Withdraw AddGold FAILED CharID={0} amount={1} gold={2}",
+				r.AddBankGold((int)amount);
+				LogDebug(string.Format("Withdraw AddGold FAILED (rolled back) CharID={0} amount={1} gold={2}",
 					r.CharID, amount, r.Gold));
 				SendBankUnlock(r);
 				return;
 			}
-			r.BankGold = curBank - amount;
 			r.SendGold();
 			SendBankWithdrawAck(r, amount);
 			SendBankUnlock(r);

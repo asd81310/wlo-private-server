@@ -696,6 +696,7 @@ namespace Game
 			m_Flags = new PlayerFlagManager();
 			if (m_inv != null) m_inv.RemoveAll(true);
 			if (m_storage != null) m_storage.RemoveAll(true);
+			if (m_tent != null) m_tent.ResetToDefaults();
 			lock (_questLock)
 			{
 				_questFlags.Clear();
@@ -1418,6 +1419,7 @@ namespace Game
 		{
 			if (npcId == 0) return false;
 			byte updatedAmity = 0;
+			byte petSlot = 0;
 			bool found = false;
 			lock (_petLock)
 			{
@@ -1426,6 +1428,7 @@ namespace Game
 					if (_pets[i] != null && _pets[i].NpcID == npcId)
 					{
 						updatedAmity = _pets[i].AdjustAmity(delta);
+						petSlot = _pets[i].Slot;
 						found = true;
 						break;
 					}
@@ -1433,6 +1436,10 @@ namespace Game
 			}
 			if (!found) return false;
 			SavePetsNow();
+			if (m_socket != null && petSlot >= 1 && petSlot <= 4)
+			{
+				SendPetStat(petSlot, 34, updatedAmity, 0);
+			}
 			return true;
 		}
 
@@ -1537,7 +1544,7 @@ namespace Game
 			SavePetsNow();
 			if (m_socket != null)
 			{
-				SendPetAllStats(pet);
+				RefreshRebornPetClient(pet);
 			}
 			if (OnPlayerDirty != null && CharID > 0)
 			{
@@ -1696,6 +1703,34 @@ namespace Game
 			SendPetStat(pet.Slot, 45, pet.FullSpd, 0);
 			SendPetStat(pet.Slot, 62, pet.Potential, 0);
 			SendPetStat(pet.Slot, 38, pet.SkillPoints, 0);
+			SendPetStat(pet.Slot, 34, pet.Amity, 0);
+		}
+
+		public void RefreshRebornPetClient(PetData pet)
+		{
+			if (pet == null || pet.Slot < 1 || pet.Slot > 4) return;
+			byte slot = pet.Slot;
+			bool wasMounted = (MountedPetSlot == slot);
+			bool wasActive = (ActivePetSlot == slot);
+			if (wasMounted)
+			{
+				DismountPet(true);
+			}
+			if (wasActive)
+			{
+				SetActivePet(0, true);
+			}
+			SendPetRemove(slot);
+			SendPetAdd(pet);
+			SendPetAllStats(pet);
+			if (wasActive)
+			{
+				SetActivePet(slot, true);
+			}
+			if (wasMounted)
+			{
+				MountPet(slot, true);
+			}
 		}
 
 		public SendPacket BuildPetEquipLoginPacket(byte petSlot, ushort itemId, byte damage)
@@ -1744,9 +1779,9 @@ namespace Game
 			}
 		}
 
-		public void SendMountPet(byte slot, uint npcId)
+		public SendPacket BuildMountPetPacket(byte slot, uint npcId)
 		{
-			if (slot < 1 || slot > 4) return;
+			if (slot < 1 || slot > 4) return null;
 			PetData pet = GetPet(slot);
 			SendPacket sp = new SendPacket(17652);
 			sp.Pack8(15);
@@ -1758,9 +1793,18 @@ namespace Game
 			for (int i = 0; i < 6; i++)
 			{
 				ushort eqId = (pet != null && pet.EquipIds != null && i < pet.EquipIds.Length) ? pet.EquipIds[i] : (ushort)0;
-				sp.Pack16(eqId);
+				ushort sewId = (pet != null && pet.EquipSewIds != null && i < pet.EquipSewIds.Length) ? pet.EquipSewIds[i] : (ushort)0;
+				ushort displayId = (sewId != 0) ? sewId : eqId;
+				sp.Pack16(displayId);
 				sp.Pack16(0);
 			}
+			return sp;
+		}
+
+		public void SendMountPet(byte slot, uint npcId)
+		{
+			SendPacket sp = BuildMountPetPacket(slot, npcId);
+			if (sp == null) return;
 			Send(sp);
 			IMap map = CurMap;
 			if (map != null)
@@ -1776,7 +1820,8 @@ namespace Game
 			byte mountedSlot = MountedPetSlot;
 			PetData pet = (mountedSlot >= 1 && mountedSlot <= 4) ? GetPet(mountedSlot) : null;
 			ushort saddleId = (pet != null && pet.EquipIds != null && pet.EquipIds.Length >= 6) ? pet.EquipIds[5] : (ushort)0;
-			if (pet != null && saddleId > 0)
+			byte saddleDmg = (pet != null && pet.EquipDamages != null && pet.EquipDamages.Length >= 6) ? pet.EquipDamages[5] : (byte)0;
+			if (pet != null && saddleId > 0 && saddleDmg < 100)
 			{
 				switch (saddleId)
 				{
@@ -2431,9 +2476,8 @@ namespace Game
 			}
 			if (m_socket != null)
 			{
-				Send8_1(true);
 				Send_5_3();
-				SendCharacterData();
+				Send8_1(true);
 			}
 			if (OnPlayerDirty != null && CharID > 0)
 			{

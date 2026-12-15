@@ -1982,11 +1982,14 @@ static partial class Phase4Tests
 			Assert(resetActOut.Exists(delegate(byte[] b) { return b != null && b.Length == 7 && b[4] == 57 && b[5] == 9 && b[6] == 6; }),
 				"90b AC 57,9,1 with active session emitted S->C 57,9,6");
 
-			// Out-of-bounds cardIdx=0 and cardIdx=9 safely ignored (no packets emitted)
+			// Out-of-bounds cardIdx=0 and cardIdx=9 safely rejected with AC 20,8 unlock (no AC 57,9 flip emitted)
 			DrainOutgoingPackets(p1);
 			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 0 });
 			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 9 });
-			Assert(DrainOutgoingPackets(p1).Count == 0, "90b OOB cardIdx=0 and cardIdx=9 safely ignored");
+			List<byte[]> oobFlipOut = DrainOutgoingPackets(p1);
+			Assert(!oobFlipOut.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 57 && b[5] == 9; })
+				&& oobFlipOut.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"90b OOB cardIdx=0 and cardIdx=9 rejected with AC 20,8 unlock and no flip packet");
 
 			// Flip cards 1, 2, 3, 4 (with duplicate flip on card 1 after flip #1)
 			byte[] flippedIcons = new byte[5];
@@ -2026,10 +2029,12 @@ static partial class Phase4Tests
 
 				if (step == 1)
 				{
-					// Duplicate flip on cardIdx=1 must be safely ignored
+					// Duplicate flip on cardIdx=1 must not flip card and must send AC 20,8 unlock
 					DrainOutgoingPackets(p1);
 					DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 1 });
-					Assert(DrainOutgoingPackets(p1).Count == 0, "90b Duplicate flip on cardIdx=1 safely ignored");
+					List<byte[]> dupOut = DrainOutgoingPackets(p1);
+					bool dupHas57_9 = dupOut.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 57 && b[5] == 9; });
+					Assert(!dupHas57_9 && HasAC20Unlock8(dupOut), "90b Duplicate flip on cardIdx=1 safely ignored with AC 20,8 unlock");
 				}
 
 				bool expectFinish = (step == 4) || (step == 2 && flippedIcons[1] == flippedIcons[2]);
@@ -2466,27 +2471,35 @@ static partial class Phase4Tests
 		Assert(CountItem(p1, 34421) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
 			"98d Already-reborn 31082 rejected second 34421 without consuming");
 
-		// 4. Reborn 12217 (影弗雷德) -> 12218 (weapon 11159 -> 11160) & 31148 (雪女) -> 31153
+		// 4. [A-08] Lv.100 gate on 19 rebirth pills (34427..34760): Lv.99 rejected without consuming, Lv.100 succeeds
 		ClearBag(p1);
 		PetData shFred = PetHelper.CreateByNpcId(12217);
 		PetData snow = PetHelper.CreateByNpcId(31148);
 		Assert(shFred != null && p1.AddPet(shFred, false) && snow != null && p1.AddPet(snow, false),
 			"98e Added 12217 and 31148");
+		shFred.Level = 99;
 		p1.Inv.AddItem((ushort)34427, 1);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34427), 0, 1);
+		Assert(CountItem(p1, 34427) == 1 && shFred.NpcID == 12217 && !shFred.Reborn && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"98e [A-08] 34427 rejected Lv.99 companion without consuming");
+		shFred.Level = 100;
+		snow.Level = 100;
 		p1.Inv.AddItem((ushort)34500, 1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34427), 0, 1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34500), 0, 1);
 		Assert(CountItem(p1, 34427) == 0 && shFred.NpcID == 12218 && shFred.Reborn && shFred.EquipIds[2] == 11160,
-			"98e 34427 transformed 12217 -> 12218 with weapon 11160");
+			"98e 34427 transformed Lv.100 12217 -> 12218 with weapon 11160");
 		Assert(CountItem(p1, 34500) == 0 && snow.NpcID == 31153 && snow.Reborn,
-			"98e 34500 transformed 31148 -> 31153");
+			"98e 34500 transformed Lv.100 31148 -> 31153");
 
 		// 5. Custom weapon preservation: do not overwrite player's custom weapon on rebirth
 		ClearAllPets(p1);
 		ClearBag(p1);
 		PetData shFredCustom = PetHelper.CreateByNpcId(12217);
+		shFredCustom.Level = 100;
 		shFredCustom.EquipIds[2] = 11101; // 天空之刃
-		Assert(p1.AddPet(shFredCustom, false), "98f Added 12217 with custom weapon 11101");
+		Assert(p1.AddPet(shFredCustom, false), "98f Added Lv.100 12217 with custom weapon 11101");
 		p1.Inv.AddItem((ushort)34427, 1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34427), 0, 1);
 		Assert(shFredCustom.NpcID == 12218 && shFredCustom.Reborn && shFredCustom.EquipIds[2] == 11101,
@@ -2651,7 +2664,7 @@ static partial class Phase4Tests
 			MallBoxHelper.IsKnownFunctionalItem(34139),
 			"101a All 4 stat reset scrolls registered in IsKnownFunctionalItem");
 
-		// 1. Player stat reset (34122 遺忘之卷): reclaim up to 5 points from highest base stat into SkillPoints
+		// 1. [A-09] Player stat reset (34122 遺忘之卷): official spec reclaims 1 point from highest base stat into SkillPoints
 		p1.Potential = 0;
 		p1.SkillPoints = 0;
 		p1.SetBaseStat((byte)28, (ushort)20); // STR = 20
@@ -2663,16 +2676,16 @@ static partial class Phase4Tests
 		p1.Inv.AddItem((ushort)34122, 1);
 		DrainOutgoingPackets(p1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34122), 0, 1);
-		Assert(CountItem(p1, 34122) == 0 && ReadPlayerBaseStat(p1, 28) == 15 && p1.SkillPoints == 5 &&
+		Assert(CountItem(p1, 34122) == 0 && ReadPlayerBaseStat(p1, 28) == 19 && p1.SkillPoints == 1 &&
 			HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"101b 34122 reclaimed 5 STR (20->15) into SkillPoints=5 and unlocked AC 23,15");
+			"101b [A-09] 34122 reclaimed 1 STR (20->19) into SkillPoints=1 and unlocked AC 23,15");
 
 		// 2. Player guard: no reclaimable points (all at floor 1) -> do not consume 34089
 		p1.SetBaseStat((byte)28, (ushort)1);
 		p1.Inv.AddItem((ushort)34089, 1);
 		DrainOutgoingPackets(p1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34089), 0, 1);
-		Assert(CountItem(p1, 34089) == 1 && p1.SkillPoints == 5 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+		Assert(CountItem(p1, 34089) == 1 && p1.SkillPoints == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
 			"101c 34089 did not consume when player has no reclaimable stat points");
 
 		// 3. Pet scroll guard: no active pet -> 34137 and 34139 do not consume
@@ -2685,12 +2698,18 @@ static partial class Phase4Tests
 		Assert(CountItem(p1, 34137) == 1 && CountItem(p1, 34139) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
 			"101d 34137/34139 did not consume without an active pet");
 
-		// 4. Active pet 34137 (highest -> random weaker) and 34139 (lowest non-main -> main)
+		// 4. [A-09] Active pet Lv.20 gate + 34137 (highest -> random weaker) and 34139 (lowest non-main -> main)
 		PetData pet = PetHelper.CreateByNpcId(14162);
 		Assert(pet != null && p1.AddPet(pet, false), "101e Added companion 14162");
 		p1.SetActivePet(pet.Slot, false);
 		pet.Potential = 0;
 		pet.Str = 20; pet.Con = 5; pet.Int = 3; pet.Wis = 4; pet.Agi = 6;
+		pet.Level = 19;
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 34137), 0, 1);
+		Assert(CountItem(p1, 34137) == 1 && pet.Str == 20 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"101e [A-09] 34137 rejected Lv.19 pet without consuming");
+		pet.Level = 20;
 		int totalBefore = (int)pet.Str + (int)pet.Con + (int)pet.Int + (int)pet.Wis + (int)pet.Agi;
 
 		DrainOutgoingPackets(p1);
@@ -2730,14 +2749,17 @@ static partial class Phase4Tests
 			MallBoxHelper.IsKnownFunctionalItem(34098),
 			"102a Snacks, exclusive riceballs, and jellies registered in IsKnownFunctionalItem");
 
-		// 1. Missing companion guard: 27003 (蘿卡香水) and 34208 (蘿卡飯糰) must not consume
+		// 1. Missing companion guard: 27003 (蘿卡香水) must not consume; [A-11] 34208 (蘿卡飯糰) is a transform riceball (works without companion)
 		p1.Inv.AddItem((ushort)27003, 1);
 		p1.Inv.AddItem((ushort)34208, 1);
 		DrainOutgoingPackets(p1);
 		p1.Inv.onItemUsed(FindSlot(p1, 27003), 0, 1);
+		Assert(CountItem(p1, 27003) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102b 27003 did not consume when required companion is absent");
+		DrainOutgoingPackets(p1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34208), 0, 1);
-		Assert(CountItem(p1, 27003) == 1 && CountItem(p1, 34208) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"102b 27003 and 34208 did not consume when required companion is absent");
+		Assert(CountItem(p1, 34208) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102b [A-11] 34208 functioned as transform riceball without requiring companion");
 
 		// 2. Add 蘿卡 (14162, active) & 弗雷德 (12095, standby)
 		PetData loca = PetHelper.CreateByNpcId(14162);
@@ -2763,11 +2785,12 @@ static partial class Phase4Tests
 			HasAC23Unlock15(DrainOutgoingPackets(p1)),
 			"102e 27016 found standby 弗雷德 and boosted Amity 50->55, STR 20->21");
 
-		// 5. Exclusive riceball 34208 (蘿卡飯糰) -> Amity +10 (65->75)
+		// 5. General riceball 34070 (主人御飯糰) -> Amity +10 (65->75)
+		p1.Inv.AddItem((ushort)34070, 1);
 		DrainOutgoingPackets(p1);
-		p1.Inv.onItemUsed(FindSlot(p1, 34208), 0, 1);
-		Assert(CountItem(p1, 34208) == 0 && loca.Amity == 75 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"102f 34208 boosted 蘿卡 Amity 65->75");
+		p1.Inv.onItemUsed(FindSlot(p1, 34070), 0, 1);
+		Assert(CountItem(p1, 34070) == 0 && loca.Amity == 75 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102f 34070 boosted active companion Amity 65->75");
 
 		// 6. General jelly 34098 (大滿足果凍) -> active pet Amity +10 (75->85)
 		p1.Inv.AddItem((ushort)34098, 1);
@@ -2776,15 +2799,15 @@ static partial class Phase4Tests
 		Assert(CountItem(p1, 34098) == 0 && loca.Amity == 85 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
 			"102g 34098 boosted active pet Amity 75->85");
 
-		// 7. Amity == 100 guard: neither 34098 nor 34208 may consume
+		// 7. Amity == 100 guard: neither 34098 nor 34361 may consume
 		loca.Amity = 100;
 		p1.Inv.AddItem((ushort)34098, 1);
-		p1.Inv.AddItem((ushort)34208, 1);
+		p1.Inv.AddItem((ushort)34361, 1);
 		DrainOutgoingPackets(p1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34098), 0, 1);
-		p1.Inv.onItemUsed(FindSlot(p1, 34208), 0, 1);
-		Assert(CountItem(p1, 34098) == 1 && CountItem(p1, 34208) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"102h 34098 and 34208 did not consume when pet Amity is already 100");
+		p1.Inv.onItemUsed(FindSlot(p1, 34361), 0, 1);
+		Assert(CountItem(p1, 34098) == 1 && CountItem(p1, 34361) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102h 34098 and 34361 did not consume when pet Amity is already 100");
 	}
 
 	public static void T103_Mall_HighTierExpCapsulesStatuesAndHpSpPotions(Phase4Ctx c)
@@ -2809,20 +2832,22 @@ static partial class Phase4Tests
 		Assert(CountItem(p1, 34437) == 0 && p1.TotalExp >= expBeforeFixed + 50000L && HasAC23Unlock15(DrainOutgoingPackets(p1)),
 			"103b 34437 (+50,000 EXP) consumed and granted 50,000 EXP");
 
-		// 3. 34087 (泥菩薩 1.5x 4h) & 34191 (金菩薩像 2.0x 12h)
+		// 3. [A-12] 34087 (泥菩薩) removed from EXP boost; 34191 (金菩薩像) official 2.0x 8h
+		p1.ExpBoostMultiplier = 1.0;
+		p1.ExpBoostUntil = DateTime.MinValue;
 		p1.Inv.AddItem((ushort)34087, 1);
 		DrainOutgoingPackets(p1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34087), 0, 1);
-		Assert(CountItem(p1, 34087) == 0 && Math.Abs(p1.GetActiveExpMultiplier() - 1.5) < 0.01 &&
-			HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"103c 34087 activated 1.5x EXP boost");
+		Assert(Math.Abs(p1.GetActiveExpMultiplier() - 1.0) < 0.01 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"103c [A-12] 34087 no longer activates EXP boost");
 
 		p1.Inv.AddItem((ushort)34191, 1);
 		DrainOutgoingPackets(p1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34191), 0, 1);
 		Assert(CountItem(p1, 34191) == 0 && Math.Abs(p1.GetActiveExpMultiplier() - 2.0) < 0.01 &&
+			p1.ExpBoostUntil > DateTime.Now.AddHours(7.5) && p1.ExpBoostUntil <= DateTime.Now.AddHours(8.5) &&
 			HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"103d 34191 activated 2.0x EXP boost");
+			"103d [A-12] 34191 activated 2.0x EXP boost for official 8h duration");
 
 		// 4. HP potions (34281 full-HP guard, 34330 injured restore)
 		p1.CurHP = p1.FullHP;
@@ -2869,19 +2894,20 @@ static partial class Phase4Tests
 
 		try
 		{
-			// 1. Peace Ramen (34073): activates 30m buff, stacks/extends, blocks BattleManager.OnStep encounters
+			// 1. [A-15] Peace Ramen (34073): official 1-minute buff, stacks/extends, blocks BattleManager.OnStep encounters
 			Assert(!p1.IsPeaceRamenActive(), "104a Peace Ramen initially inactive");
 			p1.Inv.AddItem((ushort)34073, 2);
 			DrainOutgoingPackets(p1);
 			p1.Inv.onItemUsed(FindSlot(p1, 34073), 0, 1);
 			DateTime firstUntil = p1.PeaceRamenUntilUtc;
-			Assert(CountItem(p1, 34073) == 1 && p1.IsPeaceRamenActive() && firstUntil > DateTime.UtcNow.AddMinutes(25) &&
+			Assert(CountItem(p1, 34073) == 1 && p1.IsPeaceRamenActive() &&
+				firstUntil > DateTime.UtcNow.AddSeconds(30) && firstUntil <= DateTime.UtcNow.AddMinutes(2) &&
 				HasAC23Unlock15(DrainOutgoingPackets(p1)),
-				"104a 34073 activated 30m no-encounter buff");
+				"104a [A-15] 34073 activated official 1-minute no-encounter buff");
 
 			p1.Inv.onItemUsed(FindSlot(p1, 34073), 0, 1);
-			Assert(CountItem(p1, 34073) == 0 && p1.PeaceRamenUntilUtc >= firstUntil.AddMinutes(29),
-				"104b Second 34073 extended PeaceRamenUntilUtc by 30 minutes");
+			Assert(CountItem(p1, 34073) == 0 && p1.PeaceRamenUntilUtc >= firstUntil.AddSeconds(50),
+				"104b [A-15] Second 34073 extended PeaceRamenUntilUtc by 1 minute");
 
 			p1.CurMap = new GenericMap(11000);
 			for (int step = 0; step < 30; step++)
@@ -2917,13 +2943,14 @@ static partial class Phase4Tests
 			Assert(CountItem(p1, 34006) == 0 && HasAC20Unlock8(locPkts) && HasAC23Unlock15(locPkts),
 				"104f 34006 consumed and safely triggered teleport (AC 20,8 + AC 23,15)");
 
-			// 5. Escape Button (34164) outside battle -> consumes and safely teleports (AC 20,8 + AC 23,15)
+			// 5. [A-03] Escape Button (34164) outside battle -> 125-use Damage tracking (Damage=1, stays in bag until 125)
 			p1.Inv.AddItem((ushort)34164, 1);
+			byte sEsc = FindSlot(p1, 34164);
 			DrainOutgoingPackets(p1);
-			p1.Inv.onItemUsed(FindSlot(p1, 34164), 0, 1);
+			p1.Inv.onItemUsed(sEsc, 0, 1);
 			List<byte[]> escPkts = DrainOutgoingPackets(p1);
-			Assert(CountItem(p1, 34164) == 0 && HasAC20Unlock8(escPkts) && HasAC23Unlock15(escPkts),
-				"104g 34164 non-battle teleport consumed and safely emitted AC 20,8 + AC 23,15");
+			Assert(CountItem(p1, 34164) == 1 && p1.Inv[sEsc].Damage == 1 && HasAC20Unlock8(escPkts) && HasAC23Unlock15(escPkts),
+				"104g [A-03] 34164 non-battle teleport incremented Damage to 1/125 and emitted AC 20,8 + AC 23,15");
 		}
 		finally
 		{
@@ -4602,6 +4629,343 @@ static partial class Phase4Tests
 			{
 				p1.SetActivePet(prevActivePet, false);
 			}
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T181_Mall_Batch3_RestoreBox34198MultiUseAndNewItems(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 181] Batch 3: 34198 RestoreBox, Multi-Use 34168/34180, New Mall/Pool Items, 34170 Weapon Sew & Pet Repair");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		ClearAllPets(p1);
+		MallBoxHelper.ClearPlayerState(p1.CharID);
+		DateTime prevExpUntil = p1.ExpBoostUntil;
+		double prevExpMult = p1.ExpBoostMultiplier;
+		IMap prevMap = p1.CurMap;
+
+		try
+		{
+			// 181a. [A-01] 34198 還原寶盒 must NOT be hijacked by IsDynamicBoxItem
+			ItemPriceInfo info34198 = ItemDatLoader.Get(34198);
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34198) && (info34198 == null || !MallBoxHelper.IsDynamicBoxItem(info34198)),
+				"181a [A-01] 34198 is functional and excluded from IsDynamicBoxItem");
+
+			// 181b. [A-02] 7 newly implemented mall items
+			ushort[] mall7 = new ushort[] { 34194, 34196, 34233, 25604, 34175, 34176, 34177 };
+			for (int i = 0; i < mall7.Length; i++)
+			{
+				Assert(MallBoxHelper.IsKnownFunctionalItem(mall7[i]), "181b [A-02] IsKnownFunctionalItem recognizes " + mall7[i]);
+			}
+
+			// 34194 包裝盒: empty bag guard -> no consume; with packable item -> packs and consumes
+			p1.Inv.AddItem((ushort)34194, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34194), 0, 1);
+			Assert(CountItem(p1, 34194) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181b [A-02] 34194 did not consume when no packable item exists");
+			p1.Inv.AddItem((ushort)11101, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34194), 0, 1);
+			Assert(CountItem(p1, 34194) == 0 && CountItem(p1, 11101) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181b [A-02] 34194 packaged 11101 and consumed");
+
+			// 34196 離婚印章: unmarried guard -> no consume; with marriage flag -> clears & consumes
+			p1.SetQuestFlag(MallBoxHelper.MarriageQuestFlagId, 0);
+			p1.Inv.AddItem((ushort)34196, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34196), 0, 1);
+			Assert(CountItem(p1, 34196) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181b [A-02] 34196 did not consume when unmarried");
+			p1.SetQuestFlag(MallBoxHelper.MarriageQuestFlagId, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34196), 0, 1);
+			Assert(CountItem(p1, 34196) == 0 && p1.GetQuestFlag(MallBoxHelper.MarriageQuestFlagId) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181b [A-02] 34196 cleared marriage flag and consumed");
+
+			// 34233 愛情花束: boosts active companion Amity +5
+			PetData loca = PetHelper.CreateByNpcId(14162);
+			Assert(loca != null && p1.AddPet(loca, false), "181b Added 蘿卡 for 34233");
+			p1.SetActivePet(loca.Slot, false);
+			loca.Amity = 60;
+			p1.Inv.AddItem((ushort)34233, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34233), 0, 1);
+			Assert(CountItem(p1, 34233) == 0 && loca.Amity == 65 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181b [A-02] 34233 boosted active pet Amity 60->65");
+
+			// 25604 快遞噴射器 & 34175/34176/34177 女僕裝
+			p1.Inv.AddItem((ushort)25604, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 25604), 0, 1);
+			Assert(CountItem(p1, 25604) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181b [A-02] 25604 consumed and triggered fast recall");
+
+			p1.Inv.AddItem((ushort)34175, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34175), 0, 1);
+			Assert(CountItem(p1, 34175) == 0 && MallBoxHelper.GetActiveMaidCostume(p1.CharID) == 34175 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181b [A-02] 34175 applied maid costume and unlocked AC 23,15");
+
+			// 181c. [A-03] 34168 時光斗篷 (5 uses, instant tent queue) & 34180 經驗碼錶 (25 uses, pause/resume)
+			ClearBag(p1);
+			MallBoxHelper.SetTentCraftingQueue(p1.CharID, 0);
+			p1.Inv.AddItem((ushort)34168, 1);
+			byte sCloak = FindSlot(p1, 34168);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(sCloak, 0, 1);
+			Assert(CountItem(p1, 34168) == 1 && p1.Inv[sCloak].Damage == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181c [A-03] 34168 did not consume when no active tent crafting queue");
+			MallBoxHelper.SetTentCraftingQueue(p1.CharID, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(sCloak, 0, 1);
+			Assert(CountItem(p1, 34168) == 1 && p1.Inv[sCloak].Damage == 1 && MallBoxHelper.GetTentCraftingQueue(p1.CharID) == 0,
+				"181c [A-03] 34168 completed tent queue and incremented Damage 0->1/5");
+			p1.Inv[sCloak].Damage = 4;
+			MallBoxHelper.SetTentCraftingQueue(p1.CharID, 1);
+			p1.Inv.onItemUsed(sCloak, 0, 1);
+			Assert(CountItem(p1, 34168) == 0, "181c [A-03] 34168 removed on 5th use");
+
+			// 34180 經驗碼錶
+			p1.ExpBoostMultiplier = 2.0;
+			p1.ExpBoostUntil = DateTime.Now.AddMinutes(30);
+			p1.Inv.AddItem((ushort)34180, 1);
+			byte sWatch = FindSlot(p1, 34180);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(sWatch, 0, 1);
+			Assert(MallBoxHelper.HasPausedExpBoost(p1.CharID) && p1.ExpBoostUntil == DateTime.MinValue && CountItem(p1, 34180) == 1 && p1.Inv[sWatch].Damage == 0,
+				"181c [A-03] 34180 paused EXP boost without consuming charge yet");
+			p1.Inv.onItemUsed(sWatch, 0, 1);
+			Assert(!MallBoxHelper.HasPausedExpBoost(p1.CharID) && p1.ExpBoostUntil > DateTime.Now.AddMinutes(25) && CountItem(p1, 34180) == 1 && p1.Inv[sWatch].Damage == 1,
+				"181c [A-03] 34180 resumed EXP boost and incremented Damage 0->1/25");
+
+			// 34166 延時鐘 & 34165 勝利金牌 outside battle -> rejected without consuming
+			p1.Inv.AddItem((ushort)34166, 1);
+			p1.Inv.AddItem((ushort)34165, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34166), 0, 1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34165), 0, 1);
+			Assert(CountItem(p1, 34166) == 1 && CountItem(p1, 34165) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181c [A-03/A-04] 34166 and 34165 rejected outside battle without consuming");
+
+			// 181d. [A-04] 34270 空間膠囊, 30334 紫金寶箱鑰匙, 34029/34026 夢守丸/丹
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)48003, 1);
+			p1.Inv.AddItem((ushort)34270, 2);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34270), 0, 1);
+			Assert(CountItem(p1, 48003) == 0 && MallBoxHelper.GetStoredCapsuleVehicle(p1.CharID) == 48003 && CountItem(p1, 34270) == 1,
+				"181d [A-04] 34270 stored vehicle 48003 into capsule");
+			p1.Inv.onItemUsed(FindSlot(p1, 34270), 0, 1);
+			Assert(CountItem(p1, 48003) == 1 && MallBoxHelper.GetStoredCapsuleVehicle(p1.CharID) == 0 && CountItem(p1, 34270) == 1,
+				"181d [A-04] 34270 released vehicle 48003 back to bag without consuming another capsule");
+
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)30334, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 30334), 0, 1);
+			Assert(CountItem(p1, 30334) == 0 && p1.Inv.unFilledCount < 50 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181d [A-04] 30334 opened high-tier reward cleanly");
+
+			p1.Inv.AddItem((ushort)34029, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34029), 0, 1);
+			Assert(CountItem(p1, 34029) == 0 && MallBoxHelper.HasDreamGuard(p1.CharID),
+				"181d [A-04] 34029 activated 3h DreamGuard");
+
+			// 181e. [A-07] 34170 武器鑄模 official weapon appearance sewing via AC23 triple compound
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)11101, 1);
+			p1.Inv.AddItem((ushort)11102, 1);
+			p1.Inv.AddItem((ushort)34170, 1);
+			byte sW1 = FindSlot(p1, 11101);
+			byte sW2 = FindSlot(p1, 11102);
+			byte sMold = FindSlot(p1, 34170);
+			AC23 ac23 = new AC23();
+			DrainOutgoingPackets(p1);
+			RecievePacket rpMold = new RecievePacket(new byte[] { 244, 68, 6, 0, 23, 14, 3, sW1, sW2, sMold });
+			rpMold.Unpack8();
+			ac23.ProcessPkt(p1, rpMold);
+			ItemPriceInfo w1Info = ItemDatLoader.Get(11101);
+			ItemPriceInfo w2Info = ItemDatLoader.Get(11102);
+			if (w1Info != null && w2Info != null && w1Info.WearAt == 3 && w2Info.WearAt == 3 && w1Info.Type == w2Info.Type)
+			{
+				Assert(p1.Inv[sW1].SewID == 11102 && CountItem(p1, 34170) == 0,
+					"181e [A-07] 34170 sewed weapon appearance 11102 onto 11101");
+			}
+
+			// 181g. Desynced legacy player potential (e.g. Lv13 Potential=12 with stats 86/56/17/17/20) resets safely via AC 23,130 without wiping base stats
+			ClearBag(p1);
+			p1.TotalExp = 40000L; // ~Lv13
+			p1.Potential = 12;
+			p1.SetBaseStat((byte)28, (ushort)86); p1.SetBaseStat((byte)29, (ushort)56); p1.SetBaseStat((byte)27, (ushort)17); p1.SetBaseStat((byte)33, (ushort)17); p1.SetBaseStat((byte)30, (ushort)20);
+			p1.Inv.AddItem((ushort)34351, 1);
+			byte sPotReset = FindSlot(p1, 34351);
+			DrainOutgoingPackets(p1);
+			RecievePacket rpPot130 = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 130, sPotReset, 0 });
+			rpPot130.Unpack8();
+			ac23.ProcessPkt(p1, rpPot130);
+			Assert(p1.Potential == 0 && p1.Int == 5 && p1.Wis == 5 && p1.Agi == 8 && p1.Str == 74 && p1.Con == 44 && CountItem(p1, 34351) == 0,
+				"181g 34351 via AC 23,130 safely inferred legacy +12 bonus instead of -48 wipe (INT=" + p1.Int + ", WIS=" + p1.Wis + ", AGI=" + p1.Agi + ")");
+
+			// 181f. [B-08] 34105 萬用接著劑 repairs pet equipment damage
+			ClearBag(p1);
+			loca.EquipIds[2] = 11101;
+			loca.EquipDamages[2] = 50;
+			p1.Inv.AddItem((ushort)34105, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34105), 0, 1);
+			Assert(CountItem(p1, 34105) == 0 && loca.EquipDamages[2] == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"181f [B-08] 34105 repaired damaged pet equipment (50->0)");
+		}
+		finally
+		{
+			MallBoxHelper.ClearPlayerState(p1.CharID);
+			p1.SetQuestFlag(MallBoxHelper.MarriageQuestFlagId, 0);
+			p1.ExpBoostUntil = prevExpUntil;
+			p1.ExpBoostMultiplier = prevExpMult;
+			p1.CurMap = prevMap;
+			ClearBag(p1);
+			ClearAllPets(p1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T182_Mall_Batch3_TaskVariantsAC71AC75AndGuards(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 182] Batch 3: [A-13] Task Variants, [A-04] 34152 Unsocket, [A-10] 34246 Forge, [D-07] AC75, [D-09/E-06] AC71");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		ClearAllPets(p1);
+		MallBoxHelper.ClearPlayerState(p1.CharID);
+		Func<uint, bool> prevBattleChecker = Player.IsInBattleChecker;
+		Func<uint, bool> prevTradeChecker = Player.IsInTradeChecker;
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+		int prevIM = (p1.UserAcc != null) ? p1.UserAcc.IM : 0;
+		IMap prevMap = p1.CurMap;
+
+		try
+		{
+			// 182a. [A-13] 34103/34125 Clovers (2x drop), 34024 Seafood Peace Ramen, 34445 Permanent STR pill
+			Assert(Math.Abs(MallBoxHelper.GetCloverDropMultiplier(p1.CharID) - 1.0) < 0.01, "182a Clover multiplier initially 1");
+			p1.Inv.AddItem((ushort)34125, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34125), 0, 1);
+			Assert(CountItem(p1, 34125) == 0 && Math.Abs(MallBoxHelper.GetCloverDropMultiplier(p1.CharID) - 2.0) < 0.01,
+				"182a [A-13] 34125 activated 2x drop clover multiplier");
+
+			p1.PeaceRamenUntilUtc = DateTime.MinValue;
+			p1.Inv.AddItem((ushort)34024, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34024), 0, 1);
+			Assert(CountItem(p1, 34024) == 0 && p1.IsPeaceRamenActive(),
+				"182a [A-13] 34024 Seafood Peace Ramen activated PeaceRamen");
+
+			p1.SetBaseStat((byte)28, (ushort)20);
+			p1.Inv.AddItem((ushort)34445, 1);
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(FindSlot(p1, 34445), 0, 1);
+			Assert(CountItem(p1, 34445) == 0 && ReadPlayerBaseStat(p1, 28) == 21,
+				"182a [A-13] 34445 permanently increased STR 20->21");
+
+			// 182b. [A-04] 34152 拆卸鉗子 & [A-10] 34246 權天使鍛造卷 recognized by AC23
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)11101, 1);
+			byte sEq = FindSlot(p1, 11101);
+			p1.Inv[sEq].SocketID = 36001;
+			p1.Inv.AddItem((ushort)34152, 1);
+			byte sPlier = FindSlot(p1, 34152);
+			AC23 ac23 = new AC23();
+			DrainOutgoingPackets(p1);
+			RecievePacket rpUnsocket = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 14, 2, sEq, sPlier });
+			rpUnsocket.Unpack8();
+			ac23.ProcessPkt(p1, rpUnsocket);
+			Assert(p1.Inv[sEq].SocketID == 0 && CountItem(p1, 34152) == 0,
+				"182b [A-04] 34152 unsocketed gem from equipment");
+
+			// 182c. [D-07] AC75 multi-item cart failure sends 75,4 (result=0) for ALL rows
+			ClearBag(p1);
+			User tempUa = new User();
+			tempUa.DataBaseID = c.Cid1 - 10000u;
+			tempUa.IM = 0; // force insufficient IM
+			fiUa.SetValue(p1, tempUa);
+			p1.Slot = 1;
+			AC75 ac75 = new AC75();
+			DrainOutgoingPackets(p1);
+			// sub=1, count=2, each row is 6 bytes: ItemID(2) + Category(1) + Qty(1) + Order(2)
+			RecievePacket rpCart = new RecievePacket(new byte[] {
+				244, 68, 15, 0, 75, 1, 2,
+				(byte)(34163 & 0xFF), (byte)(34163 >> 8), 0, 1, 0, 0,
+				(byte)(34164 & 0xFF), (byte)(34164 >> 8), 0, 1, 0, 0
+			});
+			rpCart.Unpack8();
+			ac75.ProcessPkt(p1, rpCart);
+			List<byte[]> cartOut = DrainOutgoingPackets(p1);
+			int failReceipts = 0;
+			for (int i = 0; i < cartOut.Count; i++)
+			{
+				byte[] raw = cartOut[i];
+				if (raw != null && raw.Length >= 13 && raw[4] == 75 && raw[5] == 4 && raw[12] == 0)
+					failReceipts++;
+			}
+			Assert(failReceipts == 2, "182c [D-07] AC75 sent 2 failure receipts (75,4 result=0) for 2-item failed cart (got " + failReceipts + ")");
+
+			// 182d. [A-13/D-09/E-06] AC71 accepts 34008 Joy Token, blocks duplicate flip start & blocks in battle
+			ClearBag(p1);
+			p1.Inv.AddItem((ushort)34008, 2);
+			AC71 ac71 = new AC71();
+			AC57 ac57 = new AC57();
+			// Ensure no leftover flip session
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 3, 0, 57, 9, 4 });
+			DrainOutgoingPackets(p1);
+			// sub=16 (Flip Card), payMode=2 (token)
+			RecievePacket rpFlip1 = new RecievePacket(new byte[] { 244, 68, 3, 0, 71, 16, 2 });
+			rpFlip1.Unpack8();
+			ac71.ProcessPkt(p1, rpFlip1);
+			Assert(CountItem(p1, 34008) == 1, "182d [A-13] AC71 flip start deducted 1x 34008 Joy Token");
+
+			// Duplicate flip start must NOT deduct another token and must emit 71,16,2
+			DrainOutgoingPackets(p1);
+			RecievePacket rpFlipDup = new RecievePacket(new byte[] { 244, 68, 3, 0, 71, 16, 2 });
+			rpFlipDup.Unpack8();
+			ac71.ProcessPkt(p1, rpFlipDup);
+			List<byte[]> dupStartOut = DrainOutgoingPackets(p1);
+			bool has71_16_2 = dupStartOut.Exists(delegate(byte[] b) { return b != null && b.Length >= 7 && b[4] == 71 && b[5] == 16 && b[6] == 2; });
+			Assert(CountItem(p1, 34008) == 1 && has71_16_2,
+				"182d [E-06] AC71 blocked duplicate flip start without double-charging and sent 71,16,2");
+
+			// Invalid cardIdx (>= 9) via AC 57,9,3 must emit AC 20,8 unlock
+			DrainOutgoingPackets(p1);
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 99 });
+			Assert(HasAC20Unlock8(DrainOutgoingPackets(p1)),
+				"182d [D-09] AC57/AC71 invalid cardIdx emitted AC 20,8 unlock");
+
+			// Busy battle guard blocks flip card action with AC 20,8
+			p1.MyBattle = new Game.Battle.BattleScene(BattleRole.Defending, null);
+			DrainOutgoingPackets(p1);
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 4, 0, 57, 9, 3, 1 });
+			Assert(HasAC20Unlock8(DrainOutgoingPackets(p1)),
+				"182d [D-04] AC57/AC71 blocked flip action during active battle with AC 20,8");
+			p1.MyBattle = null;
+
+			// Finish session cleanly (close via AC 57,9,4)
+			DispatchRawAC57(ac57, p1, new byte[] { 244, 68, 3, 0, 57, 9, 4 });
+		}
+		finally
+		{
+			Player.IsInBattleChecker = prevBattleChecker;
+			Player.IsInTradeChecker = prevTradeChecker;
+			p1.MyBattle = null;
+			MallBoxHelper.ClearPlayerState(p1.CharID);
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			if (p1.UserAcc != null) p1.UserAcc.IM = prevIM;
+			p1.CurMap = prevMap;
+			p1.PeaceRamenUntilUtc = DateTime.MinValue;
+			ClearBag(p1);
+			ClearAllPets(p1);
 			DrainOutgoingPackets(p1);
 		}
 	}

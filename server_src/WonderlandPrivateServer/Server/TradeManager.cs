@@ -241,6 +241,10 @@ namespace Server
 			}
 			List<TradeOfferItem> validated = new List<TradeOfferItem>();
 			List<byte> damages = new List<byte>();
+			List<ushort> socketIds = new List<ushort>();
+			List<byte> forges = new List<byte>();
+			List<byte> bombIds = new List<byte>();
+			List<ushort> sewIds = new List<ushort>();
 			Player otherPlayer = null;
 			lock (_sync)
 			{
@@ -312,6 +316,10 @@ namespace Server
 						oi.Qty = qty;
 						validated.Add(oi);
 						damages.Add(inv.Damage);
+						socketIds.Add(inv.SocketID);
+						forges.Add(inv.Forge);
+						bombIds.Add(inv.BombID);
+						sewIds.Add(inv.SewID);
 					}
 				}
 				mine.Gold = gold;
@@ -335,7 +343,17 @@ namespace Server
 					offerPkt.Pack16(validated[i].ItemID);
 					offerPkt.Pack8(validated[i].Qty);
 					offerPkt.Pack8(damages[i]);
-					for (int z = 0; z < 26; z++) offerPkt.Pack8(0);
+					// 26B tail matching Inventory.GetAC23_5: [8..9]=SocketID, [18]=Forge, [19]=BombID, [20..21]=SewID
+					byte[] tail = new byte[26];
+					ushort sock = socketIds[i];
+					tail[8] = (byte)(sock & 0xFF);
+					tail[9] = (byte)((sock >> 8) & 0xFF);
+					tail[18] = forges[i];
+					tail[19] = bombIds[i];
+					ushort sew = sewIds[i];
+					tail[20] = (byte)(sew & 0xFF);
+					tail[21] = (byte)((sew >> 8) & 0xFF);
+					offerPkt.PackArray(tail);
 				}
 				otherPlayer.Send(offerPkt);
 			}

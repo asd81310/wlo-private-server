@@ -847,7 +847,7 @@ static partial class Phase4Tests
 		p1.SendPetEquipLogin(pet.Slot, 22166, 0, 10, 0, 61044, 0);
 		List<byte[]> eqPkts = DrainOutgoingPackets(p1);
 		byte[] rawEq = (eqPkts.Count > 0) ? eqPkts[0] : null;
-		Assert(rawEq != null && rawEq.Length >= 14 && rawEq[4] == 23 && rawEq[5] == 24 && rawEq[10] == 10 &&
+		Assert(rawEq != null && rawEq.Length >= 27 && rawEq[4] == 23 && rawEq[5] == 24 && rawEq[22] == 10 &&
 			(ushort)(rawEq[12] | (rawEq[13] << 8)) == 61044,
 			"110c AC 23,24 EquipLogin packet encodes Forge=10 and SocketID=61044");
 

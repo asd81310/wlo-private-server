@@ -213,6 +213,11 @@
 - **雙擊卡片開窗（C→S `23, 133, 1, bagSlot(1), cardItemId(2 LE), cachedVer(1)`，`FUN_005e1f8c`）**：
   - S→C `23, 108, 2, cardCount(2)=1, cardItemId(2), version(1)=1, choiceCount(1), [rewardItemId(2), rewardQty(1)]*N`（`FUN_005e2894` 寫入 `Data\Gec.Dat` 選單）
   - S→C `23, 108, 4, bagSlot(1)`（開啟官方自選視窗）
+
+### `AC = 23` 潛能介面還原確認（`sub=130 (0x82)`，`aLogin.exe 0x005da660 / 0x005daa93`）
+- **寵物潛能還原確認（C→S `23, 130, bagSlot(1), target(1)`）**：
+  - 客戶端潛能介面點選 `34351 潛能還原丸` 並按確定後送出 `AC 23, 130`（非激發丸用的 `sub=126`）；`AC23.cs` 與 `case 126:` 共用 `RecvUsePotentialPill`。
+  - 主角可直接在背包雙擊 `34351`（走 `AC 23, 15, slot, 1, 0`）還原潛能，S→C `AC 23, 213 (1, target, newPotential)`（`FUN_005d8c04`）原生支援 `target=0`（主角）與 `1..4`（夥伴）。
 - **確認兌換（C→S `23, 133, 2, bagSlot(1), useQty(1), choiceIdx(1), rewardItemId(2 LE)`，`0x005e26e1`）**：
   - 扣 `useQty` 張兌換卡、發放 `rewardItemId × (rewardQty × useQty)`，回送 S→C `23, 108, 3, cardItemId(2), useQty(1), rewardItemId(2), rewardQtyPerCard(1)`（顯示兌換完成訊息）。
 

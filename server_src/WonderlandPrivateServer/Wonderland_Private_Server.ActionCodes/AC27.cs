@@ -59,6 +59,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (p.GetPtr() >= p.Count)
 			{
+				r.Send(Tools.FromFormat("bb", 20, 8));
 				return;
 			}
 			switch (p.Unpack8())
@@ -71,6 +72,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				break;
 				default:
 					PacketTrace.Unhandled(r, p, "AC27 switch has no case for this sub");
+					r.Send(Tools.FromFormat("bb", 20, 8));
 					break;
 			}
 		}
@@ -78,8 +80,8 @@ namespace Wonderland_Private_Server.ActionCodes
 		private static bool IsPlayerInBattle(Player r)
 		{
 			if (r == null) return true;
-			if (r.MyBattle != null) return true;
-			if (r.CharID > 0 && BattleManager.IsInBattle(r.CharID)) return true;
+			if (r.IsInActiveBattle() || r.IsInActiveTrade()) return true;
+			if (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))) return true;
 			return false;
 		}
 

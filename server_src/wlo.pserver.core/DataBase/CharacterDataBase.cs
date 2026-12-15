@@ -188,7 +188,7 @@ namespace DataBase
 		{
 			if (ID == 0) return;
 			DbParam cidParam = new DbParam("@cid", ID);
-			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "chartentitems", "charquest", "charunlocks", "charskills", "charpets" };
+			string[] tables = new string[] { "characters", "stats", "inventory", "charactersextdata", "chartent", "chartentitems", "chartentstorage", "charquest", "charunlocks", "charskills", "charpets", "charpetstorage" };
 			foreach (string tbl in tables)
 			{
 				try
@@ -767,7 +767,14 @@ namespace DataBase
 			return list;
 		}
 
+		public static Action<Player> OnSessionEvicted;
+
 		public void FlushAndReplaceOnline(Player newPlayer)
+		{
+			FlushAndReplaceOnline(newPlayer, OnSessionEvicted);
+		}
+
+		public void FlushAndReplaceOnline(Player newPlayer, Action<Player> onEvicted)
 		{
 			if (newPlayer == null || newPlayer.CharID == 0) return;
 			Player existingPlayer = null;
@@ -792,6 +799,16 @@ namespace DataBase
 				catch (Exception ex)
 				{
 					DebugSystem.Write(new ExceptionData(ex, ExceptionSeverity.Error, "FlushAndReplaceOnline", "CharacterDataBase.cs", 0));
+				}
+				if (onEvicted != null)
+				{
+					try
+					{
+						onEvicted(existingPlayer);
+					}
+					catch
+					{
+					}
 				}
 				try
 				{

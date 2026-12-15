@@ -252,6 +252,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				RecvUseExchangeTicket(r, p);
 				break;
 			case 126:
+			case 130:
 				RecvUsePotentialPill(r, p);
 				break;
 			case 133:
@@ -343,18 +344,21 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (evGroundItem == null || evGroundItem.itemID == 0)
 				{
 					Log(string.Format("[{0}] Recv2 clickID={1} map={2} flag={3} -> no grounditem, ignore", DateTime.Now.ToString("HH:mm:ss"), b, num, b2));
+					SendUnlock15(p);
 					return;
 				}
 				string gKey = num + ":" + evGroundItem.clickId;
 				DateTime readyAt;
 				if (_groundRespawn.TryGetValue(gKey, out readyAt) && DateTime.Now < readyAt)
 				{
+					SendUnlock15(p);
 					return;
 				}
 				int added = p.Inv.AddItem((ushort)evGroundItem.itemID, 1);
 				if (added <= 0)
 				{
 					Log(string.Format("[{0}] Recv2 clickID={1} map={2} -> inv full, reject itemID={3}", DateTime.Now.ToString("HH:mm:ss"), evGroundItem.clickId, num, evGroundItem.itemID));
+					SendUnlock15(p);
 					return;
 				}
 				int respawnSec = Math.Max(30, (int)evGroundItem.respawn);
@@ -488,7 +492,7 @@ namespace Wonderland_Private_Server.ActionCodes
 		private static bool IsForgeScroll(InvItem it)
 		{
 			if (it == null || it.ItemID == 0) return false;
-			if (it.ItemID == 34238 || it.ItemID == 34239 || it.ItemID == 34247) return true;
+			if (it.ItemID == 34238 || it.ItemID == 34239 || it.ItemID == 34246 || it.ItemID == 34247) return true;
 			string nm = it.Name ?? "";
 			return nm.IndexOf("鍛造卷", StringComparison.Ordinal) >= 0 || nm.IndexOf("鍛造捲", StringComparison.Ordinal) >= 0;
 		}
@@ -500,17 +504,19 @@ namespace Wonderland_Private_Server.ActionCodes
 			InvItem b = p.Inv[slotB];
 			if (a == null || b == null || a.ItemID == 0 || b.ItemID == 0 || a.Ammt == 0 || b.Ammt == 0) return false;
 
-			// 1. Un-socketing: 34155 (拆卸小鉗子) + Equipment with SocketID != 0
-			if (a.ItemID == 34155 || b.ItemID == 34155)
+			// 1. Un-socketing: 34152 (拆卸鉗子) / 34155 (拆卸小鉗子) + Equipment with SocketID != 0
+			bool aPlier = (a.ItemID == 34155 || a.ItemID == 34152);
+			bool bPlier = (b.ItemID == 34155 || b.ItemID == 34152);
+			if (aPlier || bPlier)
 			{
-				byte plierSlot = (a.ItemID == 34155) ? slotA : slotB;
-				byte eqSlot = (a.ItemID == 34155) ? slotB : slotA;
+				byte plierSlot = aPlier ? slotA : slotB;
+				byte eqSlot = aPlier ? slotB : slotA;
 				InvItem plier = p.Inv[plierSlot];
 				InvItem eq = p.Inv[eqSlot];
-				if (plier == null || plier.ItemID != 34155 || plier.Ammt == 0 || eq == null || eq.Ammt == 0 || (byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6 || eq.SocketID == 0)
+				if (plier == null || (plier.ItemID != 34155 && plier.ItemID != 34152) || plier.Ammt == 0 || eq == null || eq.Ammt == 0 || (byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6 || eq.SocketID == 0)
 				{
 					SendCompoundReject(p, true);
-					SendChatNotice(p, "[煉金] 請放入已鑲嵌寶石的裝備與拆卸小鉗子");
+					SendChatNotice(p, "[煉金] 請放入已鑲嵌寶石的裝備與拆卸鉗子／拆卸小鉗子");
 					return true;
 				}
 				List<KeyValuePair<ushort, int>> gemBatch = new List<KeyValuePair<ushort, int>>(1);
@@ -626,6 +632,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					successPct = 70; successDelta = 1; failDelta = 0;
 				}
+				else if (scroll.ItemID == 34246 || scrollName.IndexOf("權天使", StringComparison.Ordinal) >= 0)
+				{
+					successPct = 60; successDelta = 1; failDelta = 0;
+				}
 				else if (scroll.ItemID == 34247 || scrollName.IndexOf("小惡魔", StringComparison.Ordinal) >= 0)
 				{
 					successPct = 50; successDelta = 2; failDelta = -1;
@@ -722,42 +732,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				return true;
 			}
 
-			// 6. Weapon Mold (34170): Weapon (Wear_At == 3) + 34170
-			if ((aEq && b.ItemID == 34170) || (bEq && a.ItemID == 34170))
-			{
-				byte eqSlot = aEq ? slotA : slotB;
-				byte moldSlot = aEq ? slotB : slotA;
-				InvItem eq = p.Inv[eqSlot];
-				InvItem mold = p.Inv[moldSlot];
-				if (eq == null || mold == null || eq.Ammt == 0 || mold.Ammt == 0 || (byte)eq.Wear_At != 3)
-				{
-					SendCompoundReject(p, true);
-					SendChatNotice(p, "[武器鑄模] 僅限對武器裝備使用！");
-					return true;
-				}
-				if (eq.Forge >= MallBoxHelper.WeaponMoldMaxForge)
-				{
-					SendCompoundReject(p, true);
-					SendChatNotice(p, string.Format("[武器鑄模] 該武器已達鑄模安全強化上限 (+{0})，無法繼續強化！", MallBoxHelper.WeaponMoldMaxForge));
-					return true;
-				}
-				ushort eqItemId = eq.ItemID;
-				string eqName = !string.IsNullOrEmpty(eq.Name) ? eq.Name : eqItemId.ToString();
-				if (p.Inv.RemoveItem(moldSlot, 1, true) == null)
-				{
-					SendCompoundReject(p, true);
-					return true;
-				}
-				eq.Damage = 0;
-				eq.Forge = (byte)(eq.Forge + 1);
-				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
-				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
-				p.Send8_1(false);
-				PersistPlayer(p);
-				SendChatNotice(p, string.Format("[武器鑄模] 強化成功！{0} 耐久已修復且鍛造提升至 +{1}。", eqName, eq.Forge));
-				return true;
-			}
-
 			return false;
 		}
 
@@ -765,12 +739,14 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			byte[] slots = new byte[] { slotA, slotB, slotC };
 			int kitIndex = -1;
+			ushort kitItemId = 0;
 			for (int i = 0; i < 3; i++)
 			{
 				InvItem it = p.Inv[slots[i]];
-				if (it != null && it.ItemID == 34167 && it.Ammt > 0)
+				if (it != null && (it.ItemID == 34167 || it.ItemID == 34170) && it.Ammt > 0)
 				{
 					kitIndex = i;
+					kitItemId = it.ItemID;
 					break;
 				}
 			}
@@ -778,6 +754,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return false;
 			}
+			bool isWeaponMold = (kitItemId == 34170);
 			byte kitSlot = slots[kitIndex];
 			byte baseSlot = 0;
 			byte lookSlot = 0;
@@ -789,12 +766,25 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			InvItem baseItem = p.Inv[baseSlot];
 			InvItem lookItem = p.Inv[lookSlot];
-			if (!MallBoxHelper.IsWearableEquipment(baseItem) || !MallBoxHelper.IsWearableEquipment(lookItem) ||
-				baseItem.Wear_At != lookItem.Wear_At)
+			if (isWeaponMold)
 			{
-				SendCompoundReject(p, true);
-				SendChatNotice(p, "[針線包] 外觀縫合需要兩件同部位可穿戴裝備（第1件保留數值、第2件作為外觀素材）！");
-				return true;
+				if (!MallBoxHelper.IsWearableEquipment(baseItem) || !MallBoxHelper.IsWearableEquipment(lookItem) ||
+					(byte)baseItem.Wear_At != 3 || (byte)lookItem.Wear_At != 3 || baseItem.Type != lookItem.Type)
+				{
+					SendCompoundReject(p, true);
+					SendChatNotice(p, "[武器鑄模] 武器外觀縫合需要兩把同類型的武器（第1把保留數值、第2把作為外觀素材）！");
+					return true;
+				}
+			}
+			else
+			{
+				if (!MallBoxHelper.IsWearableEquipment(baseItem) || !MallBoxHelper.IsWearableEquipment(lookItem) ||
+					baseItem.Wear_At != lookItem.Wear_At)
+				{
+					SendCompoundReject(p, true);
+					SendChatNotice(p, "[針線包] 外觀縫合需要兩件同部位可穿戴裝備（第1件保留數值、第2件作為外觀素材）！");
+					return true;
+				}
 			}
 			ushort baseItemId = baseItem.ItemID;
 			ushort lookItemId = lookItem.ItemID;
@@ -807,7 +797,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (p.Inv.RemoveItem(lookSlot, 1, true) == null)
 			{
-				p.Inv.AddItem(34167, 1);
+				p.Inv.AddItem(kitItemId, 1);
 				SendCompoundReject(p, true);
 				return true;
 			}
@@ -815,7 +805,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			byte newBaseSlot = p.Inv.SendSlotRefresh(baseSlot);
 			p.Send(Tools.FromFormat("bbWbb", 23, 13, baseItemId, (byte)1, newBaseSlot));
 			PersistPlayer(p);
-			SendChatNotice(p, string.Format("[針線包] 外觀縫合成功！{0} 已套用 {1} 的外觀（保留原數值）。", baseName, lookName));
+			string tag = isWeaponMold ? "[武器鑄模]" : "[針線包]";
+			SendChatNotice(p, string.Format("{0} 外觀縫合成功！{1} 已套用 {2} 的外觀（保留原數值）。", tag, baseName, lookName));
 			return true;
 		}
 
@@ -996,7 +987,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			ushort resultId = (compounded && compResult != null) ? compResult.ResultItemId : (ushort)0;
 			if (!compounded || resultId == 0)
 			{
-				p.Send(Tools.FromFormat("bb", 23, 13));
+				SendCompoundReject(p, true);
 				SendChatNotice(p, "[煉金] 這組材料無法合成");
 				Log(string.Format("[{0}] Compound no-match char={1} inputs={2} reason={3}",
 					DateTime.Now.ToString("HH:mm:ss"), p.CharID, inputs.Count,
@@ -1019,7 +1010,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				outBatch.Add(new KeyValuePair<ushort, int>(resultId, 1));
 				if (!p.Inv.CanAddBatch(outBatch))
 				{
-					p.Send(Tools.FromFormat("bb", 23, 13));
+					SendCompoundReject(p, true);
 					SendChatNotice(p, "[煉金] 背包空間不足，無法合成");
 					return false;
 				}
@@ -1054,7 +1045,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					p.Inv.AddItem(consumed[i], 0, true);
 				}
-				p.Send(Tools.FromFormat("bb", 23, 13));
+				SendCompoundReject(p, true);
 				SendChatNotice(p, "[煉金] 背包空間不足，無法合成");
 				return false;
 			}

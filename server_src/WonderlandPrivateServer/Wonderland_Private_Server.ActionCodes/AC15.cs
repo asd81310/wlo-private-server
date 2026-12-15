@@ -160,6 +160,12 @@ namespace Wonderland_Private_Server.ActionCodes
 					if (!IsValidPetName(newName)) return;
 					pet.Name = newName;
 					p.SavePetsNow();
+					SendPacket renamePkt = new SendPacket(17652);
+					renamePkt.Pack8(15);
+					renamePkt.Pack8(6);
+					renamePkt.Pack8(slot);
+					renamePkt.PackString(newName);
+					p.Send(renamePkt);
 				}
 				else if (sub == 9)
 				{

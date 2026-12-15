@@ -82,8 +82,8 @@ namespace Wonderland_Private_Server.ActionCodes
 		private static bool IsPlayerInBattle(Player r)
 		{
 			if (r == null) return true;
-			if (r.MyBattle != null) return true;
-			if (r.CharID > 0 && BattleManager.IsInBattle(r.CharID)) return true;
+			if (r.IsInActiveBattle() || r.IsInActiveTrade()) return true;
+			if (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))) return true;
 			return false;
 		}
 
@@ -132,6 +132,11 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			if (r == null || p == null)
 			{
+				return;
+			}
+			if (IsPlayerInBattle(r))
+			{
+				SendPetStorageUnlock(r);
 				return;
 			}
 			byte sub = 0;

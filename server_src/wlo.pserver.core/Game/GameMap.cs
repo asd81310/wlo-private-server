@@ -317,6 +317,38 @@ namespace Game
 			}
 		}
 
+		private static void SendPlayerAppearanceExtras(Player receiver, Player target)
+		{
+			if (receiver == null || target == null || receiver.isDisconnected()) return;
+			if (target.ActiveVehicleId != 0)
+			{
+				SendPacket vehPkt = new SendPacket(17652);
+				vehPkt.Pack8(15);
+				vehPkt.Pack8(10);
+				vehPkt.Pack8(target.ActiveVehicleSlot);
+				vehPkt.Pack32(target.CharID);
+				vehPkt.Pack16(target.ActiveVehicleId);
+				receiver.Send(vehPkt);
+			}
+			else if (target.MountedPetSlot != 0)
+			{
+				PetData mp = target.GetPet(target.MountedPetSlot);
+				if (mp != null && mp.NpcID > 0)
+				{
+					SendPacket mpPkt = target.BuildMountPetPacket(target.MountedPetSlot, mp.NpcID);
+					if (mpPkt != null) receiver.Send(mpPkt);
+				}
+			}
+			if (target.ActivePetSlot != 0 && target.MountedPetSlot != target.ActivePetSlot)
+			{
+				PetData ap = target.GetActivePet();
+				if (ap != null && ap.NpcID > 0)
+				{
+					receiver.Send(Network.Packets.PetPackets.Add(target.CharID, ap));
+				}
+			}
+		}
+
 		public virtual void Warp_In(TeleportType teletype, Player src, WarpData from = null, byte portalID = 0)
 		{
 			DebugSystem.Write(DebugItemType.Info_Heavy, "{0} warping into {1}", src.CharName, MapName);
@@ -397,6 +429,8 @@ namespace Game
 					sendPacket.Pack32(item.CharID);
 					sendPacket.PackArray(item.Worn_Equips);
 					src.Send(sendPacket);
+					SendPlayerAppearanceExtras(item, src);
+					SendPlayerAppearanceExtras(src, item);
 				}
 			}
 			SendMapInfo(src);

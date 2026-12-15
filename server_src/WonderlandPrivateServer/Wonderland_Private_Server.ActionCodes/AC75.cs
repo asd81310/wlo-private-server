@@ -812,6 +812,16 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bb", 20, 8));
 				return;
 			}
+			List<RawCartRow> rawRows = new List<RawCartRow>(b);
+			for (int i = 0; i < b; i++)
+			{
+				RawCartRow row = new RawCartRow();
+				row.ItemID = p.Unpack16();
+				row.Category = p.Unpack8();
+				row.Qty = p.Unpack8();
+				row.Order = p.Unpack16();
+				rawRows.Add(row);
+			}
 			if (IsPlayerBusy(r))
 			{
 				try
@@ -821,22 +831,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				catch
 				{
 				}
-				for (int i = 0; i < b; i++)
-				{
-					ushort rItem = p.Unpack16();
-					byte rCat = p.Unpack8();
-					byte rQty = p.Unpack8();
-					ushort rOrder = p.Unpack16();
-					SendPacket failPkt = new SendPacket(17652);
-					failPkt.Pack8(75);
-					failPkt.Pack8(4);
-					failPkt.Pack16(rItem);
-					failPkt.Pack8(rCat);
-					failPkt.Pack8(rQty);
-					failPkt.Pack16(rOrder);
-					failPkt.Pack8(0);
-					r.Send(failPkt);
-				}
+				SendRawFailReceipts(r, rawRows);
 				SendMallNotice(r, "[商城] 戰鬥或交易中無法購買商城商品！");
 				SendBalance(r);
 				r.Send(Tools.FromFormat("bb", 20, 8));
@@ -845,12 +840,13 @@ namespace Wonderland_Private_Server.ActionCodes
 			List<Tuple<MallItem, byte>> list = new List<Tuple<MallItem, byte>>();
 			long num = 0L;
 			MallItem[] mallItems = MallItems ?? DefaultMallItems;
-			for (int i = 0; i < b; i++)
+			for (int i = 0; i < rawRows.Count; i++)
 			{
-				ushort num2 = p.Unpack16();
-				byte b2 = p.Unpack8();
-				byte b3 = p.Unpack8();
-				ushort num3 = p.Unpack16();
+				RawCartRow row = rawRows[i];
+				ushort num2 = row.ItemID;
+				byte b2 = row.Category;
+				byte b3 = row.Qty;
+				ushort num3 = row.Order;
 				MallItem mallItem = null;
 				foreach (MallItem mallItem2 in mallItems)
 				{
@@ -869,22 +865,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					catch
 					{
 					}
-					if (list.Count > 0)
-					{
-						Receipt(r, list, false);
-					}
-					else
-					{
-						SendPacket failPkt = new SendPacket(17652);
-						failPkt.Pack8(75);
-						failPkt.Pack8(4);
-						failPkt.Pack16(num2);
-						failPkt.Pack8(b2);
-						failPkt.Pack8(b3);
-						failPkt.Pack16(num3);
-						failPkt.Pack8(0);
-						r.Send(failPkt);
-					}
+					SendRawFailReceipts(r, rawRows);
 					SendBalance(r);
 					return;
 				}
@@ -898,7 +879,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (unitCost < 0L || lineCost < 0L || num > long.MaxValue - lineCost)
 				{
 					SendMallNotice(r, "[商城] 商品總價異常，無法購買！");
-					Receipt(r, list, false);
+					SendRawFailReceipts(r, rawRows);
 					SendBalance(r);
 					return;
 				}
@@ -986,7 +967,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				catch
 				{
 				}
-				Receipt(r, list, false);
+				SendRawFailReceipts(r, rawRows);
+				SendBalance(r);
 				return;
 			}
 			try
@@ -1061,6 +1043,32 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			Receipt(r, list, true);
 			SendBalance(r);
+		}
+
+		private struct RawCartRow
+		{
+			public ushort ItemID;
+			public byte Category;
+			public byte Qty;
+			public ushort Order;
+		}
+
+		private static void SendRawFailReceipts(Player r, List<RawCartRow> rawRows)
+		{
+			if (r == null || rawRows == null) return;
+			for (int i = 0; i < rawRows.Count; i++)
+			{
+				RawCartRow row = rawRows[i];
+				SendPacket failPkt = new SendPacket(17652);
+				failPkt.Pack8(75);
+				failPkt.Pack8(4);
+				failPkt.Pack16(row.ItemID);
+				failPkt.Pack8(row.Category);
+				failPkt.Pack8(row.Qty);
+				failPkt.Pack16(row.Order);
+				failPkt.Pack8(0);
+				r.Send(failPkt);
+			}
 		}
 
 		private void Receipt(Player r, List<Tuple<MallItem, byte>> cart, bool success)

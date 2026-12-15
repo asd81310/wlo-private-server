@@ -2093,9 +2093,10 @@ static partial class Phase4Tests
 			Assert(p1.SkillPoints == spBefore + 50, "AC79 sub=1 granted +50 SkillPoints");
 			Assert(p1.TotalExp == 0L && p1.CurExp == 0, "AC79 sub=1 reset TotalExp/CurExp to 0");
 			Assert(dirtyCount > dirtyBeforeReborn, "AC79 sub=1 triggered OnPlayerDirty persistence");
-			bool sawCharData = rebornPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 5 && b[4] == 3; });
-			Assert(hasAcSub(rebornPkts, 8, 1) && hasAcSub(rebornPkts, 5, 3) && sawCharData && hasAcSub(rebornPkts, 2, 2) && hasUnlock208(rebornPkts),
-				"AC79 sub=1 emitted 8,1 + 5,3 + AC3 + chat notice + 20,8");
+			int idx53 = rebornPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 5 && b[5] == 3; });
+			int idx81 = rebornPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 8 && b[5] == 1; });
+			Assert(idx53 >= 0 && idx81 > idx53 && hasAcSub(rebornPkts, 2, 2) && hasUnlock208(rebornPkts),
+				"AC79 sub=1 emitted 5,3 before 8,1 + chat notice + 20,8");
 
 			// Reject duplicate sub=1 reborn
 			ushort spAfterReborn = p1.SkillPoints;
@@ -2132,9 +2133,10 @@ static partial class Phase4Tests
 			Assert(p1.Reborn && p1.Job == RebornJob.Warrior, "AC79 sub=2 changed job to Warrior");
 			Assert(p1.Inv[5].ItemID == 41001 && p1.Inv[5].Ammt == 1, "AC79 sub=2 consumed 1 item from mirrorSlot=5");
 			Assert(dirtyCount > dirtyBeforeMirror, "AC79 sub=2 triggered OnPlayerDirty persistence");
-			bool sawMirrorCharData = mirrorPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 5 && b[4] == 3; });
-			Assert(hasAcSub(mirrorPkts, 23, 9) && hasAcSub(mirrorPkts, 8, 1) && hasAcSub(mirrorPkts, 5, 3) && sawMirrorCharData && hasAcSub(mirrorPkts, 2, 2) && hasUnlock208(mirrorPkts),
-				"AC79 sub=2 emitted 23,9 + 8,1 + 5,3 + AC3 + chat notice + 20,8");
+			int mIdx53 = mirrorPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 5 && b[5] == 3; });
+			int mIdx81 = mirrorPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 8 && b[5] == 1; });
+			Assert(hasAcSub(mirrorPkts, 23, 9) && mIdx53 >= 0 && mIdx81 > mIdx53 && hasAcSub(mirrorPkts, 2, 2) && hasUnlock208(mirrorPkts),
+				"AC79 sub=2 emitted 23,9 + 5,3 before 8,1 + chat notice + 20,8");
 
 			// Battle guard also blocks sub=2 without consuming remaining mirror item
 			p1.MyBattle = new Game.Battle.BattleScene(BattleRole.Defending, null);
@@ -2166,4 +2168,151 @@ static partial class Phase4Tests
 			CleanupAll(cdb, c.Cid1);
 		}
 	}
+
+	public static void T184_Account_Batch4_DbSchemaCapsAndCleanupSafety(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 184] Batch 4 DB Schema Caps (E-01/E-02/E-03), Tent Reset (E-04), DeleteCharacter (E-07) & Eviction Safety (E-08)");
+		CharacterDataBase cdb = c.Cdb;
+		PhxItemDat itemDat = c.ItemDat;
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint testCid = 998184u;
+
+		object prevCdb = null;
+		Type globalType = typeof(AC63).Assembly.GetType("System.cGlobal");
+		FieldInfo fiCdb = (globalType != null) ? globalType.GetField("gCharacterDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
+		if (fiCdb != null)
+		{
+			prevCdb = fiCdb.GetValue(null);
+			fiCdb.SetValue(null, cdb);
+		}
+
+		try
+		{
+			CleanupAll(cdb, testCid);
+			cdb.VerifySetup();
+
+			// 1. [E-01] Reborn Lv.192+ TotalExp (3,491,147,439 > Int32.MaxValue) round-trip via stats.StatusUp BIGINT
+			Player pHigh = CreateTestPlayer(testCid, "T184BigExp", itemDat);
+			pHigh.Reborn = true;
+			pHigh.Job = RebornJob.Warrior;
+			pHigh.TotalExp = 3491147439L;
+			Assert(cdb.WriteNewPlayer(testCid, pHigh), "T184 WriteNewPlayer created base row");
+			Assert(cdb.WritePlayer(testCid, pHigh, true), "T184 WritePlayer persisted TotalExp=3491147439L without INT overflow");
+			Player pReload = CreateTestPlayer(testCid, "T184Reload", itemDat);
+			Assert(cdb.GetCharacterData(testCid, ref pReload), "T184 GetCharacterData reloaded high-exp character");
+			Assert(pReload.TotalExp == 3491147439L, "T184 [E-01] stats.StatusUp BIGINT preserved TotalExp=3491147439L (got " + pReload.TotalExp + ")");
+
+			// 2. [E-02] chartentitems.slotIdx = 130 & parentSlot = 128 round-trip (SMALLINT)
+			TentItem ti = new TentItem();
+			ti.CopyFrom(new PhxItemInfo { ItemID = 39022 });
+			ti.index = 130;
+			ti.tentX = 120;
+			ti.tentY = 240;
+			ti.tentZ = 10;
+			ti.rotate = 1;
+			ti.floor = 0;
+			ti.parentSlot = 128;
+			ti.Damage = 5;
+			List<TentItem> items = new List<TentItem>();
+			items.Add(ti);
+			pHigh.Tent.Locked = true;
+			pHigh.Tent.Enlarged = true;
+			pHigh.Tent.FloorColor = 39070;
+			pHigh.Tent.LoadItems(items);
+			Dictionary<byte, Dictionary<byte, InvItem>> cabMap = new Dictionary<byte, Dictionary<byte, InvItem>>();
+			Dictionary<byte, InvItem> cabSlots = new Dictionary<byte, InvItem>();
+			InvItem cabItem = new InvItem();
+			cabItem.CopyFrom(new PhxItemInfo { ItemID = 31001 });
+			cabItem.Ammt = 3;
+			cabSlots[1] = cabItem;
+			cabMap[130] = cabSlots;
+			pHigh.Tent.LoadCabinetItems(cabMap);
+			Assert(cdb.SaveTent(testCid, pHigh.Tent), "T184 [E-02] SaveTent persisted slotIdx=130 & parentSlot=128 without TINYINT overflow");
+
+			Tent reloadedTent = new Tent(pReload);
+			Assert(cdb.LoadTent(testCid, reloadedTent), "T184 LoadTent reloaded tent");
+			List<TentItem> loadedItems = reloadedTent.GetItemsSnapshot();
+			Assert(loadedItems.Count == 1 && loadedItems[0].index == 130 && loadedItems[0].parentSlot == 128,
+				"T184 [E-02] chartentitems round-trip preserved slotIdx=130 & parentSlot=128");
+
+			// 3. [E-03] 6 fully forged/bombed/socketed/sewn pet equips (> 128 chars) in charpets & charpetstorage
+			PetData fullPet = new PetData();
+			fullPet.Slot = 1;
+			fullPet.NpcID = 14162;
+			fullPet.Name = "T184Pet";
+			fullPet.Level = 50;
+			fullPet.EnsureArrays();
+			for (int eq = 0; eq < 6; eq++)
+			{
+				fullPet.EquipIds[eq] = (ushort)(22160 + eq);
+				fullPet.EquipDamages[eq] = (byte)(10 + eq);
+				fullPet.EquipForges[eq] = (byte)(12 + eq);
+				fullPet.EquipBombIds[eq] = (byte)(1 + eq);
+				fullPet.EquipSockets[eq] = (ushort)(61040 + eq);
+				fullPet.EquipSewIds[eq] = (ushort)(22990 + eq);
+			}
+			string serEq = fullPet.SerializeEquips();
+			Assert(serEq.Length > 128, "T184 [E-03] serialized 6 full pet equips exceeds legacy VARCHAR(128) (len=" + serEq.Length + ")");
+			List<PetData> petList = new List<PetData>();
+			petList.Add(fullPet);
+			Assert(cdb.SavePets(testCid, petList), "T184 [E-03] SavePets persisted >128 char equips");
+			List<PetData> loadedPets = cdb.LoadPets(testCid);
+			Assert(loadedPets != null && loadedPets.Count == 1
+				&& loadedPets[0].EquipIds[5] == 22165
+				&& loadedPets[0].EquipForges[5] == 17
+				&& loadedPets[0].EquipBombIds[5] == 6
+				&& loadedPets[0].EquipSockets[5] == 61045
+				&& loadedPets[0].EquipSewIds[5] == 22995,
+				"T184 [E-03] charpets.equips VARCHAR(512) preserved all 6 slots without truncation");
+
+			PetData[] storArr = new PetData[CharacterDataBase.PetStorageMaxSlots];
+			storArr[0] = fullPet;
+			Assert(cdb.SavePetStorage(testCid, storArr), "T184 [E-03] SavePetStorage persisted >128 char equips");
+			PetData[] loadedStor = cdb.LoadPetStorage(testCid);
+			Assert(loadedStor != null && loadedStor[0] != null && loadedStor[0].EquipSewIds[5] == 22995,
+				"T184 [E-03] charpetstorage.equips VARCHAR(512) preserved all 6 slots without truncation");
+
+			// 4. [E-04] Tent.ResetToDefaults() prevents cross-character pollution
+			reloadedTent.ResetToDefaults();
+			Assert(!reloadedTent.Locked && !reloadedTent.Enlarged && reloadedTent.FloorColor == 39062
+				&& reloadedTent.GetItemsSnapshot().Count == 0 && reloadedTent.GetCabinetSnapshot().Count == 0,
+				"T184 [E-04] Tent.ResetToDefaults() reset flags, colors, items, and cabinets");
+
+			// 5. [E-07] DeleteCharacter cleans chartentstorage and charpetstorage
+			cdb.DeleteCharacter(testCid);
+			DataTable dtTentStor = cdb.GetDataTable("SELECT * FROM chartentstorage WHERE charID = " + testCid + ";");
+			DataTable dtPetStor = cdb.GetDataTable("SELECT * FROM charpetstorage WHERE charID = " + testCid + ";");
+			Assert((dtTentStor == null || dtTentStor.Rows.Count == 0) && (dtPetStor == null || dtPetStor.Rows.Count == 0),
+				"T184 [E-07] DeleteCharacter removed chartentstorage and charpetstorage rows");
+
+			// 6. [E-08] CleanupDisconnectedPlayer on evicted old instance does NOT kill new online instance or broadcast offline
+			Player oldSess = CreateTestPlayer(testCid, "T184Old", itemDat);
+			Player newSess = CreateTestPlayer(testCid, "T184New", itemDat);
+			cdb.OnCharacterJoin(newSess);
+			p2.AddFriend(testCid);
+			DrainOutgoingPackets(p2);
+			AC31.GetStorageSnapshot(testCid);
+
+			WorldServer.CleanupDisconnectedPlayer(oldSess);
+			Assert(object.ReferenceEquals(cdb.GetOnlinePlayer(testCid), newSess),
+				"T184 [E-08] CleanupDisconnectedPlayer(oldSess) preserved newSess in Characters_Online");
+			List<byte[]> p2Pkts = DrainOutgoingPackets(p2);
+			bool sawSpuriousOffline = p2Pkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 11 && b[4] == 14 && b[5] == 8
+					&& BitConverter.ToUInt32(b, 6) == testCid && b[10] == 0;
+			});
+			Assert(!sawSpuriousOffline, "T184 [E-08] CleanupDisconnectedPlayer(oldSess) did NOT broadcast offline AC 14,8 to friend");
+			cdb.OnCharacterLeave(newSess);
+			AC31.CleanupPlayer(testCid);
+			p2.RemoveFriend(testCid);
+		}
+		finally
+		{
+			if (fiCdb != null) fiCdb.SetValue(null, prevCdb);
+			CleanupAll(cdb, testCid);
+		}
+	}
 }
+

@@ -149,12 +149,20 @@ namespace Wonderland_Private_Server.ActionCodes
 			pkt.PackString(name);
 			pkt.Pack8(lv);
 			pkt.Pack8(elem);
+			byte reborn = (friendObj != null && friendObj.Reborn) ? (byte)1 : (byte)0;
+			byte job = (friendObj != null) ? (byte)friendObj.Job : (byte)0;
+			ushort hairColor = (friendObj != null) ? friendObj.HairColor : (ushort)0;
+			ushort skinColor = (friendObj != null) ? friendObj.SkinColor : (ushort)0;
+			ushort clothingColor = (friendObj != null) ? friendObj.ClothingColor : (ushort)0;
+			ushort eyeColor = (friendObj != null) ? friendObj.EyeColor : (ushort)0;
 			pkt.Pack8(body);
 			pkt.Pack8(head);
-			pkt.Pack8(0);
-			pkt.Pack8(0);
-			pkt.Pack32(0u);
-			pkt.Pack32(0u);
+			pkt.Pack8(reborn);
+			pkt.Pack8(job);
+			pkt.Pack16(hairColor);
+			pkt.Pack16(skinColor);
+			pkt.Pack16(clothingColor);
+			pkt.Pack16(eyeColor);
 			p.Send(pkt);
 		}
 

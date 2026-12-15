@@ -14,6 +14,8 @@ namespace Wonderland_Private_Server.ActionCodes
 	public class AC71 : AC
 	{
 		public const ushort PlaygroundTokenItemId = 34007; // 遊樂代幣
+		public const ushort JoyTokenItemId = 34008;        // 歡樂代幣
+		public const ushort ArcadeTokenItemId = 34157;     // 遊樂場代幣
 		public const ushort FallbackPrizeItemId = 32162;   // 披薩 (Item.dat 已知合法回退獎品，同時對應 Gacha1/Gacha2 index 1)
 		public const ushort ClawConsolationItemId = 34138; // 1%經驗藥丸
 		public const int GachaImCost = 15;
@@ -489,6 +491,11 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		public static bool IsPlaygroundTokenItem(ushort itemId)
+		{
+			return itemId == PlaygroundTokenItemId || itemId == JoyTokenItemId || itemId == ArcadeTokenItemId;
+		}
+
 		private static bool TryPay(Player r, byte payMode, int imCost, byte tokenCost)
 		{
 			if (r == null || r.Inv == null || imCost < 0)
@@ -505,7 +512,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				for (byte s = 1; s <= 50; s++)
 				{
 					InvItem it = r.Inv[s];
-					if (it != null && it.ItemID == PlaygroundTokenItemId && it.Ammt > 0)
+					if (it != null && IsPlaygroundTokenItem(it.ItemID) && it.Ammt > 0)
 					{
 						totalTokens += it.Ammt;
 					}
@@ -515,26 +522,27 @@ namespace Wonderland_Private_Server.ActionCodes
 					return false;
 				}
 				int rem = tokenCost;
-				int removedTotal = 0;
+				List<KeyValuePair<ushort, byte>> removedTokens = new List<KeyValuePair<ushort, byte>>();
 				for (byte s = 1; s <= 50 && rem > 0; s++)
 				{
 					InvItem it = r.Inv[s];
-					if (it != null && it.ItemID == PlaygroundTokenItemId && it.Ammt > 0)
+					if (it != null && IsPlaygroundTokenItem(it.ItemID) && it.Ammt > 0)
 					{
+						ushort tokId = it.ItemID;
 						byte take = (byte)Math.Min(rem, (int)it.Ammt);
 						InvItem removed = r.Inv.RemoveItem(s, take, true); // Emits S->C AC 23, 9
-						if (removed != null && removed.ItemID == PlaygroundTokenItemId && removed.Ammt > 0)
+						if (removed != null && removed.ItemID == tokId && removed.Ammt > 0)
 						{
-							removedTotal += removed.Ammt;
+							removedTokens.Add(new KeyValuePair<ushort, byte>(tokId, removed.Ammt));
 							rem -= removed.Ammt;
 						}
 					}
 				}
 				if (rem > 0)
 				{
-					if (removedTotal > 0)
+					for (int ri = 0; ri < removedTokens.Count; ri++)
 					{
-						r.Inv.AddItem(PlaygroundTokenItemId, (byte)Math.Min(removedTotal, 255));
+						r.Inv.AddItem(removedTokens[ri].Key, removedTokens[ri].Value);
 					}
 					return false;
 				}
@@ -839,8 +847,24 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private static void HandleFlipCardStart(Player r, byte payMode)
 		{
+			if (r == null || r.CharID == 0 || IsPlayerBusy(r))
+			{
+				if (r != null)
+				{
+					if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+					r.Send(Tools.FromFormat("bbb", 71, 16, 2));
+				}
+				return;
+			}
+			if (_flipSessions.ContainsKey(r.CharID))
+			{
+				LogDebug(string.Format("AC71 [FLIP-DUP-START] char={0} payMode={1} -> reject without charging", r.CharID, payMode));
+				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
+				r.Send(Tools.FromFormat("bbb", 71, 16, 2));
+				return;
+			}
 			ushort spaceCheckItem = ResolveSafePrizeItemId(FallbackPrizeItemId);
-			if (r.CharID == 0 || !HasSpaceForOne(r, spaceCheckItem))
+			if (!HasSpaceForOne(r, spaceCheckItem))
 			{
 				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
 				r.Send(Tools.FromFormat("bbb", 71, 16, 2));
@@ -907,6 +931,11 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return;
 			}
+			if (IsPlayerBusy(r))
+			{
+				r.Send(Tools.FromFormat("bb", 20, 8));
+				return;
+			}
 			FlipCardSession session = null;
 			bool hasSession = (r.CharID > 0) && _flipSessions.TryGetValue(r.CharID, out session) && session != null;
 
@@ -954,6 +983,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				if (!hasCardIdx || cardIdx < 1 || cardIdx > 8)
 				{
+					r.Send(Tools.FromFormat("bb", 20, 8));
 					return;
 				}
 
@@ -962,14 +992,17 @@ namespace Wonderland_Private_Server.ActionCodes
 				byte finalPairs = 0;
 				byte payMode = 0;
 				bool finished = false;
+				bool rejected = false;
 				byte[] boardSnapshot = null;
 
 				lock (session.SyncRoot)
 				{
 					if (session.FlipCount >= 4 || session.Flipped[cardIdx])
 					{
-						return;
+						rejected = true;
 					}
+					else
+					{
 					session.Flipped[cardIdx] = true;
 					session.FlipCount++;
 					iconId = session.Cards[cardIdx];
@@ -1019,6 +1052,12 @@ namespace Wonderland_Private_Server.ActionCodes
 							boardSnapshot[i] = session.Cards[i + 1];
 						}
 					}
+					}
+				}
+				if (rejected)
+				{
+					r.Send(Tools.FromFormat("bb", 20, 8));
+					return;
 				}
 
 				// S->C 57, 9, 3, cardIdx, iconId, flipCount (6 bytes payload)

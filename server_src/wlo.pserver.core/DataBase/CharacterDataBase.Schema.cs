@@ -86,7 +86,7 @@ namespace DataBase
 			dictionary7.Add("statIdx", "int/NN");
 			dictionary7.Add("charID", "int");
 			dictionary7.Add("statID", "int");
-			dictionary7.Add("StatusUp", "int");
+			dictionary7.Add("StatusUp", "bigint");
 			dictionary7.Add("potential", "int");
 			DebugSystem.Write("Checking for characters table");
 			while (true)
@@ -666,6 +666,9 @@ namespace DataBase
 								case "int":
 									text3 += "int(11) ";
 									break;
+								case "bigint":
+									text3 += "BIGINT NOT NULL DEFAULT 0 ";
+									break;
 								case "NN":
 									text3 += "NOT NULL ";
 									break;
@@ -694,6 +697,7 @@ namespace DataBase
 									text3 += "TEXT ";
 									break;
 								case "int":
+								case "bigint":
 									text3 += "INTEGER ";
 									break;
 								case "PK":
@@ -738,6 +742,7 @@ namespace DataBase
 				EnsureTentStorageTable();
 				EnsureTimedBuffColumns();
 				EnsureInventoryChargeColumn();
+				EnsureStatsStatusUpBigInt();
 				return;
 			}
 		}
@@ -760,6 +765,7 @@ namespace DataBase
 					{
 						ExecuteNonQuery("ALTER TABLE chartentitems ADD COLUMN damage SMALLINT UNSIGNED NOT NULL DEFAULT 0;");
 					}
+					SchemaMigrator.RunStep(this, true, "017_chartentitems_slot_smallint");
 				}
 				else
 				{
@@ -852,6 +858,10 @@ namespace DataBase
 				{
 					SchemaMigrator.RunStep(this, isMy, "010_charpets_skills");
 				}
+				if (isMy)
+				{
+					SchemaMigrator.RunStep(this, true, "018_charpets_equips_varchar512");
+				}
 				return;
 			}
 			DebugSystem.Write("Setuping up charpets table");
@@ -901,6 +911,15 @@ namespace DataBase
 			if (!existing.Columns.Contains("bankGold"))
 			{
 				SchemaMigrator.RunStep(this, isMy, "014_characters_bank_gold");
+			}
+		}
+
+		public void EnsureStatsStatusUpBigInt()
+		{
+			bool isMy = (ServType == DataBaseTypes.MySQl);
+			if (isMy)
+			{
+				SchemaMigrator.RunStep(this, true, "016_stats_statusup_bigint");
 			}
 		}
 

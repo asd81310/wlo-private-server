@@ -15,6 +15,8 @@ namespace DataBase
 
 		private volatile bool _bankGoldColEnsured;
 
+		private volatile bool _statsStatusUpEnsured;
+
 		private readonly object _statsSchemaLock = new object();
 
 		private static bool TryGetColumnString(DataTable table, DataRow row, string colName, out string value)
@@ -95,6 +97,23 @@ namespace DataBase
 				{
 					EnsureBankGoldColumn();
 					_bankGoldColEnsured = true;
+				}
+				catch
+				{
+				}
+			}
+		}
+
+		private void EnsureStatsStatusUpBigIntOnce()
+		{
+			if (_statsStatusUpEnsured) return;
+			lock (_statsSchemaLock)
+			{
+				if (_statsStatusUpEnsured) return;
+				try
+				{
+					EnsureStatsStatusUpBigInt();
+					_statsStatusUpEnsured = true;
 				}
 				catch
 				{
@@ -213,6 +232,7 @@ namespace DataBase
 		private void SaveStatsInTransaction(uint charID, Player player)
 		{
 			if (charID == 0 || player == null) return;
+			EnsureStatsStatusUpBigIntOnce();
 			List<long[]> stats = player.Stat_toSave;
 			if (stats == null || stats.Count == 0) return;
 

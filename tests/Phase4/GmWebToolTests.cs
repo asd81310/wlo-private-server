@@ -594,4 +594,188 @@ static partial class Phase4Tests
 			SetGlobalField("gCharacterDataBase", prevCdb);
 		}
 	}
+
+	public static void T186_GmWeb_Batch4_LiveSyncAndACBusyGuards(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 186] Batch 4 Send_5_3 Real Stats (C-01), GmWebServer Sync (C-04), Trade/AC14 Extras (C-08/C-10) & AC Busy Guards (D-04/D-08/D-09)");
+		object prevCdb = GetGlobalField("gCharacterDataBase");
+		SetGlobalField("gCharacterDataBase", c.Cdb);
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+
+		try
+		{
+			c.Cdb.OnCharacterJoin(p1);
+			c.Cdb.OnCharacterJoin(p2);
+
+			// 1. [C-01] Character.Send_5_3() encodes real FullAtk/FullDef/FullMatk/FullMdef/FullSpd & SkillPoints
+			p1.SkillPoints = 7;
+			DrainOutgoingPackets(p1);
+			p1.Send_5_3();
+			List<byte[]> s53Pkts = DrainOutgoingPackets(p1);
+			byte[] p53 = s53Pkts.Find(delegate(byte[] b) { return b != null && b.Length >= 75 && b[4] == 5 && b[5] == 3; });
+			Assert(p53 != null, "T186 [C-01] Send_5_3 emitted AC 5,3 packet");
+			int atkInPkt = BitConverter.ToInt32(p53, 38);
+			int defInPkt = BitConverter.ToInt32(p53, 42);
+			Assert(atkInPkt == p1.FullAtk && defInPkt == p1.FullDef,
+				"T186 [C-01] Send_5_3 emitted real FullAtk=" + p1.FullAtk + " and FullDef=" + p1.FullDef + " (got " + atkInPkt + "/" + defInPkt + ")");
+
+			// 2. [C-04] GmWebServer /api/char/stats: reborn/job -> Send_5_3 BEFORE Send8_1(true), potential -> AC 23,213
+			DrainOutgoingPackets(p1);
+			GmApiResponse rStats = GmWebServer.HandleApiRequest("POST", "/api/char/stats",
+				"{\"charId\":" + cid1 + ",\"reborn\":true,\"job\":1,\"potential\":9}");
+			Assert(rStats != null && rStats.StatusCode == 200, "T186 [C-04] /api/char/stats returned 200");
+			List<byte[]> gmStatPkts = DrainOutgoingPackets(p1);
+			int i53 = gmStatPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 5 && b[5] == 3; });
+			int i81 = gmStatPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 8 && b[5] == 1; });
+			bool sawPot = gmStatPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 213 && b[8] == 9; });
+			Assert(i53 >= 0 && i81 > i53 && sawPot,
+				"T186 [C-04] /api/char/stats emitted 5,3 before 8,1 and 23,213 potential=9");
+
+			// 3. [C-04] GmWebServer /api/char/quest/set emits AC 24 sync packet
+			DrainOutgoingPackets(p1);
+			GmApiResponse rQuest = GmWebServer.HandleApiRequest("POST", "/api/char/quest/set",
+				"{\"charId\":" + cid1 + ",\"questId\":10020,\"value\":1}");
+			Assert(rQuest != null && rQuest.StatusCode == 200, "T186 [C-04] /api/char/quest/set returned 200");
+			List<byte[]> gmQuestPkts = DrainOutgoingPackets(p1);
+			bool sawAc24 = gmQuestPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 24; });
+			Assert(sawAc24, "T186 [C-04] /api/char/quest/set emitted AC 24 sync packet");
+
+			// 4. [C-08] TradeManager.LockOffer AC 25,3 encodes SocketID, Forge, BombID, SewID
+			p1.Inv.RemoveAll(true);
+			InvItem tradeItem = new InvItem();
+			PhxItemInfo ti22166 = c.ItemDat.GetItemByID(22166);
+			tradeItem.CopyFrom(ti22166 ?? new PhxItemInfo { ItemID = 22166 });
+			tradeItem.Ammt = 1;
+			tradeItem.Damage = 4;
+			tradeItem.SocketID = 61044;
+			tradeItem.Forge = 8;
+			tradeItem.BombID = 2;
+			tradeItem.SewID = 22991;
+			p1.Inv.AddItem(tradeItem, 1, false);
+			string tmsg;
+			TradeManager.CancelTrade(p1);
+			TradeManager.CancelTrade(p2);
+			Assert(TradeManager.RequestTrade(p1, p2, out tmsg), "T186 [C-08] RequestTrade succeeded");
+			DrainOutgoingPackets(p2);
+			List<TradeOfferItem> offerList = new List<TradeOfferItem>();
+			TradeOfferItem oi = new TradeOfferItem();
+			oi.InvSlot = 1;
+			oi.Qty = 1;
+			offerList.Add(oi);
+			Assert(TradeManager.SubmitOffer(p1, 0u, offerList, out tmsg), "T186 [C-08] SubmitOffer succeeded");
+			List<byte[]> tPkts = DrainOutgoingPackets(p2);
+			byte[] p253 = tPkts.Find(delegate(byte[] b) { return b != null && b.Length >= 40 && b[4] == 25 && b[5] == 3; });
+			Assert(p253 != null
+				&& BitConverter.ToUInt16(p253, 22) == 61044
+				&& p253[32] == 8 && p253[33] == 2
+				&& BitConverter.ToUInt16(p253, 34) == 22991,
+				"T186 [C-08] AC 25,3 trade preview encoded SocketID=61044, Forge=8, BombID=2, SewID=22991");
+
+			// 5. [D-04] AC29, AC27, AC31, AC62, AC64, AC65 all blocked with unlock packets while in active trade
+			// p1 is currently in active trade with p2!
+			AC29 ac29 = new AC29();
+			DrainOutgoingPackets(p1);
+			Network.RecievePacket rp29 = new Network.RecievePacket(new byte[] { 244, 68, 6, 0, 29, 1, 10, 0, 0, 0 });
+			rp29.Unpack8();
+			ac29.ProcessPkt(p1, rp29);
+			List<byte[]> out29 = DrainOutgoingPackets(p1);
+			Assert(out29.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 29 && b[5] == 7; }),
+				"T186 [D-04] AC29 blocked in active trade and sent 29,7 unlock");
+
+			AC31 ac31 = new AC31();
+			DrainOutgoingPackets(p1);
+			Network.RecievePacket rp31 = new Network.RecievePacket(new byte[] { 244, 68, 2, 0, 31, 1 });
+			rp31.Unpack8();
+			ac31.ProcessPkt(p1, rp31);
+			List<byte[]> out31 = DrainOutgoingPackets(p1);
+			Assert(out31.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 31 && b[5] == 8; }),
+				"T186 [D-04] AC31 blocked in active trade and sent 31,8 unlock");
+
+			AC62 ac62 = new AC62();
+			DrainOutgoingPackets(p1);
+			Network.RecievePacket rp62 = new Network.RecievePacket(new byte[] { 244, 68, 2, 0, 62, 1 });
+			rp62.Unpack8();
+			ac62.ProcessPkt(p1, rp62);
+			List<byte[]> out62 = DrainOutgoingPackets(p1);
+			Assert(out62.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"T186 [D-04] AC62 blocked in active trade and sent 20,8 unlock");
+
+			AC64 ac64 = new AC64();
+			DrainOutgoingPackets(p1);
+			Network.RecievePacket rp64 = new Network.RecievePacket(new byte[] { 244, 68, 2, 0, 64, 1 });
+			rp64.Unpack8();
+			ac64.ProcessPkt(p1, rp64);
+			List<byte[]> out64 = DrainOutgoingPackets(p1);
+			Assert(out64.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 64 && b[5] == 11; }),
+				"T186 [D-04] AC64 blocked in active trade and sent 64,11 unlock");
+
+			AC65 ac65 = new AC65();
+			DrainOutgoingPackets(p1);
+			Network.RecievePacket rp65 = new Network.RecievePacket(new byte[] { 244, 68, 2, 0, 65, 3 });
+			rp65.Unpack8();
+			ac65.ProcessPkt(p1, rp65);
+			List<byte[]> out65 = DrainOutgoingPackets(p1);
+			Assert(out65.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"T186 [D-04] AC65 blocked in active trade and sent 20,8 unlock");
+
+			TradeManager.CancelTrade(p1);
+
+			// 6. [D-09] AC27 unknown subcode sends AC 20,8 unlock
+			AC27 ac27 = new AC27();
+			DrainOutgoingPackets(p1);
+			Network.RecievePacket rp27Bad = new Network.RecievePacket(new byte[] { 244, 68, 2, 0, 27, 99 });
+			rp27Bad.Unpack8();
+			ac27.ProcessPkt(p1, rp27Bad);
+			List<byte[]> out27 = DrainOutgoingPackets(p1);
+			Assert(out27.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"T186 [D-09] AC27 unknown subcode sent 20,8 unlock");
+
+			// 7. [C-10] AC14.SendFriendEntry emits real appearance fields
+			p2.Reborn = true;
+			p2.Job = RebornJob.Killer;
+			p2.HairColor = 1234;
+			p2.SkinColor = 2345;
+			p2.ClothingColor = 3456;
+			p2.EyeColor = 4567;
+			DrainOutgoingPackets(p1);
+			AC14.SendFriendEntry(p1, cid2, 1);
+			List<byte[]> fPkts = DrainOutgoingPackets(p1);
+			byte[] p148 = fPkts.Find(delegate(byte[] b) { return b != null && b.Length >= 20 && b[4] == 14 && b[5] == 8; });
+			Assert(p148 != null, "T186 [C-10] AC14.SendFriendEntry emitted AC 14,8");
+			int nameLen = p148[11];
+			int appOff = 12 + nameLen + 4; // lv, elem, body, head
+			Assert(p148.Length >= appOff + 10
+				&& p148[appOff] == 1 && p148[appOff + 1] == (byte)RebornJob.Killer
+				&& BitConverter.ToUInt16(p148, appOff + 2) == 1234
+				&& BitConverter.ToUInt16(p148, appOff + 4) == 2345
+				&& BitConverter.ToUInt16(p148, appOff + 6) == 3456
+				&& BitConverter.ToUInt16(p148, appOff + 8) == 4567,
+				"T186 [C-10] AC 14,8 encoded real Reborn, Job, and 4 color shorts");
+
+			// 8. [D-09] AC15 sub=6 pet rename emits 15,6 sync packet
+			PetData renPet = PetHelper.CreateByNpcId(14162);
+			renPet.Slot = 1;
+			p1.RemovePet(1, false);
+			p1.AddPet(renPet, false);
+			DrainOutgoingPackets(p1);
+			AC15 ac15 = new AC15();
+			Network.RecievePacket rp15Ren = new Network.RecievePacket(new byte[] { 244, 68, 6, 0, 15, 6, 1, (byte)'B', (byte)'o', (byte)'b' });
+			rp15Ren.Unpack8();
+			ac15.ProcessPkt(p1, rp15Ren);
+			List<byte[]> out15 = DrainOutgoingPackets(p1);
+			Assert(out15.Exists(delegate(byte[] b) { return b != null && b.Length >= 7 && b[4] == 15 && b[5] == 6 && b[6] == 1; }),
+				"T186 [D-09] AC15 sub=6 emitted 15,6 rename sync packet");
+		}
+		finally
+		{
+			TradeManager.CancelTrade(p1);
+			TradeManager.CancelTrade(p2);
+			p1.Inv.RemoveAll(true);
+			SetGlobalField("gCharacterDataBase", prevCdb);
+		}
+	}
 }
+

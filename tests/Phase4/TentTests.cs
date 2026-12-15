@@ -1145,30 +1145,37 @@ static partial class Phase4Tests
 		Assert(sewPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
 			"136 Sewing Kit success emitted AC 23,15 unlock");
 
-		// Weapon Mold (34170): repair damage + safe Forge +1 up to cap 10, guard at +10
-		p1.Inv[1].Damage = 25;
-		p1.Inv[1].Forge = 9;
-		Assert(p1.Inv.AddItem(34170, 2) == 2, "136 Added 2x Weapon Mold (34170)");
+		// Weapon Mold (34170) [A-07]: authentic weapon appearance sewing (same weapon type) via AC 23,14 triple compound
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+		p1.Inv[1].CopyFrom(wpnA);
+		p1.Inv[1].Ammt = 1;
+		PhxItemInfo wpnSameType = null;
+		foreach (ItemPriceInfo cand in ItemDatLoader.GetAll())
+		{
+			if (cand != null && cand.ItemID != wpnA.ItemID && cand.WearAt == 3 && cand.Type == wpnA.ItemType)
+			{
+				wpnSameType = itemDat.GetItemByID(cand.ItemID);
+				if (wpnSameType != null) break;
+			}
+		}
+		Assert(wpnSameType != null, "136 Found same-type weapon for 34170 Weapon Mold sewing");
+		p1.Inv[2].CopyFrom(wpnSameType);
+		p1.Inv[2].Ammt = 1;
+		Assert(p1.Inv.AddItem(34170, 1) == 1, "136 Added 1x Weapon Mold (34170)");
 		byte moldSlot = 0;
 		for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34170) { moldSlot = s; break; } }
-		Assert(moldSlot >= 1 && p1.Inv[moldSlot].Ammt == 2, "136 Located 2x Weapon Mold slot");
+		Assert(moldSlot >= 1, "136 Located 34170 Weapon Mold slot");
 
+		Wonderland_Private_Server.ActionCodes.AC23 ac23Mold = new Wonderland_Private_Server.ActionCodes.AC23();
 		DrainOutgoingPackets(p1);
-		Assert(MallBoxHelper.TryUseFunctionalItem(p1, moldSlot, 34170), "136 Weapon Mold enhanced weapon +9 -> +10");
+		RecievePacket rpMold = new RecievePacket(new byte[] { 244, 68, 6, 0, 23, 14, 3, 1, 2, moldSlot });
+		rpMold.Unpack8();
+		ac23Mold.ProcessPkt(p1, rpMold);
 		List<byte[]> moldPkts = DrainOutgoingPackets(p1);
-		Assert(p1.Inv[1].Damage == 0 && p1.Inv[1].Forge == 10, "136 Weapon repaired (Damage=0) and Forge raised to +10");
-		Assert(p1.Inv[moldSlot].ItemID == 34170 && p1.Inv[moldSlot].Ammt == 1, "136 Weapon Mold consumed 1 (1 remaining)");
-		Assert(moldPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
-			"136 Weapon Mold emitted AC 23,15 unlock");
-
-		// Guard at cap (+10) -> must NOT consume
-		DrainOutgoingPackets(p1);
-		Assert(MallBoxHelper.TryUseFunctionalItem(p1, moldSlot, 34170), "136 Weapon Mold handled cap guard");
-		List<byte[]> capPkts = DrainOutgoingPackets(p1);
-		Assert(p1.Inv[1].Forge == 10, "136 Weapon Forge stayed at +10");
-		Assert(p1.Inv[moldSlot].ItemID == 34170 && p1.Inv[moldSlot].Ammt == 1, "136 Weapon Mold NOT consumed at Forge +10 cap");
-		Assert(capPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; }),
-			"136 Weapon Mold cap guard emitted AC 23,15 unlock");
+		Assert(p1.Inv[1].SewID == wpnSameType.ItemID && p1.Inv[2].ItemID == 0 && p1.Inv[moldSlot].ItemID == 0,
+			"136 [A-07] 34170 Weapon Mold sewed same-type weapon appearance and consumed look weapon + mold");
+		Assert(moldPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 13; }),
+			"136 Weapon Mold emitted AC 23,13 compound result");
 	}
 
 	public static void T137_Tent_D104_FurnitureDamagePreservedOnPickupAndDb(Phase4Ctx c)

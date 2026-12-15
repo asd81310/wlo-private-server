@@ -1159,4 +1159,149 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T185_Pet_Batch4_PacketsAmityRebornRefreshAndRainbowGem(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 185] Batch 4 PetPackets Offset (C-02), Amity Sync (C-03), Reborn Refresh (C-05), Rainbow Gem (B-09), Broken Saddle (B-12), SewID (F-07/C-10) & HP/SP Clamp (B-10)");
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+
+		try
+		{
+			// 1. [C-02] PetPackets.EquipLogin 27B layout: [12..13]=SocketID, [22]=Forge, [23]=BombID, [24..25]=SewID
+			SendPacket eqPkt = Network.Packets.PetPackets.EquipLogin(1, 22166, 5, 10, 3, 61044, 22999);
+			byte[] raw = eqPkt.Buffer;
+			Assert(raw.Length == 27
+				&& raw[4] == 23 && raw[5] == 24 && raw[6] == 1
+				&& BitConverter.ToUInt16(raw, 7) == 22166 && raw[9] == 5
+				&& BitConverter.ToUInt16(raw, 12) == 61044
+				&& raw[22] == 10 && raw[23] == 3
+				&& BitConverter.ToUInt16(raw, 24) == 22999,
+				"T185 [C-02] PetPackets.EquipLogin 27B offsets verified (SocketID@12, Forge@22, BombID@23, SewID@24)");
+
+			// 2. [C-03] SendPetAllStats and AdjustPetAmity both emit AC 8,2 statId=34
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			PetData pet = PetHelper.CreateByNpcId(14162);
+			pet.Slot = 1;
+			pet.Level = 50;
+			pet.Amity = 65;
+			p1.AddPet(pet, false);
+
+			DrainOutgoingPackets(p1);
+			p1.SendPetAllStats(pet);
+			List<byte[]> statPkts = DrainOutgoingPackets(p1);
+			Assert(HasPetStatPacket(statPkts, 1, 34, 65u, 0u), "T185 [C-03] SendPetAllStats emitted statId=34 (Amity=65)");
+
+			DrainOutgoingPackets(p1);
+			Assert(p1.AdjustPetAmity(14162, 5), "T185 [C-03] AdjustPetAmity(+5) succeeded");
+			List<byte[]> amityPkts = DrainOutgoingPackets(p1);
+			Assert(HasPetStatPacket(amityPkts, 1, 34, 70u, 0u), "T185 [C-03] AdjustPetAmity emitted statId=34 (Amity=70)");
+
+			// 3. [C-05] RefreshRebornPetClient emits 15,2 (remove) BEFORE 15,1 (add) and 8,2 (stats)
+			p1.SetActivePet(1, false);
+			DrainOutgoingPackets(p1);
+			p1.RefreshRebornPetClient(pet);
+			List<byte[]> refPkts = DrainOutgoingPackets(p1);
+			int idxRem = refPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 15 && b[5] == 2; });
+			int idxAdd = refPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 15 && b[5] == 1; });
+			int idxStat = refPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 8 && b[5] == 2; });
+			Assert(idxRem >= 0 && idxAdd > idxRem && idxStat > idxAdd && p1.ActivePetSlot == 1,
+				"T185 [C-05] RefreshRebornPetClient sent 15,2 -> 15,1 -> 8,2 and restored ActivePetSlot");
+
+			// 4. [B-09] Type 52 rainbow gem fallback ATK when equip has no native positive combat stats
+			ushort rainbowJewelId = 0;
+			ushort neutralEquipId = 0;
+			foreach (ItemPriceInfo info in ItemDatLoader.GetAll())
+			{
+				if (info == null) continue;
+				if (rainbowJewelId == 0 && info.Type == 52 && info.Rank > 0)
+				{
+					rainbowJewelId = info.ItemID;
+				}
+				if (neutralEquipId == 0 && info.WearAt >= 1 && info.WearAt <= 6)
+				{
+					PhxItemInfo phx = itemDat.GetItemByID(info.ItemID);
+					if (phx != null && phx.StatusType != null && phx.StatusUp != null)
+					{
+						bool anyPosCombat = false;
+						int len = Math.Min(phx.StatusType.Length, phx.StatusUp.Length);
+						for (int j = 0; j < len; j++)
+						{
+							ushort st = phx.StatusType[j];
+							if ((st == 210 || st == 211 || st == 214 || st == 215 || st == 216) && phx.StatusUp[j] > 100)
+							{
+								anyPosCombat = true;
+								break;
+							}
+						}
+						if (!anyPosCombat) neutralEquipId = info.ItemID;
+					}
+				}
+				if (rainbowJewelId != 0 && neutralEquipId != 0) break;
+			}
+			if (rainbowJewelId != 0 && neutralEquipId != 0)
+			{
+				PetData gemPet = new PetData();
+				gemPet.EnsureArrays();
+				gemPet.EquipIds[0] = neutralEquipId;
+				gemPet.EquipSockets[0] = 0;
+				gemPet.RecalcEquipBonuses(itemDat);
+				int atkWithoutGem = gemPet.EquipAtk;
+				gemPet.EquipSockets[0] = rainbowJewelId;
+				gemPet.RecalcEquipBonuses(itemDat);
+				Assert(gemPet.EquipAtk > atkWithoutGem,
+					"T185 [B-09] Type 52 rainbow gem (" + rainbowJewelId + ") on neutral equip (" + neutralEquipId + ") granted fallback ATK (" + atkWithoutGem + " -> " + gemPet.EquipAtk + ")");
+			}
+
+			// 5. [B-12] Broken saddle (EquipDamages[5] == 100) grants zero bonus; intact saddle grants bonus
+			pet.EnsureArrays();
+			pet.Str = 60;
+			pet.EquipIds[5] = 25535; // 猛擊馬鞍 (+33.3% ATK)
+			pet.EquipDamages[5] = 0;
+			int atkNoMount = p1.FullAtk;
+			p1.MountPet(1, false);
+			p1.RecalcMountedSaddleBonuses(false);
+			int atkIntactSaddle = p1.FullAtk;
+			Assert(atkIntactSaddle > atkNoMount, "T185 [B-12] Intact saddle (damage=0) increased FullAtk (" + atkNoMount + " -> " + atkIntactSaddle + ")");
+			pet.EquipDamages[5] = 100;
+			p1.RecalcMountedSaddleBonuses(false);
+			Assert(p1.FullAtk == atkNoMount, "T185 [B-12] Broken saddle (damage=100) granted zero saddle ATK (" + p1.FullAtk + " == " + atkNoMount + ")");
+
+			// 6. [C-10] BuildMountPetPacket (AC 15,16) outputs SewID when present
+			pet.EquipIds[0] = 22166;
+			pet.EquipSewIds[0] = 22999;
+			SendPacket mountPkt = p1.BuildMountPetPacket(1, pet.NpcID);
+			byte[] mRaw = mountPkt.Buffer;
+			Assert(mRaw.Length >= 19 && mRaw[4] == 15 && mRaw[5] == 16 && BitConverter.ToUInt16(mRaw, 17) == 22999,
+				"T185 [C-10] BuildMountPetPacket (AC 15,16) encoded SewID=22999 for slot 0");
+			p1.DismountPet(false);
+
+			// 7. [F-07] & [B-10] EquipManager SewID appearance & unequip CurHP/CurSP clamp
+			Item sewnEquip = new Item(itemDat.GetItemByID(22166) ?? new PhxItemInfo { ItemID = 22166 });
+			sewnEquip.SewID = 22888;
+			p1.Wear(1, sewnEquip);
+			byte[] wornArr = new List<byte>(p1.Worn_Equips).ToArray();
+			Assert(wornArr.Length >= 2 && BitConverter.ToUInt16(wornArr, 0) == 22888,
+				"T185 [F-07] Worn_Equips emitted SewID=22888 instead of raw ItemID");
+			byte[] fullEqArr = new List<byte>(p1.FullEqData).ToArray();
+			Assert(fullEqArr.Length >= 2 && BitConverter.ToUInt16(fullEqArr, 0) == 22888,
+				"T185 [F-07] FullEqData emitted SewID=22888 instead of raw ItemID");
+
+			// Unequip via AC 23,12 with artificially elevated CurHP/CurSP and verify clamp
+			p1.Inv.RemoveAll(true);
+			p1.CurHP = p1.FullHP + 500;
+			p1.CurSP = p1.FullSP + 300;
+			RecievePacket unwearPkt = BuildRawClientPacket(23, 12, 1, 1);
+			p1.ProcessSocket(unwearPkt);
+			Assert(p1.CurHP <= p1.FullHP && p1.CurSP <= p1.FullSP,
+				"T185 [B-10] Unequipping via AC 23,12 clamped CurHP<=FullHP and CurSP<=FullSP");
+		}
+		finally
+		{
+			p1.DismountPet(false);
+			p1.SetActivePet(0, false);
+			p1.unWear(1);
+			p1.Inv.RemoveAll(true);
+		}
+	}
 }
+

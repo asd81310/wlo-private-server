@@ -2334,49 +2334,46 @@ static partial class Phase4Tests
 			p1.ExpStopwatchGained = 0L;
 			p1.ExpStopwatchStartUtc = DateTime.MinValue;
 
-			// 1. 34166 (延時鐘): +3600s, consumes 1, sends AC 23,15, caps at 86400s
+			// 1. 34166 (延時鐘) [A-03]: outside battle -> guarded, does NOT consume, emits AC 23,15
 			p1.Inv.AddItem((ushort)34166, 1);
 			byte s34166 = findSlot(p1, 34166);
 			Assert(s34166 >= 1, "156b Added 34166 to inventory");
 			DrainOutgoingPackets(p1);
-			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34166, 34166), "156b TryUseFunctionalItem(34166) succeeded");
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34166, 34166), "156b TryUseFunctionalItem(34166) handled outside-battle guard");
 			List<byte[]> out34166 = DrainOutgoingPackets(p1);
 			bool saw15_34166 = out34166.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; });
-			Assert(countItem(p1, 34166) == 0 && p1.RemoteRemainingSec == 3700 && saw15_34166,
-				"156b 34166 consumed 1, added +3600s (100->3700) and emitted AC 23,15");
+			Assert(countItem(p1, 34166) == 1 && saw15_34166,
+				"156b [A-03] 34166 outside battle did NOT consume and emitted AC 23,15");
 
-			p1.RemoteRemainingSec = 85000;
-			p1.Inv.AddItem((ushort)34166, 1);
-			byte s34166Cap = findSlot(p1, 34166);
-			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34166Cap, 34166), "156b Cap test TryUseFunctionalItem(34166) succeeded");
-			Assert(p1.RemoteRemainingSec == 86400, "156b 34166 capped RemoteRemainingSec at 86400s");
-
-			// 2. 34168 (時光斗篷): +1800s, consumes 1, sends AC 23,15
+			// 2. 34168 (時光斗篷) [A-03]: 5-use tent craft instant-complete; when no active craft queue -> does NOT deduct damage
 			p1.Inv.AddItem((ushort)34168, 1);
 			byte s34168 = findSlot(p1, 34168);
 			Assert(s34168 >= 1, "156c Added 34168 to inventory");
 			DrainOutgoingPackets(p1);
-			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34168, 34168), "156c TryUseFunctionalItem(34168) succeeded");
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34168, 34168), "156c TryUseFunctionalItem(34168) handled empty craft queue guard");
 			List<byte[]> out34168 = DrainOutgoingPackets(p1);
 			bool saw15_34168 = out34168.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; });
-			Assert(countItem(p1, 34168) == 0 && p1.RemoteCloakRemSec == 1800 && saw15_34168,
-				"156c 34168 consumed 1, added +1800s cloak and emitted AC 23,15");
+			Assert(countItem(p1, 34168) == 1 && p1.Inv[s34168].Damage == 0 && saw15_34168,
+				"156c [A-03] 34168 did not deduct charge when no tent craft queue active");
 
-			// 3. 34180 (經驗碼錶): activates stopwatch, RecordExpGain & report work, consumes 1, sends AC 23,15
+			// 3. 34180 (經驗碼錶) [A-03]: 25-use pause/resume EXP boost countdown
+			p1.ExpBoostMultiplier = 2.0;
+			p1.ExpBoostUntil = DateTime.Now.AddMinutes(60);
 			p1.Inv.AddItem((ushort)34180, 1);
 			byte s34180 = findSlot(p1, 34180);
 			Assert(s34180 >= 1, "156d Added 34180 to inventory");
 			DrainOutgoingPackets(p1);
-			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34180, 34180), "156d TryUseFunctionalItem(34180) succeeded");
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34180, 34180), "156d TryUseFunctionalItem(34180) paused EXP boost");
 			List<byte[]> out34180 = DrainOutgoingPackets(p1);
 			bool saw15_34180 = out34180.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; });
-			Assert(countItem(p1, 34180) == 0 && p1.ExpStopwatchActive && p1.ExpStopwatchStartUtc > DateTime.MinValue && saw15_34180,
-				"156d 34180 consumed 1, activated ExpStopwatch and emitted AC 23,15");
-
-			RemoteControlManager.RecordExpGain(p1, 12500L);
-			string swReport = RemoteControlManager.GetExpStopwatchReport(p1);
-			Assert(p1.ExpStopwatchGained == 12500L && swReport != null && swReport.IndexOf("12500", StringComparison.Ordinal) >= 0,
-				"156d RecordExpGain accumulated 12500 EXP and GetExpStopwatchReport included gain");
+			Assert(Math.Abs(p1.GetActiveExpMultiplier() - 1.0) < 0.01 && saw15_34180,
+				"156d [A-03] 34180 paused active 2x EXP boost");
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s34180, 34180), "156d Second 34180 resumed EXP boost");
+			Assert(Math.Abs(p1.GetActiveExpMultiplier() - 2.0) < 0.01 && p1.Inv[s34180].Damage == 1,
+				"156d [A-03] 34180 resumed 2x EXP boost and incremented Damage to 1/25");
+			p1.ExpBoostMultiplier = 0.0;
+			p1.ExpBoostUntil = DateTime.MinValue;
+			MallBoxHelper.ClearPlayerState(cid1);
 		}
 		finally
 		{
@@ -2442,12 +2439,9 @@ static partial class Phase4Tests
 			Assert(!RemoteControlManager.IsRemoteActive(cid1) && sawClose23_79,
 				"157a RemoteRemainingSec==0 rejected AC23 sub=78 and emitted S->C 23,79");
 
-			// 2. Use 34166 (延時鐘) to recharge +3600s, then AC23 sub=78 succeeds
-			p1.Inv.AddItem((ushort)34166, 1);
-			byte s34166 = findSlot(p1, 34166);
-			Assert(s34166 >= 1 && MallBoxHelper.TryUseFunctionalItem(p1, s34166, 34166),
-				"157b Used 34166 to recharge remote time");
-			Assert(p1.RemoteRemainingSec == 3600, "157b RemoteRemainingSec recharged to 3600s");
+			// 2. Restore RemoteRemainingSec to 3600s, then AC23 sub=78 succeeds
+			p1.RemoteRemainingSec = 3600;
+			Assert(p1.RemoteRemainingSec == 3600, "157b RemoteRemainingSec set to 3600s");
 
 			DrainOutgoingPackets(p1);
 			ac23.ProcessPkt(p1, makePkt(new byte[] { 23, 78, 0x31 }));

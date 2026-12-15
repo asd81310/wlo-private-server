@@ -381,6 +381,10 @@ namespace Game
 										}
 									}
 								}
+								else
+								{
+									atk += totalPts;
+								}
 							}
 						}
 					}

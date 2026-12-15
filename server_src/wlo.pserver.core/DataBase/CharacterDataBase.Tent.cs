@@ -141,6 +141,7 @@ namespace DataBase
 			if (charID == 0 || tent == null) return false;
 			try
 			{
+				tent.ResetToDefaults();
 				EnsureTentSchemaOnce();
 				DataTable tdt = GetDataTable("SELECT * FROM chartent WHERE charID = @cid", new DbParam("@cid", charID));
 				if (tdt != null && tdt.Rows.Count > 0)

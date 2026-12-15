@@ -1686,6 +1686,10 @@ namespace Server
 					ushort targetClick = (ss.d1 > 0) ? ss.d1 : session.ClickId;
 					SetPropState(p, session.MapId, targetClick, propState);
 					SendPropState(p, targetClick, propState);
+					if (propState != 0)
+					{
+						RecordUnlockIfNeeded(p, session);
+					}
 					Log(string.Format("PropState map={0} click={1} state={2}", session.MapId, targetClick, propState));
 					continue;
 				}
@@ -2097,6 +2101,7 @@ namespace Server
 					{
 						SetPropState(p, session.MapId, session.ClickId, 1);
 						SendPropState(p, session.ClickId, 1);
+						RecordUnlockIfNeeded(p, session);
 						Log(string.Format("AutoPropBreak map={0} click={1} state=1", session.MapId, session.ClickId));
 					}
 				}
