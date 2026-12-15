@@ -261,9 +261,9 @@ namespace Server
 				case 1: return actual < target;
 				case 2: return actual > target;
 				case 3: return actual <= target;
-				case 4: return actual != target;
+				case 4: return actual >= target;
 				case 5: return actual == target;
-				case 6: return actual >= target;
+				case 6: return actual != target;
 				default: return target == 0 ? (actual != 0) : (actual == target);
 			}
 		}
@@ -396,17 +396,15 @@ namespace Server
 					}
 					if (w1 == 2)
 					{
-						if (cond.words.Length >= 5 && cond.words[4] == 117)
-						{
-							return true;
-						}
 						if (op == 0) return true;
-						return CompareOp((int)p.Level, op, target);
+						int goldTarget = target | ((cond.words.Length >= 5 ? (int)cond.words[4] : 0) << 8);
+						int curGold = (p.Gold > (uint)int.MaxValue) ? int.MaxValue : (int)p.Gold;
+						return CompareOp(curGold, op, goldTarget);
 					}
 					if (w1 == 4 && w2 >= 10000)
 					{
 						bool hasVeh = (p.ActiveVehicleId == w2) || (CountInventoryItem(p, w2) > 0);
-						if (op == 4) return !hasVeh;
+						if (op == 6) return !hasVeh;
 						if (op == 5 || op == 0) return hasVeh;
 						return CompareOp(hasVeh ? 1 : 0, op, target);
 					}
@@ -414,7 +412,7 @@ namespace Server
 					{
 						// Q-02: equipped specific item check
 						bool isEquipped = (p.Eqs != null) && p.Eqs.IsEquipped(w2);
-						if (op == 4) return !isEquipped;
+						if (op == 6) return !isEquipped;
 						if (op == 5 || op == 0) return isEquipped;
 						return CompareOp(isEquipped ? 1 : 0, op, target);
 					}
@@ -514,6 +512,22 @@ namespace Server
 					}
 					if (w1 == 6)
 					{
+						if (op == 0) return true;
+						if (w2 == 0)
+						{
+							// eve.Emg (2,6): active pet NpcID comparison (val16 = ((w4 & 0xFF) << 8) | target, op=5 == / op=6 !=)
+							int targetNpcId = target | ((cond.words.Length >= 5 ? (int)cond.words[4] : 0) << 8);
+							PetData activePet = p.GetActivePet();
+							int activeNpcId = (activePet != null) ? (int)activePet.NpcID : 0;
+							return CompareOp(activeNpcId, op, targetNpcId);
+						}
+						PetData targetPet6 = p.GetPetByNpcId(w2);
+						int amity6 = (targetPet6 != null) ? (int)targetPet6.Amity : 0;
+						return CompareOp(amity6, op, target);
+					}
+					if (w1 == 7)
+					{
+						// eve.Emg (2,7): companion amity comparison (e.g. w2=14242 op=2 target=79, w2=12148 op=4 target=90)
 						if (op == 0) return true;
 						PetData targetPet = (w2 >= 10000) ? p.GetPetByNpcId(w2) : p.GetActivePet();
 						int amity = (targetPet != null) ? (int)targetPet.Amity : 0;

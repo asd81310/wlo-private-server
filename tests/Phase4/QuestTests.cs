@@ -444,11 +444,11 @@ static partial class Phase4Tests
 			// 1. w0==2, w1==1 (Pet NpcID ownership + explicit op + w2==0 count/default)
 			EvSub cHasLoka = new EvSub { words = new ushort[6] { 2, 1, 14162, 0, 0, 256 } };
 			EvSub cHasLokaEq0 = new EvSub { words = new ushort[6] { 2, 1, 14162, (ushort)((0 << 8) | 5), 0, 256 } };
-			EvSub cPetCountGe1 = new EvSub { words = new ushort[6] { 2, 1, 0, (ushort)((1 << 8) | 6), 0, 256 } };
+			EvSub cPetCountGe1 = new EvSub { words = new ushort[6] { 2, 1, 0, (ushort)((1 << 8) | 4), 0, 256 } };
 			EvSub cW2ZeroOp0 = new EvSub { words = new ushort[6] { 2, 1, 0, 0, 0, 256 } };
 			Assert(!QuestEventEngine.EvaluateCondition(p1, cHasLoka), "[2,1,14162,0] false without Loka");
 			Assert(QuestEventEngine.EvaluateCondition(p1, cHasLokaEq0), "[2,1,14162,op=5/t=0] true without Loka");
-			Assert(!QuestEventEngine.EvaluateCondition(p1, cPetCountGe1), "[2,1,0,op=6/t=1] false when PetCount==0");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cPetCountGe1), "[2,1,0,op=4/t=1] false when PetCount==0");
 			Assert(QuestEventEngine.EvaluateCondition(p1, cW2ZeroOp0), "[2,1,0,0] stays true safely");
 
 			PetData loka = PetHelper.CreateByNpcId(14162);
@@ -457,7 +457,7 @@ static partial class Phase4Tests
 			p1.SetActivePet(loka.Slot, false);
 			Assert(QuestEventEngine.EvaluateCondition(p1, cHasLoka), "[2,1,14162,0] true with Loka");
 			Assert(!QuestEventEngine.EvaluateCondition(p1, cHasLokaEq0), "[2,1,14162,op=5/t=0] false with Loka");
-			Assert(QuestEventEngine.EvaluateCondition(p1, cPetCountGe1), "[2,1,0,op=6/t=1] true when PetCount>=1");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cPetCountGe1), "[2,1,0,op=4/t=1] true when PetCount>=1");
 
 			// 2. w0==2, w1==9 (Specific companion active/owned: e.g. 11016 ev=3 [2,9,12178])
 			EvSub cComp12178 = new EvSub { words = new ushort[6] { 2, 9, 12178, 0, 0, 256 } };
@@ -469,17 +469,17 @@ static partial class Phase4Tests
 			Assert(QuestEventEngine.EvaluateCondition(p1, cComp12178), "[2,9,12178,0] true when pet 12178 is owned");
 			Assert(!QuestEventEngine.EvaluateCondition(p1, cComp12178Eq0), "[2,9,12178,op=5/t=0] false when pet 12178 is owned");
 
-			// 3. w0==2, w1==6 (Amity comparison: [2,6,0,20998,55] >= 82, [2,6,0,261,55] == 1, and specific NpcID w2>=10000)
-			EvSub cAmityGe82 = new EvSub { words = new ushort[6] { 2, 6, 0, 20998, 55, 256 } }; // (82 << 8) | 6
-			EvSub cAmityEq1 = new EvSub { words = new ushort[6] { 2, 6, 0, 261, 55, 256 } };    // (1 << 8) | 5
-			EvSub cLokaAmityGe80 = new EvSub { words = new ushort[6] { 2, 6, 14162, (ushort)((80 << 8) | 6), 55, 256 } };
-			Assert(QuestEventEngine.EvaluateCondition(p1, cAmityGe82), "[2,6,0,20998,55] true when active Loka Amity=85 >= 82");
-			Assert(!QuestEventEngine.EvaluateCondition(p1, cAmityEq1), "[2,6,0,261,55] false when active Loka Amity=85 != 1");
+			// 3. w0==2, w1==6 (Active pet NpcID: [2,6,0,20998,55] -> active != 14162, [2,6,0,20997,55] -> active == 14162) & w0==2, w1==7 (Companion Amity)
+			EvSub cActiveNeqLoka = new EvSub { words = new ushort[6] { 2, 6, 0, 20998, 55, 256 } }; // (82<<8)|6, (55<<8)|82 = 14162
+			EvSub cActiveEqLoka = new EvSub { words = new ushort[6] { 2, 6, 0, 20997, 55, 256 } };  // (82<<8)|5, (55<<8)|82 = 14162
+			EvSub cLokaAmityGe80 = new EvSub { words = new ushort[6] { 2, 7, 14162, (ushort)((80 << 8) | 4), 0, 256 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cActiveNeqLoka), "[2,6,0,20998,55] false when active pet is Loka (14162)");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cActiveEqLoka), "[2,6,0,20997,55] true when active pet is Loka (14162)");
 			p1.SetActivePet(robinson.Slot, false);
 			robinson.Amity = 1;
-			Assert(!QuestEventEngine.EvaluateCondition(p1, cAmityGe82), "[2,6,0,20998,55] false when active pet Amity=1 < 82");
-			Assert(QuestEventEngine.EvaluateCondition(p1, cAmityEq1), "[2,6,0,261,55] true when active pet Amity=1 == 1");
-			Assert(QuestEventEngine.EvaluateCondition(p1, cLokaAmityGe80), "[2,6,14162,op=6/t=80] checks specific resting pet Loka Amity=85 >= 80");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cActiveNeqLoka), "[2,6,0,20998,55] true when active pet is Robinson (12178 != 14162)");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cActiveEqLoka), "[2,6,0,20997,55] false when active pet is Robinson (12178 != 14162)");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cLokaAmityGe80), "[2,7,14162,op=4/t=80] checks specific resting pet Loka Amity=85 >= 80");
 
 			// 4. w0==2, w1==2 & w1==5 (Absence, active status, free slots)
 			EvSub cNoLoka = new EvSub { words = new ushort[6] { 2, 2, 14162, 0, 0, 256 } };
@@ -1883,8 +1883,8 @@ static partial class Phase4Tests
 		{
 			QuestEventEngine.ClearPlayerState(c.Cid1);
 
-			// 1. Uninitialized w0=3..999 must return true for backward compatibility
-			EvSub cond3Ge5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 6), 0, 256 } };
+			// 1. Uninitialized w0=3..999 must return true for backward compatibility (op=4 is >= in eve.Emg)
+			EvSub cond3Ge5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 4), 0, 256 } };
 			EvSub cond3Eq5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 5), 0, 256 } };
 			EvSub cond3Lt5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 1), 0, 256 } };
 			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 uninitialized w0=3 falls back to true");
@@ -1936,7 +1936,7 @@ static partial class Phase4Tests
 			npc2.ev.Add((byte)2);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 65527, 2, npc2), "T127 dp=17 d1=3 reset executed safely");
 			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 65527, 4) == 0, "T127 dp=17 d1=3 reset var 4 to 0");
-			EvSub cond4Ge1 = new EvSub { words = new ushort[6] { 4, 1, 0, (ushort)((1 << 8) | 6), 0, 256 } };
+			EvSub cond4Ge1 = new EvSub { words = new ushort[6] { 4, 1, 0, (ushort)((1 << 8) | 4), 0, 256 } };
 			Assert(!QuestEventEngine.EvaluateCondition(p1, cond4Ge1, 65527, true), "T127 var 4 explicitly reset to 0 fails >= 1");
 		}
 		finally
@@ -2008,30 +2008,31 @@ static partial class Phase4Tests
 			Assert(QuestEventEngine.EvaluateCondition(p1, condRebornEq1), "T129 w0=1,w1=6 ==1 true when reborn");
 			Assert(!QuestEventEngine.EvaluateCondition(p1, condRebornEq0), "T129 w0=1,w1=6 ==0 false when reborn");
 
-			// 2. Gold condition (w0=1, w1=7)
+			// 2. Gold condition (w0=1, w1=7 & eve.Emg 24-bit Gold w0=1, w1=2)
 			EvSub condGold1000Default = new EvSub { words = new ushort[6] { 1, 7, 1000, 0, 0, 256 } };
-			EvSub condGold1000Ge = new EvSub { words = new ushort[6] { 1, 7, 1000, 6, 0, 256 } };
+			EvSub condGold1000Ge = new EvSub { words = new ushort[6] { 1, 7, 1000, 4, 0, 256 } };
 			EvSub condGoldUnspecified = new EvSub { words = new ushort[6] { 1, 7, 0, 0, 0, 256 } };
+			EvSub condGold30kW1Eq2 = new EvSub { words = new ushort[6] { 1, 2, 0, (ushort)((48 << 8) | 4), 117, 256 } }; // (117<<8)|48 = 30000, op=4 (>=)
 
 			p1.SetGold(500);
 			Assert(!QuestEventEngine.EvaluateCondition(p1, condGold1000Default), "T129 w0=1,w1=7 gold=500 < 1000 (op=0) false");
-			Assert(!QuestEventEngine.EvaluateCondition(p1, condGold1000Ge), "T129 w0=1,w1=7 gold=500 < 1000 (op=6) false");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condGold1000Ge), "T129 w0=1,w1=7 gold=500 < 1000 (op=4 >=) false");
 			Assert(QuestEventEngine.EvaluateCondition(p1, condGoldUnspecified), "T129 w0=1,w1=7 unspecified params fallback true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condGold30kW1Eq2), "T129 w0=1,w1=2 gold=500 < 30000 false");
 
-			p1.SetGold(2500);
-			Assert(QuestEventEngine.EvaluateCondition(p1, condGold1000Default), "T129 w0=1,w1=7 gold=2500 >= 1000 (op=0) true");
-			Assert(QuestEventEngine.EvaluateCondition(p1, condGold1000Ge), "T129 w0=1,w1=7 gold=2500 >= 1000 (op=6) true");
+			p1.SetGold(30000);
+			Assert(QuestEventEngine.EvaluateCondition(p1, condGold1000Default), "T129 w0=1,w1=7 gold=30000 >= 1000 (op=0) true");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condGold1000Ge), "T129 w0=1,w1=7 gold=30000 >= 1000 (op=4 >=) true");
+			Assert(QuestEventEngine.EvaluateCondition(p1, condGold30kW1Eq2), "T129 w0=1,w1=2 gold=30000 >= 30000 true");
 
-			// 3. Level condition (w0=1, w1=1, w2<10000) & w1=2 words[4]==117 preservation
-			EvSub condLvGe10 = new EvSub { words = new ushort[6] { 1, 1, 0, (ushort)((10 << 8) | 6), 0, 256 } };
-			EvSub condLvGe1 = new EvSub { words = new ushort[6] { 1, 1, 0, (ushort)((1 << 8) | 6), 0, 256 } };
+			// 3. Level condition (w0=1, w1=1, w2<10000)
+			EvSub condLvGe10 = new EvSub { words = new ushort[6] { 1, 1, 0, (ushort)((10 << 8) | 4), 0, 256 } };
+			EvSub condLvGe1 = new EvSub { words = new ushort[6] { 1, 1, 0, (ushort)((1 << 8) | 4), 0, 256 } };
 			EvSub condLvUnspecified = new EvSub { words = new ushort[6] { 1, 1, 0, 0, 0, 256 } };
-			EvSub condW1Eq2Bypass = new EvSub { words = new ushort[6] { 1, 2, 0, (ushort)((99 << 8) | 6), 117, 256 } };
 
 			Assert(!QuestEventEngine.EvaluateCondition(p1, condLvGe10), "T129 w0=1,w1=1 Lv1 >= 10 false");
 			Assert(QuestEventEngine.EvaluateCondition(p1, condLvGe1), "T129 w0=1,w1=1 Lv1 >= 1 true");
 			Assert(QuestEventEngine.EvaluateCondition(p1, condLvUnspecified), "T129 w0=1,w1=1 unspecified fallback true");
-			Assert(QuestEventEngine.EvaluateCondition(p1, condW1Eq2Bypass), "T129 w0=1,w1=2,words[4]==117 preserved true");
 		}
 		finally
 		{
@@ -2230,7 +2231,7 @@ static partial class Phase4Tests
 			EvSub condFire = new EvSub { words = new ushort[6] { 1, 9, (ushort)Affinity.Fire, 0, 0, 256 } };
 			EvSub condWater = new EvSub { words = new ushort[6] { 1, 9, (ushort)Affinity.Water, 0, 0, 256 } };
 			EvSub condJobPriest = new EvSub { words = new ushort[6] { 1, 10, (ushort)RebornJob.Priest, 0, 0, 256 } };
-			EvSub condFreeGe1 = new EvSub { words = new ushort[6] { 1, 0, 0, (ushort)((1 << 8) | 6), 0, 256 } };
+			EvSub condFreeGe1 = new EvSub { words = new ushort[6] { 1, 0, 0, (ushort)((1 << 8) | 4), 0, 256 } };
 			Assert(QuestEventEngine.EvaluateCondition(p1, condFemale), "T164 w0=1,w1=8 female check true");
 			Assert(!QuestEventEngine.EvaluateCondition(p1, condMale), "T164 w0=1,w1=8 male check false");
 			Assert(QuestEventEngine.EvaluateCondition(p1, condFire), "T164 w0=1,w1=9 Fire element check true");
@@ -2561,6 +2562,65 @@ static partial class Phase4Tests
 			p1.SetQuestFlag(12019, 0);
 			p1.SetQuestFlag(12042, 0);
 			p1.SetQuestFlag(12043, 0);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T200_Quest_CompareOp4AndMap12000DinnerTurnIn(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 200] eve.Emg CompareOp (op=4 >=, op=6 !=) & Map 12000 Dinner Quest (30028 山椒) Turn-in");
+		try
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(12018, 2);
+			p1.SetQuestFlag(12019, 0);
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.CurMap = new GenericMap(12000);
+
+			// 1. Direct operator truth table for item count (op=4 is >=, op=6 is !=)
+			EvSub itemGe1 = new EvSub { words = new ushort[6] { 1, 1, 30028, (ushort)((1 << 8) | 4), 0, 256 } }; // 260
+			EvSub flagNeq1 = new EvSub { words = new ushort[6] { 12018, 1, 1, (ushort)((1 << 8) | 6), 0, 256 } };
+			EvSub flagNeq2 = new EvSub { words = new ushort[6] { 12018, 1, 1, (ushort)((2 << 8) | 6), 0, 256 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, itemGe1), "200a item 30028 count=0 fails op=4 (>= 1)");
+			Assert(QuestEventEngine.EvaluateCondition(p1, flagNeq1), "200a flag 12018=2 passes op=6 (!= 1)");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, flagNeq2), "200a flag 12018=2 fails op=6 (!= 2)");
+
+			// 2. Give exactly 1x 30028 愛蜜的山椒 -> op=4 (>= 1) MUST match!
+			Assert(p1.Inv.AddItem((ushort)30028, 1) == 1, "200b Added 1x 30028 愛蜜的山椒");
+			Assert(QuestEventEngine.EvaluateCondition(p1, itemGe1), "200b item 30028 count=1 passes op=4 (>= 1)");
+
+			// 3. Real Map 12000 click=12 (多爾, ev=[14,52,53]) MUST pick ev=14 SUB#10 (NOT fallback ev=53)
+			EvNpc npcDole = EveEventLoader.GetNpc(12000, 12);
+			Assert(npcDole != null, "200c Loaded Map 12000 click=12 多爾");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 12, npcDole), "200c Started 多爾 turn-in dialog");
+			// SUB#10 has 6 dialog steps (20233..20238) then removes 30028, grants 34076, clears 12018, sets 12019=1
+			for (int step = 0; step < 6; step++)
+			{
+				QuestEventEngine.OnDialogNext(p1);
+			}
+			Assert(!p1.Inv.ContainsItem(30028), "200d 多爾 consumed 30028 愛蜜的山椒");
+			Assert(p1.Inv.ContainsItem(34076), "200d 多爾 granted quest reward 34076");
+			Assert(p1.GetQuestFlag(12018) == 0 && p1.GetQuestFlag(12019) == 1,
+				"200d 多爾 cleared flag 12018=0 and set flag 12019=1");
+
+			// 4. Vehicle (1,4) op=6 (!= hasVeh)
+			EvSub vehNotOwned = new EvSub { words = new ushort[6] { 1, 4, 48017, 6, 0, 256 } };
+			EvSub vehOwned = new EvSub { words = new ushort[6] { 1, 4, 48017, 5, 0, 256 } };
+			Assert(QuestEventEngine.EvaluateCondition(p1, vehNotOwned), "200e veh(1,4) op=6 true when vehicle not owned");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, vehOwned), "200e veh(1,4) op=5 false when vehicle not owned");
+			p1.Inv.AddItem((ushort)48017, 1);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, vehNotOwned), "200e veh(1,4) op=6 false when vehicle owned");
+			Assert(QuestEventEngine.EvaluateCondition(p1, vehOwned), "200e veh(1,4) op=5 true when vehicle owned");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(12018, 0);
+			p1.SetQuestFlag(12019, 0);
 			QuestEventEngine.ClearPlayerState(cid1);
 			DrainOutgoingPackets(p1);
 		}
