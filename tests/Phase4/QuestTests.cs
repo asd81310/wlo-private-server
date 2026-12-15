@@ -35,7 +35,7 @@ static partial class Phase4Tests
 			compCond.words = new ushort[6] { 2, 9, 14162, 0, 0, 0 };
 			Assert(QuestEventEngine.EvaluateCondition(p1, compCond), "Quest cond (2,9,14162) companion check passed");
 
-			// Synthetic EveEventLoader map + StartNpcInteraction action test (dp=14 skill, dp=1 d1=11 item, dp=1 d1=4 heal)
+			// Synthetic EveEventLoader map + StartNpcInteraction action test (dp=11 skill, dp=1 d1=11 item, dp=1 d1=4 heal)
 			FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
 			Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
 			EvMap synMap = new EvMap();
@@ -46,8 +46,10 @@ static partial class Phase4Tests
 			synSub.words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) };
 			EvSubSub actSkill = new EvSubSub();
 			actSkill.subsubIndex = 1;
-			actSkill.dialogPtr = 14;
+			actSkill.dialogPtr = 11;
 			actSkill.d1 = 11014;
+			actSkill.d2 = 1;
+			actSkill.d4 = 256;
 			EvSubSub actItem = new EvSubSub();
 			actItem.subsubIndex = 2;
 			actItem.dialogPtr = 1;
@@ -71,7 +73,7 @@ static partial class Phase4Tests
 			p1.CurHP = 1;
 			p1.CurSP = 1;
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 65500, 1, synNpc), "QuestEventEngine.StartNpcInteraction succeeded");
-			Assert(p1.HasSkill(11014), "Quest action dp=14 granted skill 11014");
+			Assert(p1.HasSkill(11014), "Quest action dp=11 granted skill 11014");
 			Assert(p1.Inv.ContainsItem(41001), "Quest action dp=1,d1=11 granted item 41001");
 			Assert(p1.CurHP == p1.FullHP && p1.CurSP == p1.FullSP, "Quest action dp=1,d1=4 restored HP/SP");
 
@@ -522,6 +524,7 @@ static partial class Phase4Tests
 			p1.SetQuestFlag(19999, 0);
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 65501, 1, synNpc), "Started synthetic skip-action event");
+			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 65501, 1) == 1, "dp=17 (d1=1,d2=1,d4=256) incremented var 1 to 1");
 			Assert(p1.GetQuestFlag(19999) == 1, "Trailing dp=5 flag action executed after dp=1,d1=7 & dp=13 & dp=17");
 			List<byte[]> skipOut = DrainOutgoingPackets(p1);
 			Assert(skipOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
@@ -992,15 +995,17 @@ static partial class Phase4Tests
 
 			EvEvent evSkip = new EvEvent { clickID = 2, ubyte1 = 1 };
 			EvSub subSkip = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
-			subSkip.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 11, d1 = 1, d2 = 2 });
-			subSkip.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 12, d1 = 1, d2 = 2 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 11, d1 = 15993, d2 = 1, d4 = 256 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 12, d1 = 1, d2 = 13 });
 			subSkip.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 13, d1 = 1, d2 = 3, d3 = 1, dw1 = 50331648u });
-			subSkip.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 15, d1 = 1, d2 = 2 });
-			subSkip.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 16, d1 = 1, d2 = 2 });
-			subSkip.items.Add(new EvSubSub { subsubIndex = 6, dialogPtr = 17, d1 = 1, d2 = 1, d4 = 256 });
-			subSkip.items.Add(new EvSubSub { subsubIndex = 7, dialogPtr = 1, d1 = 6, d2 = 1, d3 = 4 });
-			subSkip.items.Add(new EvSubSub { subsubIndex = 8, dialogPtr = 1, d1 = 7, d2 = 2, d3 = 1 });
-			subSkip.items.Add(new EvSubSub { subsubIndex = 9, dialogPtr = 5, d1 = 19997, d2 = 1, d4 = 256 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 14, d1 = 11008, d2 = 1, d4 = (ushort)(180 << 8) });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 15, d1 = 1, d2 = 2 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 6, dialogPtr = 16, d1 = 1, d2 = 2 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 7, dialogPtr = 17, d1 = 1, d2 = 1, d4 = 256 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 8, dialogPtr = 18, d1 = 1, d2 = 1, d3 = 17001, d4 = (ushort)(5 << 8) });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 9, dialogPtr = 1, d1 = 6, d2 = 1, d3 = 4 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 10, dialogPtr = 1, d1 = 7, d2 = 2, d3 = 1 });
+			subSkip.items.Add(new EvSubSub { subsubIndex = 11, dialogPtr = 5, d1 = 19997, d2 = 1, d4 = 256 });
 			evSkip.subs.Add(subSkip);
 			synMap.events[2] = evSkip;
 
@@ -1883,19 +1888,25 @@ static partial class Phase4Tests
 		{
 			QuestEventEngine.ClearPlayerState(c.Cid1);
 
-			// 1. Uninitialized w0=3..999 must return true for backward compatibility (op=4 is >= in eve.Emg)
+			// 1. Non-dungeon map (< 30000): uninitialized w0=3..999 falls back to true; dungeon map (>= 30000): defaults to 0!
 			EvSub cond3Ge5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 4), 0, 256 } };
 			EvSub cond3Eq5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 5), 0, 256 } };
 			EvSub cond3Lt5 = new EvSub { words = new ushort[6] { 3, 1, 0, (ushort)((5 << 8) | 1), 0, 256 } };
-			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 uninitialized w0=3 falls back to true");
+			EvSub cond1Eq0 = new EvSub { words = new ushort[6] { 1, 1, 0, (ushort)((0 << 8) | 5), 0, 256 } };
+			EvSub cond1Eq1 = new EvSub { words = new ushort[6] { 1, 1, 0, (ushort)((1 << 8) | 5), 0, 256 } };
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 12000, true), "T127 non-dungeon uninitialized w0=3 falls back to true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 dungeon map 30000 uninitialized w0=3 defaults to 0 (fails >= 5)");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Lt5, 30000, true), "T127 dungeon map 30000 uninitialized w0=3 defaults to 0 (passes < 5)");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cond1Eq0, 30000, true), "T127 dungeon map 30000 uninitialized w0=1 defaults to 0 (passes == 0)");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond1Eq1, 30000, true), "T127 dungeon map 30000 uninitialized w0=1 defaults to 0 (fails == 1)");
 
-			// 2. Set / Increment / Clear helpers + strict comparison when initialized
+			// 2. Set / Increment / Clear helpers + strict comparison
 			QuestEventEngine.SetDungeonVar(c.Cid1, 30000, 3, 2);
 			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 30000, 3) == 2, "T127 SetDungeonVar stored 2");
 			Assert(!QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 w0=3 >= 5 is false when val=2");
 			Assert(!QuestEventEngine.EvaluateCondition(p1, cond3Eq5, 30000, true), "T127 w0=3 == 5 is false when val=2");
 			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Lt5, 30000, true), "T127 w0=3 < 5 is true when val=2");
-			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30001, true), "T127 other map 30001 remains uninitialized -> true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30001, true), "T127 other dungeon map 30001 remains 0 -> fails >= 5");
 
 			int afterInc = QuestEventEngine.IncrementDungeonVar(c.Cid1, 30000, 3, 3);
 			Assert(afterInc == 5 && QuestEventEngine.GetDungeonVar(c.Cid1, 30000, 3) == 5, "T127 IncrementDungeonVar advanced 2 -> 5");
@@ -1905,21 +1916,21 @@ static partial class Phase4Tests
 
 			QuestEventEngine.ClearDungeonVars(c.Cid1);
 			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 30000, 3) == 0, "T127 ClearDungeonVars cleared map 30000 var 3");
-			Assert(QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 after ClearDungeonVars w0=3 falls back to true");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond3Ge5, 30000, true), "T127 after ClearDungeonVars map 30000 w0=3 is 0 (fails >= 5)");
 
-			// 3. dp=17 actions (d1=1 set, d1=2 inc, d1=3 reset, unknown d1=99 safe)
+			// 3. dp=17 actions (d1=varId, d2=1 inc / d2=2 reset / d2=3 set, d4=step<<8, unknown d2=99 safe)
 			EvMap synMap = new EvMap();
 			EvEvent evMut = new EvEvent { clickID = 1 };
 			EvSub subMut = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
-			subMut.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 17, d1 = 1, d2 = 4, d3 = 2 });
-			subMut.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 17, d1 = 2, d2 = 4, d3 = 3 });
-			subMut.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 17, d1 = 99, d2 = 4, d3 = 1 });
+			subMut.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 17, d1 = 4, d2 = 3, d3 = 2 });
+			subMut.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 17, d1 = 4, d2 = 1, d4 = (ushort)(3 << 8) });
+			subMut.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 17, d1 = 4, d2 = 99, d3 = 1 });
 			evMut.subs.Add(subMut);
 			synMap.events[1] = evMut;
 
 			EvEvent evReset = new EvEvent { clickID = 2 };
 			EvSub subReset = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
-			subReset.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 17, d1 = 3, d2 = 4, d3 = 0 });
+			subReset.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 17, d1 = 4, d2 = 2, d3 = 0 });
 			evReset.subs.Add(subReset);
 			synMap.events[2] = evReset;
 			mapsDict[65527] = synMap;
@@ -1934,10 +1945,10 @@ static partial class Phase4Tests
 
 			EvNpc npc2 = new EvNpc { clickId = 2, npcId = 9991 };
 			npc2.ev.Add((byte)2);
-			Assert(QuestEventEngine.StartNpcInteraction(p1, 65527, 2, npc2), "T127 dp=17 d1=3 reset executed safely");
-			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 65527, 4) == 0, "T127 dp=17 d1=3 reset var 4 to 0");
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65527, 2, npc2), "T127 dp=17 d2=2 reset executed safely");
+			Assert(QuestEventEngine.GetDungeonVar(c.Cid1, 65527, 4) == 0, "T127 dp=17 d2=2 reset var 4 to 0");
 			EvSub cond4Ge1 = new EvSub { words = new ushort[6] { 4, 1, 0, (ushort)((1 << 8) | 4), 0, 256 } };
-			Assert(!QuestEventEngine.EvaluateCondition(p1, cond4Ge1, 65527, true), "T127 var 4 explicitly reset to 0 fails >= 1");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cond4Ge1, 65527, true), "T127 var 4 reset to 0 fails >= 1");
 		}
 		finally
 		{
@@ -2170,56 +2181,68 @@ static partial class Phase4Tests
 			p1.SetQuestFlag(19965, 0);
 			QuestEventEngine.SetPropState(p1, 65464, 7, 0);
 
+			long origExp = p1.TotalExp;
 			EvMap synMap = new EvMap();
 			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 1 };
 			EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
-			// dp=1, d1=6: +500 gold (d2=1, d3=500) and -200 gold (d2=0, d3=200, d4=(-1)<<8)
-			sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 6, d2 = 1, d3 = 500 });
-			sub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 6, d2 = 0, d3 = 200, d4 = unchecked((ushort)((-1) << 8)) });
-			// dp=1, d1=7: heal HP +20 (d2=1, d3=20) & set status var d2=14, d3=3
-			sub.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 1, d1 = 7, d2 = 1, d3 = 20 });
-			sub.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 1, d1 = 7, d2 = 14, d3 = 3 });
-			// dp=11: party/NPC follow state update (d1=2, d2=5)
-			sub.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 11, d1 = 2, d2 = 5 });
-			// dp=12: deduct 2 of item 41001, and toggle prop clickId=7 (0 -> 1)
+			// dp=1, d1=1, d2=2: 24-bit gold +500 (hi=1, lo=244 -> d4=0xF400, dw1=1) and -200 (hi=-1, lo=56 -> d4=0x3800, dw1=0xFFFF)
+			sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = (ushort)(244 << 8), dw1 = 1u });
+			sub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = (ushort)(56 << 8), dw1 = 0x0000FFFFu });
+			// Safe visual no-ops: dp=1 d1=6/7, dp=12, dp=13, dp=14, dp=16 MUST NOT pollute Gold/HP/Inv/PropState/Pet/Skill/Flags/DungeonVars
+			sub.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 1, d1 = 6, d2 = 1, d3 = 500 });
+			sub.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 1, d1 = 7, d2 = 1, d3 = 20 });
+			sub.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 1, d1 = 7, d2 = 14, d3 = 3 });
 			sub.items.Add(new EvSubSub { subsubIndex = 6, dialogPtr = 12, d1 = 41001, d2 = 2 });
 			sub.items.Add(new EvSubSub { subsubIndex = 7, dialogPtr = 12, d1 = 7, d2 = 0 });
-			// dp=13: active pet amity +5 (d1=1, d3=5) and heal pet (d1=2)
 			sub.items.Add(new EvSubSub { subsubIndex = 8, dialogPtr = 13, d1 = 1, d2 = 0, d3 = 5 });
 			sub.items.Add(new EvSubSub { subsubIndex = 9, dialogPtr = 13, d1 = 2, d2 = 0 });
+			sub.items.Add(new EvSubSub { subsubIndex = 10, dialogPtr = 14, d1 = 11008, d2 = 1, d4 = (ushort)(180 << 8) });
 			// dp=15: scene effect cue (type=1, fxId=42)
-			sub.items.Add(new EvSubSub { subsubIndex = 10, dialogPtr = 15, d1 = 1, d2 = 42 });
-			// dp=16: set quest flag 19965=7 and map counter 9=4
-			sub.items.Add(new EvSubSub { subsubIndex = 11, dialogPtr = 16, d1 = 19965, d2 = 0, d3 = 7 });
-			sub.items.Add(new EvSubSub { subsubIndex = 12, dialogPtr = 16, d1 = 9, d2 = 0, d3 = 4 });
+			sub.items.Add(new EvSubSub { subsubIndex = 11, dialogPtr = 15, d1 = 1, d2 = 42 });
+			// dp=16: siege control safe no-op
+			sub.items.Add(new EvSubSub { subsubIndex = 12, dialogPtr = 16, d1 = 19965, d2 = 0, d3 = 7 });
+			sub.items.Add(new EvSubSub { subsubIndex = 13, dialogPtr = 16, d1 = 9, d2 = 0, d3 = 4 });
 			// Trailing dp=5 flag to confirm uninterrupted execution
-			sub.items.Add(new EvSubSub { subsubIndex = 13, dialogPtr = 5, d1 = 19964, d2 = 0, d3 = 1 });
+			sub.items.Add(new EvSubSub { subsubIndex = 14, dialogPtr = 5, d1 = 19964, d2 = 0, d3 = 1 });
 			synEv.subs.Add(sub);
 			synMap.events[1] = synEv;
+
+			// Separate event for dp=1, d1=1, d2=5 (+300 EXP) so Lv.1 level-up HP refill doesn't mask dp=1,d1=7 HP assertion
+			EvEvent synEvExp = new EvEvent { clickID = 2, ubyte1 = 1 };
+			EvSub subExp = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subExp.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 5, d3 = 1, d4 = 11264, dw1 = 0x1D000001u });
+			synEvExp.subs.Add(subExp);
+			synMap.events[2] = synEvExp;
 			mapsDict[65464] = synMap;
 
 			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 9964 };
 			synNpc.ev.Add((byte)1);
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 65464, 1, synNpc), "T164 synthetic Q-02 actions ran cleanly");
-			Assert(p1.Gold == 1300u, "T164 dp=1,d1=6 updated Gold 1000 + 500 - 200 = 1300");
-			Assert(p1.CurHP >= 30 || p1.CurHP == p1.FullHP, "T164 dp=1,d1=7 adjusted HP safely");
-			Assert(QuestEventEngine.GetDungeonVar(cid1, 65464, 10014) == 3, "T164 dp=1,d1=7 stored status var 14=3");
-			Assert(QuestEventEngine.GetDungeonVar(cid1, 65464, 11002) == 5, "T164 dp=11 stored party/NPC state 2=5");
-			Assert(p1.Inv.ContainsItem(41001) && p1.Inv[1].Ammt == 1, "T164 dp=12 deducted 2 of item 41001 (3 -> 1)");
-			Assert(QuestEventEngine.GetPropState(p1, 65464, 7) == 1, "T164 dp=12 toggled map prop #7 state 0 -> 1");
-			Assert(pet.Amity == 65 && pet.CurHP == pet.FullHP, "T164 dp=13 adjusted pet amity (+5 -> 65) and restored pet HP");
+			Assert(p1.Gold == 1300u, "T164 dp=1,d1=1,d2=2 updated Gold 1000 + 500 - 200 = 1300 (dp=1,d1=6/7 did not pollute)");
+			Assert(p1.CurHP == 10, "T164 dp=1,d1=7 safe no-op did not mutate HP");
+			Assert(QuestEventEngine.GetDungeonVar(cid1, 65464, 10014) == 0, "T164 dp=1,d1=7 safe no-op did not pollute DungeonVar");
+			Assert(p1.Inv.ContainsItem(41001) && p1.Inv[1].Ammt == 3, "T164 dp=12 safe no-op did not deduct item 41001");
+			Assert(QuestEventEngine.GetPropState(p1, 65464, 7) == 0, "T164 dp=12 safe no-op did not corrupt map prop #7 state");
+			Assert(pet.Amity == 60 && pet.CurHP == 1, "T164 dp=13 safe no-op did not corrupt pet amity or HP");
+			Assert(!p1.HasSkill(11008), "T164 dp=14 gather cooldown mark did not pollute skill table");
 			ushort fxType, fxId;
 			Assert(QuestEventEngine.TryGetLastSceneEffect(cid1, out fxType, out fxId) && fxType == 1 && fxId == 42,
 				"T164 dp=15 recorded scene effect cue (1, 42)");
-			Assert(p1.GetQuestFlag(19965) == 7 && QuestEventEngine.GetDungeonVar(cid1, 65464, 9) == 4,
-				"T164 dp=16 updated quest flag 19965=7 and map counter 9=4");
+			Assert(p1.GetQuestFlag(19965) == 0 && QuestEventEngine.GetDungeonVar(cid1, 65464, 9) == 0,
+				"T164 dp=16 safe no-op did not pollute quest flag 19965 or DungeonVar 9");
 			Assert(p1.GetQuestFlag(19964) == 1, "T164 trailing dp=5 flag 19964=1 executed without stall");
 
 			List<byte[]> outPkts = DrainOutgoingPackets(p1);
 			Assert(outPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 26 && b[5] == 4; }), "T164 emitted AC 26,4 gold sync");
-			Assert(outPkts.Exists(delegate(byte[] b) { return b.Length >= 9 && b[4] == 22 && b[5] == 1 && BitConverter.ToUInt16(b, 6) == 7 && b[8] == 1; }), "T164 emitted AC 22,1 prop state");
 			Assert(outPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "T164 emitted AC 20,8 unlock");
+
+			EvNpc synNpcExp = new EvNpc { clickId = 2, npcId = 9965 };
+			synNpcExp.ev.Add((byte)2);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65464, 2, synNpcExp), "T164 dp=1,d1=1,d2=5 EXP event ran cleanly");
+			Assert(p1.TotalExp == origExp + 300L, "T164 dp=1,d1=1,d2=5 granted +300 EXP");
+			Assert(!p1.Inv.ContainsItem(1), "T164 dp=1,d1=1,d2=5 did NOT grant fake ItemID=1");
+			DrainOutgoingPackets(p1);
 
 			// w0 == 1 character conditions: gender (w1=8), element (w1=9), equipped item (w1=5), reborn job (w1=10), free slots (w1=0)
 			p1.Body = BodyStyle.Small_Female;
@@ -2376,9 +2399,9 @@ static partial class Phase4Tests
 			EvMap synMap = new EvMap();
 			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 1 };
 			EvSub sub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
-			// Deduct 1x 41001, give 1x non-stackable 10002 (dp=1, d1=1: d2=qty, d3=itemId), set quest flag 19978=1
-			sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 12, d1 = 41001, d2 = 1 });
-			sub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 1, d2 = 1, d3 = 10002 });
+			// Deduct 1x 41001 (dp=1, d1=1, d2=1, d3=41001, d4=-1<<8), give 1x non-stackable 10002, set quest flag 19978=1
+			sub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 1, d3 = 41001, d4 = unchecked((ushort)((-1) << 8)) });
+			sub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 1, d2 = 1, d3 = 10002, d4 = 256 });
 			sub.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 5, d1 = 19978, d2 = 0, d3 = 1 });
 			synEv.subs.Add(sub);
 			synMap.events[1] = synEv;
@@ -2621,6 +2644,249 @@ static partial class Phase4Tests
 			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
 			p1.SetQuestFlag(12018, 0);
 			p1.SetQuestFlag(12019, 0);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+
+	public static void T201_Quest_EveActionAuditFixes(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 201] eve.Emg Action Audit Fixes (dp=1 d1=1 d2=2/5/6/7, dp=1 d1=10, dp=3 d1=3/4, dp=5 d2=3, dp=11 vs dp=14, dp=17/18/10 + map 30000)");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		uint origGold = p1.Gold;
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 201a. DecodeSigned24 empirical vectors from 1,107-map eve.Emg audit
+			Assert(QuestEventEngine.DecodeSigned24(53248, 0x01FFFF8Au) == -30000, "201a DecodeSigned24 10005 EV#2 == -30000");
+			Assert(QuestEventEngine.DecodeSigned24(3072, 0x02FFFFFEu) == -500, "201a DecodeSigned24 10080 EV#9 == -500");
+			Assert(QuestEventEngine.DecodeSigned24(49152, 0x16FFF0BDu) == -1000000, "201a DecodeSigned24 12150 EV#54 == -1000000");
+			Assert(QuestEventEngine.DecodeSigned24(11264, 0x1D000001u) == 300, "201a DecodeSigned24 11003 EV#43 == +300");
+			Assert(QuestEventEngine.DecodeSigned24(51200, 0x01000000u) == 200, "201a DecodeSigned24 11044 EV#3 == +200");
+			Assert(QuestEventEngine.DecodeSigned24(59392, 0x01000003u) == 1000, "201a DecodeSigned24 11048 EV#3 == +1000");
+
+			// Fill all 50 bag slots to verify d2=2 (Gold), d2=5 (EXP), d2=6 (Gather) are NOT blocked by CollectPendingRewardItems
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem filler = new InvItem();
+				filler.CopyFrom(c.ItemDat.GetItemByID(34163));
+				filler.Ammt = 1;
+				p1.Inv.AddItem(filler, s, false);
+			}
+			Assert(p1.Inv.FindFirstEmptySlot() == 0, "201b Bag is 50/50 full");
+
+			EvMap synMap = new EvMap();
+
+			// ev=1: dp=1,d1=1 with d2=2 (gold -30000, +1000, -500), d2=5 (EXP +1000), d2=6 (gather resType=3)
+			EvEvent ev1 = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub sub1 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub1.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = 53248, dw1 = 0x01FFFF8Au }); // -30000
+			sub1.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = 59392, dw1 = 0x01000003u }); // +1000
+			sub1.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = 3072, dw1 = 0x02FFFFFEu });  // -500
+			sub1.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 1, d1 = 1, d2 = 5, d3 = 1, d4 = 59392, dw1 = 0x01000003u }); // EXP +1000
+			sub1.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 1, d1 = 1, d2 = 6, d3 = 3, d4 = 256 });                      // gather no-op
+			ev1.subs.Add(sub1);
+			synMap.events[1] = ev1;
+
+			// ev=2: dp=1,d1=1,d2=2 large deduct -1,000,000 clamps gold safely to 0
+			EvEvent ev2 = new EvEvent { clickID = 2, ubyte1 = 1 };
+			EvSub sub2 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub2.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = 49152, dw1 = 0x16FFF0BDu }); // -1000000
+			ev2.subs.Add(sub2);
+			synMap.events[2] = ev2;
+
+			// ev=3: dp=1,d1=1,d2=7 real item grant (+2x 30028) & ev=4: d2=7 deduct (-1x 30028)
+			EvEvent ev3 = new EvEvent { clickID = 3, ubyte1 = 1 };
+			EvSub sub3 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub3.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 7, d3 = 30028, d4 = (ushort)(2 << 8) });
+			ev3.subs.Add(sub3);
+			synMap.events[3] = ev3;
+
+			EvEvent ev4 = new EvEvent { clickID = 4, ubyte1 = 1 };
+			EvSub sub4 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub4.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 7, d3 = 30028, d4 = unchecked((ushort)((-1) << 8)) });
+			ev4.subs.Add(sub4);
+			synMap.events[4] = ev4;
+
+			// ev=5: dp=1,d1=10 equipment grant (10002) with full-bag guard
+			EvEvent ev5 = new EvEvent { clickID = 5, ubyte1 = 1 };
+			EvSub sub5 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub5.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 10, d2 = 10002, d4 = 256 });
+			ev5.subs.Add(sub5);
+			synMap.events[5] = ev5;
+
+			// ev=6 & ev=7: dp=3,d1=3 join (30178 魚人) & dp=3,d1=4 leave (30178)
+			EvEvent ev6 = new EvEvent { clickID = 6, ubyte1 = 1 };
+			EvSub sub6 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub6.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 3, d1 = 3, d2 = 30178 });
+			ev6.subs.Add(sub6);
+			synMap.events[6] = ev6;
+
+			EvEvent ev7 = new EvEvent { clickID = 7, ubyte1 = 1 };
+			EvSub sub7 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub7.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 3, d1 = 4, d2 = 30178 });
+			ev7.subs.Add(sub7);
+			synMap.events[7] = ev7;
+
+			// ev=8: dp=5,d2=3 8-bit puzzle mask (flag 10040 bits 1..8 -> 255) & ev=9 clear bit 3 -> 251
+			EvEvent ev8 = new EvEvent { clickID = 8, ubyte1 = 1 };
+			EvSub sub8 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			for (byte bit = 1; bit <= 8; bit++)
+			{
+				sub8.items.Add(new EvSubSub { subsubIndex = bit, dialogPtr = 5, d1 = 10040, d2 = 3, d3 = bit, d4 = 256 });
+			}
+			ev8.subs.Add(sub8);
+			synMap.events[8] = ev8;
+
+			EvEvent ev9 = new EvEvent { clickID = 9, ubyte1 = 1 };
+			EvSub sub9 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub9.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 5, d1 = 10040, d2 = 3, d3 = 3, d4 = 0 });
+			ev9.subs.Add(sub9);
+			synMap.events[9] = ev9;
+
+			// ev=10: dp=11 GiveSkill (15993 釣魚術) vs dp=14 GatherCooldownMark (11008)
+			EvEvent ev10 = new EvEvent { clickID = 10, ubyte1 = 1 };
+			EvSub sub10 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub10.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 11, d1 = 15993, d2 = 1, d3 = 0, d4 = 256 });
+			sub10.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 14, d1 = 11008, d2 = 1, d3 = 0, d4 = (ushort)(180 << 8) });
+			ev10.subs.Add(sub10);
+			synMap.events[10] = ev10;
+
+			mapsDict[65499] = synMap;
+
+			// Run ev=1 with full bag: Gold 50000 - 30000 + 1000 - 500 = 20500, EXP +1000, no fake ItemID=1 or ItemID=3
+			p1.SetGold(50000);
+			long expBefore = p1.TotalExp;
+			EvNpc npc1 = new EvNpc { clickId = 1, npcId = 9901 }; npc1.ev.Add((byte)1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65499, 1, npc1), "201b ev=1 ran cleanly even with 50/50 full bag");
+			Assert(p1.Gold == 20500u, "201b dp=1,d1=1,d2=2 updated Gold 50000 - 30000 + 1000 - 500 = 20500");
+			Assert(p1.TotalExp == expBefore + 1000L, "201b dp=1,d1=1,d2=5 granted +1000 EXP");
+			Assert(!p1.Inv.ContainsItem(1) && !p1.Inv.ContainsItem(3), "201b d2=5 & d2=6 did not grant fake ItemID=1 or ItemID=3");
+			List<byte[]> ev1Pkts = DrainOutgoingPackets(p1);
+			Assert(ev1Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 26 && b[5] == 4; }), "201b d2=2 emitted AC 26,4 gold sync");
+			Assert(ev1Pkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 1; }), "201b d2=5 emitted AC 8,1 exp/stat sync");
+
+			// Run ev=2: -1,000,000 gold clamps safely to 0
+			EvNpc npc2 = new EvNpc { clickId = 2, npcId = 9902 }; npc2.ev.Add((byte)2);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65499, 2, npc2), "201b ev=2 ran cleanly");
+			Assert(p1.Gold == 0u, "201b dp=1,d1=1,d2=2 -1,000,000 clamped gold safely to 0");
+
+			// Run ev=3 (d2=7 grant 2x 30028) & ev=5 (dp=1,d1=10 grant 10002): blocked on full bag, succeed after freeing slots
+			EvNpc npc3 = new EvNpc { clickId = 3, npcId = 9903 }; npc3.ev.Add((byte)3);
+			EvNpc npc4 = new EvNpc { clickId = 4, npcId = 9904 }; npc4.ev.Add((byte)4);
+			EvNpc npc5 = new EvNpc { clickId = 5, npcId = 9905 }; npc5.ev.Add((byte)5);
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 3, npc3);
+			Assert(!p1.Inv.ContainsItem(30028), "201c dp=1,d1=1,d2=7 blocked when bag is 50/50 full");
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 5, npc5);
+			Assert(!p1.Inv.ContainsItem(10002), "201d dp=1,d1=10 blocked when bag is 50/50 full");
+
+			p1.Inv[1].Clear();
+			p1.Inv[6].Clear();
+			p1.Inv[2].Clear();
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 3, npc3);
+			Assert(p1.Inv.ContainsItem(30028), "201c dp=1,d1=1,d2=7 granted 30028 after freeing bag slot");
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 4, npc4);
+			int rem30028 = 0;
+			for (byte s = 1; s <= 50; s++) if (p1.Inv[s].ItemID == 30028) rem30028 += p1.Inv[s].Ammt;
+			Assert(rem30028 == 1, "201c dp=1,d1=1,d2=7 deducted 1x 30028 (2 -> 1)");
+
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 5, npc5);
+			Assert(p1.Inv.ContainsItem(10002), "201d dp=1,d1=10 granted equipment 10002 after freeing slots");
+
+			// Run ev=6 & ev=7: dp=3 d1=3 join & d1=4 leave (30178 魚人)
+			EvNpc npc6 = new EvNpc { clickId = 6, npcId = 9906 }; npc6.ev.Add((byte)6);
+			EvNpc npc7 = new EvNpc { clickId = 7, npcId = 9907 }; npc7.ev.Add((byte)7);
+			Assert(!p1.HasPet(30178), "201e player does not have 30178 initially");
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 6, npc6);
+			Assert(p1.HasPet(30178), "201e dp=3,d1=3 added companion 30178 (魚人)");
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 7, npc7);
+			Assert(!p1.HasPet(30178), "201e dp=3,d1=4 removed companion 30178 (魚人)");
+
+			// Run ev=8 & ev=9: dp=5,d2=3 8-bit bitmask -> 255, clear bit 3 -> 251
+			p1.SetQuestFlag(10040, 0);
+			EvNpc npc8 = new EvNpc { clickId = 8, npcId = 9908 }; npc8.ev.Add((byte)8);
+			EvNpc npc9 = new EvNpc { clickId = 9, npcId = 9909 }; npc9.ev.Add((byte)9);
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 8, npc8);
+			Assert(p1.GetQuestFlag(10040) == 255, "201f dp=5,d2=3 bits 1..8 combined to 255 (0xFF)");
+			EvSub condPuzzleDone = new EvSub { words = new ushort[6] { 10040, 1, 0, (ushort)((255 << 8) | 5), 0, 256 } };
+			Assert(QuestEventEngine.EvaluateCondition(p1, condPuzzleDone), "201f flag 10040 == 255 condition satisfied");
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 9, npc9);
+			Assert(p1.GetQuestFlag(10040) == 251, "201f dp=5,d2=3 clearing bit 3 produced 251 (0xFB)");
+
+			// Run ev=10: dp=11 grants skill 15993 (釣魚術), dp=14 does NOT grant fake skill 11008
+			EvNpc npc10 = new EvNpc { clickId = 10, npcId = 9910 }; npc10.ev.Add((byte)10);
+			DrainOutgoingPackets(p1);
+			QuestEventEngine.StartNpcInteraction(p1, 65499, 10, npc10);
+			Assert(p1.HasSkill(15993), "201g dp=11 granted real Skill.dat skill 15993 (釣魚術)");
+			Assert(!p1.HasSkill(11008), "201g dp=14 gather cooldown mark 11008 did NOT pollute skill table");
+
+			// 201h. Dungeon map 30000 flow: var 3 (0 -> 15), var 1 (0 -> 1), dp=18 meta, dp=10 d1=6 exit clears vars
+			EvMap dngMap = new EvMap();
+			EvEvent dngEv = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub dngSub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			dngSub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 18, d1 = 1, d2 = 3, d3 = 17001, d4 = (ushort)(15 << 8) });
+			dngSub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 17, d1 = 3, d2 = 1, d4 = (ushort)(15 << 8) });
+			dngSub.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 17, d1 = 1, d2 = 1, d4 = 256 });
+			dngEv.subs.Add(dngSub);
+			dngMap.events[1] = dngEv;
+
+			EvEvent dngExitEv = new EvEvent { clickID = 2, ubyte1 = 1 };
+			EvSub dngExitSub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			dngExitSub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 10, d1 = 6, d2 = 0 });
+			dngExitEv.subs.Add(dngExitSub);
+			dngMap.events[2] = dngExitEv;
+
+			EvMap origMap30000 = null;
+			bool hadMap30000 = mapsDict.TryGetValue(30000, out origMap30000);
+			try
+			{
+				mapsDict[30000] = dngMap;
+				QuestEventEngine.ClearDungeonVars(cid1);
+
+				EvSub var3Lt15 = new EvSub { words = new ushort[6] { 3, 1, 0, 3841, 0, 256 } }; // (15<<8)|1 (< 15)
+				EvSub var3Ge15 = new EvSub { words = new ushort[6] { 3, 1, 0, 3844, 0, 256 } }; // (15<<8)|4 (>= 15)
+				EvSub var1Eq0 = new EvSub { words = new ushort[6] { 1, 1, 0, 5, 0, 256 } };     // (0<<8)|5 (== 0)
+				EvSub var1Eq1 = new EvSub { words = new ushort[6] { 1, 1, 0, 261, 0, 256 } };   // (1<<8)|5 (== 1)
+
+				Assert(QuestEventEngine.EvaluateCondition(p1, var3Lt15, 30000, true), "201h map 30000 initial var3=0 < 15 true");
+				Assert(!QuestEventEngine.EvaluateCondition(p1, var3Ge15, 30000, true), "201h map 30000 initial var3=0 >= 15 false");
+				Assert(QuestEventEngine.EvaluateCondition(p1, var1Eq0, 30000, true), "201h map 30000 initial var1=0 == 0 true");
+				Assert(!QuestEventEngine.EvaluateCondition(p1, var1Eq1, 30000, true), "201h map 30000 initial var1=0 == 1 false");
+
+				EvNpc dngNpc = new EvNpc { clickId = 1, npcId = 9911 }; dngNpc.ev.Add((byte)1);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 30000, 1, dngNpc), "201h ran map 30000 dp=18 + dp=17 actions");
+				Assert(QuestEventEngine.GetDungeonVar(cid1, 30000, 3) == 15, "201h map 30000 var3 incremented to 15");
+				Assert(QuestEventEngine.GetDungeonVar(cid1, 30000, 1) == 1, "201h map 30000 var1 incremented to 1");
+				Assert(!QuestEventEngine.EvaluateCondition(p1, var3Lt15, 30000, true), "201h map 30000 var3=15 < 15 false");
+				Assert(QuestEventEngine.EvaluateCondition(p1, var3Ge15, 30000, true), "201h map 30000 var3=15 >= 15 true");
+				Assert(!QuestEventEngine.EvaluateCondition(p1, var1Eq0, 30000, true), "201h map 30000 var1=1 == 0 false");
+				Assert(QuestEventEngine.EvaluateCondition(p1, var1Eq1, 30000, true), "201h map 30000 var1=1 == 1 true");
+
+				EvNpc dngExitNpc = new EvNpc { clickId = 2, npcId = 9912 }; dngExitNpc.ev.Add((byte)2);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 30000, 2, dngExitNpc), "201h ran map 30000 dp=10 d1=6 exit");
+				Assert(QuestEventEngine.GetDungeonVar(cid1, 30000, 3) == 0 && QuestEventEngine.GetDungeonVar(cid1, 30000, 1) == 0,
+					"201h dp=10 d1=6 on map 30000 cleared dungeon vars");
+			}
+			finally
+			{
+				if (hadMap30000) mapsDict[30000] = origMap30000;
+				else mapsDict.Remove(30000);
+			}
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.RemovePetByNpcId(30178, false);
+			p1.SetGold((origGold > (uint)int.MaxValue) ? int.MaxValue : (int)origGold);
+			p1.SetQuestFlag(10040, 0);
+			mapsDict.Remove(65499);
 			QuestEventEngine.ClearPlayerState(cid1);
 			DrainOutgoingPackets(p1);
 		}

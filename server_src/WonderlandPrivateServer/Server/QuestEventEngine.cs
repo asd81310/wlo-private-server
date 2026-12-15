@@ -188,17 +188,29 @@ namespace Server
 			return _supplementalStarRewards.TryGetValue(flagId, out qty) ? qty : (byte)0;
 		}
 
+		public static int DecodeSigned24(ushort d4, uint dw1)
+		{
+			int hi16 = (short)(dw1 & 0xFFFFu);
+			int lo8 = (d4 >> 8) & 0xFF;
+			return (hi16 << 8) | lo8;
+		}
+
 		private static bool BranchGrantsItem(List<EvSubSub> actions, ushort itemId)
 		{
 			if (actions == null || itemId == 0) return false;
 			for (int i = 0; i < actions.Count; i++)
 			{
 				EvSubSub a = actions[i];
-				if (a != null && a.dialogPtr == 1 && a.d1 == 1 && a.d3 == itemId)
+				if (a == null) continue;
+				if (a.dialogPtr == 1 && a.d1 == 1 && (a.d2 == 1 || a.d2 == 7) && a.d3 == itemId)
 				{
 					int delta = ((short)a.d4) >> 8;
-					if (delta == 0) delta = (a.d2 > 0 && a.d2 <= 99) ? a.d2 : 1;
+					if (a.d2 == 1 && delta == 0) delta = 1;
 					if (delta > 0) return true;
+				}
+				else if (a.dialogPtr == 1 && (a.d1 == 10 || a.d1 == 11) && a.d2 == itemId)
+				{
+					return true;
 				}
 			}
 			return false;
@@ -366,6 +378,13 @@ namespace Server
 						return CompareOp(curVal, op, target);
 					}
 					return true;
+				}
+
+				// Verified across 30000+ dungeon maps: w0=1..999, w1=1, w2=0, op!=0 checks DungeonVar(w0) (default 0)
+				if (mapId >= 30000 && w0 >= 1 && w0 <= 999 && w1 == 1 && w2 == 0 && op != 0)
+				{
+					int varVal = GetDungeonVar(p.CharID, mapId, (int)w0);
+					return CompareOp(varVal, op, target);
 				}
 
 				if (w0 == 1)
@@ -1333,19 +1352,25 @@ namespace Server
 				if (a.dialogPtr == 2 && a.d2 == 6 && a.d3 > 0) break;
 				if (a.dialogPtr == 1 && a.d1 == 1)
 				{
-					int delta = ((short)a.d4) >> 8;
-					if (delta == 0) delta = (a.d2 > 0 && a.d2 <= 99) ? a.d2 : 1;
-					if (delta > 0 && a.d3 > 0)
+					if (a.d2 == 1 || a.d2 == 7)
 					{
-						int qty = Math.Min(255, delta);
-						int cur;
-						rewards[a.d3] = rewards.TryGetValue(a.d3, out cur) ? (cur + qty) : qty;
+						int delta = ((short)a.d4) >> 8;
+						if (a.d2 == 1 && delta == 0) delta = 1;
+						if (delta > 0 && a.d3 > 0)
+						{
+							int qty = Math.Min(255, delta);
+							int cur;
+							rewards[a.d3] = rewards.TryGetValue(a.d3, out cur) ? (cur + qty) : qty;
+						}
 					}
 				}
-				else if (a.dialogPtr == 1 && a.d1 == 11 && a.d2 > 0)
+				else if (a.dialogPtr == 1 && (a.d1 == 10 || a.d1 == 11) && a.d2 > 0)
 				{
+					int qty = ((short)a.d4) >> 8;
+					if (qty <= 0) qty = 1;
+					qty = Math.Min(255, qty);
 					int cur;
-					rewards[a.d2] = rewards.TryGetValue(a.d2, out cur) ? (cur + 1) : 1;
+					rewards[a.d2] = rewards.TryGetValue(a.d2, out cur) ? (cur + qty) : qty;
 				}
 				else if (a.dialogPtr == 5 && !hasExplicitStar)
 				{
@@ -1357,6 +1382,20 @@ namespace Server
 						if (step == 0) step = 1;
 						long sum = (long)p.GetQuestFlag(a.d1) + (long)step;
 						newVal = (sum < 0) ? 0 : ((sum > int.MaxValue) ? int.MaxValue : (int)sum);
+					}
+					else if (a.d2 == 3)
+					{
+						int curVal = p.GetQuestFlag(a.d1);
+						if (a.d3 >= 1 && a.d3 <= 30)
+						{
+							int mask = 1 << (a.d3 - 1);
+							int bitVal = ((short)a.d4) >> 8;
+							newVal = (bitVal != 0) ? (curVal | mask) : (curVal & ~mask);
+						}
+						else
+						{
+							newVal = curVal;
+						}
 					}
 					else newVal = (a.d3 > 0) ? a.d3 : 1;
 					if (p.GetQuestFlag(a.d1) == 0 && newVal > 0)
@@ -1420,6 +1459,20 @@ namespace Server
 						else if (sum > int.MaxValue) newVal = int.MaxValue;
 						else newVal = (int)sum;
 					}
+					else if (ss.d2 == 3)
+					{
+						int curVal = p.GetQuestFlag(ss.d1);
+						if (ss.d3 >= 1 && ss.d3 <= 30)
+						{
+							int mask = 1 << (ss.d3 - 1);
+							int bitVal = ((short)ss.d4) >> 8;
+							newVal = (bitVal != 0) ? (curVal | mask) : (curVal & ~mask);
+						}
+						else
+						{
+							newVal = curVal;
+						}
+					}
 					else
 					{
 						newVal = (ss.d3 > 0) ? ss.d3 : 1;
@@ -1452,24 +1505,84 @@ namespace Server
 
 				if (ss.dialogPtr == 1 && ss.d1 == 1)
 				{
-					int delta = ((short)ss.d4) >> 8;
-					if (delta == 0) delta = (ss.d2 > 0 && ss.d2 <= 99) ? ss.d2 : 1;
-					if (delta > 0 && ss.d3 > 0 && p.Inv != null)
+					if (ss.d2 == 1 || ss.d2 == 7)
 					{
-						byte qty = (byte)Math.Min(255, delta);
-						int added = p.Inv.AddItem(ss.d3, qty);
-						if (added < qty)
+						int delta = ((short)ss.d4) >> 8;
+						if (ss.d2 == 1 && delta == 0) delta = 1;
+						if (delta > 0 && ss.d3 > 0 && p.Inv != null)
 						{
-							Log(string.Format("[WARN] GiveItem partial/failed char={0} item={1} qty={2} added={3}", p.CharID, ss.d3, qty, added));
+							byte qty = (byte)Math.Min(255, delta);
+							int added = p.Inv.AddItem(ss.d3, qty);
+							if (added < qty)
+							{
+								Log(string.Format("[WARN] GiveItem partial/failed char={0} d2={1} item={2} qty={3} added={4}", p.CharID, ss.d2, ss.d3, qty, added));
+							}
+							RecordUnlockIfNeeded(p, session);
+							Log(string.Format("GiveItem char={0} d2={1} item={2} qty={3} added={4}", p.CharID, ss.d2, ss.d3, qty, added));
 						}
-						RecordUnlockIfNeeded(p, session);
-						Log(string.Format("GiveItem char={0} item={1} qty={2} added={3}", p.CharID, ss.d3, qty, added));
+						else if (delta < 0 && ss.d3 > 0 && p.Inv != null)
+						{
+							int take = -delta;
+							RemoveInventoryItem(p, ss.d3, take);
+							Log(string.Format("TakeItem char={0} d2={1} item={2} qty={3}", p.CharID, ss.d2, ss.d3, take));
+						}
 					}
-					else if (delta < 0 && ss.d3 > 0 && p.Inv != null)
+					else if (ss.d2 == 2)
 					{
-						int take = -delta;
-						RemoveInventoryItem(p, ss.d3, take);
-						Log(string.Format("TakeItem char={0} item={1} qty={2}", p.CharID, ss.d3, take));
+						int val = DecodeSigned24(ss.d4, ss.dw1);
+						if (val > 0)
+						{
+							p.AddGold(val);
+							p.SendGold();
+							session.MutatedState = true;
+						}
+						else if (val < 0)
+						{
+							long take = -(long)val;
+							if ((long)p.Gold <= take)
+							{
+								p.SetGold(0);
+							}
+							else
+							{
+								p.TakeGold((int)take);
+							}
+							p.SendGold();
+							session.MutatedState = true;
+						}
+						Log(string.Format("QuestGold char={0} map={1} click={2} delta={3} gold={4}",
+							p.CharID, session.MapId, session.ClickId, val, p.Gold));
+					}
+					else if (ss.d2 == 5)
+					{
+						int exp = DecodeSigned24(ss.d4, ss.dw1);
+						if (exp > 0)
+						{
+							byte beforeLv = p.Level;
+							if (p.GainExp((long)exp))
+							{
+								p.Send8_1(p.Level > beforeLv);
+								session.MutatedState = true;
+								RecordUnlockIfNeeded(p, session);
+								SendQuestChatNotice(p, string.Format("[任務] 獲得經驗值 {0}！", exp));
+								if (Player.OnPlayerDirty != null && p.CharID > 0)
+								{
+									try { Player.OnPlayerDirty(p.CharID, p); } catch { }
+								}
+							}
+						}
+						Log(string.Format("QuestExp char={0} map={1} click={2} exp={3} lv={4}",
+							p.CharID, session.MapId, session.ClickId, exp, p.Level));
+					}
+					else if (ss.d2 == 6)
+					{
+						Log(string.Format("GatherNodeGrantSkip char={0} map={1} click={2} resType={3} d4={4} dw1={5}",
+							p.CharID, session.MapId, session.ClickId, ss.d3, ss.d4, ss.dw1));
+					}
+					else
+					{
+						Log(string.Format("QuestActionDp1D1Skip char={0} map={1} click={2} d2={3} d3={4} d4={5} dw1={6}",
+							p.CharID, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4, ss.dw1));
 					}
 					continue;
 				}
@@ -1542,15 +1655,18 @@ namespace Server
 					continue;
 				}
 
-				if (ss.dialogPtr == 1 && ss.d1 == 11 && ss.d2 > 0 && p.Inv != null)
+				if (ss.dialogPtr == 1 && (ss.d1 == 10 || ss.d1 == 11) && ss.d2 > 0 && p.Inv != null)
 				{
-					int added = p.Inv.AddItem(ss.d2, 1);
-					if (added <= 0)
+					int qty = ((short)ss.d4) >> 8;
+					if (qty <= 0) qty = 1;
+					qty = Math.Min(255, qty);
+					int added = p.Inv.AddItem(ss.d2, (byte)qty);
+					if (added < qty)
 					{
-						Log(string.Format("[WARN] GiveEquip failed char={0} item={1} added={2}", p.CharID, ss.d2, added));
+						Log(string.Format("[WARN] GiveEquip partial/failed char={0} d1={1} item={2} qty={3} added={4}", p.CharID, ss.d1, ss.d2, qty, added));
 					}
 					RecordUnlockIfNeeded(p, session);
-					Log(string.Format("GiveEquip char={0} item={1} added={2}", p.CharID, ss.d2, added));
+					Log(string.Format("GiveEquip char={0} d1={1} item={2} qty={3} added={4}", p.CharID, ss.d1, ss.d2, qty, added));
 					continue;
 				}
 
@@ -1696,7 +1812,7 @@ namespace Server
 
 				if (ss.dialogPtr == 3)
 				{
-					if (ss.d1 == 1 && ss.d2 > 0)
+					if ((ss.d1 == 1 || ss.d1 == 3) && ss.d2 > 0)
 					{
 						if (!p.HasPet(ss.d2) && p.FreePetSlots > 0)
 						{
@@ -1708,15 +1824,15 @@ namespace Server
 								{
 									p.SetActivePet(pet.Slot, true);
 								}
-								Log(string.Format("CompanionJoin map={0} npc={1} slot={2}", session.MapId, ss.d2, pet.Slot));
+								Log(string.Format("CompanionJoin map={0} d1={1} npc={2} slot={3}", session.MapId, ss.d1, ss.d2, pet.Slot));
 							}
 						}
 					}
-					else if (ss.d1 == 2 && ss.d2 > 0)
+					else if ((ss.d1 == 2 || ss.d1 == 4) && ss.d2 > 0)
 					{
 						bool removed = p.RemovePetByNpcId(ss.d2, true);
 						if (removed) session.MutatedState = true;
-						Log(string.Format("CompanionLeave map={0} npc={1} ok={2}", session.MapId, ss.d2, removed));
+						Log(string.Format("CompanionLeave map={0} d1={1} npc={2} ok={3}", session.MapId, ss.d1, ss.d2, removed));
 					}
 					else if (ss.d1 == 5 && ss.d2 > 0)
 					{
@@ -1742,15 +1858,52 @@ namespace Server
 						AC32._lastDialog[p.CharID] = DateTime.Now;
 						return;
 					}
+					if (ss.d1 == 6)
+					{
+						Log(string.Format("DungeonExit dp=10 d1=6 char={0} map={1} click={2} d2={3}",
+							p.CharID, session.MapId, session.ClickId, ss.d2));
+						if (session.MapId >= 30000)
+						{
+							ClearDungeonVars(p.CharID);
+						}
+						GameMap exitGm = p.CurMap as GameMap;
+						if (cGlobal.gWorld != null && exitGm != null)
+						{
+							WarpData wd = new WarpData();
+							if (p.RecordMap != null && p.RecordMap.DstMap > 0)
+							{
+								wd.DstMap = p.RecordMap.DstMap;
+								wd.DstX_Axis = (p.RecordMap.DstX_Axis > 0) ? p.RecordMap.DstX_Axis : (ushort)1000;
+								wd.DstY_Axis = (p.RecordMap.DstY_Axis > 0) ? p.RecordMap.DstY_Axis : (ushort)1000;
+							}
+							else
+							{
+								wd.DstMap = 12000;
+								wd.DstX_Axis = 1000;
+								wd.DstY_Axis = 1000;
+							}
+							p.Send(Tools.FromFormat("bb", 20, 8));
+							AC32._lastDialog[p.CharID] = DateTime.Now;
+							bool warped = exitGm.Teleport(TeleportType.CmD, p, 0, wd);
+							if (warped)
+							{
+								AC23._lastTeleport[p.CharID] = DateTime.Now;
+							}
+							session.ShowedInteraction = true;
+							ClearSession(p.CharID);
+							return;
+						}
+						continue;
+					}
 					Log(string.Format("QuestAction dp=10 d1={0} d2={1}", ss.d1, ss.d2));
 					continue;
 				}
 
-				if (ss.dialogPtr == 14 && ss.d1 > 0)
+				if (ss.dialogPtr == 14)
 				{
-					p.SetSkill(ss.d1, 1, true);
-					RecordUnlockIfNeeded(p, session);
-					Log(string.Format("GiveSkill char={0} skill={1}", p.CharID, ss.d1));
+					// Verified across 1,107 eve.Emg maps (60/60 = 100% Mark.dat): gather cooldown timer mark (NOT a skill)
+					Log(string.Format("GatherCooldownMark char={0} map={1} click={2} mark={3} d2={4} mins={5}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ((short)ss.d4) >> 8));
 					continue;
 				}
 
@@ -1855,149 +2008,45 @@ namespace Server
 
 				if (ss.dialogPtr == 1 && ss.d1 == 6)
 				{
-					// Q-02: adjust gold or pet amity safely with bounds clamping and packet sync
-					int d4Delta = ((short)ss.d4) >> 8;
-					if (ss.d3 >= 10000 && d4Delta != 0)
-					{
-						bool amityOk = p.AdjustPetAmity(ss.d3, d4Delta);
-						PetData amityPet = p.GetPetByNpcId(ss.d3);
-						if (amityOk && amityPet != null)
-						{
-							p.SendPetAllStats(amityPet);
-							session.MutatedState = true;
-						}
-						Log(string.Format("ActionDp1D6Amity char={0} npc={1} delta={2} ok={3}", p.CharID, ss.d3, d4Delta, amityOk));
-					}
-					else
-					{
-						int goldDelta = 0;
-						if (d4Delta != 0)
-						{
-							if (ss.dw1 > 0u && ss.dw1 <= 10000000u)
-							{
-								goldDelta = (d4Delta < 0) ? -(int)ss.dw1 : (int)ss.dw1;
-							}
-							else if (ss.d2 == 0 && ss.d3 > 0)
-							{
-								goldDelta = (d4Delta < 0) ? -(int)ss.d3 : (int)ss.d3;
-							}
-							else
-							{
-								goldDelta = d4Delta;
-							}
-						}
-						else if (ss.dw1 > 0u && ss.dw1 <= 10000000u)
-						{
-							goldDelta = (int)ss.dw1;
-						}
-						else if (ss.d2 == 1 && ss.d3 > 0)
-						{
-							goldDelta = (int)ss.d3;
-						}
-
-						if (goldDelta > 0)
-						{
-							p.AddGold(goldDelta);
-							p.SendGold();
-							session.MutatedState = true;
-						}
-						else if (goldDelta < 0)
-						{
-							int takeAmt = (goldDelta == int.MinValue) ? int.MaxValue : -goldDelta;
-							if ((long)p.Gold <= (long)takeAmt)
-							{
-								p.SetGold(0);
-							}
-							else
-							{
-								p.TakeGold(takeAmt);
-							}
-							p.SendGold();
-							session.MutatedState = true;
-						}
-						Log(string.Format("ActionDp1D6Gold char={0} map={1} click={2} delta={3} gold={4}",
-							p.CharID, session.MapId, session.ClickId, goldDelta, p.Gold));
-					}
+					// Verified across 1,107 eve.Emg maps (65 entries): cutscene move/facing NPC (safe visual no-op)
+					Log(string.Format("CutsceneMoveSkip dp=1,d1=6 char={0} map={1} click={2} d2={3} d3={4} d4={5} dw1={6}",
+						p.CharID, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4, ss.dw1));
 					continue;
 				}
 
 				if (ss.dialogPtr == 1 && ss.d1 == 7)
 				{
-					// Q-02: adjust player HP/SP, gold, or event status counter safely
-					int d4Delta = ((short)ss.d4) >> 8;
-					if (ss.d2 == 1)
-					{
-						int hpDelta = (d4Delta != 0) ? d4Delta : (int)ss.d3;
-						if (hpDelta != 0)
-						{
-							long nextHp = (long)p.CurHP + (long)hpDelta;
-							if (nextHp < 1L) nextHp = 1L;
-							if (nextHp > (long)p.FullHP) nextHp = (long)p.FullHP;
-							p.CurHP = (int)nextHp;
-							p.Send8_1(false);
-							session.MutatedState = true;
-						}
-						Log(string.Format("ActionDp1D7Hp char={0} delta={1} hp={2}/{3}", p.CharID, hpDelta, p.CurHP, p.FullHP));
-					}
-					else if (ss.d2 == 2 && d4Delta != 0)
-					{
-						int amt = (ss.d3 > 0) ? (int)ss.d3 : Math.Abs(d4Delta);
-						if (d4Delta > 0)
-						{
-							p.AddGold(amt);
-						}
-						else
-						{
-							if ((long)p.Gold <= (long)amt) p.SetGold(0);
-							else p.TakeGold(amt);
-						}
-						p.SendGold();
-						session.MutatedState = true;
-						Log(string.Format("ActionDp1D7Gold char={0} delta={1} amt={2} gold={3}", p.CharID, d4Delta, amt, p.Gold));
-					}
-					else
-					{
-						int varKey = 10000 + (int)ss.d2;
-						if (d4Delta != 0)
-						{
-							IncrementDungeonVar(p.CharID, session.MapId, varKey, d4Delta);
-						}
-						else
-						{
-							SetDungeonVar(p.CharID, session.MapId, varKey, (int)ss.d3);
-						}
-						session.MutatedState = true;
-						Log(string.Format("ActionDp1D7State char={0} map={1} key={2} d3={3} d4Delta={4}",
-							p.CharID, session.MapId, varKey, ss.d3, d4Delta));
-					}
+					// Verified across 1,107 eve.Emg maps (372 entries): protagonist emote/pose cue (safe visual no-op)
+					Log(string.Format("CutsceneEmoteSkip dp=1,d1=7 char={0} map={1} click={2} d2={3} d3={4} d4={5}",
+						p.CharID, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4));
 					continue;
 				}
 
 				if (ss.dialogPtr == 17)
 				{
-					// Q-01: dungeon counter mutation (d1=1 set, d1=2 increment, d1=3 reset to 0)
-					int varId = (int)ss.d2;
-					if (ss.d1 == 1)
+					// Verified across 1,107 eve.Emg maps (935 entries): d1=varId, d2=1(inc)/2(reset)/3(set), d4=step<<8
+					int varId = (int)ss.d1;
+					if (ss.d2 == 1)
+					{
+						int step = ((short)ss.d4) >> 8;
+						if (step == 0) step = 1;
+						int nextVal = IncrementDungeonVar(p.CharID, session.MapId, varId, step);
+						session.MutatedState = true;
+						Log(string.Format("DungeonVar inc char={0} map={1} var={2} step={3} -> {4}", p.CharID, session.MapId, varId, step, nextVal));
+					}
+					else if (ss.d2 == 2)
+					{
+						SetDungeonVar(p.CharID, session.MapId, varId, 0);
+						session.MutatedState = true;
+						Log(string.Format("DungeonVar reset char={0} map={1} var={2} -> 0", p.CharID, session.MapId, varId));
+					}
+					else if (ss.d2 == 3)
 					{
 						int d4Val = ((short)ss.d4) >> 8;
 						int setVal = (ss.d3 > 0) ? (int)ss.d3 : (d4Val != 0 ? d4Val : 1);
 						SetDungeonVar(p.CharID, session.MapId, varId, setVal);
 						session.MutatedState = true;
 						Log(string.Format("DungeonVar set char={0} map={1} var={2} val={3}", p.CharID, session.MapId, varId, setVal));
-					}
-					else if (ss.d1 == 2)
-					{
-						int d4Step = ((short)ss.d4) >> 8;
-						int step = (ss.d3 > 0) ? (int)ss.d3 : (d4Step != 0 ? d4Step : 1);
-						int nextVal = IncrementDungeonVar(p.CharID, session.MapId, varId, step);
-						session.MutatedState = true;
-						Log(string.Format("DungeonVar inc char={0} map={1} var={2} step={3} -> {4}", p.CharID, session.MapId, varId, step, nextVal));
-					}
-					else if (ss.d1 == 3)
-					{
-						SetDungeonVar(p.CharID, session.MapId, varId, 0);
-						session.MutatedState = true;
-						Log(string.Format("DungeonVar reset char={0} map={1} var={2} -> 0", p.CharID, session.MapId, varId));
 					}
 					else
 					{
@@ -2007,102 +2056,65 @@ namespace Server
 					continue;
 				}
 
+				if (ss.dialogPtr == 18)
+				{
+					// Verified across 30000+ dungeon PRE events (214 entries): d1=1, d2=varId(1..8), d3=target NpcID/MarkID, d4>>8=goalCount
+					Log(string.Format("DungeonObjectiveMeta char={0} map={1} click={2} d1={3} var={4} target={5} goal={6}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ss.d3, ((short)ss.d4) >> 8));
+					continue;
+				}
+
 				if (ss.dialogPtr == 11)
 				{
-					// Q-02: party / NPC follow state update
-					if (ss.d1 == 1 && ss.d2 >= 10000)
+					// Verified across 1,107 eve.Emg maps (40/40 = 100% Skill.dat): GiveSkill (d1=SkillID, d2=1, d4=256)
+					if (ss.d1 > 0)
 					{
-						if (!p.HasPet(ss.d2) && p.FreePetSlots > 0)
-						{
-							PetData followPet = PetHelper.CreateByNpcId(ss.d2);
-							if (followPet != null && p.AddPet(followPet, true))
-							{
-								if (p.ActivePetSlot == 0) p.SetActivePet(followPet.Slot, true);
-								session.MutatedState = true;
-							}
-						}
-					}
-					else if (ss.d1 == 2 && ss.d2 >= 10000)
-					{
-						if (p.RemovePetByNpcId(ss.d2, true))
-						{
-							session.MutatedState = true;
-						}
-					}
-					else if (ss.d1 > 0)
-					{
-						int followVal = (ss.d2 > 0) ? (int)ss.d2 : ((((short)ss.d4) >> 8) != 0 ? (((short)ss.d4) >> 8) : 1);
-						SetDungeonVar(p.CharID, session.MapId, 11000 + (int)ss.d1, followVal);
+						p.SetSkill(ss.d1, 1, true);
 						session.MutatedState = true;
+						RecordUnlockIfNeeded(p, session);
+						SkillInfo sk = SkillDatLoader.Get(ss.d1);
+						if (sk != null && !string.IsNullOrEmpty(sk.Name))
+						{
+							SendQuestChatNotice(p, string.Format("[任務] 習得技能：{0}！", sk.Name));
+						}
+						Log(string.Format("GiveSkill char={0} map={1} skill={2}", p.CharID, session.MapId, ss.d1));
 					}
-					Log(string.Format("ActionDp11PartyNpc char={0} map={1} d1={2} d2={3} d3={4} d4={5}",
-						p.CharID, session.MapId, ss.d1, ss.d2, ss.d3, ss.d4));
+					else
+					{
+						Log(string.Format("GiveSkillSkip char={0} map={1} d1=0 d2={2}", p.CharID, session.MapId, ss.d2));
+					}
 					continue;
 				}
 
 				if (ss.dialogPtr == 12)
 				{
-					// Q-02: deduct item (d1>=10000) or toggle/set map prop state (d1<1000)
-					if (ss.d1 >= 10000 && p.Inv != null)
+					// Verified across 1,107 eve.Emg maps (37 entries): appearance disguise/transform (d1=2,d2=NpcID; d1=3 clear; d1=1,d2=13 hide)
+					if (ss.d1 == 2 && ss.d2 > 0)
 					{
-						int qty = (ss.d2 > 0) ? (int)ss.d2 : 1;
-						RemoveInventoryItem(p, ss.d1, qty);
-						session.MutatedState = true;
-						Log(string.Format("ActionDp12TakeItem char={0} item={1} qty={2}", p.CharID, ss.d1, qty));
+						NpcInfo disqNpc = NpcDatLoader.Get(ss.d2);
+						string disqName = (disqNpc != null && !string.IsNullOrEmpty(disqNpc.Name)) ? disqNpc.Name : ss.d2.ToString();
+						SendQuestChatNotice(p, string.Format("[任務] 外觀變身為：{0}", disqName));
 					}
-					else if (ss.d1 > 0 && ss.d1 < 1000)
+					else if (ss.d1 == 3)
 					{
-						byte curState = GetPropState(p, session.MapId, ss.d1);
-						int d4State = ((short)ss.d4) >> 8;
-						byte nextState;
-						if (ss.d2 > 0) nextState = (byte)(ss.d2 & 0xFF);
-						else if (d4State > 0) nextState = (byte)(d4State & 0xFF);
-						else nextState = (curState == 0) ? (byte)1 : (byte)0;
-						SetPropState(p, session.MapId, ss.d1, nextState);
-						SendPropState(p, ss.d1, nextState);
-						session.MutatedState = true;
-						Log(string.Format("ActionDp12PropState char={0} map={1} click={2} {3}->{4}",
-							p.CharID, session.MapId, ss.d1, curState, nextState));
+						SendQuestChatNotice(p, "[任務] 已解除外觀變身。");
 					}
+					Log(string.Format("AppearanceDisguiseSkip dp=12 char={0} map={1} click={2} d1={3} d2={4} d3={5} d4={6}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ss.d3, ss.d4));
 					continue;
 				}
 
 				if (ss.dialogPtr == 13)
 				{
-					// Q-02: adjust pet amity / HP-SP / EXP safely
-					PetData targetPet = (ss.d2 >= 10000) ? p.GetPetByNpcId(ss.d2) : p.GetActivePet();
-					if (targetPet != null)
-					{
-						int d4Delta = ((short)ss.d4) >> 8;
-						int delta = (d4Delta != 0) ? d4Delta : (int)ss.d3;
-						if (ss.d1 == 2)
-						{
-							targetPet.CurHP = targetPet.FullHP;
-							targetPet.CurSP = targetPet.FullSP;
-							p.SendPetAllStats(targetPet);
-							session.MutatedState = true;
-						}
-						else if (ss.d1 == 3 && delta > 0)
-						{
-							targetPet.TotalExp += (long)delta;
-							p.SendPetAllStats(targetPet);
-							session.MutatedState = true;
-						}
-						else if (delta != 0)
-						{
-							targetPet.AdjustAmity(delta);
-							p.SendPetAllStats(targetPet);
-							session.MutatedState = true;
-						}
-					}
-					Log(string.Format("ActionDp13PetStat char={0} map={1} d1={2} d2={3} d3={4} d4={5} hasPet={6}",
-						p.CharID, session.MapId, ss.d1, ss.d2, ss.d3, ss.d4, targetPet != null));
+					// Verified across 1,107 eve.Emg maps (857 entries): preload/cutscene trigger (safe visual no-op)
+					Log(string.Format("CutsceneTriggerSkip dp=13 char={0} map={1} click={2} d1={3} d2={4} d3={5} d4={6} dw1={7}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ss.d3, ss.d4, ss.dw1));
 					continue;
 				}
 
 				if (ss.dialogPtr == 15)
 				{
-					// Q-02: scene visual/SFX cue (recorded safely without unverified client opcode)
+					// Verified across 1,107 eve.Emg maps (48 entries): cutscene SFX/VFX cue (recorded safely without unverified client opcode)
 					if (p.CharID > 0)
 					{
 						uint packedFx = (((uint)ss.d1) << 16) | (uint)ss.d2;
@@ -2115,56 +2127,9 @@ namespace Server
 
 				if (ss.dialogPtr == 16)
 				{
-					// Q-02: set / increment / clear quest flag (d1>=1000) or map counter (1..999)
-					int d4Step = ((short)ss.d4) >> 8;
-					if (ss.d1 >= 1000)
-					{
-						int newVal;
-						if (ss.d2 == 2)
-						{
-							newVal = 0;
-						}
-						else if (ss.d2 == 1)
-						{
-							int step = (d4Step != 0) ? d4Step : ((ss.d3 > 0) ? (int)ss.d3 : 1);
-							long sum = (long)p.GetQuestFlag(ss.d1) + (long)step;
-							if (sum < 0L) newVal = 0;
-							else if (sum > (long)int.MaxValue) newVal = int.MaxValue;
-							else newVal = (int)sum;
-						}
-						else
-						{
-							newVal = (ss.d3 > 0) ? (int)ss.d3 : (d4Step != 0 ? d4Step : 1);
-						}
-						p.SetQuestFlag(ss.d1, newVal);
-						session.MutatedState = true;
-						if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
-						{
-							try { cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, ss.d1, newVal); }
-							catch (Exception dbEx) { Log("ActionDp16 SaveQuestFlag error: " + dbEx.Message); }
-						}
-						Log(string.Format("ActionDp16Flag char={0} flag={1} d2={2} -> {3}", p.CharID, ss.d1, ss.d2, newVal));
-					}
-					else if (ss.d1 > 0)
-					{
-						if (ss.d2 == 2)
-						{
-							SetDungeonVar(p.CharID, session.MapId, (int)ss.d1, 0);
-						}
-						else if (ss.d2 == 1)
-						{
-							int step = (d4Step != 0) ? d4Step : ((ss.d3 > 0) ? (int)ss.d3 : 1);
-							IncrementDungeonVar(p.CharID, session.MapId, (int)ss.d1, step);
-						}
-						else
-						{
-							int setVal = (ss.d3 > 0) ? (int)ss.d3 : (d4Step != 0 ? d4Step : 1);
-							SetDungeonVar(p.CharID, session.MapId, (int)ss.d1, setVal);
-						}
-						session.MutatedState = true;
-						Log(string.Format("ActionDp16Counter char={0} map={1} id={2} d2={3} val={4}",
-							p.CharID, session.MapId, ss.d1, ss.d2, GetDungeonVar(p.CharID, session.MapId, (int)ss.d1)));
-					}
+					// Verified across 1,107 eve.Emg maps (38 entries, siege maps 10065/10066/10068): siege control code (safe no-op)
+					Log(string.Format("SiegeControlSkip dp=16 char={0} map={1} click={2} d1={3} d2={4} d3={5} d4={6}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ss.d3, ss.d4));
 					continue;
 				}
 
