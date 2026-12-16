@@ -110,6 +110,19 @@ static partial class Phase4Tests
 				"Player + Pet dispatched as single Combo TurnGroup (remainingQueue=" + qRem + ", mobHP=" + mobHpAfter + "/5000)");
 			BattleManager.ForceClear(cid1);
 			Assert(!BattleManager.IsInBattle(cid1), "Combo battle cleaned up");
+
+			// Guaranteed combo even with large SPD gap (> 300 SPD difference)
+			p1.SetBaseStat((byte)30, (ushort)300);
+			Assert(BattleManager.StartWildBattle(p1, comboList, 140), "Large SPD gap combo battle started");
+			BattleManager.OnPlayerAction(p1, 4, 2, 1, 2, 10001);
+			BattleManager.OnPlayerAction(p1, 3, 2, 1, 2, 10001);
+			object[] tArgs2 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs2) && tArgs2[1] != null, "Retrieved large-SPD-gap combo BattleSession");
+			object tq2 = tArgs2[1].GetType().GetField("TurnQueue").GetValue(tArgs2[1]);
+			int qRem2 = (int)tq2.GetType().GetProperty("Count").GetValue(tq2, null);
+			Assert(qRem2 == 1, "Player + Pet guaranteed combo even with large SPD gap (remainingQueue=" + qRem2 + ")");
+			BattleManager.ForceClear(cid1);
+			Assert(!BattleManager.IsInBattle(cid1), "Large SPD gap combo battle cleaned up");
 	}
 
 	// Original [Test 9] (migrated from TestPhase4.cs)
@@ -4179,7 +4192,7 @@ static partial class Phase4Tests
 			pureCtrl.StatusType = BattleStatusType.Freeze;
 			skillDict[synthPureCtrlId] = pureCtrl;
 
-			// Part A: High AGI gap > 100 (e.g. player SPD ~882 vs pet SPD ~654, diff ~228) must NOT combo (capped at 100)
+			// Part A: Guaranteed combo regardless of SPD gap (even when player SPD - pet SPD > 100)
 			p1.SetBaseStat((byte)28, (ushort)20);
 			p1.SetBaseStat((byte)30, (ushort)400);
 			pet.Agi = 320;
@@ -4200,8 +4213,8 @@ static partial class Phase4Tests
 			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, a1) && a1[1] != null, "140a: Retrieved session");
 			object tq1 = a1[1].GetType().GetField("TurnQueue").GetValue(a1[1]);
 			int qRemHighGap = (int)tq1.GetType().GetProperty("Count").GetValue(tq1, null);
-			Assert(qRemHighGap == 2,
-				"140b: High-AGI gap > 100 did NOT combo (remainingQueue=" + qRemHighGap + ", expected=2: pet + mob)");
+			Assert(qRemHighGap == 1,
+				"140b: High-AGI gap > 100 guaranteed combo (remainingQueue=" + qRemHighGap + ", expected=1: mob only)");
 			BattleManager.ForceClear(cid1);
 
 			// Part B: Within speed window (diff <= 100), direct-damage skill with secondary status CAN combo

@@ -2386,16 +2386,12 @@ namespace Server
 
 				if (IsComboEligible(session, lead))
 				{
-					int leadSpd = GetTurnSpeed(session, lead);
-					int spdWindow = Math.Min(100, Math.Max(40, (int)Math.Round(leadSpd * 0.15)));
 					for (int j = i + 1; j < allTurns.Count; j++)
 					{
 						if (used[j]) continue;
 						PendingTurn cand = allTurns[j];
 						if (!IsComboEligible(session, cand)) continue;
 						if (cand.DstX != lead.DstX || cand.DstY != lead.DstY) continue;
-						int candSpd = GetTurnSpeed(session, cand);
-						if (leadSpd - candSpd > spdWindow) break;
 						used[j] = true;
 						group.Turns.Add(cand);
 					}
