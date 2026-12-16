@@ -2969,11 +2969,7 @@ namespace Server
 			bool isMagic = (sk != null && (sk.EffectType == 2 || sk.EffectType == 3 || sk.EffectType == 23));
 			int stat = isMagic ? matkStat : atkStat;
 			Affinity atkElem = (sk != null && sk.GetAffinity() != Affinity.Normal) ? sk.GetAffinity() : actorElem;
-			double mult = extraMult;
-			if (sk != null && sk.SpCost > 0)
-			{
-				mult *= (1.0 + Math.Min(1.5, Math.Max(0.15, sk.Power * 0.08)) + (skillLv - 1) * 0.05);
-			}
+			double mult = extraMult * CalcSkillDamageMultiplier(sk, skillLv, targets.Count);
 
 			ComboActionBlock block = new ComboActionBlock();
 			block.SrcX = srcX;
@@ -7017,6 +7013,34 @@ namespace Server
 			pkt.Pack8(dmgType);
 			pkt.Pack32(dmg);
 			pkt.Pack8(sign); // 1 = subtract HP (damage), 0 = add HP (heal) -- verified at 0x0078E53B & 0x0078F979
+		}
+
+		public static double CalcSkillDamageMultiplier(SkillInfo sk, int skillLv)
+		{
+			return CalcSkillDamageMultiplier(sk, skillLv, 1);
+		}
+
+		public static double CalcSkillDamageMultiplier(SkillInfo sk, int skillLv, int actualTargetCount)
+		{
+			if (sk == null || sk.SpCost == 0)
+			{
+				return 1.0;
+			}
+			double scale = (sk.Scale > 0.0 && !double.IsNaN(sk.Scale) && !double.IsInfinity(sk.Scale)) ? sk.Scale : 1.0;
+			double power = (sk.Power > 0.0 && !double.IsNaN(sk.Power) && !double.IsInfinity(sk.Power)) ? sk.Power : 0.0;
+			double effPower = power * scale;
+			double powerBonus = Math.Min(2.50, Math.Max(0.15, effPower * 0.11));
+			double lvBonus = Math.Max(0, skillLv - 1) * 0.05;
+			double mult = 1.0 + powerBonus + lvBonus;
+			if (actualTargetCount >= 6)
+			{
+				mult *= 0.85;
+			}
+			else if (actualTargetCount >= 4)
+			{
+				mult *= 0.90;
+			}
+			return mult;
 		}
 
 		public static int CalcSkillDamage(int atk, int def, Affinity hitter, Affinity target, bool targetDefending, double skillMult, bool shieldActive)

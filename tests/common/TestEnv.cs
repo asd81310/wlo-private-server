@@ -129,6 +129,24 @@ public static class TestEnv
 		return pl;
 	}
 
+	public static void WirePetGrowthWeights()
+	{
+		PetData.ResolveGrowthWeightsFunc = delegate(ushort npcId, out int wStr, out int wCon, out int wInt, out int wWis, out int wAgi)
+		{
+			wStr = 0; wCon = 0; wInt = 0; wWis = 0; wAgi = 0;
+			NpcInfo info = NpcDatLoader.Get(npcId);
+			if (info == null) return false;
+			long sum = (long)info.STR + (long)info.CON + (long)info.INT + (long)info.WIS + (long)info.AGI;
+			if (sum <= 0L) return false;
+			wStr = (int)info.STR;
+			wCon = (int)info.CON;
+			wInt = (int)info.INT;
+			wWis = (int)info.WIS;
+			wAgi = (int)info.AGI;
+			return true;
+		};
+	}
+
 	public static void ConfigureDb(RCLibrary.Core.DataBase db)
 	{
 		Type t = typeof(RCLibrary.Core.DataBase);

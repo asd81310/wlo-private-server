@@ -15,6 +15,11 @@ namespace Game
 		public const byte MaxAmity = 100;
 		public const int EquipSlotCount = 6;
 		public const int SkillSlotCount = 3;
+		public const int BasePointsPerLevel = 3;
+		public const int RebornPointsPerLevel = 5;
+
+		public delegate bool PetGrowthWeightsResolver(ushort npcId, out int wStr, out int wCon, out int wInt, out int wWis, out int wAgi);
+		public static PetGrowthWeightsResolver ResolveGrowthWeightsFunc;
 
 		public byte Slot;
 		public ushort NpcID;
@@ -883,6 +888,66 @@ namespace Game
 			}
 		}
 
+		/// <summary>
+		/// Deterministic Sainte-Lague (Webster) apportionment for pet level-up stat deltas.
+		/// Guarantees every stat delta >= 0, exact per-level total (3 base / 5 reborn),
+		/// zero DB schema changes, and convergence within <= 1 point of Npc.dat proportions.
+		/// </summary>
+		public static int[] ComputeLevelUpStatDelta(ushort npcId, int newLevel, bool reborn)
+		{
+			int[] delta = new int[5];
+			if (newLevel <= 1)
+			{
+				return delta;
+			}
+			int ptsPerLevel = reborn ? RebornPointsPerLevel : BasePointsPerLevel;
+			int[] weights = new int[] { 1, 1, 1, 1, 1 };
+			PetGrowthWeightsResolver resolver = ResolveGrowthWeightsFunc;
+			if (resolver != null && npcId > 0)
+			{
+				int rStr, rCon, rInt, rWis, rAgi;
+				if (resolver(npcId, out rStr, out rCon, out rInt, out rWis, out rAgi))
+				{
+					int wStr = Math.Max(0, rStr);
+					int wCon = Math.Max(0, rCon);
+					int wInt = Math.Max(0, rInt);
+					int wWis = Math.Max(0, rWis);
+					int wAgi = Math.Max(0, rAgi);
+					long sumW = (long)wStr + (long)wCon + (long)wInt + (long)wWis + (long)wAgi;
+					if (sumW > 0L)
+					{
+						weights[0] = wStr;
+						weights[1] = wCon;
+						weights[2] = wInt;
+						weights[3] = wWis;
+						weights[4] = wAgi;
+					}
+				}
+			}
+			int startSeat = (newLevel - 2) * ptsPerLevel;
+			int endSeat = (newLevel - 1) * ptsPerLevel;
+			int[] assigned = new int[5];
+			for (int seat = 1; seat <= endSeat; seat++)
+			{
+				int best = 0;
+				for (int i = 1; i < 5; i++)
+				{
+					long lhs = (long)weights[i] * (2L * (long)assigned[best] + 1L);
+					long rhs = (long)weights[best] * (2L * (long)assigned[i] + 1L);
+					if (lhs > rhs || (lhs == rhs && weights[i] > weights[best]))
+					{
+						best = i;
+					}
+				}
+				assigned[best]++;
+				if (seat > startSeat)
+				{
+					delta[best]++;
+				}
+			}
+			return delta;
+		}
+
 		public bool GainExp(long amount)
 		{
 			if (amount <= 0L)
@@ -907,32 +972,16 @@ namespace Game
 				TotalExp += amount;
 			}
 			bool leveled = false;
-			int conStep = Reborn ? 2 : 1;
-			int primaryStep = Reborn ? 3 : 2;
 			while (Level < MaxLevel && TotalExp >= ExpForLevel(Level + 1, Reborn))
 			{
 				Level++;
 				leveled = true;
-				AddStatClamped(ref Con, conStep);
-				switch (Level % 4)
-				{
-					case 0:
-						AddStatClamped(ref Str, primaryStep);
-						AddStatClamped(ref Agi, 1);
-						break;
-					case 1:
-						AddStatClamped(ref Int, primaryStep);
-						AddStatClamped(ref Wis, 1);
-						break;
-					case 2:
-						AddStatClamped(ref Str, 1);
-						AddStatClamped(ref Agi, primaryStep);
-						break;
-					default:
-						AddStatClamped(ref Int, 1);
-						AddStatClamped(ref Wis, primaryStep);
-						break;
-				}
+				int[] delta = ComputeLevelUpStatDelta(NpcID, (int)Level, Reborn);
+				AddStatClamped(ref Str, delta[0]);
+				AddStatClamped(ref Con, delta[1]);
+				AddStatClamped(ref Int, delta[2]);
+				AddStatClamped(ref Wis, delta[3]);
+				AddStatClamped(ref Agi, delta[4]);
 				CurHP = FullHP;
 				CurSP = FullSP;
 			}

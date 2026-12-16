@@ -214,12 +214,23 @@ static partial class Phase4Tests
 			pet.Level = 120;
 			Assert(!pet.CanReborn() && !p1.PerformPetReborn(1, (byte)RebornJob.Knight), "Rejected second rebirth");
 
-			// Reset to Lv.1 and verify reborn GainExp grants enhanced growth (+2 Con per level)
+			// Reset to Lv.1 and verify reborn GainExp grants +5 total stats per level (non-reborn +3) with no negative deltas
 			pet.Level = 1;
 			pet.TotalExp = 0L;
-			ushort conLv1 = pet.Con;
+			ushort s0 = pet.Str, c0 = pet.Con, i0 = pet.Int, w0 = pet.Wis, a0 = pet.Agi;
 			Assert(pet.GainExp(PetData.ExpForLevel(2, true)) && pet.Level == 2, "Reborn pet leveled 1 -> 2");
-			Assert(pet.Con == (ushort)(conLv1 + 2), "Reborn pet gained +2 Con on level-up");
+			int rebGainSum = (pet.Str - s0) + (pet.Con - c0) + (pet.Int - i0) + (pet.Wis - w0) + (pet.Agi - a0);
+			Assert(pet.Str >= s0 && pet.Con >= c0 && pet.Int >= i0 && pet.Wis >= w0 && pet.Agi >= a0 && rebGainSum == PetData.RebornPointsPerLevel,
+				"Reborn pet gained exact +5 total stats on level-up with non-negative deltas (got " + rebGainSum + ")");
+			PetData baseGrowthPet = new PetData();
+			baseGrowthPet.Level = 1;
+			baseGrowthPet.TotalExp = 0L;
+			baseGrowthPet.Reborn = false;
+			ushort bs0 = baseGrowthPet.Str, bc0 = baseGrowthPet.Con, bi0 = baseGrowthPet.Int, bw0 = baseGrowthPet.Wis, ba0 = baseGrowthPet.Agi;
+			Assert(baseGrowthPet.GainExp(PetData.ExpForLevel(2, false)) && baseGrowthPet.Level == 2, "Non-reborn pet leveled 1 -> 2");
+			int baseGainSum = (baseGrowthPet.Str - bs0) + (baseGrowthPet.Con - bc0) + (baseGrowthPet.Int - bi0) + (baseGrowthPet.Wis - bw0) + (baseGrowthPet.Agi - ba0);
+			Assert(baseGrowthPet.Str >= bs0 && baseGrowthPet.Con >= bc0 && baseGrowthPet.Int >= bi0 && baseGrowthPet.Wis >= bw0 && baseGrowthPet.Agi >= ba0 && baseGainSum == PetData.BasePointsPerLevel,
+				"Non-reborn pet gained exact +3 total stats on level-up with non-negative deltas (got " + baseGainSum + ")");
 
 			// Verify client-aligned EXP curve (FUN_00762e30) & SyncExpFloor preventing negative -xx% EXP
 			Assert(PetData.ExpForLevel(2, false) == 20L && PetData.ExpForLevel(18, false) > 35000L,
@@ -1301,6 +1312,147 @@ static partial class Phase4Tests
 			p1.SetActivePet(0, false);
 			p1.unWear(1);
 			p1.Inv.RemoveAll(true);
+		}
+	}
+
+	public static void T206_Pet_ProportionalNpcGrowthAndFairReborn(Phase4Ctx c)
+	{
+		Console.WriteLine("[T206] Pet Npc.dat Proportional Growth (+3/+5) & Fair RebornPetInPlace (No Lv.157 Floor)");
+		Player p1 = c.P1;
+		PetData.PetGrowthWeightsResolver prevResolver = PetData.ResolveGrowthWeightsFunc;
+		try
+		{
+			// 206a. ServerBootstrap wired ResolveGrowthWeightsFunc; TestEnv.WirePetGrowthWeights also binds cleanly
+			Assert(PetData.ResolveGrowthWeightsFunc != null, "206a PetData.ResolveGrowthWeightsFunc wired by ServerBootstrap");
+			TestEnv.WirePetGrowthWeights();
+			Assert(PetData.ResolveGrowthWeightsFunc != null, "206a TestEnv.WirePetGrowthWeights bound cleanly");
+
+			// Per-level monotonicity and exact total (+3 base / +5 reborn) across Lv.2..Lv.100, including fallback npcId=0
+			ushort[] checkIds = new ushort[] { 0, 31264, 31246, 17914 };
+			for (int k = 0; k < checkIds.Length; k++)
+			{
+				ushort nid = checkIds[k];
+				for (int lv = 2; lv <= 100; lv++)
+				{
+					int[] dBase = PetData.ComputeLevelUpStatDelta(nid, lv, false);
+					int sumBase = dBase[0] + dBase[1] + dBase[2] + dBase[3] + dBase[4];
+					Assert(dBase[0] >= 0 && dBase[1] >= 0 && dBase[2] >= 0 && dBase[3] >= 0 && dBase[4] >= 0 && sumBase == 3,
+						"206a Non-reborn delta valid for npc=" + nid + " lv=" + lv + " sum=" + sumBase);
+
+					int[] dReb = PetData.ComputeLevelUpStatDelta(nid, lv, true);
+					int sumReb = dReb[0] + dReb[1] + dReb[2] + dReb[3] + dReb[4];
+					Assert(dReb[0] >= 0 && dReb[1] >= 0 && dReb[2] >= 0 && dReb[3] >= 0 && dReb[4] >= 0 && sumReb == 5,
+						"206a Reborn delta valid for npc=" + nid + " lv=" + lv + " sum=" + sumReb);
+				}
+			}
+
+			// 206b. Proportional growth over 50 levels matches Npc.dat archetypes
+			ushort physNpcId = (NpcDatLoader.Get(31264) != null) ? (ushort)31264 : (ushort)14274;
+			PetData physPet = PetHelper.CreateByNpcId(physNpcId, 1);
+			Assert(physPet != null && physPet.Level == 1, "206b Created Lv.1 physical pet " + physNpcId);
+			ushort pStr0 = physPet.Str, pCon0 = physPet.Con, pInt0 = physPet.Int, pWis0 = physPet.Wis, pAgi0 = physPet.Agi;
+			Assert(physPet.GainExp(PetData.ExpForLevel(51, false)) && physPet.Level == 51, "206b Physical pet leveled 1 -> 51");
+			int pDStr = physPet.Str - pStr0;
+			int pDInt = physPet.Int - pInt0;
+			int pTotal = pDStr + (physPet.Con - pCon0) + pDInt + (physPet.Wis - pWis0) + (physPet.Agi - pAgi0);
+			NpcInfo physInfo = NpcDatLoader.Get(physNpcId);
+			double physSum = (double)(physInfo.STR + physInfo.CON + physInfo.INT + physInfo.WIS + physInfo.AGI);
+			double expPhysStr = 150.0 * physInfo.STR / physSum;
+			Assert(pTotal == 150 && pDStr > pDInt && Math.Abs((double)pDStr - expPhysStr) <= 2.0,
+				"206b Physical pet 50-lv growth total=150, dStr (" + pDStr + ") > dInt (" + pDInt + "), matches Npc.dat ratio (exp=" + expPhysStr.ToString("0.0") + ")");
+
+			ushort magNpcId = (NpcDatLoader.Get(31246) != null) ? (ushort)31246 : (ushort)12095;
+			PetData magPet = PetHelper.CreateByNpcId(magNpcId, 1);
+			Assert(magPet != null && magPet.Level == 1, "206b Created Lv.1 magic pet " + magNpcId);
+			ushort mStr0 = magPet.Str, mCon0 = magPet.Con, mInt0 = magPet.Int, mWis0 = magPet.Wis, mAgi0 = magPet.Agi;
+			Assert(magPet.GainExp(PetData.ExpForLevel(51, false)) && magPet.Level == 51, "206b Magic pet leveled 1 -> 51");
+			int mDStr = magPet.Str - mStr0;
+			int mDInt = magPet.Int - mInt0;
+			int mTotal = mDStr + (magPet.Con - mCon0) + mDInt + (magPet.Wis - mWis0) + (magPet.Agi - mAgi0);
+			NpcInfo magInfo = NpcDatLoader.Get(magNpcId);
+			double magSum = (double)(magInfo.STR + magInfo.CON + magInfo.INT + magInfo.WIS + magInfo.AGI);
+			double expMagInt = 150.0 * magInfo.INT / magSum;
+			Assert(mTotal == 150 && mDInt > mDStr && Math.Abs((double)mDInt - expMagInt) <= 2.0,
+				"206b Magic pet 50-lv growth total=150, dInt (" + mDInt + ") > dStr (" + mDStr + "), matches Npc.dat ratio (exp=" + expMagInt.ToString("0.0") + ")");
+
+			ushort agiNpcId = (NpcDatLoader.Get(17914) != null) ? (ushort)17914 : (ushort)31193;
+			PetData agiPet = PetHelper.CreateByNpcId(agiNpcId, 1);
+			Assert(agiPet != null && agiPet.Level == 1, "206b Created Lv.1 high-AGI pet " + agiNpcId);
+			ushort aStr0 = agiPet.Str, aCon0 = agiPet.Con, aInt0 = agiPet.Int, aWis0 = agiPet.Wis, aAgi0 = agiPet.Agi;
+			Assert(agiPet.GainExp(PetData.ExpForLevel(51, false)) && agiPet.Level == 51, "206b High-AGI pet leveled 1 -> 51");
+			int aDStr = agiPet.Str - aStr0;
+			int aDCon = agiPet.Con - aCon0;
+			int aDInt = agiPet.Int - aInt0;
+			int aDWis = agiPet.Wis - aWis0;
+			int aDAgi = agiPet.Agi - aAgi0;
+			int aTotal = aDStr + aDCon + aDInt + aDWis + aDAgi;
+			Assert(aTotal == 150 && aDAgi >= aDStr && aDAgi >= aDCon && aDAgi >= aDInt && aDAgi >= aDWis && aDAgi > 30,
+				"206b High-AGI pet 50-lv growth total=150 and dAgi (" + aDAgi + ") leads all stats");
+
+			// Reborn 50-level growth grants exact +250 total while preserving weights
+			physPet.Reborn = true;
+			physPet.Level = 1;
+			physPet.TotalExp = 0L;
+			ushort rStr0 = physPet.Str, rCon0 = physPet.Con, rInt0 = physPet.Int, rWis0 = physPet.Wis, rAgi0 = physPet.Agi;
+			Assert(physPet.GainExp(PetData.ExpForLevel(51, true)) && physPet.Level == 51, "206b Reborn physical pet leveled 1 -> 51");
+			int rTotal = (physPet.Str - rStr0) + (physPet.Con - rCon0) + (physPet.Int - rInt0) + (physPet.Wis - rWis0) + (physPet.Agi - rAgi0);
+			double expRebPhysStr = 250.0 * physInfo.STR / physSum;
+			Assert(rTotal == 250 && (physPet.Str - rStr0) > (physPet.Int - rInt0) && Math.Abs((double)(physPet.Str - rStr0) - expRebPhysStr) <= 2.0,
+				"206b Reborn physical pet 50-lv growth total=250, dStr > dInt, matches Npc.dat ratio");
+
+			// 206c. RebornPetInPlace removes Lv.157 Npc.dat stat floor & unifies +5 bonus + Lv.1 reset
+			PetData tiger = PetHelper.CreateByNpcId(31264, 1);
+			Assert(tiger != null && !tiger.Reborn, "206c Created Lv.1 Tiger Warrior (31264)");
+			tiger.Level = 100;
+			tiger.TotalExp = PetData.ExpForLevel(100, false);
+			ushort tStr0 = tiger.Str, tCon0 = tiger.Con, tInt0 = tiger.Int, tWis0 = tiger.Wis, tAgi0 = tiger.Agi;
+			NpcInfo rebornTigerInfo = NpcDatLoader.Get(34073);
+			Assert(rebornTigerInfo != null && rebornTigerInfo.STR > tStr0 + 50,
+				"206c Npc.dat 34073 has high showcase STR (" + (rebornTigerInfo != null ? rebornTigerInfo.STR : 0) + ")");
+			Assert(PetHelper.RebornPetInPlace(tiger, 34073), "206c RebornPetInPlace(31264 -> 34073) succeeded");
+			Assert(tiger.Reborn && tiger.NpcID == 34073 && tiger.Level == 1 && tiger.TotalExp == 0L,
+				"206c Direct RebornPetInPlace unified Reborn=true, Level=1, TotalExp=0");
+			Assert(tiger.Str == (ushort)(tStr0 + 5) && tiger.Con == (ushort)(tCon0 + 5)
+				&& tiger.Int == (ushort)(tInt0 + 5) && tiger.Wis == (ushort)(tWis0 + 5) && tiger.Agi == (ushort)(tAgi0 + 5),
+				"206c RebornPetInPlace granted exact +5 to each stat with no Lv.157 stat floor jump (STR=" + tiger.Str + ", expected=" + (tStr0 + 5) + ")");
+
+			// Same check for magic pet 31246 -> 34062
+			PetData avril = PetHelper.CreateByNpcId(31246, 1);
+			Assert(avril != null && !avril.Reborn, "206c Created Lv.1 Avril (31246)");
+			ushort avStr0 = avril.Str, avCon0 = avril.Con, avInt0 = avril.Int, avWis0 = avril.Wis, avAgi0 = avril.Agi;
+			Assert(PetHelper.RebornPetInPlace(avril, 34062), "206c RebornPetInPlace(31246 -> 34062) succeeded");
+			Assert(avril.Reborn && avril.NpcID == 34062 && avril.Level == 1 && avril.TotalExp == 0L
+				&& avril.Str == (ushort)(avStr0 + 5) && avril.Con == (ushort)(avCon0 + 5)
+				&& avril.Int == (ushort)(avInt0 + 5) && avril.Wis == (ushort)(avWis0 + 5) && avril.Agi == (ushort)(avAgi0 + 5),
+				"206c Avril RebornPetInPlace granted exact +5 without Lv.157 INT jump (INT=" + avril.Int + ", expected=" + (avInt0 + 5) + ")");
+
+			// 206d. AC44 path (PerformReborn followed by RebornPetInPlace) must NOT double-apply +5 bonus
+			PetData loka = PetHelper.CreateByNpcId(14162, 1);
+			Assert(loka != null, "206d Created Lv.1 Loka (14162)");
+			loka.EnsureArrays();
+			for (int i = 0; i < loka.EquipIds.Length; i++) loka.EquipIds[i] = 0;
+			loka.Level = 30;
+			loka.TotalExp = PetData.ExpForLevel(30, false);
+			loka.Amity = 60;
+			loka.Reborn = false;
+			loka.FullRestore();
+			ushort lStr0 = loka.Str, lCon0 = loka.Con, lInt0 = loka.Int, lWis0 = loka.Wis, lAgi0 = loka.Agi;
+			Assert(p1.AddPet(loka, false), "206d Added Loka to player");
+			Wonderland_Private_Server.ActionCodes.AC44 ac44 = new Wonderland_Private_Server.ActionCodes.AC44();
+			DrainOutgoingPackets(p1);
+			ac44.ProcessPkt(p1, BuildRawClientPacket(44, 1, loka.Slot));
+			DrainOutgoingPackets(p1);
+			Assert(loka.Reborn && loka.NpcID == 31025 && loka.Level == 1 && loka.TotalExp == 0L,
+				"206d AC44 reborn transformed Loka 14162 -> 31025 at Lv.1");
+			Assert(loka.Str == (ushort)(lStr0 + 5) && loka.Con == (ushort)(lCon0 + 5)
+				&& loka.Int == (ushort)(lInt0 + 5) && loka.Wis == (ushort)(lWis0 + 5) && loka.Agi == (ushort)(lAgi0 + 5),
+				"206d AC44 path applied +5 exactly once (no double +5 and no Npc.dat floor)");
+		}
+		finally
+		{
+			PetData.ResolveGrowthWeightsFunc = prevResolver;
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			DrainOutgoingPackets(p1);
 		}
 	}
 }

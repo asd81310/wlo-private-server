@@ -193,6 +193,13 @@ namespace Server
 			return _classicRebornNpcMap.TryGetValue(baseNpcId, out rebornNpcId);
 		}
 
+		private static void AddStatClamped(ref ushort stat, int delta)
+		{
+			if (delta <= 0) return;
+			long next = (long)stat + (long)delta;
+			stat = (next > (long)ushort.MaxValue) ? ushort.MaxValue : (ushort)next;
+		}
+
 		public static bool RebornPetInPlace(PetData pet, ushort rebornNpcId)
 		{
 			if (pet == null || rebornNpcId == 0 || !NpcDatLoader.Loaded || NpcDatLoader.Count <= 0)
@@ -205,10 +212,21 @@ namespace Server
 				return false;
 			}
 
+			bool wasAlreadyReborn = pet.Reborn;
 			ushort oldNpcId = pet.NpcID;
 			pet.EnsureArrays();
 			pet.NpcID = rebornNpcId;
-			pet.Reborn = true;
+			if (!wasAlreadyReborn)
+			{
+				AddStatClamped(ref pet.Str, (int)PetData.RebornBaseStatBonus);
+				AddStatClamped(ref pet.Con, (int)PetData.RebornBaseStatBonus);
+				AddStatClamped(ref pet.Int, (int)PetData.RebornBaseStatBonus);
+				AddStatClamped(ref pet.Wis, (int)PetData.RebornBaseStatBonus);
+				AddStatClamped(ref pet.Agi, (int)PetData.RebornBaseStatBonus);
+				pet.Reborn = true;
+				pet.Level = 1;
+				pet.TotalExp = 0L;
+			}
 			if (!string.IsNullOrEmpty(rebornInfo.Name))
 			{
 				pet.Name = rebornInfo.Name;
@@ -217,11 +235,6 @@ namespace Server
 			{
 				pet.Element = (Affinity)rebornInfo.Element;
 			}
-			if (rebornInfo.STR > pet.Str) pet.Str = rebornInfo.STR;
-			if (rebornInfo.CON > pet.Con) pet.Con = rebornInfo.CON;
-			if (rebornInfo.INT > pet.Int) pet.Int = rebornInfo.INT;
-			if (rebornInfo.WIS > pet.Wis) pet.Wis = rebornInfo.WIS;
-			if (rebornInfo.AGI > pet.Agi) pet.Agi = rebornInfo.AGI;
 
 			if (rebornInfo.SkillIDs != null)
 			{

@@ -6009,4 +6009,130 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T205_Battle_SkillDamageMultiplierScaleCapAndAoeAttenuation(Phase4Ctx c)
+	{
+		Console.WriteLine("[T205] BattleManager.CalcSkillDamageMultiplier (Power*Scale, 2.50 Cap, Large AoE Attenuation & Combo Immunity)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		ushort prevStr = p1.Str;
+		ushort prevInt = p1.Int;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+
+			// 205a. Null / basic attack (SpCost == 0) returns 1.0
+			Assert(Math.Abs(BattleManager.CalcSkillDamageMultiplier(null, 10, 1) - 1.0) < 1e-9,
+				"205a null skill returns 1.0");
+			SkillInfo basicSk = new SkillInfo { SkillID = 10001, SpCost = 0, Power = 10.0, Scale = 1.2 };
+			Assert(Math.Abs(BattleManager.CalcSkillDamageMultiplier(basicSk, 10) - 1.0) < 1e-9,
+				"205a SpCost==0 basic attack returns 1.0 (2-param overload)");
+
+			// 205b. Magic skills incorporate Scale, significantly exceeding old formula and aligning with same-tier physical
+			ushort[] magicIds = new ushort[] { 25143, 25275, 15154 };
+			for (int i = 0; i < magicIds.Length; i++)
+			{
+				SkillInfo msk = SkillDatLoader.Get(magicIds[i]);
+				Assert(msk != null && msk.SpCost > 0, "205b Loaded magic skill " + magicIds[i]);
+				double oldMult = 1.0 + Math.Min(1.5, Math.Max(0.15, msk.Power * 0.08)) + (10 - 1) * 0.05;
+				double newMult = BattleManager.CalcSkillDamageMultiplier(msk, 10, 1);
+				Assert(newMult > oldMult + 0.15,
+					"205b Magic skill " + magicIds[i] + " new mult (" + newMult.ToString("0.###") + ") significantly exceeds old (" + oldMult.ToString("0.###") + ")");
+			}
+
+			// 205c. High-tier physical skills no longer hit flat 1.5 cap at Power=18.75
+			SkillInfo sk25268 = SkillDatLoader.Get(25268); // 斷罪聖擊 (pow=24)
+			SkillInfo sk25200 = SkillDatLoader.Get(25200); // 狂狼雷怒 (pow=22)
+			SkillInfo sk25135 = SkillDatLoader.Get(25135); // 紅炎狂龍破 (pow=19.6)
+			Assert(sk25268 != null && sk25200 != null && sk25135 != null, "205c Loaded high-tier physical skills 25268/25200/25135");
+			double m25268 = BattleManager.CalcSkillDamageMultiplier(sk25268, 10, 1);
+			double m25200 = BattleManager.CalcSkillDamageMultiplier(sk25200, 10, 1);
+			double m25135 = BattleManager.CalcSkillDamageMultiplier(sk25135, 10, 1);
+			Assert(m25268 > m25200 && m25200 > m25135,
+				"205c High-tier physical differentiation holds: 25268 (" + m25268.ToString("0.###") + ") > 25200 (" + m25200.ToString("0.###") + ") > 25135 (" + m25135.ToString("0.###") + ")");
+
+			SkillInfo sk11012 = SkillDatLoader.Get(11012); // 真˙分身斬
+			SkillInfo sk15130 = SkillDatLoader.Get(15130); // 影殺˙改
+			Assert(sk11012 != null && sk15130 != null, "205c Loaded 11012 and 15130");
+			double m11012 = BattleManager.CalcSkillDamageMultiplier(sk11012, 10, 1);
+			double m15130 = BattleManager.CalcSkillDamageMultiplier(sk15130, 10, 1);
+			Assert(m11012 > m15130,
+				"205c 11012 (" + m11012.ToString("0.###") + ") > 15130 (" + m15130.ToString("0.###") + ")");
+
+			// Cap & NaN/Infinity guards
+			SkillInfo extremeSk = new SkillInfo { SkillID = 65001, SpCost = 50, Power = 100.0, Scale = 2.0 };
+			Assert(Math.Abs(BattleManager.CalcSkillDamageMultiplier(extremeSk, 1, 1) - 3.50) < 1e-9,
+				"205c Extreme Power*Scale caps powerBonus at 2.50 (Lv.1 mult == 3.50)");
+			SkillInfo nanSk = new SkillInfo { SkillID = 65002, SpCost = 50, Power = double.NaN, Scale = double.PositiveInfinity };
+			Assert(Math.Abs(BattleManager.CalcSkillDamageMultiplier(nanSk, 1, 1) - 1.15) < 1e-9,
+				"205c NaN/Infinity Power/Scale safely floors powerBonus at 0.15 (Lv.1 mult == 1.15)");
+
+			// 205d. Large AoE attenuation: 1..3 -> 1.0x, 4..5 -> 0.90x, 6+ -> 0.85x
+			SkillInfo aoeSk = new SkillInfo { SkillID = 65003, SpCost = 60, Power = 12.0, Scale = 1.0, EffectType = 2, TargetCount = 8 };
+			double t1 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 1);
+			double t2 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 2);
+			double t3 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 3);
+			double t4 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 4);
+			double t5 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 5);
+			double t6 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 6);
+			double t8 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 8);
+			Assert(Math.Abs(t1 - t2) < 1e-9 && Math.Abs(t1 - t3) < 1e-9, "205d Targets 1..3 keep 1.0x multiplier");
+			Assert(Math.Abs(t4 - t1 * 0.90) < 1e-9 && Math.Abs(t5 - t1 * 0.90) < 1e-9, "205d Targets 4..5 apply 0.90x attenuation");
+			Assert(Math.Abs(t6 - t1 * 0.85) < 1e-9 && Math.Abs(t8 - t1 * 0.85) < 1e-9, "205d Targets 6+ apply 0.85x attenuation");
+
+			// 205e. In-battle BuildOffensiveAttackBlock: lockedPrimary (combo single target) keeps 1.0x vs 6-target AoE 0.85x
+			p1.CurMap = c.Map;
+			p1.SetBaseStat((byte)29, (ushort)200); // INT
+			p1.FillHP(); p1.FillSP();
+			List<NpcInfo> sixMobs = new List<NpcInfo>();
+			for (int i = 0; i < 6; i++)
+			{
+				sixMobs.Add(new NpcInfo { NpcID = 17001, Name = "AoeDummy" + i, Level = 10, HP = 50000, SP = 10, STR = 5, CON = 5, INT = 5, WIS = 5, AGI = 1 });
+			}
+			Assert(BattleManager.StartWildBattle(p1, sixMobs, 140), "205e Started 6-mob battle for AoE vs lockedPrimary check");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "205e Retrieved BattleSession");
+			object sess = tArgs[1];
+			System.Collections.IList sessMobs = (System.Collections.IList)sess.GetType().GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
+
+			MethodInfo buildOffMi = typeof(BattleManager).GetMethod("BuildOffensiveAttackBlock", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(buildOffMi != null, "205e Found BuildOffensiveAttackBlock");
+
+			long sumAoe6 = 0;
+			long sumLocked1 = 0;
+			for (int sample = 0; sample < 30; sample++)
+			{
+				for (int m = 0; m < sessMobs.Count; m++) ((Game.Battle.MobFighter)sessMobs[m]).CurHP = 50000;
+				buildOffMi.Invoke(null, new object[]
+				{
+					sess, (byte)4, (byte)2, mob0.GridX, mob0.GridY, (ushort)65003,
+					500, 500, Affinity.Normal, aoeSk, 5, 1.0, null, "T205Aoe",
+					RebornJob.none, 0.0, 1.0, 0.0, 0, false, false, 0.0
+				});
+				sumAoe6 += (50000 - mob0.CurHP);
+
+				for (int m = 0; m < sessMobs.Count; m++) ((Game.Battle.MobFighter)sessMobs[m]).CurHP = 50000;
+				buildOffMi.Invoke(null, new object[]
+				{
+					sess, (byte)4, (byte)2, mob0.GridX, mob0.GridY, (ushort)65003,
+					500, 500, Affinity.Normal, aoeSk, 5, 1.0, mob0, "T205Locked",
+					RebornJob.none, 0.0, 1.0, 0.0, 0, false, false, 0.0
+				});
+				sumLocked1 += (50000 - mob0.CurHP);
+			}
+			Assert(sumAoe6 > 0 && sumLocked1 > (long)(sumAoe6 * 1.10),
+				"205e Combo lockedPrimary (1 target) unattenuated vs 6-target AoE 0.85x (locked=" + sumLocked1 + ", aoe6=" + sumAoe6 + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetBaseStat((byte)28, prevStr);
+			p1.SetBaseStat((byte)29, prevInt);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }
