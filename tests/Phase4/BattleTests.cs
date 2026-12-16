@@ -1503,17 +1503,18 @@ static partial class Phase4Tests
 			cm0.CurHP = 1;
 			int cm1HpBefore = cm1.CurHP;
 
-			// Both player (4,2) and pet (3,2) target cm0 (1,2) -> 1st kills cm0, 2nd must retarget to cm1 (1,3)
+			// Both player (4,2) and pet (3,2) target cm0 (1,2) -> simultaneous combo keeps both hits locked on cm0
+			// even when hit #1 kills cm0; surviving cm1 stays untouched until a subsequent non-combo action targets dead cm0.
 			BattleManager.OnPlayerAction(p1, 4, 2, cm0.GridX, cm0.GridY, 10001);
 			BattleManager.OnPlayerAction(p1, 3, 2, cm0.GridX, cm0.GridY, 10001);
 			List<byte[]> comboPkts = DrainOutgoingPackets(p1);
 			List<byte[]> comboTargets = ExtractAC50Targets(comboPkts);
-			Assert(cm0.CurHP == 0 && cm1.CurHP < cm1HpBefore && cm1.CurHP >= 0,
-				"66d: Combo killed primary (HP=0) and retargeted 2nd hit to survivor (" + cm1HpBefore + " -> " + cm1.CurHP + ")");
+			Assert(cm0.CurHP == 0 && cm1.CurHP == cm1HpBefore,
+				"66d: Simultaneous combo killed primary (HP=0) without splitting 2nd hit onto survivor (" + cm1HpBefore + " -> " + cm1.CurHP + ")");
 			Assert(comboTargets.Count == 2 &&
 				comboTargets[0][0] == cm0.GridX && comboTargets[0][1] == cm0.GridY &&
-				comboTargets[1][0] == cm1.GridX && comboTargets[1][1] == cm1.GridY,
-				"66d: AC 50,1 combo blocks hit primary (1,2) then retargeted to survivor (1,3) without overkilling corpse");
+				comboTargets[1][0] == cm0.GridX && comboTargets[1][1] == cm0.GridY,
+				"66d: AC 50,1 simultaneous combo blocks both struck primary (1,2)");
 
 			// Single-target skill targeting already-dead cm0 (1,2) retargets to surviving cm1 (1,3)
 			int cm1HpBeforeSkill = cm1.CurHP;
@@ -5879,6 +5880,102 @@ static partial class Phase4Tests
 			p1.CurMap = origMap;
 			p1.SetGold((int)origGold);
 			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T204_Battle_ComboOverkillStillFiresAllBlocks(Phase4Ctx c)
+	{
+		Console.WriteLine("[T204] Simultaneous combo still emits all attacker blocks on lockedPrimary even when hit #1 overkills");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		ushort prevStr = p1.Str;
+		ushort prevAgi = p1.Agi;
+		byte prevActivePet = p1.ActivePetSlot;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			ClearAllPets(p1);
+			PetData pet = PetHelper.CreateByNpcId(14162, 10);
+			p1.AddPet(pet, false);
+			p1.SetActivePet(pet.Slot, false);
+			p1.FillHP(); p1.FillSP();
+			pet.CurHP = pet.FullHP; pet.CurSP = pet.FullSP;
+
+			// High player STR + huge SPD gap vs pet so player hits first and overkills a 50-HP mob
+			p1.SetBaseStat((byte)28, (ushort)300);
+			p1.SetBaseStat((byte)30, (ushort)200);
+
+			// 204a. Single low-HP mob: Player + Pet still emit 2-block combo AC 50,1 targeting (1,2)
+			NpcInfo weakMob = new NpcInfo { NpcID = 14118, Name = "WeakMob", Level = 10, HP = 50, SP = 10, STR = 5, CON = 1, AGI = 1 };
+			List<NpcInfo> oneMob = new List<NpcInfo>();
+			oneMob.Add(weakMob);
+			Assert(BattleManager.StartWildBattle(p1, oneMob, 140), "204a Started 1-mob overkill combo battle");
+			DrainOutgoingPackets(p1);
+
+			BattleManager.OnPlayerAction(p1, 4, 2, 1, 2, 10002);
+			BattleManager.OnPlayerAction(p1, 3, 2, 1, 2, 10005);
+			List<byte[]> out1 = DrainOutgoingPackets(p1);
+			byte[] comboPkt1 = out1.Find(delegate(byte[] b) { return b != null && b.Length > 30 && b[4] == 50 && b[5] == 1; });
+			Assert(comboPkt1 != null, "204a Emitted multi-block combo AC 50,1 packet despite hit #1 overkill");
+			if (comboPkt1 != null)
+			{
+				int b0Len = comboPkt1[6] | (comboPkt1[7] << 8);
+				int b1Off = 6 + 2 + b0Len;
+				Assert(b1Off + 2 < comboPkt1.Length, "204a Combo packet contains 2nd attacker block (len=" + comboPkt1.Length + ")");
+				if (b1Off + 2 < comboPkt1.Length)
+				{
+					int b1Len = comboPkt1[b1Off] | (comboPkt1[b1Off + 1] << 8);
+					byte b0SrcX = comboPkt1[8];
+					byte b1SrcX = comboPkt1[b1Off + 2];
+					byte b0DstX = comboPkt1[14];
+					byte b0DstY = comboPkt1[15];
+					byte b1DstX = comboPkt1[b1Off + 8];
+					byte b1DstY = comboPkt1[b1Off + 9];
+					Assert(b0SrcX == 4 && b1SrcX == 3 && b0DstX == 1 && b0DstY == 2 && b1DstX == 1 && b1DstY == 2 && comboPkt1.Length == b1Off + 2 + b1Len,
+						"204a Both Player(4,2) and Pet(3,2) struck same target (1,2) in single combo packet");
+				}
+			}
+			BattleManager.ForceClear(cid1);
+
+			// 204b. Two mobs: Pet stays locked on Mob1 (1,2) during simultaneous combo instead of retargeting Mob2 (1,3)
+			NpcInfo weakMob2 = new NpcInfo { NpcID = 14118, Name = "WeakMob1", Level = 10, HP = 50, SP = 10, STR = 5, CON = 1, AGI = 1 };
+			NpcInfo tankMob = new NpcInfo { NpcID = 17001, Name = "TankMob2", Level = 10, HP = 5000, SP = 10, STR = 5, CON = 1, AGI = 1 };
+			List<NpcInfo> twoMobs = new List<NpcInfo>();
+			twoMobs.Add(weakMob2);
+			twoMobs.Add(tankMob);
+			Assert(BattleManager.StartWildBattle(p1, twoMobs, 140), "204b Started 2-mob overkill combo battle");
+			DrainOutgoingPackets(p1);
+
+			BattleManager.OnPlayerAction(p1, 4, 2, 1, 2, 10002);
+			BattleManager.OnPlayerAction(p1, 3, 2, 1, 2, 10005);
+			List<byte[]> out2 = DrainOutgoingPackets(p1);
+			byte[] comboPkt2 = out2.Find(delegate(byte[] b) { return b != null && b.Length > 30 && b[4] == 50 && b[5] == 1; });
+			Assert(comboPkt2 != null, "204b Emitted 2-block combo AC 50,1 packet in 2-mob battle");
+			if (comboPkt2 != null)
+			{
+				int b0Len = comboPkt2[6] | (comboPkt2[7] << 8);
+				int b1Off = 6 + 2 + b0Len;
+				Assert(b1Off + 9 < comboPkt2.Length, "204b 2nd block present");
+				if (b1Off + 9 < comboPkt2.Length)
+				{
+					byte b0DstX = comboPkt2[14];
+					byte b0DstY = comboPkt2[15];
+					byte b1DstX = comboPkt2[b1Off + 8];
+					byte b1DstY = comboPkt2[b1Off + 9];
+					Assert(b0DstX == 1 && b0DstY == 2 && b1DstX == 1 && b1DstY == 2,
+						"204b Both combo blocks stayed locked on Mob1 (1,2) (b1Dst=(" + b1DstX + "," + b1DstY + "))");
+				}
+			}
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.SetBaseStat((byte)28, prevStr);
+			p1.SetBaseStat((byte)30, prevAgi);
+			p1.SetActivePet(prevActivePet, false);
+			ClearAllPets(p1);
 			DrainOutgoingPackets(p1);
 		}
 	}

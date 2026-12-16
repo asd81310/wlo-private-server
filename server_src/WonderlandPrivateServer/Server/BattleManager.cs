@@ -2934,7 +2934,7 @@ namespace Server
 			bool attackerDamageToOne = false,
 			double spDrainWeaponRatio = 0.0)
 		{
-			MobFighter primary = (lockedPrimary != null && lockedPrimary.CurHP > 0) ? lockedPrimary : null;
+			MobFighter primary = lockedPrimary;
 			if (primary == null)
 			{
 				primary = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == dstX && m.GridY == dstY);
@@ -3056,7 +3056,7 @@ namespace Server
 			}
 			Player p = part.Player;
 
-			MobFighter effectiveTarget = (lockedPrimary != null && lockedPrimary.CurHP > 0) ? lockedPrimary : null;
+			MobFighter effectiveTarget = lockedPrimary;
 			if (effectiveTarget == null)
 			{
 				effectiveTarget = session.Mobs.FirstOrDefault(m => m.CurHP > 0 && m.GridX == turn.DstX && m.GridY == turn.DstY);
@@ -3219,9 +3219,12 @@ namespace Server
 			List<ComboActionBlock> blocks = new List<ComboActionBlock>(aliveTurns.Count);
 			List<Action> deferredCounters = new List<Action>();
 			MobFighter lastTarget = lockedPrimary;
+			bool isMultiCombo = (aliveTurns.Count >= 2);
 			for (int i = 0; i < aliveTurns.Count; i++)
 			{
-				if (lockedPrimary == null || lockedPrimary.CurHP <= 0)
+				// Simultaneous combo: lockedPrimary was verified alive before the combo started,
+				// so all combo members strike the same lockedPrimary together even if hit #1 overkills it.
+				if (!isMultiCombo && (lockedPrimary == null || lockedPrimary.CurHP <= 0))
 				{
 					lockedPrimary = session.Mobs.FirstOrDefault(m => m.CurHP > 0);
 					if (lockedPrimary == null)
@@ -3231,7 +3234,7 @@ namespace Server
 					lastTarget = lockedPrimary;
 				}
 				ComboActionBlock block = PrepareSingleAttackBlockCore(
-					session, aliveTurns[i], comboMult, (aliveTurns.Count >= 2) ? lockedPrimary : null, deferredCounters);
+					session, aliveTurns[i], comboMult, isMultiCombo ? lockedPrimary : null, deferredCounters);
 				if (block != null)
 				{
 					blocks.Add(block);
