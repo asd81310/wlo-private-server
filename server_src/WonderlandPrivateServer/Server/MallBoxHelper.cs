@@ -2181,7 +2181,8 @@ namespace Server
 					SendChatNotice(r, "[兌換] 你已經擁有這個夥伴了！");
 					return true;
 				}
-				PetData pet = PetHelper.CreateByNpcId(npcId);
+				// Official WLO: companions/pets redeemed from exchange tickets always join at Lv. 1
+				PetData pet = PetHelper.CreateByNpcId(npcId, 1);
 				if (pet == null)
 				{
 					r.Send(Tools.FromFormat("bb", 23, 15));

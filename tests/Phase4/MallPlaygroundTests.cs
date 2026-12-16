@@ -5573,4 +5573,80 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T203_Mall_CompanionJoinStartsAtLevel1(Phase4Ctx c)
+	{
+		Console.WriteLine("[T203] Companion join via exchange ticket / quest starts at Lv.1 with scaled stats");
+		Player p1 = c.P1;
+		ClearAllPets(p1);
+		ClearBag(p1);
+		DrainOutgoingPackets(p1);
+
+		try
+		{
+			// 203a. High-level Npc.dat pet exchange ticket (30802 歌亞娜兌換卷 -> NpcID=31208, Npc.dat Lv=155, Sum=465)
+			NpcInfo geyanaInfo = NpcDatLoader.Get(31208);
+			Assert(geyanaInfo != null && geyanaInfo.Level >= 100, "203a Npc.dat 31208 has high showcase level (" + (geyanaInfo != null ? geyanaInfo.Level : 0) + ")");
+			Assert(p1.Inv.AddItem((ushort)30802, 1) > 0, "203a Added 30802 歌亞娜兌換卷");
+			byte s1 = FindSlot(p1, 30802);
+			Assert(MallBoxHelper.TryUseExchangeTicket(p1, s1, 30802), "203a TryUseExchangeTicket(30802) succeeded");
+			Assert(CountItem(p1, 30802) == 0 && p1.HasPet(31208), "203a Ticket consumed and pet 31208 joined");
+			PetData geyana = p1.GetPet(1);
+			int gSum = (geyana != null) ? (geyana.Str + geyana.Con + geyana.Int + geyana.Wis + geyana.Agi) : 0;
+			Assert(geyana != null && geyana.Level == 1 && geyana.TotalExp == 0L,
+				"203a Redeemed 31208 starts at Lv.1 TotalExp=0 (got Lv=" + (geyana != null ? geyana.Level : 0) + ")");
+			Assert(gSum == 8 && geyana.Str >= 2 && geyana.Agi >= 2 && geyana.Int >= 1 && geyana.Wis >= 1 && geyana.Con >= 1,
+				"203a Redeemed 31208 Lv.1 stats scaled to sum=8 preserving STR/AGI archetype (got " + gSum + ")");
+			Assert(geyana.FullHP > 20 && geyana.FullHP < 200 && geyana.CurHP == geyana.FullHP,
+				"203a Redeemed 31208 FullHP is Lv.1-appropriate (" + geyana.FullHP + ")");
+
+			// 203b. Quest companion join (dp=3, d1=1, d2=12095 弗雷德, Npc.dat Lv=79)
+			System.Reflection.FieldInfo mapsField = typeof(EveEventLoader).GetField("_maps",
+				System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+			Dictionary<ushort, EvMap> mapsDict = (mapsField != null)
+				? (mapsField.GetValue(null) as Dictionary<ushort, EvMap>) : null;
+			Assert(mapsDict != null, "203b Accessed EveEventLoader._maps");
+			EvMap synMap = new EvMap();
+			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub synSub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			synSub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 3, d1 = 1, d2 = 12095, d3 = 0, d4 = 0 });
+			synEv.subs.Add(synSub);
+			synMap.events[1] = synEv;
+			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 12095 };
+			synNpc.ev.Add((byte)1);
+			mapsDict[65203] = synMap;
+			try
+			{
+				QuestEventEngine.ClearSession(p1.CharID);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 65203, 1, synNpc), "203b StartNpcInteraction ran cleanly");
+				Assert(p1.HasPet(12095), "203b Quest dp=3,d1=1 recruited Fred (12095)");
+				PetData fred = p1.GetPet(2);
+				int fSum = (fred != null) ? (fred.Str + fred.Con + fred.Int + fred.Wis + fred.Agi) : 0;
+				Assert(fred != null && fred.Level == 1 && fred.TotalExp == 0L && fSum == 8,
+					"203b Quest-recruited Fred starts at Lv.1 with sum=8 (got Lv=" + (fred != null ? fred.Level : 0) + " sum=" + fSum + ")");
+				Assert(fred != null && fred.EquipIds[2] == 11109, "203b Fred retains starter weapon 11109");
+			}
+			finally
+			{
+				QuestEventEngine.ClearSession(p1.CharID);
+				mapsDict.Remove(65203);
+			}
+
+			// 203c. Explicit overrideLevel scales stats proportionally for arbitrary levels; default (0) preserves Npc.dat
+			PetData g50 = PetHelper.CreateByNpcId(31208, 50);
+			int g50Sum = (g50 != null) ? (g50.Str + g50.Con + g50.Int + g50.Wis + g50.Agi) : 0;
+			Assert(g50 != null && g50.Level == 50 && g50Sum == 150 && g50.Str > g50.Int,
+				"203c CreateByNpcId(31208, 50) scales sum to 150 preserving STR > INT (got sum=" + g50Sum + " STR=" + (g50 != null ? g50.Str : 0) + " INT=" + (g50 != null ? g50.Int : 0) + ")");
+
+			PetData lokaRaw = PetHelper.CreateByNpcId(14162);
+			Assert(lokaRaw != null && lokaRaw.Level == 12 && (lokaRaw.Str + lokaRaw.Con + lokaRaw.Int + lokaRaw.Wis + lokaRaw.Agi) == 36,
+				"203c CreateByNpcId(14162) without override preserves Npc.dat Lv.12 / sum=36");
+		}
+		finally
+		{
+			ClearAllPets(p1);
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

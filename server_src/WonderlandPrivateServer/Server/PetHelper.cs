@@ -17,11 +17,24 @@ namespace Server
 			pet.NpcID = info.NpcID;
 			pet.Name = info.Name ?? "";
 			pet.Level = overrideLevel > 0 ? overrideLevel : (info.Level > 0 ? info.Level : (byte)1);
-			pet.Str = info.STR > 0 ? info.STR : (ushort)(pet.Level * 2 + 3);
-			pet.Con = info.CON > 0 ? info.CON : (ushort)(pet.Level * 2 + 3);
-			pet.Int = info.INT > 0 ? info.INT : (ushort)(pet.Level + 2);
-			pet.Wis = info.WIS > 0 ? info.WIS : (ushort)(pet.Level + 2);
-			pet.Agi = info.AGI > 0 ? info.AGI : (ushort)(pet.Level * 2 + 2);
+			if (overrideLevel > 0 && info.Level > 0 && overrideLevel != info.Level &&
+				(info.STR + info.CON + info.INT + info.WIS + info.AGI) > 0)
+			{
+				ushort[] scaled = ScaleBaseStatsForLevel(info, pet.Level);
+				pet.Str = scaled[0];
+				pet.Con = scaled[1];
+				pet.Int = scaled[2];
+				pet.Wis = scaled[3];
+				pet.Agi = scaled[4];
+			}
+			else
+			{
+				pet.Str = info.STR > 0 ? info.STR : (ushort)(pet.Level * 2 + 3);
+				pet.Con = info.CON > 0 ? info.CON : (ushort)(pet.Level * 2 + 3);
+				pet.Int = info.INT > 0 ? info.INT : (ushort)(pet.Level + 2);
+				pet.Wis = info.WIS > 0 ? info.WIS : (ushort)(pet.Level + 2);
+				pet.Agi = info.AGI > 0 ? info.AGI : (ushort)(pet.Level * 2 + 2);
+			}
 			pet.Element = (info.Element >= 1 && info.Element <= 4) ? (Affinity)info.Element : Affinity.Normal;
 			pet.Amity = 60;
 			pet.TotalExp = PetData.ExpForLevel(pet.Level);
@@ -52,6 +65,62 @@ namespace Server
 				}
 			}
 			return pet;
+		}
+
+		/// <summary>
+		/// Scales an NPC's 5-stat archetype proportionally when instantiated at a different level
+		/// than Npc.dat's showcase/enemy level (e.g. Lv.1 for recruited companions and exchange tickets).
+		/// Guarantees at least 1 in each stat; Lv.1 starts at 8 total points (5 base + 3 weighted),
+		/// higher levels scale to Max(8, level * 3) matching Npc.dat's 3-pts/level curve.
+		/// </summary>
+		private static ushort[] ScaleBaseStatsForLevel(NpcInfo info, byte targetLevel)
+		{
+			int[] weights = new int[5]
+			{
+				(int)info.STR,
+				(int)info.CON,
+				(int)info.INT,
+				(int)info.WIS,
+				(int)info.AGI
+			};
+			int weightSum = weights[0] + weights[1] + weights[2] + weights[3] + weights[4];
+			int targetSum = (targetLevel <= 1) ? 8 : Math.Max(8, (int)targetLevel * 3);
+			int extra = Math.Max(0, targetSum - 5);
+
+			ushort[] result = new ushort[5] { 1, 1, 1, 1, 1 };
+			if (weightSum <= 0 || extra <= 0)
+			{
+				return result;
+			}
+
+			double[] remainders = new double[5];
+			int assigned = 0;
+			for (int i = 0; i < 5; i++)
+			{
+				double exact = (double)extra * (double)weights[i] / (double)weightSum;
+				int whole = (int)Math.Floor(exact);
+				result[i] = (ushort)(result[i] + whole);
+				remainders[i] = exact - (double)whole;
+				assigned += whole;
+			}
+
+			int left = extra - assigned;
+			while (left > 0)
+			{
+				int best = 0;
+				for (int i = 1; i < 5; i++)
+				{
+					if (remainders[i] > remainders[best] ||
+						(remainders[i] == remainders[best] && weights[i] > weights[best]))
+					{
+						best = i;
+					}
+				}
+				result[best] = (ushort)(result[best] + 1);
+				remainders[best] = -1.0;
+				left--;
+			}
+			return result;
 		}
 
 		public static PetData CreateByNpcId(ushort npcId, byte overrideLevel = 0)

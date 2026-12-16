@@ -752,10 +752,19 @@ namespace Network.ActionCodes
 							ushort npcId = 0;
 							if (array.Length < 3 || !ushort.TryParse(array[2], out npcId) || npcId == 0)
 							{
-								SendLocalNotice(p, "[系統] 用法: :pet add <npcId 1..65535>");
+								SendLocalNotice(p, "[系統] 用法: :pet add <npcId 1..65535> [level 1..199]");
 								break;
 							}
-							PetData pt = Server.PetHelper.CreateByNpcId(npcId);
+							byte petLv = 1;
+							if (array.Length >= 4)
+							{
+								byte parsedLv;
+								if (byte.TryParse(array[3], out parsedLv) && parsedLv >= 1 && parsedLv <= PetData.MaxLevel)
+								{
+									petLv = parsedLv;
+								}
+							}
+							PetData pt = Server.PetHelper.CreateByNpcId(npcId, petLv);
 							if (pt == null)
 							{
 								SendLocalNotice(p, "[系統] 找不到 NpcID=" + npcId);
