@@ -70,6 +70,115 @@ namespace Server
 		private static readonly ConcurrentDictionary<string, byte> _propStates = new ConcurrentDictionary<string, byte>();
 		private static readonly ConcurrentDictionary<uint, Dictionary<int, int>> _dungeonVars = new ConcurrentDictionary<uint, Dictionary<int, int>>();
 		private static readonly ConcurrentDictionary<uint, uint> _lastSceneEffects = new ConcurrentDictionary<uint, uint>();
+		public static int MaxGatherCooldownMinutes = 5;
+		private static readonly ConcurrentDictionary<string, DateTime> _gatherCooldowns = new ConcurrentDictionary<string, DateTime>();
+		private static readonly Random _gatherRng = new Random();
+
+		public static bool IsGatherMarkId(ushort markId)
+		{
+			return markId >= 11008 && markId <= 11043;
+		}
+
+		public static bool IsGatherCooldownActive(uint charId, ushort markId)
+		{
+			if (charId == 0 || markId == 0 || MaxGatherCooldownMinutes <= 0) return false;
+			string key = charId + ":" + markId;
+			DateTime expiresUtc;
+			if (!_gatherCooldowns.TryGetValue(key, out expiresUtc))
+			{
+				return false;
+			}
+			if (DateTime.UtcNow < expiresUtc)
+			{
+				return true;
+			}
+			DateTime dummy;
+			_gatherCooldowns.TryRemove(key, out dummy);
+			return false;
+		}
+
+		public static void SetGatherCooldown(uint charId, ushort markId, int rawMinutes)
+		{
+			if (charId == 0 || markId == 0) return;
+			string key = charId + ":" + markId;
+			if (MaxGatherCooldownMinutes <= 0)
+			{
+				DateTime dummy;
+				_gatherCooldowns.TryRemove(key, out dummy);
+				return;
+			}
+			if (rawMinutes <= 0) return;
+			int mins = Math.Min(rawMinutes, MaxGatherCooldownMinutes);
+			_gatherCooldowns[key] = DateTime.UtcNow.AddMinutes(mins);
+		}
+
+		public static void ClearGatherCooldowns(uint charId)
+		{
+			if (charId == 0) return;
+			string prefix = charId + ":";
+			foreach (string key in _gatherCooldowns.Keys)
+			{
+				if (key != null && key.StartsWith(prefix, StringComparison.Ordinal))
+				{
+					DateTime dummy;
+					_gatherCooldowns.TryRemove(key, out dummy);
+				}
+			}
+		}
+
+		private static byte ResolveGatherSkillMaxLevel(ushort skillId)
+		{
+			byte maxLv = SkillDatLoader.GetMaxLevel(skillId);
+			return (maxLv > 0) ? maxLv : (byte)10;
+		}
+
+		public static ushort[] ResolveGatherPool(ushort resType, int tier, out ushort matchingSkillId)
+		{
+			switch (resType)
+			{
+				case 1:
+					matchingSkillId = 15983;
+					if (tier <= 1) return new ushort[] { 40008, 40012, 40014, 40007, 40011 };
+					if (tier == 2) return new ushort[] { 40011, 40012, 40013, 40015, 40009, 40010 };
+					return new ushort[] { 40016, 40013, 40015, 40027 };
+				case 2:
+					matchingSkillId = 15984;
+					if (tier <= 1) return new ushort[] { 45005, 45001 };
+					if (tier == 2) return new ushort[] { 45007, 45003, 45005 };
+					return new ushort[] { 45006, 45002, 45008, 45004 };
+				case 3:
+					matchingSkillId = 15983;
+					if (tier <= 1) return new ushort[] { 44001, 44004, 44005 };
+					if (tier == 2) return new ushort[] { 42043, 44005, 42064 };
+					if (tier == 3) return new ushort[] { 44002, 44006, 42043 };
+					return new ushort[] { 44003, 44007, 42038 };
+				case 4:
+					matchingSkillId = 15985;
+					return new ushort[] { 43001, 43002, 43003, 43004, 42043 };
+				case 5:
+					matchingSkillId = 15985;
+					if (tier <= 1) return new ushort[] { 42008, 42038, 42024, 42028 };
+					if (tier == 2) return new ushort[] { 42014, 42033, 42024, 42028 };
+					if (tier == 3) return new ushort[] { 42020, 42014, 42058, 42056 };
+					if (tier == 4) return new ushort[] { 42001, 42020, 42057 };
+					return new ushort[] { 42005, 42054, 42055 };
+				case 6:
+					matchingSkillId = 15983;
+					return new ushort[] { 47001, 47007 };
+				case 7:
+					matchingSkillId = 15983;
+					if (tier <= 1) return new ushort[] { 60002, 60001 };
+					return new ushort[] { 60002 };
+				case 8:
+					matchingSkillId = 15985;
+					if (tier <= 1) return new ushort[] { 42050, 42051, 42058 };
+					if (tier == 2) return new ushort[] { 42049, 42050, 42051 };
+					return new ushort[] { 42049, 42047, 42048 };
+				default:
+					matchingSkillId = 0;
+					return new ushort[0];
+			}
+		}
 
 		public static bool TryGetLastSceneEffect(uint charId, out ushort effectType, out ushort effectId)
 		{
@@ -367,6 +476,11 @@ namespace Server
 							return CompareOp(effectiveVal, op, target);
 						}
 						return true;
+					}
+					if (IsGatherMarkId(w0) && w2 == 0 && w3 == 0 && (w1 == 1 || w1 == 2))
+					{
+						bool onCd = IsGatherCooldownActive(p.CharID, w0);
+						return (w1 == 1) ? onCd : !onCd;
 					}
 					if (w1 == 2)
 					{
@@ -781,6 +895,7 @@ namespace Server
 		{
 			ClearSession(charId);
 			ClearDungeonVars(charId);
+			ClearGatherCooldowns(charId);
 			uint dummyFx;
 			_lastSceneEffects.TryRemove(charId, out dummyFx);
 			string prefix = charId + ":";
@@ -1576,8 +1691,59 @@ namespace Server
 					}
 					else if (ss.d2 == 6)
 					{
-						Log(string.Format("GatherNodeGrantSkip char={0} map={1} click={2} resType={3} d4={4} dw1={5}",
-							p.CharID, session.MapId, session.ClickId, ss.d3, ss.d4, ss.dw1));
+						int tier = Math.Max(1, ((short)ss.d4) >> 8);
+						ushort matchingSkillId;
+						ushort[] pool = ResolveGatherPool(ss.d3, tier, out matchingSkillId);
+						if (pool == null || pool.Length == 0)
+						{
+							Log(string.Format("GatherNodeGrantSkip char={0} map={1} click={2} resType={3} tier={4}",
+								p.CharID, session.MapId, session.ClickId, ss.d3, tier));
+							continue;
+						}
+						ushort itemId;
+						int baseQty;
+						lock (_gatherRng)
+						{
+							itemId = pool[_gatherRng.Next(pool.Length)];
+							baseQty = _gatherRng.Next(1, 3);
+						}
+						int qty = baseQty;
+						bool hasLifeSkill = (matchingSkillId > 0 && p.HasSkill(matchingSkillId));
+						if (hasLifeSkill)
+						{
+							int skillLv = p.GetSkillLevel(matchingSkillId);
+							int bonus = Math.Min(3, 1 + skillLv / 4);
+							qty = Math.Min(5, qty + bonus);
+						}
+						Dictionary<ushort, int> checkReq = new Dictionary<ushort, int>();
+						checkReq[itemId] = qty;
+						if (p.Inv == null || !p.Inv.CanAddBatch(checkReq))
+						{
+							SendQuestChatNotice(p, "[採集] 背包空間不足！");
+							Log(string.Format("GatherBagFull char={0} map={1} click={2} item={3} qty={4}",
+								p.CharID, session.MapId, session.ClickId, itemId, qty));
+							continue;
+						}
+						int added = p.Inv.AddItem(itemId, (byte)qty);
+						if (added > 0)
+						{
+							session.MutatedState = true;
+							RecordUnlockIfNeeded(p, session);
+							if (hasLifeSkill)
+							{
+								ushort unlockedSkillId;
+								p.AddSkillExp(matchingSkillId, (uint)(10 * added), SkillDatLoader.CumulativeExpForLevel, ResolveGatherSkillMaxLevel, SkillDatLoader.GetUpgradeSkill, out unlockedSkillId);
+							}
+							ItemPriceInfo gInfo = ItemDatLoader.Get(itemId);
+							string gName = (gInfo != null && !string.IsNullOrEmpty(gInfo.Name)) ? gInfo.Name : itemId.ToString();
+							SendQuestChatNotice(p, string.Format("[採集] 獲得 {0} x{1}！", gName, added));
+							if (Player.OnPlayerDirty != null && p.CharID > 0)
+							{
+								try { Player.OnPlayerDirty(p.CharID, p); } catch { }
+							}
+						}
+						Log(string.Format("GatherNodeGrant char={0} map={1} click={2} resType={3} tier={4} item={5} qty={6} added={7}",
+							p.CharID, session.MapId, session.ClickId, ss.d3, tier, itemId, qty, added));
 					}
 					else
 					{
@@ -1651,6 +1817,68 @@ namespace Server
 					else
 					{
 						Log(string.Format("SetRecordPointSkip char={0} map=0", p.CharID));
+					}
+					continue;
+				}
+
+				if (ss.dialogPtr == 1 && ss.d1 == 8)
+				{
+					if (ss.d2 == 1 && ss.d3 > 0)
+					{
+						List<ushort> lotteryPool = new List<ushort>();
+						lotteryPool.Add(ss.d3);
+						while (session.ActionIndex < actions.Count)
+						{
+							EvSubSub next = actions[session.ActionIndex];
+							if (next == null)
+							{
+								session.ActionIndex++;
+								continue;
+							}
+							if (next.dialogPtr == 1 && next.d1 == 8 && next.d2 == 1 && next.d3 > 0)
+							{
+								lotteryPool.Add(next.d3);
+								session.ActionIndex++;
+							}
+							else
+							{
+								break;
+							}
+						}
+						ushort chosenId;
+						lock (_gatherRng)
+						{
+							chosenId = lotteryPool[_gatherRng.Next(lotteryPool.Count)];
+						}
+						Dictionary<ushort, int> checkLot = new Dictionary<ushort, int>();
+						checkLot[chosenId] = 1;
+						if (p.Inv == null || !p.Inv.CanAddBatch(checkLot))
+						{
+							SendQuestChatNotice(p, "[摸彩] 背包空間不足，請先清出至少 1 格再抽獎！");
+							Log(string.Format("ShrineLotteryBagFull char={0} map={1} click={2} poolCount={3} chosen={4}",
+								p.CharID, session.MapId, session.ClickId, lotteryPool.Count, chosenId));
+							continue;
+						}
+						int added = p.Inv.AddItem(chosenId, 1);
+						if (added > 0)
+						{
+							session.MutatedState = true;
+							RecordUnlockIfNeeded(p, session);
+							ItemPriceInfo lotInfo = ItemDatLoader.Get(chosenId);
+							string lotName = (lotInfo != null && !string.IsNullOrEmpty(lotInfo.Name)) ? lotInfo.Name : chosenId.ToString();
+							SendQuestChatNotice(p, string.Format("[摸彩] 恭喜抽中：{0}！", lotName));
+							if (Player.OnPlayerDirty != null && p.CharID > 0)
+							{
+								try { Player.OnPlayerDirty(p.CharID, p); } catch { }
+							}
+						}
+						Log(string.Format("ShrineLottery char={0} map={1} click={2} poolCount={3} chosen={4} added={5}",
+							p.CharID, session.MapId, session.ClickId, lotteryPool.Count, chosenId, added));
+					}
+					else
+					{
+						Log(string.Format("QuestActionDp1D8Skip char={0} map={1} click={2} d2={3} d3={4} d4={5}",
+							p.CharID, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4));
 					}
 					continue;
 				}
@@ -1903,8 +2131,14 @@ namespace Server
 				if (ss.dialogPtr == 14)
 				{
 					// Verified across 1,107 eve.Emg maps (60/60 = 100% Mark.dat): gather cooldown timer mark (NOT a skill)
+					// High byte of d4 is an unsigned byte (e.g. 180 = 0xB4 -> 0xB400); do NOT sign-extend via (short).
+					int rawMins = (ss.d4 >> 8) & 0xFF;
+					if (ss.d1 > 0)
+					{
+						SetGatherCooldown(p.CharID, ss.d1, rawMins);
+					}
 					Log(string.Format("GatherCooldownMark char={0} map={1} click={2} mark={3} d2={4} mins={5}",
-						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ((short)ss.d4) >> 8));
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, rawMins));
 					continue;
 				}
 
@@ -2092,15 +2326,19 @@ namespace Server
 					// Verified across 1,107 eve.Emg maps (37 entries): appearance disguise/transform (d1=2,d2=NpcID; d1=3 clear; d1=1,d2=13 hide)
 					if (ss.d1 == 2 && ss.d2 > 0)
 					{
+						p.SetTransformNpc(ss.d2, true);
+						session.MutatedState = true;
 						NpcInfo disqNpc = NpcDatLoader.Get(ss.d2);
 						string disqName = (disqNpc != null && !string.IsNullOrEmpty(disqNpc.Name)) ? disqNpc.Name : ss.d2.ToString();
-						SendQuestChatNotice(p, string.Format("[任務] 外觀變身為：{0}", disqName));
+						SendQuestChatNotice(p, string.Format("[任務] 外觀變身為：{0}（輸入 :解除變身 可隨時還原）", disqName));
 					}
 					else if (ss.d1 == 3)
 					{
+						p.SetTransformNpc(0, true);
+						session.MutatedState = true;
 						SendQuestChatNotice(p, "[任務] 已解除外觀變身。");
 					}
-					Log(string.Format("AppearanceDisguiseSkip dp=12 char={0} map={1} click={2} d1={3} d2={4} d3={5} d4={6}",
+					Log(string.Format("AppearanceDisguise dp=12 char={0} map={1} click={2} d1={3} d2={4} d3={5} d4={6}",
 						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ss.d3, ss.d4));
 					continue;
 				}

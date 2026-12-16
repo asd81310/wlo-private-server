@@ -2892,4 +2892,226 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T202_Quest_GatheringTransformAndShrineLottery(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 202] Gathering 30 Nodes (dp=1,d1=1,d2=6 + dp=14), Transform AC 5,5 (dp=12/Riceball/:untransform), Shrine Lottery (dp=1,d1=8) & OpenShop d1=19/26");
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		int prevMaxCd = QuestEventEngine.MaxGatherCooldownMinutes;
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			QuestEventEngine.MaxGatherCooldownMinutes = 5;
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 202a. Gathering point flow matching 11026 EV#4 (sub=1 cooldown dialog, sub=2 gather + dp=14 mark 11014)
+			EvMap synMap = new EvMap();
+			EvEvent evGather = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub subCd = new EvSub { subIndex = 1, words = new ushort[6] { 11014, 1, 0, 0, 0, (ushort)(1 << 8) } };
+			subCd.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 2, d2 = 50061 });
+			EvSub subMine = new EvSub { subIndex = 2, words = new ushort[6] { 11014, 2, 0, 0, 0, (ushort)(1 << 8) } };
+			subMine.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 1, d3 = 0 });
+			subMine.items[0].d2 = 6; subMine.items[0].d3 = 5; subMine.items[0].d4 = 256;
+			subMine.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 14, d1 = 11014, d2 = 1, d3 = 0, d4 = (ushort)(180 << 8) });
+			evGather.subs.Add(subCd);
+			evGather.subs.Add(subMine);
+			synMap.events[1] = evGather;
+
+			// ev=2: dp=12 transform (d1=2,d2=14531) & ev=3: dp=12 untransform (d1=3)
+			EvEvent evTr = new EvEvent { clickID = 2, ubyte1 = 1 };
+			EvSub subTr = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subTr.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 12, d1 = 2, d2 = 14531 });
+			evTr.subs.Add(subTr);
+			synMap.events[2] = evTr;
+
+			EvEvent evUntr = new EvEvent { clickID = 3, ubyte1 = 1 };
+			EvSub subUntr = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subUntr.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 12, d1 = 3, d2 = 0 });
+			evUntr.subs.Add(subUntr);
+			synMap.events[3] = evUntr;
+
+			// ev=4: Shrine lottery pool (3 consecutive dp=1,d1=8,d2=1 items)
+			EvEvent evLot = new EvEvent { clickID = 4, ubyte1 = 1 };
+			EvSub subLot = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subLot.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 8, d2 = 1, d3 = 30028 });
+			subLot.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 8, d2 = 1, d3 = 30063 });
+			subLot.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 1, d1 = 8, d2 = 1, d3 = 32162 });
+			evLot.subs.Add(subLot);
+			synMap.events[4] = evLot;
+
+			mapsDict[65498] = synMap;
+
+			EvNpc npcGather = new EvNpc { clickId = 1, npcId = 9921 }; npcGather.ev.Add((byte)1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65498, 1, npcGather), "202a First gather succeeded");
+			Assert(QuestEventEngine.IsGatherCooldownActive(cid1, 11014), "202a Mark 11014 cooldown became active after dp=14");
+			Assert(!p1.HasSkill(11014), "202a dp=14 did NOT teach fake skill 11014");
+
+			ushort[] tier1Ores = new ushort[] { 42008, 42038, 42024, 42028 };
+			int oreTotal = 0;
+			for (int i = 0; i < tier1Ores.Length; i++)
+			{
+				for (byte s = 1; s <= 50; s++)
+				{
+					if (p1.Inv[s].ItemID == tier1Ores[i]) oreTotal += p1.Inv[s].Ammt;
+				}
+			}
+			Assert(oreTotal >= 1 && oreTotal <= 2, "202a First gather without mining skill granted 1..2 tier-1 ore (got " + oreTotal + ")");
+
+			// Second click hits cooldown branch (50061) and grants no additional ore
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65498, 1, npcGather), "202a Second gather during cooldown ran cleanly");
+			int oreAfterCd = 0;
+			for (int i = 0; i < tier1Ores.Length; i++)
+			{
+				for (byte s = 1; s <= 50; s++)
+				{
+					if (p1.Inv[s].ItemID == tier1Ores[i]) oreAfterCd += p1.Inv[s].Ammt;
+				}
+			}
+			Assert(oreAfterCd == oreTotal, "202a Second gather during cooldown did not grant extra ore");
+
+			// Clear cooldown + learn 15985 Mining Lv5 -> bonus yield (>= 3)
+			QuestEventEngine.ClearGatherCooldowns(cid1);
+			Assert(!QuestEventEngine.IsGatherCooldownActive(cid1, 11014), "202a ClearGatherCooldowns cleared 11014");
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetSkill(15985, 5, false);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65498, 1, npcGather), "202a Gather with Mining Lv5 succeeded");
+			int oreWithSkill = 0;
+			for (int i = 0; i < tier1Ores.Length; i++)
+			{
+				for (byte s = 1; s <= 50; s++)
+				{
+					if (p1.Inv[s].ItemID == tier1Ores[i]) oreWithSkill += p1.Inv[s].Ammt;
+				}
+			}
+			Assert(oreWithSkill >= 3 && oreWithSkill <= 5, "202a Mining Lv5 boosted gather yield to 3..5 (got " + oreWithSkill + ")");
+
+			// All 8 resource types resolve valid Item.dat items
+			for (ushort rt = 1; rt <= 8; rt++)
+			{
+				ushort sk;
+				ushort[] pool = QuestEventEngine.ResolveGatherPool(rt, 1, out sk);
+				Assert(pool != null && pool.Length > 0 && sk > 0, "202a resType=" + rt + " has non-empty pool and skillId");
+				for (int pi = 0; pi < pool.Length; pi++)
+				{
+					Assert(ItemDatLoader.Get(pool[pi]) != null, "202a resType=" + rt + " item " + pool[pi] + " exists in Item.dat");
+				}
+			}
+
+			// 202b. Character true transform S->C AC 5,5 (dp=12, riceball 34202, AC02 :untransform/:解除變身)
+			EvNpc npcTr = new EvNpc { clickId = 2, npcId = 9922 }; npcTr.ev.Add((byte)2);
+			EvNpc npcUntr = new EvNpc { clickId = 3, npcId = 9923 }; npcUntr.ev.Add((byte)3);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65498, 2, npcTr), "202b dp=12 d1=2 d2=14531 ran cleanly");
+			Assert(p1.TransformNpcId == 14531, "202b p1.TransformNpcId set to 14531");
+			List<byte[]> trPkts = DrainOutgoingPackets(p1);
+			Assert(trPkts.Exists(delegate(byte[] b)
+			{
+				if (b.Length != 12 || b[4] != 5 || b[5] != 5) return false;
+				uint pktCid = (uint)(b[6] | (b[7] << 8) | (b[8] << 16) | (b[9] << 24));
+				ushort pktNpc = (ushort)(b[10] | (b[11] << 8));
+				return pktCid == cid1 && pktNpc == 14531;
+			}), "202b dp=12 emitted 8B payload AC 5,5 (charId, 14531)");
+
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65498, 3, npcUntr), "202b dp=12 d1=3 ran cleanly");
+			Assert(p1.TransformNpcId == 0, "202b dp=12 d1=3 cleared p1.TransformNpcId to 0");
+			List<byte[]> untrPkts = DrainOutgoingPackets(p1);
+			Assert(untrPkts.Exists(delegate(byte[] b)
+			{
+				if (b.Length != 12 || b[4] != 5 || b[5] != 5) return false;
+				ushort pktNpc = (ushort)(b[10] | (b[11] << 8));
+				return pktNpc == 0;
+			}), "202b dp=12 d1=3 emitted AC 5,5 (charId, 0)");
+
+			// Transform riceball 34202
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Inv.AddItem((ushort)34202, 1);
+			ItemPriceInfo rbInfo = ItemDatLoader.Get(34202);
+			ushort expectedRbNpc = (rbInfo != null) ? rbInfo.ExclusiveNpcID : (ushort)0;
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(1, 0, 1);
+			Assert(p1.TransformNpcId == expectedRbNpc && expectedRbNpc > 0, "202b 34202 riceball set TransformNpcId=" + expectedRbNpc);
+			List<byte[]> rbTrPkts = DrainOutgoingPackets(p1);
+			Assert(rbTrPkts.Exists(delegate(byte[] b) { return b.Length == 12 && b[4] == 5 && b[5] == 5; }),
+				"202b 34202 riceball emitted AC 5,5");
+
+			// AC02 :解除變身 restores TransformNpcId == 0 with GMlvl == 0
+			Network.ActionCodes.AC02 ac02 = new Network.ActionCodes.AC02();
+			System.Text.Encoding big5 = System.Text.Encoding.GetEncoding(950);
+			byte[] cmdBytes = big5.GetBytes(":解除變身");
+			byte[] cmdBuf = new byte[4 + 2 + cmdBytes.Length];
+			cmdBuf[0] = 244; cmdBuf[1] = 68;
+			cmdBuf[2] = (byte)((2 + cmdBytes.Length) & 0xFF); cmdBuf[3] = (byte)(((2 + cmdBytes.Length) >> 8) & 0xFF);
+			cmdBuf[4] = 2; cmdBuf[5] = 2;
+			Buffer.BlockCopy(cmdBytes, 0, cmdBuf, 6, cmdBytes.Length);
+			RecievePacket cmdRp = new RecievePacket(cmdBuf);
+			cmdRp.Unpack8();
+			DrainOutgoingPackets(p1);
+			ac02.ProcessPkt(p1, cmdRp);
+			Assert(p1.TransformNpcId == 0, "202b AC02 :解除變身 cleared TransformNpcId to 0");
+			List<byte[]> cmdUntrPkts = DrainOutgoingPackets(p1);
+			Assert(cmdUntrPkts.Exists(delegate(byte[] b)
+			{
+				return b.Length == 12 && b[4] == 5 && b[5] == 5 && b[10] == 0 && b[11] == 0;
+			}), "202b AC02 :解除變身 emitted AC 5,5 (charId, 0)");
+
+			// 202c. Shrine lottery pool (dp=1,d1=8,d2=1) & OpenShop d1=19/26
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			EvNpc npcLot = new EvNpc { clickId = 4, npcId = 9924 }; npcLot.ev.Add((byte)4);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65498, 4, npcLot), "202c Shrine lottery ran cleanly");
+			int lotCount = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s].ItemID != 0) lotCount += p1.Inv[s].Ammt;
+			}
+			Assert(lotCount == 1, "202c Shrine lottery granted exactly 1 random prize out of 3-item pool (got " + lotCount + ")");
+			List<byte[]> lotPkts = DrainOutgoingPackets(p1);
+			Assert(lotPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"202c Shrine lottery unlocked client with AC 20,8");
+
+			// Full bag lottery safety
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s].ItemID == 0)
+				{
+					InvItem filler = new InvItem();
+					filler.CopyFrom(c.ItemDat.GetItemByID(34163));
+					filler.Ammt = 1;
+					p1.Inv.AddItem(filler, s, false);
+				}
+			}
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65498, 4, npcLot), "202c Full-bag shrine lottery did not crash");
+			List<byte[]> lotFullPkts = DrainOutgoingPackets(p1);
+			Assert(lotFullPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"202c Full-bag shrine lottery emitted AC 20,8 unlock");
+
+			// OpenShop d1=19 & d1=26 (AC20.OpenShop is internal)
+			DrainOutgoingPackets(p1);
+			MethodInfo openShopMi = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetMethod("OpenShop", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(openShopMi != null, "202c Found AC20.OpenShop via reflection");
+			openShopMi.Invoke(null, new object[] { p1, new EvSubSub { dialogPtr = 7, d1 = 19 } });
+			openShopMi.Invoke(null, new object[] { p1, new EvSubSub { dialogPtr = 7, d1 = 26 } });
+			List<byte[]> shopPkts = DrainOutgoingPackets(p1);
+			int unlockCount = 0;
+			for (int i = 0; i < shopPkts.Count; i++)
+			{
+				if (shopPkts[i].Length >= 6 && shopPkts[i][4] == 20 && shopPkts[i][5] == 8) unlockCount++;
+			}
+			Assert(unlockCount == 2, "202c OpenShop d1=19 and d1=26 each emitted AC 20,8 unlock");
+		}
+		finally
+		{
+			QuestEventEngine.MaxGatherCooldownMinutes = prevMaxCd;
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetTransformNpc(0, false);
+			mapsDict.Remove(65498);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

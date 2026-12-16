@@ -94,6 +94,8 @@ namespace Game
 
 		public byte ActiveVehicleSlot { get; private set; }
 
+		public ushort TransformNpcId { get; set; }
+
 		public static Func<ushort, ushort> ResolveVehicleIdFunc;
 
 		private int _vehicleMoveAccum;
@@ -726,6 +728,7 @@ namespace Game
 			ActiveVehicleId = 0;
 			ActiveVehicleItemId = 0;
 			ActiveVehicleSlot = 0;
+			TransformNpcId = 0;
 			_vehicleMoveAccum = 0;
 			VehicleFuelTicks = 0u;
 			BankGold = 0u;
@@ -871,6 +874,21 @@ namespace Game
 				{
 					return _skills.Count;
 				}
+			}
+		}
+
+		public void SetTransformNpc(ushort npcId, bool broadcast = true)
+		{
+			TransformNpcId = npcId;
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(5);
+			pkt.Pack8(5);
+			pkt.Pack32(CharID);
+			pkt.Pack16(npcId);
+			Send(pkt);
+			if (broadcast && CurMap != null)
+			{
+				CurMap.Broadcast(pkt, "Ex", CharID);
 			}
 		}
 

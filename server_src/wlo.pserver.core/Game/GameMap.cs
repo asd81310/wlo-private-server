@@ -339,6 +339,15 @@ namespace Game
 					if (mpPkt != null) receiver.Send(mpPkt);
 				}
 			}
+			if (target.TransformNpcId != 0)
+			{
+				SendPacket trPkt = new SendPacket(17652);
+				trPkt.Pack8(5);
+				trPkt.Pack8(5);
+				trPkt.Pack32(target.CharID);
+				trPkt.Pack16(target.TransformNpcId);
+				receiver.Send(trPkt);
+			}
 			if (target.ActivePetSlot != 0 && target.MountedPetSlot != target.ActivePetSlot)
 			{
 				PetData ap = target.GetActivePet();
@@ -434,6 +443,15 @@ namespace Game
 				}
 			}
 			SendMapInfo(src);
+			if (src != null && src.TransformNpcId != 0)
+			{
+				SendPacket selfTrPkt = new SendPacket(17652);
+				selfTrPkt.Pack8(5);
+				selfTrPkt.Pack8(5);
+				selfTrPkt.Pack32(src.CharID);
+				selfTrPkt.Pack16(src.TransformNpcId);
+				src.Send(selfTrPkt);
+			}
 			if (MapID != 10003 && src != null && src.Inv != null)
 			{
 				CleanupRobinsonRaft(src);

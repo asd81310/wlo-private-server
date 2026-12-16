@@ -3084,8 +3084,15 @@ namespace Server
 				{
 					r.Send8_1(false);
 				}
+				ushort exNpcId = (itemInfo != null) ? itemInfo.ExclusiveNpcID : (ushort)0;
+				if (exNpcId > 0)
+				{
+					r.SetTransformNpc(exNpcId, true);
+				}
 				r.Send(Tools.FromFormat("bb", 23, 15));
-				SendChatNotice(r, string.Format("[變身] 吃下 {0}，角色進入變身外觀狀態（回復少量 HP/SP）！", ResolveItemName(iid)));
+				SendChatNotice(r, (exNpcId > 0)
+					? string.Format("[變身] 吃下 {0}，角色進入變身外觀狀態（回復少量 HP/SP，輸入 :解除變身 可隨時還原）！", ResolveItemName(iid))
+					: string.Format("[變身] 吃下 {0}，角色進入變身外觀狀態（回復少量 HP/SP）！", ResolveItemName(iid)));
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}

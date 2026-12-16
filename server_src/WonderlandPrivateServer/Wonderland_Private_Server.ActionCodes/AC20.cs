@@ -617,6 +617,14 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				return;
 			}
+			case 19:
+				SendChatNotice(p, "[系統] 留言板／排行系統於單機模式未開放。");
+				SendUnlock(p);
+				return;
+			case 26:
+				SendChatNotice(p, "[系統] 無界擂台多人報名於單機模式未開放。");
+				SendUnlock(p);
+				return;
 			case 27:
 				// Confirmed via aLogin.exe AC44 RE (12766 ev=1 -> Pet Reborn UI: S->C 44,2 + 20,8)
 				try

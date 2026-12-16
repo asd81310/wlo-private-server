@@ -1265,6 +1265,41 @@ namespace Network.ActionCodes
 						SendLocalNotice(p, "[系統] :friend 指令格式錯誤");
 						break;
 					}
+				case ":untransform":
+				case ":解除變身":
+					if (p.TransformNpcId != 0)
+					{
+						p.SetTransformNpc(0, true);
+						SendLocalNotice(p, "[變身] 已恢復原本外觀！");
+					}
+					else
+					{
+						SendLocalNotice(p, "[變身] 目前未處於變身狀態。");
+					}
+					break;
+				case ":transform":
+				case ":變身":
+					if (array.Length >= 2)
+					{
+						ushort trNpcId;
+						if (ushort.TryParse(array[1], out trNpcId))
+						{
+							p.SetTransformNpc(trNpcId, true);
+							if (trNpcId == 0)
+							{
+								SendLocalNotice(p, "[變身] 已恢復原本外觀！");
+							}
+							else
+							{
+								DataFiles.NpcInfo trInfo = DataFiles.NpcDatLoader.Get(trNpcId);
+								string trName = (trInfo != null && !string.IsNullOrEmpty(trInfo.Name)) ? trInfo.Name : trNpcId.ToString();
+								SendLocalNotice(p, string.Format("[變身] 外觀變身為：{0} ({1})（輸入 :解除變身 可還原）", trName, trNpcId));
+							}
+							break;
+						}
+					}
+					SendLocalNotice(p, "[變身] 用法: :變身 <NpcID>（輸入 0 解除變身）");
+					break;
 				case ":resetpot":
 				case ":潛能還原":
 					try

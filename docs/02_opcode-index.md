@@ -13,7 +13,7 @@
 | **1** | `0x01` | S→C | 玩家離線移出地圖（`sub 1`: `"bbd", 1, 1, charId` → `0x006d273d`）、版本/系統通知 | `0x006d26c3` | `0x006b64a3` | `GameMap.cs` (`RemovePlayer`)、`AC0.cs` |
 | **2** | `0x02` | C↔S | 聊天訊息、GM 指令（`:battle` `:skill` `:delcode` `:warp` `:reborn` 等） | `0x006d2ca9` | `0x006b669e` | `Network.ActionCodes/AC02.cs` |
 | **3** | `0x03` | S→C | 玩家外觀進入視野（`ToAC3Packet`） | `0x006d39bc` | `0x006b6b46` | `Player.cs` / `GameMap.cs` |
-| **5** | `0x05` | C↔S | 角色外觀/裝備(`0`)、技能列表(`3`: `Send_5_3`)、S→C `sub 4`(`0x006d477d`, 過圖/進帳篷後解鎖場景移動 `[0x008b45bc]+0x133d0=1`)、顯示(`8`)、快捷(`13`)；C→S `sub 17`: 回重生點(`0x006b70de`, `1`=新手海灘 `11016`、`2`=記錄點/克蘭村 `12000`、`3`=遊樂場 `11094`) | `0x006d4635` | `0x006b6bbb` | `ActionCodes/AC05.cs`、`Player.cs`、`GameMap.cs` |
+| **5** | `0x05` | C↔S | 角色外觀/裝備(`0`)、技能列表(`3`: `Send_5_3`)、S→C `sub 4`(`0x006d477d`, 過圖/進帳篷後解鎖場景移動 `[0x008b45bc]+0x133d0=1`)、**S→C `sub 5` 角色變身／解除變身(`"bbDW", 5, 5, charId, npcId` → `0x006d4853` → `FUN_0082d9f8`, `npcId!=0` 變身、`0` 還原)**、顯示(`8`)、快捷(`13`)；C→S `sub 17`: 回重生點(`0x006b70de`, `1`=新手海灘 `11016`、`2`=記錄點/克蘭村 `12000`、`3`=遊樂場 `11094`) | `0x006d4635` | `0x006b6bbb` | `ActionCodes/AC05.cs`、`Player.cs`、`GameMap.cs` |
 | **6** | `0x06` | C↔S | 地圖移動（`sub 1`: 走路座標廣播） | `0x006d4ad5` | `0x006b7186` | `Network.ActionCodes/AC06.cs` |
 | **7** | `0x07` | S→C | 玩家座標同步（`charId, mapId, x, y`） | `0x006d4e64` | `0x006b7394` | `GameMap.cs` |
 | **8** | `0x08` | C↔S | 屬性配點/同步（`sub 1`: 玩家屬性/經驗/技能，`statId=62` 潛能、`statId=110` 技能等級、`statId=111` 技能熟練度 EXP；`sub 2`: 寵物屬性/技能 `SendPetStat`） | `0x006d50c6` | `0x006b7441` | `ActionCodes/AC08.cs`、`Player.cs` |
