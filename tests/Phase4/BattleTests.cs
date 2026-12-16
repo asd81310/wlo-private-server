@@ -3009,13 +3009,43 @@ static partial class Phase4Tests
 				BattleManager.GetEffectivePetAttackStat(pet, true) == pet.FullMatk,
 				"115b: Amity 99 keeps base FullAtk/FullMatk");
 
-			// Amity 100: active -> 2x ATK and 2x MATK
+			// Amity 100: active -> 2x ATK and 2x MATK for 25207 (友達胸針)
 			pet.Amity = 100;
-			Assert(EquipmentPassiveHelper.IsFriendshipBroochActive(pet),
-				"115c: Amity 100 activates Friendship Brooch");
+			Assert(EquipmentPassiveHelper.IsFriendshipBroochActive(pet) &&
+				EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 100,
+				"115c: Amity 100 activates 25207 Friendship Brooch (+100%)");
 			Assert(BattleManager.GetEffectivePetAttackStat(pet, false) == pet.FullAtk * 2 &&
 				BattleManager.GetEffectivePetAttackStat(pet, true) == pet.FullMatk * 2,
 				"115c: Amity 100 doubles both FullAtk and FullMatk");
+
+			// Tiered brooches: 25799 (+10%), 25810 (+20%), 25821 (+30%), 25635 (+100% upgraded)
+			pet.SetEquip(6, 25799, 0);
+			pet.RecalcEquipBonuses(itemDat);
+			int atk10 = (int)(((long)pet.FullAtk * 110L + 50L) / 100L);
+			Assert(EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 10 &&
+				BattleManager.GetEffectivePetAttackStat(pet, false) == atk10,
+				"115c2: 25799 Cute Brooch grants +10% (not 2x)");
+			pet.SetEquip(6, 25810, 0);
+			pet.RecalcEquipBonuses(itemDat);
+			int atk20 = (int)(((long)pet.FullAtk * 120L + 50L) / 100L);
+			Assert(EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 20 &&
+				BattleManager.GetEffectivePetAttackStat(pet, false) == atk20,
+				"115c3: 25810 Naughty Brooch grants +20% (not 2x)");
+			pet.SetEquip(6, 25821, 0);
+			pet.RecalcEquipBonuses(itemDat);
+			int atk30 = (int)(((long)pet.FullAtk * 130L + 50L) / 100L);
+			Assert(EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 30 &&
+				BattleManager.GetEffectivePetAttackStat(pet, false) == atk30,
+				"115c4: 25821 Kind Brooch grants +30% (not 2x)");
+			pet.SetEquip(6, 25635, 0);
+			pet.RecalcEquipBonuses(itemDat);
+			Assert(EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 100 &&
+				BattleManager.GetEffectivePetAttackStat(pet, false) == pet.FullAtk * 2,
+				"115c5: 25635 Friendship Brooch+10 grants +100% (2x)");
+			// Restore 25207 for battle damage measurement below
+			pet.SetEquip(6, 25207, 0);
+			pet.RecalcEquipBonuses(itemDat);
+			pet.FullRestore();
 
 			// End-to-end battle verification: measure pet damage at Amity 99 vs Amity 100
 			p1.CurMap = sharedMap;

@@ -93,6 +93,7 @@ namespace DataFiles
 			public int SwordGunDmgBoostPct;
 			public double SpDrainRatio;
 			public bool IsFriendshipBrooch;
+			public int FriendshipBroochBonusPct;
 			public bool HasDeathProtection;
 			public int FleeChanceBonus;
 			public int CaptureChanceBonus;
@@ -462,11 +463,22 @@ namespace DataFiles
 				p.SwordGunDmgBoostPct = (sgPct > 0) ? sgPct : 3;
 			}
 
-			// 8. Friendship brooch (sub=136 or name contains "友達胸針")
+			// 8. Friendship brooch (sub=136: 友達胸針 +100% / 善良 +30% / 頑皮 +20% / 可愛 +10%)
 			if (info.SpecialStatus == SubFriendshipBrooch ||
 				name.IndexOf("友達胸針", StringComparison.Ordinal) >= 0)
 			{
 				p.IsFriendshipBrooch = true;
+				int broochPct = 0;
+				if (desc.IndexOf("加倍", StringComparison.Ordinal) >= 0 ||
+					name.IndexOf("友達胸針", StringComparison.Ordinal) >= 0)
+				{
+					broochPct = 100;
+				}
+				else if (!TryExtractFirstPercent(desc, out broochPct) || broochPct <= 0)
+				{
+					broochPct = 100;
+				}
+				p.FriendshipBroochBonusPct = broochPct;
 			}
 
 			// 9. Death protection (sub=115: 玩具木偶 / 玩具人偶)
@@ -928,24 +940,35 @@ namespace DataFiles
 			return (red > MaxDamageReduction) ? MaxDamageReduction : red;
 		}
 
-		public static bool HasFriendshipBrooch(ushort[] equipIds)
+		public static int GetFriendshipBroochBonusPct(ushort[] equipIds)
 		{
-			if (equipIds == null) return false;
+			if (equipIds == null) return 0;
+			int bestPct = 0;
 			for (int i = 0; i < equipIds.Length; i++)
 			{
 				ParsedPassive p = GetParsed(equipIds[i]);
-				if (p != null && p.IsFriendshipBrooch)
+				if (p != null && p.IsFriendshipBrooch && p.FriendshipBroochBonusPct > bestPct)
 				{
-					return true;
+					bestPct = p.FriendshipBroochBonusPct;
 				}
 			}
-			return false;
+			return bestPct;
+		}
+
+		public static int GetPetFriendshipBroochBonusPct(PetData pet)
+		{
+			if (pet == null || pet.Amity < 100) return 0;
+			return GetFriendshipBroochBonusPct(CollectPetEquipIds(pet));
+		}
+
+		public static bool HasFriendshipBrooch(ushort[] equipIds)
+		{
+			return GetFriendshipBroochBonusPct(equipIds) > 0;
 		}
 
 		public static bool IsFriendshipBroochActive(PetData pet)
 		{
-			if (pet == null || pet.Amity < 100) return false;
-			return HasFriendshipBrooch(CollectPetEquipIds(pet));
+			return GetPetFriendshipBroochBonusPct(pet) > 0;
 		}
 
 		/// <summary>
