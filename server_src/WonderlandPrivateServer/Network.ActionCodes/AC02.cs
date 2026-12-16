@@ -755,7 +755,7 @@ namespace Network.ActionCodes
 								SendLocalNotice(p, "[系統] 用法: :pet add <npcId 1..65535> [level 1..199]");
 								break;
 							}
-							byte petLv = 1;
+							byte petLv = 0;
 							if (array.Length >= 4)
 							{
 								byte parsedLv;

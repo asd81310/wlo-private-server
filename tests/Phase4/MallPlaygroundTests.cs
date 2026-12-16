@@ -5600,7 +5600,7 @@ static partial class Phase4Tests
 			Assert(geyana.FullHP > 20 && geyana.FullHP < 200 && geyana.CurHP == geyana.FullHP,
 				"203a Redeemed 31208 FullHP is Lv.1-appropriate (" + geyana.FullHP + ")");
 
-			// 203b. Quest companion join (dp=3, d1=1, d2=12095 弗雷德, Npc.dat Lv=79)
+			// 203b. Quest companion join (dp=3, d1=1, d2=12095 弗雷德, Npc.dat Lv=79) keeps official Npc.dat starting level & stats
 			System.Reflection.FieldInfo mapsField = typeof(EveEventLoader).GetField("_maps",
 				System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
 			Dictionary<ushort, EvMap> mapsDict = (mapsField != null)
@@ -5622,8 +5622,8 @@ static partial class Phase4Tests
 				Assert(p1.HasPet(12095), "203b Quest dp=3,d1=1 recruited Fred (12095)");
 				PetData fred = p1.GetPet(2);
 				int fSum = (fred != null) ? (fred.Str + fred.Con + fred.Int + fred.Wis + fred.Agi) : 0;
-				Assert(fred != null && fred.Level == 1 && fred.TotalExp == 0L && fSum == 8,
-					"203b Quest-recruited Fred starts at Lv.1 with sum=8 (got Lv=" + (fred != null ? fred.Level : 0) + " sum=" + fSum + ")");
+				Assert(fred != null && fred.Level == 79 && fSum == 237,
+					"203b Quest-recruited Fred preserves official Npc.dat Lv.79 / sum=237 (got Lv=" + (fred != null ? fred.Level : 0) + " sum=" + fSum + ")");
 				Assert(fred != null && fred.EquipIds[2] == 11109, "203b Fred retains starter weapon 11109");
 			}
 			finally

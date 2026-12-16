@@ -2044,8 +2044,8 @@ namespace Server
 					{
 						if (!p.HasPet(ss.d2) && p.FreePetSlots > 0)
 						{
-							// Official WLO: companions recruited via quest events join at Lv. 1
-							PetData pet = PetHelper.CreateByNpcId(ss.d2, 1);
+							// Official WLO: story/quest companions join at their Npc.dat starting level (e.g. Loka Lv.12, Niss Lv.10, Fred Lv.79)
+							PetData pet = PetHelper.CreateByNpcId(ss.d2);
 							if (pet != null && p.AddPet(pet, true))
 							{
 								session.MutatedState = true;
