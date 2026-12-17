@@ -1664,8 +1664,8 @@ static partial class Phase4Tests
 				ev.subs.Add(sub);
 				synMap.events[evId] = ev;
 			}
-			// Out-of-range dp=9 cases: d1=2 (below 6) and d1=23 (above 22)
-			ushort[] skippedTypes = new ushort[] { 2, 23 };
+			// Out-of-range dp=9 cases: d1=0 (below 1) and d1=23 (above 22)
+			ushort[] skippedTypes = new ushort[] { 0, 23 };
 			for (int i = 0; i < skippedTypes.Length; i++)
 			{
 				ushort evId = (ushort)(machineTypes.Length + i + 1);
@@ -1751,7 +1751,7 @@ static partial class Phase4Tests
 				&& switch6To22[1].Length == 10 && switch6To22[1][4] == 57 && switch6To22[1][5] == 1 && switch6To22[1][6] == 22,
 				"T89 direct switch 6->22 emitted S->C 57,2 before 57,1,22");
 
-			// 3. Out-of-range dp=9 (d1=2, d1=23) skipped safely with AC 20,8 and no AC 57,1
+			// 3. Out-of-range dp=9 (d1=0, d1=23) skipped safely with AC 20,8 and no AC 57,1
 			for (int i = 0; i < skippedTypes.Length; i++)
 			{
 				ushort evId = (ushort)(machineTypes.Length + i + 1);
@@ -3327,4 +3327,392 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T209_Quest_MiniGame_RabbitAndAllTypes(Phase4Ctx c)
+	{
+		Console.WriteLine("--- T209: Quest Mini-Game (AC 57 / dp=9 d1=1..5) Rabbit & All Types ---");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+
+		Wonderland_Private_Server.ActionCodes.AC57 ac57 = new Wonderland_Private_Server.ActionCodes.AC57();
+		Type ac57Type = typeof(Wonderland_Private_Server.ActionCodes.AC57);
+		MethodInfo miTrack = ac57Type.GetMethod("TrackMiniGameOpen", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+		MethodInfo miClear = ac57Type.GetMethod("ClearActiveMiniGame", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+		Assert(miTrack != null && miClear != null, "T209 Resolved AC57 reflection handles");
+
+		Func<byte[], bool, RecievePacket> makePkt = delegate(byte[] body, bool unpackAc)
+		{
+			byte[] rawPkt = new byte[4 + body.Length];
+			rawPkt[0] = 244; rawPkt[1] = 68;
+			rawPkt[2] = (byte)(body.Length & 0xFF);
+			rawPkt[3] = (byte)((body.Length >> 8) & 0xFF);
+			Buffer.BlockCopy(body, 0, rawPkt, 4, body.Length);
+			RecievePacket rp = new RecievePacket(rawPkt);
+			if (unpackAc && body.Length > 0) rp.Unpack8();
+			return rp;
+		};
+
+		Func<ushort, int> countItem = delegate(ushort itemId)
+		{
+			int total = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem it = p1.Inv[s];
+				if (it != null && it.ItemID == itemId && it.Ammt > 0)
+				{
+					total += it.Ammt;
+				}
+			}
+			return total;
+		};
+
+		Func<List<byte[]>, byte, byte, byte[]> findPkt = delegate(List<byte[]> pkts, byte ac, byte sub)
+		{
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				if (b != null && b.Length >= 6 && b[4] == ac && b[5] == sub)
+				{
+					return b;
+				}
+			}
+			return null;
+		};
+
+		Func<List<byte[]>, ushort, bool> hasMenuGroup = delegate(List<byte[]> pkts, ushort groupId)
+		{
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				if (b != null && b.Length >= 21 && b[4] == 20 && b[5] == 1 && b[10] == 6 && (b[11] == 3 || b[11] == 7) && BitConverter.ToUInt16(b, 19) == groupId)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		Func<List<byte[]>, bool> hasAnyDialog = delegate(List<byte[]> pkts)
+		{
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				if (b != null && b.Length >= 21 && b[4] == 20 && b[5] == 1 && (b[11] == 7 || b[11] == 3) && b[10] != 6)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		Func<List<byte[]>, ushort, bool> hasDialogId = delegate(List<byte[]> pkts, ushort dlgId)
+		{
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				if (b != null && b.Length >= 21 && b[4] == 20 && b[5] == 1 && (b[11] == 7 || b[11] == 3) && b[10] != 6 && BitConverter.ToUInt16(b, 19) == dlgId)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		Func<int, List<byte[]>> advanceDialogs = delegate(int maxSteps)
+		{
+			List<byte[]> collected = new List<byte[]>();
+			for (int step = 0; step < maxSteps; step++)
+			{
+				bool wDlg, wMenu;
+				int actIdx;
+				if (!QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx))
+				{
+					break;
+				}
+				if (!wDlg || wMenu || QuestEventEngine.IsWaitingMiniGame(cid1))
+				{
+					break;
+				}
+				QuestEventEngine.OnDialogNext(p1);
+				collected.AddRange(DrainOutgoingPackets(p1));
+			}
+			return collected;
+		};
+
+		try
+		{
+			// =========================================================================
+			// 1. Kelan Village Rabbit (Map 12000 EV#41, click=25, d1=3)
+			// =========================================================================
+			QuestEventEngine.ClearPlayerState(cid1);
+			miClear.Invoke(null, new object[] { cid1 });
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(12048, 0);
+			p1.SetQuestFlag(12049, 0);
+
+			EvNpc npcRabbit = EveEventLoader.GetNpc(12000, 25);
+			Assert(npcRabbit != null, "T209 Loaded Map 12000 click=25 (Rabbit)");
+
+			// 1a. First click -> menu group=12, no premature reward
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 25, npcRabbit), "T209 Rabbit first click succeeded");
+			List<byte[]> rClick1 = DrainOutgoingPackets(p1);
+			rClick1.AddRange(advanceDialogs(10));
+			bool wDlg1, wMenu1;
+			int actIdx1;
+			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg1, out wMenu1, out actIdx1) && wMenu1,
+				"T209 Rabbit first click paused at menu");
+			Assert(hasMenuGroup(rClick1, 12), "T209 Rabbit first click emitted menu group=12");
+			Assert(countItem(32102) == 0 && p1.GetQuestFlag(12049) == 0,
+				"T209 Rabbit first click did not grant 32102 or set flag 12049");
+
+			// 1b. Choice 30 -> S->C AC 57,1 (type=3, d2=10000, d3=1), flag 12048=1, WaitingMiniGame=true
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T209 Rabbit choice 30 succeeded");
+			List<byte[]> rOpen = DrainOutgoingPackets(p1);
+			rOpen.AddRange(advanceDialogs(10));
+			byte[] open57Rabbit = findPkt(rOpen, 57, 1);
+			Assert(open57Rabbit != null && open57Rabbit.Length == 10
+				&& open57Rabbit[6] == 3
+				&& BitConverter.ToUInt16(open57Rabbit, 7) == 10000
+				&& open57Rabbit[9] == 1,
+				"T209 Rabbit choice 30 emitted S->C 57,1,3,10000(W),1");
+			Assert(p1.GetQuestFlag(12048) == 1 && QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T209 Rabbit set flag 12048=1 and entered WaitingMiniGame");
+			Assert(countItem(32102) == 0 && p1.GetQuestFlag(12049) == 0,
+				"T209 Rabbit open did not grant 32102 or set flag 12049");
+
+			// Guard check: OnDialogNext / OnMenuChoice ignored while WaitingMiniGame
+			DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.OnDialogNext(p1) && !QuestEventEngine.OnMenuChoice(p1, 30),
+				"T209 WaitingMiniGame ignored stray OnDialogNext/OnMenuChoice");
+			List<byte[]> strayPkts = DrainOutgoingPackets(p1);
+			Assert(findPkt(strayPkts, 20, 8) == null && QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T209 WaitingMiniGame did not emit premature 20,8 or clear session");
+
+			// 1c. Simulate loss C->S 57,1,0 -> S->C 57,2 + lose dialog (no premature 20,8)
+			DrainOutgoingPackets(p1);
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 1, 0 }, true));
+			List<byte[]> rLose = DrainOutgoingPackets(p1);
+			Assert(findPkt(rLose, 57, 2) != null, "T209 Rabbit loss emitted S->C 57,2");
+			Assert(hasAnyDialog(rLose) && findPkt(rLose, 20, 8) == null,
+				"T209 Rabbit loss emitted defeat dialog without premature 20,8");
+			advanceDialogs(10);
+			Assert(p1.GetQuestFlag(12049) == 0 && countItem(32102) == 0,
+				"T209 Rabbit loss kept flag 12049=0 and 0 carrots");
+
+			// 1d. Click rabbit again after loss -> resets 12048=0 and re-opens menu group=12
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 25, npcRabbit), "T209 Rabbit retry click succeeded");
+			List<byte[]> rRetry = DrainOutgoingPackets(p1);
+			rRetry.AddRange(advanceDialogs(10));
+			bool wDlgRetry, wMenuRetry;
+			int actIdxRetry;
+			Assert(p1.GetQuestFlag(12048) == 0
+				&& QuestEventEngine.GetSessionState(cid1, out wDlgRetry, out wMenuRetry, out actIdxRetry) && wMenuRetry
+				&& hasMenuGroup(rRetry, 12),
+				"T209 Rabbit retry reset flag 12048=0 and showed menu group=12");
+
+			// 1e. Choice 30 + win C->S 57,1,1 -> 57,2 + win dialog 20363 -> OnDialogNext grants 32102 x10, 12048=0, 12049=1
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T209 Rabbit retry choice 30 succeeded");
+			DrainOutgoingPackets(p1);
+			advanceDialogs(10);
+			Assert(QuestEventEngine.IsWaitingMiniGame(cid1), "T209 Rabbit retry entered WaitingMiniGame");
+
+			DrainOutgoingPackets(p1);
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 1, 1 }, true));
+			List<byte[]> rWin = DrainOutgoingPackets(p1);
+			Assert(findPkt(rWin, 57, 2) != null, "T209 Rabbit win emitted S->C 57,2");
+			Assert(hasDialogId(rWin, 20363) && findPkt(rWin, 20, 8) == null,
+				"T209 Rabbit win emitted victory dialog 20363 without premature 20,8");
+			advanceDialogs(10);
+			Assert(countItem(32102) == 10 && p1.GetQuestFlag(12048) == 0 && p1.GetQuestFlag(12049) == 1,
+				string.Format("T209 Rabbit win granted 32102 x10 and set 12048=0, 12049=1 (qty={0}, f48={1}, f49={2})",
+					countItem(32102), p1.GetQuestFlag(12048), p1.GetQuestFlag(12049)));
+
+			// 1f. Post-win repeat click -> no duplicate 32102, no mini-game reopen
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 25, npcRabbit), "T209 Rabbit post-win repeat click succeeded");
+			List<byte[]> rRepeat = DrainOutgoingPackets(p1);
+			rRepeat.AddRange(advanceDialogs(10));
+			Assert(findPkt(rRepeat, 57, 1) == null && !QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T209 Rabbit post-win click did not reopen mini-game");
+			Assert(countItem(32102) == 10 && p1.GetQuestFlag(12049) == 1,
+				"T209 Rabbit post-win click did not duplicate 32102 reward");
+
+			// =========================================================================
+			// 2. d1=1 (Map 12150 EV#14, click=10) bag-slot guard & 6-byte open packet
+			// =========================================================================
+			QuestEventEngine.ClearPlayerState(cid1);
+			miClear.Invoke(null, new object[] { cid1 });
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(13036, 0);
+			p1.SetQuestFlag(13037, 0);
+
+			EvNpc npcMaya = EveEventLoader.GetNpc(12150, 10);
+			Assert(npcMaya != null, "T209 Loaded Map 12150 click=10 (Maya Ball)");
+
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12150, 10, npcMaya), "T209 Maya first click succeeded");
+			DrainOutgoingPackets(p1);
+			advanceDialogs(10);
+			bool wDlgMaya, wMenuMaya;
+			int actIdxMaya;
+			Assert(QuestEventEngine.GetSessionState(cid1, out wDlgMaya, out wMenuMaya, out actIdxMaya) && wMenuMaya
+				&& p1.GetQuestFlag(13037) == 0 && !QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T209 Maya click with free bag slots routed to menu, not SUB#9 result branch");
+
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T209 Maya choice 30 succeeded");
+			List<byte[]> mOpen = DrainOutgoingPackets(p1);
+			mOpen.AddRange(advanceDialogs(10));
+			byte[] open57Maya = findPkt(mOpen, 57, 1);
+			Assert(open57Maya != null && open57Maya.Length == 11
+				&& open57Maya[6] == 1
+				&& BitConverter.ToUInt16(open57Maya, 7) == 14605
+				&& open57Maya[9] == 1
+				&& open57Maya[10] == 0,
+				"T209 Maya d1=1 emitted 6-byte body S->C 57,1,1,14605(W),1,0");
+			Assert(QuestEventEngine.IsWaitingMiniGame(cid1), "T209 Maya entered WaitingMiniGame");
+
+			DrainOutgoingPackets(p1);
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 1, 1 }, true));
+			List<byte[]> mWin = DrainOutgoingPackets(p1);
+			Assert(findPkt(mWin, 57, 2) != null, "T209 Maya win emitted S->C 57,2");
+			advanceDialogs(10);
+			Assert(p1.GetQuestFlag(13037) == 1,
+				"T209 Maya win set flag 13037=1 (actual=" + p1.GetQuestFlag(13037) + ")");
+
+			// =========================================================================
+			// 3a. d1=5 (Map 12000 EV#17, click=3) lose & win (flag 13021)
+			// =========================================================================
+			QuestEventEngine.ClearPlayerState(cid1);
+			miClear.Invoke(null, new object[] { cid1 });
+			p1.SetQuestFlag(13020, 0);
+			p1.SetQuestFlag(13021, 0);
+
+			EvNpc npcPig = EveEventLoader.GetNpc(12000, 3);
+			Assert(npcPig != null, "T209 Loaded Map 12000 click=3 (Dream Pig d1=5)");
+
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 3, npcPig), "T209 Pig click for loss succeeded");
+			List<byte[]> pigOpen1 = DrainOutgoingPackets(p1);
+			pigOpen1.AddRange(advanceDialogs(10));
+			bool wDlgPig1, wMenuPig1;
+			int actIdxPig1;
+			if (QuestEventEngine.GetSessionState(cid1, out wDlgPig1, out wMenuPig1, out actIdxPig1) && wMenuPig1)
+			{
+				Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T209 Pig choice 30 succeeded");
+				pigOpen1.AddRange(DrainOutgoingPackets(p1));
+				pigOpen1.AddRange(advanceDialogs(10));
+			}
+			byte[] open57Pig1 = findPkt(pigOpen1, 57, 1);
+			Assert(open57Pig1 != null && open57Pig1.Length == 10 && open57Pig1[6] == 5 && QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T209 Pig emitted S->C 57,1 type=5 and entered WaitingMiniGame");
+
+			DrainOutgoingPackets(p1);
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 1, 0 }, true));
+			List<byte[]> pigLose = DrainOutgoingPackets(p1);
+			Assert(findPkt(pigLose, 57, 2) != null, "T209 Pig loss emitted S->C 57,2");
+			advanceDialogs(10);
+			Assert(p1.GetQuestFlag(13021) == 0, "T209 Pig loss kept flag 13021=0");
+
+			// Retry & win d1=5
+			QuestEventEngine.ClearPlayerState(cid1);
+			miClear.Invoke(null, new object[] { cid1 });
+			p1.SetQuestFlag(13020, 0);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 3, npcPig), "T209 Pig click for win succeeded");
+			List<byte[]> pigOpen2 = DrainOutgoingPackets(p1);
+			pigOpen2.AddRange(advanceDialogs(10));
+			bool wDlgPig2, wMenuPig2;
+			int actIdxPig2;
+			if (QuestEventEngine.GetSessionState(cid1, out wDlgPig2, out wMenuPig2, out actIdxPig2) && wMenuPig2)
+			{
+				Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T209 Pig win choice 30 succeeded");
+				pigOpen2.AddRange(DrainOutgoingPackets(p1));
+				pigOpen2.AddRange(advanceDialogs(10));
+			}
+			Assert(QuestEventEngine.IsWaitingMiniGame(cid1), "T209 Pig win run entered WaitingMiniGame");
+			DrainOutgoingPackets(p1);
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 1, 1 }, true));
+			List<byte[]> pigWin = DrainOutgoingPackets(p1);
+			Assert(findPkt(pigWin, 57, 2) != null, "T209 Pig win emitted S->C 57,2");
+			advanceDialogs(10);
+			Assert(p1.GetQuestFlag(13021) == 1,
+				"T209 Pig win set flag 13021=1 (actual=" + p1.GetQuestFlag(13021) + ")");
+
+			// =========================================================================
+			// 3b. ChainBranch after MiniGame win (Map 60002 EV#6, click=12 -> SUB#11)
+			// =========================================================================
+			QuestEventEngine.ClearPlayerState(cid1);
+			miClear.Invoke(null, new object[] { cid1 });
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(11004, 0);
+			p1.SetQuestFlag(11005, 0);
+			p1.SetQuestFlag(11006, 0);
+			p1.SetQuestFlag(11007, 0);
+
+			EvNpc npcMole = EveEventLoader.GetNpc(60002, 12);
+			Assert(npcMole != null, "T209 Loaded Map 60002 click=12 (Whack-a-Mole)");
+
+			// Map 60002 click=12 has ev=[18, 6]: first click runs EV#18 (pop-out propState 0->1), second click runs EV#6 (Whack-a-Mole)
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 60002, 12, npcMole), "T209 Mole pop-out click (EV#18) succeeded");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 60002, 12, npcMole), "T209 Mole mini-game click (EV#6) succeeded");
+			List<byte[]> moleOpen = DrainOutgoingPackets(p1);
+			moleOpen.AddRange(advanceDialogs(10));
+			bool wDlgMole, wMenuMole;
+			int actIdxMole;
+			if (QuestEventEngine.GetSessionState(cid1, out wDlgMole, out wMenuMole, out actIdxMole) && wMenuMole)
+			{
+				Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T209 Mole choice 30 succeeded");
+				moleOpen.AddRange(DrainOutgoingPackets(p1));
+				moleOpen.AddRange(advanceDialogs(10));
+			}
+			Assert(findPkt(moleOpen, 57, 1) != null && QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T209 Mole entered WaitingMiniGame with S->C 57,1");
+
+			DrainOutgoingPackets(p1);
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 1, 1 }, true));
+			List<byte[]> moleWin = DrainOutgoingPackets(p1);
+			Assert(findPkt(moleWin, 57, 2) != null, "T209 Mole win emitted S->C 57,2");
+			advanceDialogs(10);
+			Assert(countItem(41123) == 5 && p1.GetQuestFlag(11007) == 1,
+				string.Format("T209 Mole win chained to SUB#11 granting 41123 x5 and flag 11007=1 (qty={0}, f11007={1})",
+					countItem(41123), p1.GetQuestFlag(11007)));
+
+			// =========================================================================
+			// 4. Playground machine (d1=8) regression: 57,1,0 -> 57,2 + 20,8
+			// =========================================================================
+			QuestEventEngine.ClearPlayerState(cid1);
+			miClear.Invoke(null, new object[] { cid1 });
+			miTrack.Invoke(null, new object[] { cid1, (byte)8 });
+			DrainOutgoingPackets(p1);
+			ac57.ProcessPkt(p1, makePkt(new byte[] { 57, 1, 0 }, true));
+			List<byte[]> pgOut = DrainOutgoingPackets(p1);
+			Assert(pgOut.Count == 2
+				&& pgOut[0].Length == 6 && pgOut[0][4] == 57 && pgOut[0][5] == 2
+				&& pgOut[1].Length == 6 && pgOut[1][4] == 20 && pgOut[1][5] == 8,
+				"T209 Playground machine d1=8 close emitted exact S->C 57,2 then 20,8");
+		}
+		finally
+		{
+			p1.SetQuestFlag(12048, 0);
+			p1.SetQuestFlag(12049, 0);
+			p1.SetQuestFlag(13036, 0);
+			p1.SetQuestFlag(13037, 0);
+			p1.SetQuestFlag(13020, 0);
+			p1.SetQuestFlag(13021, 0);
+			p1.SetQuestFlag(11004, 0);
+			p1.SetQuestFlag(11005, 0);
+			p1.SetQuestFlag(11006, 0);
+			p1.SetQuestFlag(11007, 0);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			miClear.Invoke(null, new object[] { cid1 });
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

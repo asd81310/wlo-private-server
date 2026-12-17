@@ -5,6 +5,7 @@ using System.Text;
 using Game;
 using Network;
 using Network.ActionCodes;
+using Server;
 
 namespace Wonderland_Private_Server.ActionCodes
 {
@@ -119,10 +120,17 @@ namespace Wonderland_Private_Server.ActionCodes
 						closeFlag = p.Unpack8();
 						hasFlag = true;
 					}
-					LogPlayground(string.Format("AC57 close char={0} sub={1} active={2} flag={3} hex={4}",
-						r.CharID, sub, activeType, hasFlag ? closeFlag.ToString() : "-", hex));
+					bool isQuestMiniGame = (activeType >= 1 && activeType <= 5) && QuestEventEngine.IsWaitingMiniGame(r.CharID);
+					LogPlayground(string.Format("AC57 close char={0} sub={1} active={2} flag={3} quest={4} hex={5}",
+						r.CharID, sub, activeType, hasFlag ? closeFlag.ToString() : "-", isQuestMiniGame ? "1" : "0", hex));
 					ClearActiveMiniGame(r.CharID);
 					r.Send(Tools.FromFormat("bb", 57, 2));
+					if (isQuestMiniGame)
+					{
+						byte result = (sub == 1 && hasFlag) ? closeFlag : (byte)0;
+						QuestEventEngine.OnMiniGameResult(r, result);
+						return;
+					}
 					r.Send(Tools.FromFormat("bb", 20, 8));
 					return;
 				}

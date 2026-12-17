@@ -1049,6 +1049,7 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendUnlock(r);
 						return;
 					}
+					int countBefore = r.PetCount;
 					if (r.MountedPetSlot == petSlot)
 					{
 						r.DismountPet(true);
@@ -1067,6 +1068,10 @@ namespace Wonderland_Private_Server.ActionCodes
 					if (tent.DepositPetToFurniture((byte)furnSlot, pet, out actualSub, out globalIdx))
 					{
 						r.Send(tent.BuildPetFurnitureAddPacket(furnSlot, actualSub, globalIdx, pet));
+						if (petSlot < countBefore && r.PetCount > 0)
+						{
+							AC31.ResyncCompactedPartyPets(r, petSlot, countBefore);
+						}
 						MarkPlayerDirty(r);
 					}
 					else
@@ -1136,6 +1141,8 @@ namespace Wonderland_Private_Server.ActionCodes
 						pet.CurHP = 0;
 						r.SavePetsNow();
 					}
+					// Must emit S->C AC 15,1 before AC 62,44 so client RE_00815228 sets pet+0xb0=1, +0x21bc and player+0x1efe++.
+					r.SendPetAdd(pet);
 					r.Send(tent.BuildPetFurnitureRemovePacket(furnSlot, subSlot, globalIdx, pet.Slot));
 					r.SendPetAllStats(pet);
 					r.SendPetEquipList(pet);

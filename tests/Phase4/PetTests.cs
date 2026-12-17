@@ -407,6 +407,7 @@ static partial class Phase4Tests
 				Agi = 19,
 				Amity = 70
 			};
+			petB.EquipIds = new ushort[] { 21001, 0, 0, 0, 0, 0 };
 			petB.CurHP = petB.FullHP;
 			petB.CurSP = petB.FullSP;
 
@@ -456,6 +457,16 @@ static partial class Phase4Tests
 			});
 			Assert(hasDepAck && hasPetRemove && HasAc31UnlockTriplet(depPkts),
 				"Deposit emitted 31,3(1,1) + 15,2(slot 1) + 31,8/9/12 unlock");
+			int idxDepRemoveSlot2 = depPkts.FindIndex(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 2;
+			});
+			int idxDepReAddPetB = depPkts.FindIndex(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 14 && b[4] == 15 && b[5] == 1 && BitConverter.ToUInt32(b, 10) == 12178u;
+			});
+			Assert(idxDepRemoveSlot2 >= 0 && idxDepReAddPetB >= 0 && idxDepRemoveSlot2 < idxDepReAddPetB,
+				"Non-last-slot deposit resynced compacted party: 15,2(slot 2) followed by 15,1(petB -> slot 1)");
 
 			// 3. Open & Query (SendPetStorageOpen + C->S 31,1): emits S->C 31,6 batch load before 31,7
 			DrainOutgoingPackets(p1);
@@ -511,6 +522,16 @@ static partial class Phase4Tests
 			});
 			Assert(hasSwapAck && HasAc31UnlockTriplet(swapPkts),
 				"Swap emitted 31,15(petSlot=1, storageSlot=1) + 31,8/9/12 unlock");
+			bool hasSwapEquip = swapPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 24 && b[6] == 1 && BitConverter.ToUInt16(b, 7) == 21001;
+			});
+			bool hasSwapSkill = swapPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 19 && b[4] == 8 && b[5] == 2 && BitConverter.ToUInt16(b, 7) == 1 && b[9] == 110 && BitConverter.ToUInt32(b, 15) == 11016u;
+			});
+			Assert(hasSwapEquip && hasSwapSkill,
+				"Swap emitted pet equip (23,24) and skill (8,2 stat 110) sync packets for petA");
 			PetData[] dbAfterSwap = cdb.LoadPetStorage(c.Cid1);
 			Assert(dbAfterSwap[0] != null && dbAfterSwap[0].NpcID == 12178,
 				"charpetstorage persisted swapped petB in slot 1");
@@ -533,6 +554,26 @@ static partial class Phase4Tests
 			});
 			Assert(hasWdAck && hasClearAck && HasAc31UnlockTriplet(wdPkts),
 				"Withdraw emitted 31,5(1,2) + 31,4(1) + 31,8/9/12 unlock");
+			int idxWdAdd = wdPkts.FindIndex(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 14 && b[4] == 15 && b[5] == 1 && BitConverter.ToUInt32(b, 10) == 12178u;
+			});
+			int idxWdAck = wdPkts.FindIndex(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 5 && b[6] == 1 && b[7] == 2;
+			});
+			int idxWdUnlock12 = wdPkts.FindIndex(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 6 && b[4] == 31 && b[5] == 12;
+			});
+			bool hasWdEquip = wdPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 24 && b[6] == 2 && BitConverter.ToUInt16(b, 7) == 21001;
+			});
+			Assert(idxWdAdd >= 0 && idxWdAck >= 0 && idxWdUnlock12 >= 0 && idxWdAdd < idxWdAck && idxWdAdd < idxWdUnlock12,
+				"Withdraw emitted 15,1 (SendPetAdd) before 31,5(1,2) and 31,12 unlock");
+			Assert(hasWdEquip,
+				"Withdraw emitted pet equip sync (23,24) for petB in slot 2");
 
 			// 7. Boundary checks: out-of-range slots safely ignored with 31,8/9/12 unlock
 			DrainOutgoingPackets(p1);

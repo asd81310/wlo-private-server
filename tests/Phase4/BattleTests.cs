@@ -6104,7 +6104,7 @@ static partial class Phase4Tests
 
 			long sumAoe6 = 0;
 			long sumLocked1 = 0;
-			for (int sample = 0; sample < 30; sample++)
+			for (int sample = 0; sample < 120; sample++)
 			{
 				for (int m = 0; m < sessMobs.Count; m++) ((Game.Battle.MobFighter)sessMobs[m]).CurHP = 50000;
 				buildOffMi.Invoke(null, new object[]

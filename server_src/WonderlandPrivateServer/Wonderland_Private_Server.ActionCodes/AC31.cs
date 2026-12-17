@@ -224,6 +224,10 @@ namespace Wonderland_Private_Server.ActionCodes
 
 						int savedHp = pet.CurHP;
 						pet.IsActive = false;
+						if (global::System.cGlobal.ItemDatManager != null)
+						{
+							pet.RecalcEquipBonuses(global::System.cGlobal.ItemDatManager);
+						}
 						if (!r.AddPet(pet, false))
 						{
 							break;
@@ -236,9 +240,13 @@ namespace Wonderland_Private_Server.ActionCodes
 						storage[storageSlot - 1] = null;
 						changed = true;
 
+						// Must emit S->C AC 15,1 before AC 31,5 so client RE_00815228 sets pet+0xb0=1, +0x21bc and player+0x1efe++.
+						r.SendPetAdd(pet);
 						SendPetWithdrawAck(r, storageSlot, pet.Slot);
 						SendPetClearSlot(r, storageSlot);
 						r.SendPetAllStats(pet);
+						r.SendPetEquipList(pet);
+						r.SendPetSkills(pet);
 						LogDebug(string.Format("Withdraw charID={0} storageSlot={1} -> petSlot={2} npcId={3}",
 							r.CharID, storageSlot, pet.Slot, pet.NpcID));
 					}
@@ -283,6 +291,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				lock (GetPlayerLock(r.CharID))
 				{
 					PetData[] storage = GetOrLoadStorageLocked(r.CharID);
+					int countBefore = r.PetCount;
+					int removedSlotMin = int.MaxValue;
+					bool needCompactionResync = false;
+					List<byte> removedSlots = new List<byte>();
 					bool changed = false;
 					for (int i = 0; i < petSlots.Count; i++)
 					{
@@ -301,6 +313,7 @@ namespace Wonderland_Private_Server.ActionCodes
 						}
 						if (freeStorageSlot == 0) break;
 
+						int countNow = r.PetCount;
 						if (r.MountedPetSlot == petSlot)
 						{
 							r.DismountPet(true);
@@ -317,6 +330,16 @@ namespace Wonderland_Private_Server.ActionCodes
 							continue;
 						}
 
+						removedSlots.Add(petSlot);
+						if (petSlot < countNow)
+						{
+							needCompactionResync = true;
+							if (petSlot < removedSlotMin)
+							{
+								removedSlotMin = petSlot;
+							}
+						}
+
 						pet.Slot = freeStorageSlot;
 						pet.IsActive = false;
 						storage[freeStorageSlot - 1] = pet;
@@ -328,10 +351,87 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 						PersistStorageLocked(r.CharID, storage);
 					}
+					if (needCompactionResync && r.PetCount > 0 && removedSlotMin >= 1 && removedSlotMin <= 4)
+					{
+						ResyncCompactedPartyPets(r, removedSlotMin, countBefore, removedSlots);
+					}
 				}
 			}
 
 			SendPetStorageUnlock(r);
+		}
+
+		/// <summary>
+		/// Re-aligns client party slots (player+0x21e8[1..4]) after a non-last-slot RemovePet left-compaction,
+		/// since client RECV AC 15,2 (FUN_008158f4) clears a slot without shifting higher slots down.
+		/// </summary>
+		internal static void ResyncCompactedPartyPets(Player r, int removedSlotMin, int oldCount)
+		{
+			ResyncCompactedPartyPets(r, removedSlotMin, oldCount, null);
+		}
+
+		internal static void ResyncCompactedPartyPets(Player r, int removedSlotMin, int oldCount, List<byte> alreadyRemovedSlots)
+		{
+			if (r == null || removedSlotMin < 1 || removedSlotMin > 4 || oldCount <= removedSlotMin)
+			{
+				return;
+			}
+			int clampedOld = Math.Min(4, oldCount);
+			byte prevActive = r.ActivePetSlot;
+			byte prevMounted = r.MountedPetSlot;
+
+			if (prevMounted >= removedSlotMin && prevMounted <= 4)
+			{
+				r.SendDismountPet();
+			}
+			if (prevActive >= removedSlotMin && prevActive <= 4)
+			{
+				r.SendRestPet();
+			}
+
+			// Clear remaining occupied client slots above removedSlotMin (descending) so removedSlotMin..oldCount are all empty (+0xb0=0).
+			for (int s = clampedOld; s >= removedSlotMin + 1; s--)
+			{
+				if (alreadyRemovedSlots != null && alreadyRemovedSlots.Contains((byte)s))
+				{
+					continue;
+				}
+				r.SendPetRemove((byte)s);
+			}
+
+			// Re-add server's left-compacted pets into slots removedSlotMin..r.PetCount.
+			int curCount = r.PetCount;
+			for (int s = removedSlotMin; s <= curCount && s <= 4; s++)
+			{
+				PetData remPet = r.GetPet((byte)s);
+				if (remPet == null || remPet.NpcID == 0) continue;
+				if (global::System.cGlobal.ItemDatManager != null)
+				{
+					remPet.RecalcEquipBonuses(global::System.cGlobal.ItemDatManager);
+				}
+				r.SendPetAdd(remPet);
+				r.SendPetAllStats(remPet);
+				r.SendPetEquipList(remPet);
+				r.SendPetSkills(remPet);
+			}
+
+			// Restore active / mounted visuals for shifted pets without mutating DB state.
+			if (prevActive >= removedSlotMin && prevActive <= curCount)
+			{
+				PetData activePet = r.GetPet(prevActive);
+				if (activePet != null && activePet.NpcID > 0)
+				{
+					r.SendActivePet(activePet.NpcID);
+				}
+			}
+			if (prevMounted >= removedSlotMin && prevMounted <= curCount)
+			{
+				PetData mountedPet = r.GetPet(prevMounted);
+				if (mountedPet != null && mountedPet.NpcID > 0)
+				{
+					r.SendMountPet(prevMounted, mountedPet.NpcID);
+				}
+			}
 		}
 
 		/// <summary>
@@ -426,6 +526,10 @@ namespace Wonderland_Private_Server.ActionCodes
 						storedPet.IsActive = false;
 						partyPet.Slot = storageSlot;
 						partyPet.IsActive = false;
+						if (global::System.cGlobal.ItemDatManager != null)
+						{
+							storedPet.RecalcEquipBonuses(global::System.cGlobal.ItemDatManager);
+						}
 
 						partyList[partyIdx] = storedPet;
 						storage[storageSlot - 1] = partyPet;
@@ -447,6 +551,8 @@ namespace Wonderland_Private_Server.ActionCodes
 
 						SendPetSwapAck(r, petSlot, storageSlot);
 						r.SendPetAllStats(storedPet);
+						r.SendPetEquipList(storedPet);
+						r.SendPetSkills(storedPet);
 						LogDebug(string.Format("Swap charID={0} petSlot={1}(npc={2}) <-> storageSlot={3}(npc={4})",
 							r.CharID, petSlot, partyPet.NpcID, storageSlot, storedPet.NpcID));
 					}

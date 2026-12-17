@@ -53,6 +53,9 @@ namespace Server
 			public bool WaitingDialog;
 			public bool WaitingMenu;
 			public bool WaitingBattle;
+			public bool WaitingMiniGame;
+			public byte MiniGameType;
+			public int MiniGameResult = -1;
 			public bool IgnoreNextMenuCloseAck;
 			public bool ShowedInteraction;
 			public bool MutatedState;
@@ -757,16 +760,144 @@ namespace Server
 			return false;
 		}
 
+		public static byte GetMiniGameTypeMask(List<EvBranch> branches)
+		{
+			byte mask = 0;
+			if (branches == null) return mask;
+			for (int i = 0; i < branches.Count; i++)
+			{
+				EvBranch b = branches[i];
+				if (b == null || b.Actions == null) continue;
+				for (int j = 0; j < b.Actions.Count; j++)
+				{
+					EvSubSub act = b.Actions[j];
+					if (act != null && act.dialogPtr == 9 && act.d1 >= 1 && act.d1 <= 5)
+					{
+						mask |= (byte)(1 << (act.d1 - 1));
+					}
+				}
+			}
+			return mask;
+		}
+
+		private static bool IsMiniGameResultCondition(EvBranch b, int condIdx, byte mgMask)
+		{
+			if (mgMask == 0 || b == null || b.Conditions == null || condIdx < 0 || condIdx >= b.Conditions.Count)
+			{
+				return false;
+			}
+			EvSub cond = b.Conditions[condIdx];
+			if (cond == null || cond.words == null || cond.words.Length < 4)
+			{
+				return false;
+			}
+			ushort w0 = cond.words[0];
+			ushort w1 = cond.words[1];
+			ushort w2 = cond.words[2];
+			if (w0 < 1 || w0 > 5 || w1 != 0 || w2 != 0)
+			{
+				return false;
+			}
+			if ((mgMask & (byte)(1 << (w0 - 1))) == 0)
+			{
+				return false;
+			}
+			if (w0 == 1 && condIdx != 0)
+			{
+				return false;
+			}
+			return true;
+		}
+
+		public static bool IsMiniGameResultBranch(EvBranch b, byte mgMask)
+		{
+			if (mgMask == 0 || b == null || b.Conditions == null)
+			{
+				return false;
+			}
+			for (int i = 0; i < b.Conditions.Count; i++)
+			{
+				if (IsMiniGameResultCondition(b, i, mgMask))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private static bool EvaluateMiniGameResultCondition(EvSub cond, int result)
+		{
+			if (cond == null || cond.words == null || cond.words.Length < 4)
+			{
+				return false;
+			}
+			ushort w3 = cond.words[3];
+			int op = w3 & 0xFF;
+			int target = (w3 >> 8) & 0xFF;
+			return (op == 0) ? (result == 0) : CompareOp(result, op, target);
+		}
+
+		public static EvBranch FindMatchingMiniGameResultBranch(Player p, List<EvBranch> branches, ushort mapId, byte miniGameType, int result)
+		{
+			if (p == null || branches == null || miniGameType < 1 || miniGameType > 5)
+			{
+				return null;
+			}
+			byte typeBit = (byte)(1 << (miniGameType - 1));
+			for (int i = 0; i < branches.Count; i++)
+			{
+				EvBranch b = branches[i];
+				if (b == null || b.IsChoiceBranch || b.Conditions == null || b.Conditions.Count == 0)
+				{
+					continue;
+				}
+				if (!IsMiniGameResultBranch(b, typeBit))
+				{
+					continue;
+				}
+				bool condOk = true;
+				for (int c = 0; c < b.Conditions.Count; c++)
+				{
+					EvSub cond = b.Conditions[c];
+					if (IsMiniGameResultCondition(b, c, typeBit))
+					{
+						if (!EvaluateMiniGameResultCondition(cond, result))
+						{
+							condOk = false;
+							break;
+						}
+					}
+					else if (!EvaluateCondition(p, cond, mapId, true))
+					{
+						condOk = false;
+						break;
+					}
+				}
+				if (condOk)
+				{
+					return b;
+				}
+			}
+			return null;
+		}
+
 		public static EvBranch FindMatchingClickBranch(Player p, List<EvBranch> branches)
 		{
-			return FindMatchingClickBranch(p, branches, 0);
+			return FindMatchingClickBranch(p, branches, 0, 0, -1);
 		}
 
 		public static EvBranch FindMatchingClickBranch(Player p, List<EvBranch> branches, int startIndex)
 		{
+			return FindMatchingClickBranch(p, branches, startIndex, 0, -1);
+		}
+
+		internal static EvBranch FindMatchingClickBranch(Player p, List<EvBranch> branches, int startIndex, byte activeMiniGameType, int activeMiniGameResult, ushort mapId = 0)
+		{
 			if (p == null || branches == null) return null;
 			if (startIndex < 0) startIndex = 0;
 			bool hasBattle = HasBattleSubStep(branches);
+			byte mgMask = GetMiniGameTypeMask(branches);
+			if (mapId == 0) mapId = SafeMapId(p);
 			for (int i = startIndex; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
@@ -776,7 +907,44 @@ namespace Server
 					bool dummyWin;
 					if (IsBattleResultBranch(b, out dummyWin)) continue;
 				}
-				if (EvaluateBranchConditions(p, b))
+				if (mgMask != 0 && IsMiniGameResultBranch(b, mgMask))
+				{
+					if (activeMiniGameResult < 0)
+					{
+						continue;
+					}
+					bool condOk = true;
+					if (b.Conditions == null || b.Conditions.Count == 0)
+					{
+						condOk = false;
+					}
+					else
+					{
+						for (int c = 0; c < b.Conditions.Count; c++)
+						{
+							EvSub cond = b.Conditions[c];
+							if (IsMiniGameResultCondition(b, c, mgMask))
+							{
+								if (cond.words[0] != activeMiniGameType || !EvaluateMiniGameResultCondition(cond, activeMiniGameResult))
+								{
+									condOk = false;
+									break;
+								}
+							}
+							else if (!EvaluateCondition(p, cond, mapId, true))
+							{
+								condOk = false;
+								break;
+							}
+						}
+					}
+					if (condOk)
+					{
+						return b;
+					}
+					continue;
+				}
+				if (EvaluateBranchConditions(p, b, mapId, true))
 				{
 					return b;
 				}
@@ -1158,6 +1326,15 @@ namespace Server
 					SafeUnlockDialogPreservingBattle(p);
 					return false;
 				}
+				EventSession prevSession;
+				if (_sessions.TryGetValue(p.CharID, out prevSession) && prevSession != null && prevSession.WaitingMiniGame)
+				{
+					byte prevMiniType;
+					if (AC57.HasActiveMiniGame(p.CharID, out prevMiniType))
+					{
+						AC57.ClearActiveMiniGame(p.CharID);
+					}
+				}
 				if (npc == null || npc.ev == null || npc.ev.Count == 0)
 				{
 					Log(string.Format("Start map={0} click={1} -> npc/ev missing -> 20,8", mapId, clickId));
@@ -1177,7 +1354,7 @@ namespace Server
 						continue;
 					}
 					List<EvBranch> branches = ParseBranches(ev);
-					EvBranch match = FindMatchingClickBranch(p, branches);
+					EvBranch match = FindMatchingClickBranch(p, branches, 0, 0, -1, mapId);
 					if (match != null)
 					{
 						chosenEvent = ev;
@@ -1236,7 +1413,7 @@ namespace Server
 					SafeUnlockDialog(p);
 					return false;
 				}
-				if (session.WaitingBattle)
+				if (session.WaitingBattle || session.WaitingMiniGame)
 				{
 					return false;
 				}
@@ -1294,7 +1471,7 @@ namespace Server
 					SafeUnlockDialog(p);
 					return false;
 				}
-				if (session.WaitingBattle)
+				if (session.WaitingBattle || session.WaitingMiniGame)
 				{
 					return false;
 				}
@@ -2171,6 +2348,44 @@ namespace Server
 
 				if (ss.dialogPtr == 9)
 				{
+					if (ss.d1 >= 1 && ss.d1 <= 5)
+					{
+						byte machineType = (byte)ss.d1;
+						byte prevMachine = 0;
+						bool closedPrev = false;
+						if (p.CharID > 0 && AC57.HasActiveMiniGame(p.CharID, out prevMachine))
+						{
+							AC71.ClearFlipCardSession(p.CharID);
+							p.Send(Tools.FromFormat("bb", 57, 2));
+							closedPrev = true;
+						}
+						if (machineType == 1)
+						{
+							p.Send(Tools.FromFormat("bbbWbb", 57, 1, machineType, ss.d2, (byte)ss.d3, (byte)ss.d4));
+						}
+						else
+						{
+							p.Send(Tools.FromFormat("bbbWb", 57, 1, machineType, ss.d2, (byte)ss.d3));
+						}
+						if (p.CharID > 0)
+						{
+							AC57.TrackMiniGameOpen(p.CharID, machineType);
+						}
+						session.WaitingMiniGame = true;
+						session.WaitingDialog = false;
+						session.WaitingMenu = false;
+						session.MiniGameType = machineType;
+						session.MiniGameResult = -1;
+						session.ShowedInteraction = true;
+						session.UpdatedAt = DateTime.Now;
+						AC32._lastDialog[p.CharID] = DateTime.Now;
+						ushort evId = (session.Event != null) ? session.Event.clickID : (ushort)0;
+						Log(string.Format(
+							"OpenQuestMiniGame char={0} map={1} click={2} ev={3} type={4} param={5} flag={6} d4={7} closedPrev={8}",
+							p.CharID, session.MapId, session.ClickId, evId, machineType, ss.d2, ss.d3, ss.d4,
+							closedPrev ? prevMachine.ToString() : "0"));
+						return;
+					}
 					if (ss.d1 >= 6 && ss.d1 <= 22)
 					{
 						byte machineType = (byte)ss.d1;
@@ -2425,7 +2640,7 @@ namespace Server
 					? session.Branches.IndexOf(session.ActiveBranch)
 					: -1;
 				EvBranch chained = (curIdx >= 0)
-					? FindMatchingClickBranch(p, session.Branches, curIdx + 1)
+					? FindMatchingClickBranch(p, session.Branches, curIdx + 1, session.MiniGameType, session.MiniGameResult, session.MapId)
 					: null;
 				if (chained != null && chained != session.ActiveBranch && chained.Actions != null && chained.Actions.Count > 0)
 				{
@@ -2522,6 +2737,57 @@ namespace Server
 			catch (Exception ex)
 			{
 				Log(string.Format("OnBattleResult error char={0}: {1}", p.CharID, ex.Message));
+				SafeUnlockDialog(p);
+			}
+		}
+
+		public static bool IsWaitingMiniGame(uint charId)
+		{
+			EventSession session;
+			return _sessions.TryGetValue(charId, out session) && session != null && session.WaitingMiniGame;
+		}
+
+		public static void OnMiniGameResult(Player p, byte result)
+		{
+			if (p == null) return;
+			try
+			{
+				EventSession session;
+				if (!_sessions.TryGetValue(p.CharID, out session) || session == null || !session.WaitingMiniGame)
+				{
+					SafeUnlockDialog(p);
+					return;
+				}
+				session.WaitingMiniGame = false;
+				session.WaitingDialog = false;
+				session.WaitingMenu = false;
+				session.MiniGameResult = (int)result;
+				session.ShowedInteraction = false;
+				session.MutatedState = false;
+				session.ChainDepth = 0;
+				session.UpdatedAt = DateTime.Now;
+
+				EvBranch resultBranch = FindMatchingMiniGameResultBranch(p, session.Branches, session.MapId, session.MiniGameType, (int)result);
+				if (resultBranch == null || resultBranch.Actions == null || resultBranch.Actions.Count == 0)
+				{
+					Log(string.Format("MiniGameResult map={0} click={1} type={2} result={3} -> no matching branch -> 20,8",
+						session.MapId, session.ClickId, session.MiniGameType, result));
+					SafeUnlockDialog(p);
+					return;
+				}
+
+				session.ActiveBranch = resultBranch;
+				session.ActionIndex = 0;
+				Log(string.Format("MiniGameResult map={0} click={1} type={2} result={3} -> branchSub=#{4} actions={5}",
+					session.MapId, session.ClickId, session.MiniGameType, result,
+					resultBranch.Head != null ? resultBranch.Head.subIndex : 0,
+					resultBranch.Actions.Count));
+
+				AdvanceSession(p, session);
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("OnMiniGameResult error char={0}: {1}", p.CharID, ex.Message));
 				SafeUnlockDialog(p);
 			}
 		}

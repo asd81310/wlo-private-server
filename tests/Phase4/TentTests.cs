@@ -2382,14 +2382,21 @@ static partial class Phase4Tests
 				ac62.ProcessPkt(p1, rpWith);
 			}
 			List<byte[]> withPkts = DrainOutgoingPackets(p1);
-			Assert(withPkts.Exists(delegate(byte[] b)
+			int idxWithAdd = withPkts.FindIndex(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 14 && b[4] == 15 && b[5] == 1 && BitConverter.ToUInt32(b, 10) == 23001u;
+			});
+			int idxWith62_44 = withPkts.FindIndex(delegate(byte[] b)
 			{
 				return b != null && b.Length == 11 && b[4] == 62 && b[5] == 44
 					&& BitConverter.ToUInt16(b, 6) == petFurn1.index && b[8] == 1 && b[9] == assignedGlobalIdx && b[10] == 4;
-			}), "197i C->S 62,44 emitted S->C 62,44 with dstPetSlot=4");
+			});
+			Assert(idxWithAdd >= 0 && idxWith62_44 >= 0 && idxWithAdd < idxWith62_44,
+				"197i C->S 62,44 emitted S->C 15,1 (SendPetAdd) before S->C 62,44 with dstPetSlot=4");
 			Assert(withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 8 && b[5] == 2; })
-				&& withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 23 && b[5] == 24; }),
-				"197i Withdraw emitted follow-up pet stat (AC 8,2) and equip (AC 23,24) sync packets");
+				&& withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 23 && b[5] == 24; })
+				&& withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 19 && b[4] == 8 && b[5] == 2 && BitConverter.ToUInt16(b, 7) == 4 && b[9] == 110 && BitConverter.ToUInt32(b, 15) == 11001u; }),
+				"197i Withdraw emitted follow-up pet stat (AC 8,2), equip (AC 23,24) and skill (AC 8,2 stat 110) sync packets");
 			PetData restored = p1.GetPet(4);
 			Assert(restored != null && restored.NpcID == 23001 && restored.Name == "RocaTest"
 				&& restored.Amity == 93 && restored.Reborn && restored.Potential == 7

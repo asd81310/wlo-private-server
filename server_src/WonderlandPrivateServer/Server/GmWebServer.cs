@@ -2145,12 +2145,16 @@ namespace Server
 			public int Id;
 			public int Cat;
 			public string Category;
+			public string Sub;
 			public string Name;
 			public int Type;
 			public int Lv;
 			public int Rank;
+			public int ReqLv;
+			public bool PetGear;
 			public int Wear;
 			public int Buy;
+			public string Stats;
 			public string Desc;
 			public string PlusVariants;
 			public string Sources;
@@ -2259,7 +2263,8 @@ namespace Server
 				"items_02_materials.json",
 				"items_03_crafting_furniture.json",
 				"items_04_consumables_vehicles.json",
-				"items_05_mall_playground.json"
+				"items_05_mall_playground.json",
+				"items_06_gems_enhance.json"
 			};
 			for (int idx = 0; idx < files.Length; idx++)
 			{
@@ -2282,17 +2287,21 @@ namespace Server
 						e.Id = GetInt(obj, "id", 0);
 						e.Cat = catNum;
 						e.Category = catName;
+						e.Sub = GetString(obj, "sub", "");
 						e.Name = GetString(obj, "name", "");
 						e.Type = GetInt(obj, "type", 0);
 						e.Lv = GetInt(obj, "lv", 0);
 						e.Rank = GetInt(obj, "rank", 0);
+						e.ReqLv = GetInt(obj, "reqLv", 0);
+						e.PetGear = GetBool(obj, "petGear", false);
 						e.Wear = GetInt(obj, "wear", 0);
 						e.Buy = GetInt(obj, "buy", 0);
+						e.Stats = GetString(obj, "stats", "");
 						e.Desc = GetString(obj, "desc", "");
 						e.PlusVariants = GetString(obj, "plusVariants", "");
 						e.Sources = BuildWikiItemSources(obj);
-						e.SearchText = e.Id.ToString(CultureInfo.InvariantCulture) + " " +
-							(e.Name ?? "") + " " + (e.Desc ?? "") + " " +
+						e.SearchText = e.Id.ToString(global::System.Globalization.CultureInfo.InvariantCulture) + " " +
+							(e.Name ?? "") + " " + (e.Stats ?? "") + " " + (e.Desc ?? "") + " " +
 							(e.PlusVariants ?? "") + " " + (e.Sources ?? "");
 						list.Add(e);
 					}
@@ -2316,8 +2325,18 @@ namespace Server
 					parts.Add("商城 " + GetInt(md, "costIM", 0) + " IM (x" + GetInt(md, "qty", 1) + ")");
 				}
 			}
+			if (GetBool(obj, "ac80", false)) parts.Add("便利商店");
+
 			string shops = JoinJsonStringArray(GetArray(obj, "shops"), "、", 4);
 			if (!string.IsNullOrEmpty(shops)) parts.Add("商店：" + shops);
+
+			string arcade = JoinJsonStringArray(GetArray(obj, "arcade"), "、", 4);
+			if (!string.IsNullOrEmpty(arcade)) parts.Add("遊樂場：" + arcade);
+
+			string boxes = JoinJsonStringArray(GetArray(obj, "boxes"), "、", 4);
+			if (!string.IsNullOrEmpty(boxes)) parts.Add("福袋／禮盒：" + boxes);
+
+			if (GetBool(obj, "partnerWpn", false)) parts.Add("夥伴預設專武");
 
 			string gather = JoinJsonStringArray(GetArray(obj, "gather"), "、", 4);
 			if (!string.IsNullOrEmpty(gather)) parts.Add("採集：" + gather);
@@ -2333,6 +2352,8 @@ namespace Server
 					parts.Add("製作(" + tool + ")：" + mats);
 				}
 			}
+
+			if (GetBool(obj, "alchemy", false)) parts.Add("煉金合成");
 
 			string drops = JoinJsonStringArray(GetArray(obj, "drops"), "、", 4);
 			if (!string.IsNullOrEmpty(drops)) parts.Add("掉落：" + drops);
@@ -2648,27 +2669,79 @@ namespace Server
 			if (catRaw != "all" && !string.IsNullOrEmpty(catRaw))
 			{
 				int parsedCat;
-				if (int.TryParse(catRaw, out parsedCat) && parsedCat >= 1 && parsedCat <= 5)
+				if (int.TryParse(catRaw, out parsedCat) && parsedCat >= 1 && parsedCat <= 6)
 				{
 					filterCat = parsedCat;
 				}
 			}
+
+			string filterSub = GetQuery(query, "sub", "all").Trim().ToLowerInvariant();
+			if (string.IsNullOrEmpty(filterSub)) filterSub = "all";
 
 			string q = GetQuery(query, "q", "").Trim();
 			int limit = ClampInt(ParseIntQuery(query, "limit", 100), 1, 500);
 			int offset = Math.Max(0, ParseIntQuery(query, "offset", 0));
 
 			List<WikiItemEntry> all = _wikiItemsCache ?? new List<WikiItemEntry>();
+			Dictionary<string, int> catCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+			catCounts["all"] = 0;
+			catCounts["1"] = 0;
+			catCounts["2"] = 0;
+			catCounts["3"] = 0;
+			catCounts["4"] = 0;
+			catCounts["5"] = 0;
+			catCounts["6"] = 0;
+
+			Dictionary<string, int> subCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+			if (filterCat > 0)
+			{
+				subCounts["all"] = 0;
+				if (filterCat == 1)
+				{
+					subCounts["pet_gear"] = 0;
+				}
+			}
+
 			List<WikiItemEntry> matched = new List<WikiItemEntry>();
 			for (int i = 0; i < all.Count; i++)
 			{
 				WikiItemEntry it = all[i];
-				if (filterCat > 0 && it.Cat != filterCat) continue;
 				if (!string.IsNullOrEmpty(q) &&
 					it.SearchText.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
 				{
 					continue;
 				}
+
+				IncrementCount(catCounts, "all");
+				IncrementCount(catCounts, it.Cat.ToString(global::System.Globalization.CultureInfo.InvariantCulture));
+
+				if (filterCat > 0 && it.Cat != filterCat) continue;
+
+				if (filterCat > 0)
+				{
+					IncrementCount(subCounts, "all");
+					if (!string.IsNullOrEmpty(it.Sub))
+					{
+						IncrementCount(subCounts, it.Sub);
+					}
+					if (filterCat == 1 && it.PetGear)
+					{
+						IncrementCount(subCounts, "pet_gear");
+					}
+				}
+
+				if (filterSub != "all")
+				{
+					if (filterCat == 1 && filterSub == "pet_gear")
+					{
+						if (!it.PetGear) continue;
+					}
+					else if (!string.Equals(it.Sub ?? "", filterSub, StringComparison.OrdinalIgnoreCase))
+					{
+						continue;
+					}
+				}
+
 				matched.Add(it);
 			}
 
@@ -2678,6 +2751,10 @@ namespace Server
 			AppendKV(sb, "total", total, false);
 			AppendKV(sb, "limit", limit, false);
 			AppendKV(sb, "offset", offset, false);
+			sb.Append(",\"catCounts\":");
+			AppendCountDictJson(sb, catCounts);
+			sb.Append(",\"subCounts\":");
+			AppendCountDictJson(sb, subCounts);
 			sb.Append(",\"items\":[");
 			bool first = true;
 			int end = Math.Min(total, offset + limit);
@@ -2690,12 +2767,16 @@ namespace Server
 				AppendKV(sb, "id", it.Id, true);
 				AppendKV(sb, "cat", it.Cat, false);
 				AppendKVStr(sb, "category", it.Category, false);
+				AppendKVStr(sb, "sub", it.Sub, false);
 				AppendKVStr(sb, "name", it.Name, false);
 				AppendKV(sb, "type", it.Type, false);
 				AppendKV(sb, "lv", it.Lv, false);
 				AppendKV(sb, "rank", it.Rank, false);
+				AppendKV(sb, "reqLv", it.ReqLv, false);
+				AppendKVBool(sb, "petGear", it.PetGear, false);
 				AppendKV(sb, "wear", it.Wear, false);
 				AppendKV(sb, "buy", it.Buy, false);
+				AppendKVStr(sb, "stats", it.Stats, false);
 				AppendKVStr(sb, "desc", it.Desc, false);
 				AppendKVStr(sb, "plusVariants", it.PlusVariants, false);
 				AppendKVStr(sb, "sources", it.Sources, false);

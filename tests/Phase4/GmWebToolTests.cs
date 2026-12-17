@@ -413,15 +413,29 @@ static partial class Phase4Tests
 		Assert(skyResp != null && skyResp.StatusCode == 200, "GET /api/wiki/items?cat=1&q=天空之刃 status 200");
 		Assert(skyResp.Body.IndexOf("\"ok\":true", StringComparison.Ordinal) >= 0, "Wiki items ok=true");
 		Assert(skyResp.Body.IndexOf("\"name\":\"天空之刃\"", StringComparison.Ordinal) >= 0, "Merged base item 天空之刃 present");
-		Assert(skyResp.Body.IndexOf("\"plusVariants\":\"+1..+4", StringComparison.Ordinal) >= 0, "Merged item includes plusVariants metadata");
+		Assert(skyResp.Body.IndexOf("\"plusVariants\":\"+1..+", StringComparison.Ordinal) >= 0, "Merged item includes plusVariants metadata");
+		Assert(skyResp.Body.IndexOf("ATK+10", StringComparison.Ordinal) >= 0, "天空之刃 includes real ATK+10 stat");
+		Assert(skyResp.Body.IndexOf("爆擊+24%", StringComparison.Ordinal) >= 0, "天空之刃 includes real 爆擊+24% stat");
 		Assert(skyResp.Body.IndexOf("\"name\":\"天空之刃+2\"", StringComparison.Ordinal) < 0, "Duplicate 天空之刃+2 removed");
 		Assert(skyResp.Body.IndexOf("\"name\":\"天空之刃+3\"", StringComparison.Ordinal) < 0, "Duplicate 天空之刃+3 removed");
 		Assert(skyResp.Body.IndexOf("\"name\":\"天空之刃+4\"", StringComparison.Ordinal) < 0, "Duplicate 天空之刃+4 removed");
+
+		GmApiResponse broochResp = GmWebServer.HandleApiRequest(
+			"GET",
+			"/api/wiki/items?cat=1&q=" + Uri.EscapeDataString("友達胸針"),
+			null);
+		Assert(broochResp != null && broochResp.StatusCode == 200, "GET /api/wiki/items?cat=1&q=友達胸針 status 200");
+		Assert(broochResp.Body.IndexOf("\"name\":\"友達胸針\"", StringComparison.Ordinal) >= 0, "Merged base item 友達胸針 present");
+		Assert(broochResp.Body.IndexOf("\"plusVariants\":\"+1..+", StringComparison.Ordinal) >= 0, "友達胸針 includes plusVariants metadata");
+		Assert(broochResp.Body.IndexOf("\"petGear\":true", StringComparison.Ordinal) >= 0, "友達胸針 flagged petGear=true");
+		Assert(broochResp.Body.IndexOf("\"name\":\"友達胸針+10\"", StringComparison.Ordinal) < 0, "Duplicate 友達胸針+10 removed");
 
 		GmApiResponse allEqResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?cat=1&limit=500&offset=0", null);
 		Assert(allEqResp != null && allEqResp.StatusCode == 200, "GET /api/wiki/items?cat=1&limit=500 status 200");
 		MatchCollection plusDupMatches = Regex.Matches(allEqResp.Body, "\"name\":\"[^\"]*[\\+＋][2-9２-９]\"");
 		Assert(plusDupMatches.Count == 0, "No standalone +2..+9 / ＋２..＋９ equipment entries remain in cat=1");
+		Assert(allEqResp.Body.IndexOf("\"name\":\"天空之刃+4\"", StringComparison.Ordinal) < 0, "No standalone 天空之刃+4 in cat=1");
+		Assert(allEqResp.Body.IndexOf("\"name\":\"友達胸針+10\"", StringComparison.Ordinal) < 0, "No standalone 友達胸針+10 in cat=1");
 	}
 
 	/// <summary>T162: /api/wiki/quests 關鍵字查詢（克蘭村）與 limit/offset 分頁驗證</summary>
@@ -776,6 +790,91 @@ static partial class Phase4Tests
 			p1.Inv.RemoveAll(true);
 			SetGlobalField("gCharacterDataBase", prevCdb);
 		}
+	}
+
+	/// <summary>T209: /api/wiki/items 兩層分類分頁 (6 大類 + sub)、裝備數值、寶石/爆擊鑽與關鍵字搜尋驗證</summary>
+	public static void T209_GmWeb_WikiItemsTwoLevelTabsStatsAndGems(Phase4Ctx c)
+	{
+		// 1. cat=1&sub=weapon returns only sub="weapon" plus valid catCounts & subCounts
+		GmApiResponse wpnResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?cat=1&sub=weapon&limit=50", null);
+		Assert(wpnResp != null && wpnResp.StatusCode == 200, "T209 GET cat=1&sub=weapon status 200");
+		Assert(wpnResp.Body.IndexOf("\"ok\":true", StringComparison.Ordinal) >= 0, "T209 cat=1&sub=weapon ok=true");
+		Assert(ParseTotalFromJson(wpnResp.Body) > 0, "T209 cat=1&sub=weapon has items");
+		Assert(wpnResp.Body.IndexOf("\"catCounts\":{", StringComparison.Ordinal) >= 0, "T209 response includes catCounts");
+		Assert(wpnResp.Body.IndexOf("\"6\":", StringComparison.Ordinal) >= 0, "T209 catCounts includes cat 6");
+		Assert(wpnResp.Body.IndexOf("\"subCounts\":{", StringComparison.Ordinal) >= 0, "T209 response includes subCounts");
+		Assert(wpnResp.Body.IndexOf("\"pet_gear\":", StringComparison.Ordinal) >= 0, "T209 cat=1 subCounts includes pet_gear");
+
+		MatchCollection wpnSubs = Regex.Matches(wpnResp.Body, "\"sub\":\"([^\"]+)\"");
+		Assert(wpnSubs.Count > 0, "T209 cat=1&sub=weapon returned items with sub field");
+		for (int i = 0; i < wpnSubs.Count; i++)
+		{
+			Assert(string.Equals(wpnSubs[i].Groups[1].Value, "weapon", StringComparison.Ordinal),
+				"T209 cat=1&sub=weapon only returns sub=weapon, got " + wpnSubs[i].Groups[1].Value);
+		}
+
+		// 2. All other cat=1 sub-tabs (head/body/hand/foot/special/pet_gear) return items and counts
+		string[] eqSubs = new string[] { "head", "body", "hand", "foot", "special", "pet_gear" };
+		for (int i = 0; i < eqSubs.Length; i++)
+		{
+			string sub = eqSubs[i];
+			GmApiResponse sr = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?cat=1&sub=" + sub + "&limit=20", null);
+			Assert(sr != null && sr.StatusCode == 200, "T209 GET cat=1&sub=" + sub + " status 200");
+			Assert(ParseTotalFromJson(sr.Body) > 0, "T209 cat=1&sub=" + sub + " has items");
+			Assert(sr.Body.IndexOf("\"catCounts\":{", StringComparison.Ordinal) >= 0, "T209 cat=1&sub=" + sub + " has catCounts");
+			Assert(sr.Body.IndexOf("\"subCounts\":{", StringComparison.Ordinal) >= 0, "T209 cat=1&sub=" + sub + " has subCounts");
+			if (sub == "pet_gear")
+			{
+				Assert(sr.Body.IndexOf("\"petGear\":true", StringComparison.Ordinal) >= 0, "T209 pet_gear items have petGear=true");
+				Assert(sr.Body.IndexOf("\"petGear\":false", StringComparison.Ordinal) < 0, "T209 pet_gear excludes petGear=false");
+			}
+		}
+
+		// 3. cat=6&sub=gem_stat contains 61019 冥王魔晶石 (+40) and 61022 龍血結晶 (+70)
+		GmApiResponse gemStatResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?cat=6&sub=gem_stat&limit=200", null);
+		Assert(gemStatResp != null && gemStatResp.StatusCode == 200, "T209 GET cat=6&sub=gem_stat status 200");
+		Assert(gemStatResp.Body.IndexOf("\"id\":61019", StringComparison.Ordinal) >= 0
+			&& gemStatResp.Body.IndexOf("冥王魔晶石", StringComparison.Ordinal) >= 0
+			&& gemStatResp.Body.IndexOf("鑲嵌全屬+40", StringComparison.Ordinal) >= 0,
+			"T209 cat=6&sub=gem_stat includes 61019 冥王魔晶石 with 鑲嵌全屬+40");
+		Assert(gemStatResp.Body.IndexOf("\"id\":61022", StringComparison.Ordinal) >= 0
+			&& gemStatResp.Body.IndexOf("龍血結晶", StringComparison.Ordinal) >= 0
+			&& gemStatResp.Body.IndexOf("鑲嵌全屬+70", StringComparison.Ordinal) >= 0,
+			"T209 cat=6&sub=gem_stat includes 61022 龍血結晶 with 鑲嵌全屬+70");
+
+		// 4. cat=6&sub=gem_crit contains all 12 crit diamonds (62000 8%爆擊鑽 .. 62011 32%爆擊鑽)
+		GmApiResponse gemCritResp = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?cat=6&sub=gem_crit&limit=50", null);
+		Assert(gemCritResp != null && gemCritResp.StatusCode == 200, "T209 GET cat=6&sub=gem_crit status 200");
+		Assert(ParseTotalFromJson(gemCritResp.Body) == 12, "T209 cat=6&sub=gem_crit has 12 crit diamonds");
+		Assert(gemCritResp.Body.IndexOf("\"id\":62000", StringComparison.Ordinal) >= 0
+			&& gemCritResp.Body.IndexOf("8%爆擊鑽", StringComparison.Ordinal) >= 0,
+			"T209 gem_crit includes 62000 8%爆擊鑽");
+		Assert(gemCritResp.Body.IndexOf("\"id\":62011", StringComparison.Ordinal) >= 0
+			&& gemCritResp.Body.IndexOf("32%爆擊鑽", StringComparison.Ordinal) >= 0,
+			"T209 gem_crit includes 62011 32%爆擊鑽");
+		Assert(gemCritResp.Body.IndexOf("鑲嵌爆擊+", StringComparison.Ordinal) >= 0, "T209 gem_crit includes 鑲嵌爆擊+ stats");
+
+		// 5. Keyword searches: 爆擊鑽, 魔晶石, 蘿卡香水, and stat-keyword search (鑲嵌全屬)
+		GmApiResponse qCrit = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?q=" + Uri.EscapeDataString("爆擊鑽"), null);
+		Assert(qCrit != null && qCrit.StatusCode == 200 && ParseTotalFromJson(qCrit.Body) >= 12, "T209 search q=爆擊鑽 returns >=12 items");
+		Assert(qCrit.Body.IndexOf("32%爆擊鑽", StringComparison.Ordinal) >= 0 && qCrit.Body.IndexOf("鑲嵌爆擊+32%", StringComparison.Ordinal) >= 0,
+			"T209 search q=爆擊鑽 hits 32%爆擊鑽 with stats");
+
+		GmApiResponse qGem = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?q=" + Uri.EscapeDataString("魔晶石"), null);
+		Assert(qGem != null && qGem.StatusCode == 200 && ParseTotalFromJson(qGem.Body) > 0, "T209 search q=魔晶石 returns items");
+		Assert(qGem.Body.IndexOf("冥王魔晶石", StringComparison.Ordinal) >= 0 && qGem.Body.IndexOf("鑲嵌全屬+40", StringComparison.Ordinal) >= 0,
+			"T209 search q=魔晶石 hits 冥王魔晶石 with stats");
+
+		GmApiResponse qPerfume = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?q=" + Uri.EscapeDataString("蘿卡香水"), null);
+		Assert(qPerfume != null && qPerfume.StatusCode == 200 && ParseTotalFromJson(qPerfume.Body) >= 1, "T209 search q=蘿卡香水 returns items");
+		Assert(qPerfume.Body.IndexOf("\"id\":27003", StringComparison.Ordinal) >= 0
+			&& qPerfume.Body.IndexOf("蘿卡香水", StringComparison.Ordinal) >= 0
+			&& qPerfume.Body.IndexOf("福袋／禮盒：商城福袋", StringComparison.Ordinal) >= 0,
+			"T209 search q=蘿卡香水 hits 27003 with boxes source");
+
+		GmApiResponse qStat = GmWebServer.HandleApiRequest("GET", "/api/wiki/items?q=" + Uri.EscapeDataString("鑲嵌全屬"), null);
+		Assert(qStat != null && qStat.StatusCode == 200 && ParseTotalFromJson(qStat.Body) > 0, "T209 search by stats keyword q=鑲嵌全屬 succeeds");
+		Assert(qStat.Body.IndexOf("冥王魔晶石", StringComparison.Ordinal) >= 0, "T209 search q=鑲嵌全屬 hits 冥王魔晶石");
 	}
 }
 
