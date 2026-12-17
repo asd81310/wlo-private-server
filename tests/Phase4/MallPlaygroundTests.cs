@@ -5804,4 +5804,386 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T212_Mall_AuditGapAC23SubcodesAndType26Boxes(Phase4Ctx c)
+	{
+		Console.WriteLine("[T212] Layer-2 audit gap AC 23 / AC 62 subcodes (74/76/82/91/92-94/105/109/112/120/134/181 & 62,34/50) + battle guard");
+		Player p1 = c.P1;
+		AC23 ac23 = new AC23();
+		AC62 ac62 = new AC62();
+		ushort prevFloor = (p1.Tent != null) ? p1.Tent.FloorColor : (ushort)1;
+		ushort prevWall = (p1.Tent != null) ? p1.Tent.WallColor : (ushort)1;
+		ushort prevTentType = (p1.Tent != null) ? p1.Tent.TentType : (ushort)36002;
+		int prevRemoteSec = p1.RemoteRemainingSec;
+		BattleManager.ForceClear(p1.CharID);
+		RemoteControlManager.ClearPlayer(p1.CharID);
+		ClearAllPets(p1);
+		ClearBag(p1);
+		DrainOutgoingPackets(p1);
+
+		try
+		{
+			// 212a. AC 23, 120 (1B bagSlot) Type=26 packs (35100, 35107) & AC 23, 74 (1B bagSlot) 34078 糖果袋
+			Assert(p1.Inv.AddItem((ushort)35100, 1) > 0, "212a Added 35100 練功組合包");
+			byte s35100 = FindSlot(p1, 35100);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 120, s35100 });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out35100 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 35100) == 0 && CountItem(p1, 34181) >= 1 && CountItem(p1, 34101) >= 1 && CountItem(p1, 34193) >= 1,
+				"212a AC 23,120 (1B slot) opened 35100 and granted 34181/34101/34193");
+			Assert(HasAC23Unlock15(out35100), "212a AC 23,120 (35100) emitted AC 23,15 unlock");
+
+			ClearBag(p1);
+			Assert(p1.Inv.AddItem((ushort)35107, 1) > 0, "212a Added 35107 女僕衣著包");
+			byte s35107 = FindSlot(p1, 35107);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 120, s35107 });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out35107 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 35107) == 0 && CountItem(p1, 34177) >= 1 && CountItem(p1, 34176) >= 1 && CountItem(p1, 34175) >= 1,
+				"212a AC 23,120 (1B slot) opened 35107 and granted 34177/34176/34175");
+			Assert(HasAC23Unlock15(out35107), "212a AC 23,120 (35107) emitted AC 23,15 unlock");
+
+			ClearBag(p1);
+			Assert(p1.Inv.AddItem((ushort)34078, 1) > 0, "212a Added 34078 糖果袋");
+			byte s34078 = FindSlot(p1, 34078);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 74, s34078 });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out34078 = DrainOutgoingPackets(p1);
+			int candyReward = CountItem(p1, 33054) + CountItem(p1, 34121) + CountItem(p1, 34119) + CountItem(p1, 34120);
+			Assert(CountItem(p1, 34078) == 0 && candyReward >= 1,
+				"212a AC 23,74 (1B slot) opened 34078 and granted candy/jelly reward");
+			Assert(HasAC23Unlock15(out34078), "212a AC 23,74 emitted AC 23,15 unlock");
+
+			// 212b. AC 23, 105 mode=2 (34198 還原寶盒) & mode=1 (34167 針線包)
+			ClearBag(p1);
+			Assert(p1.Inv.AddItem((ushort)34198, 2) > 0, "212b Added 34198 x2");
+			Assert(p1.Inv.AddItem((ushort)21213, 1) > 0, "212b Added 21213 equip");
+			byte boxSlot = FindSlot(p1, 34198);
+			byte eqSlot = FindSlot(p1, 21213);
+			p1.Inv[eqSlot].Forge = 5;
+			p1.Inv[eqSlot].SocketID = 61044;
+			p1.Inv[eqSlot].SewID = 10002;
+			p1.Inv[eqSlot].Damage = 10;
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 105, 2, boxSlot, eqSlot });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> outRestore = DrainOutgoingPackets(p1);
+			byte eqSlotAfter = FindSlot(p1, 21213);
+			Assert(CountItem(p1, 34198) == 1 && eqSlotAfter >= 1 &&
+				p1.Inv[eqSlotAfter].Forge == 0 && p1.Inv[eqSlotAfter].SocketID == 0 &&
+				p1.Inv[eqSlotAfter].BombID == 0 && p1.Inv[eqSlotAfter].SewID == 0 && p1.Inv[eqSlotAfter].Damage == 0,
+				"212b AC 23,105 mode=2 consumed 1x 34198 and cleared Forge/SocketID/BombID/SewID/Damage to 0");
+			Assert(outRestore.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 6; }),
+				"212b AC 23,105 mode=2 emitted AC 23,6 slot refresh");
+			Assert(HasAC23Unlock15(outRestore), "212b AC 23,105 mode=2 emitted AC 23,15 unlock");
+
+			// Clean equipment rejected without consuming 34198
+			boxSlot = FindSlot(p1, 34198);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 105, 2, eqSlotAfter, boxSlot });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> outCleanRej = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34198) == 1 && HasAC23Unlock15(outCleanRej),
+				"212b AC 23,105 mode=2 rejected clean equipment without consuming 34198 and emitted AC 23,15");
+
+			// mode=1 sewing kit (34167) with two body armors (21213 + 21174)
+			ClearBag(p1);
+			Assert(p1.Inv.AddItem((ushort)21213, 1) > 0 && p1.Inv.AddItem((ushort)21174, 1) > 0 && p1.Inv.AddItem((ushort)34167, 1) > 0,
+				"212b Added 21213, 21174, 34167 for mode=1 sew");
+			byte sBase = FindSlot(p1, 21213);
+			byte sLook = FindSlot(p1, 21174);
+			byte sKit = FindSlot(p1, 34167);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 6, 0, 23, 105, 1, sBase, sLook, sKit });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> outSew = DrainOutgoingPackets(p1);
+			byte sBaseAfter = FindSlot(p1, 21213);
+			Assert(CountItem(p1, 34167) == 0 && CountItem(p1, 21174) == 0 && sBaseAfter >= 1 && p1.Inv[sBaseAfter].SewID == 21174,
+				"212b AC 23,105 mode=1 sewed 21174 look onto 21213 and consumed 34167 + 21174");
+			Assert(HasAC23Unlock15(outSew), "212b AC 23,105 mode=1 emitted AC 23,15 unlock");
+
+			// 212c. AC 23, 109 (34169 竹蜻蜓) missing target safely keeps item & emits AC 23,15
+			ClearBag(p1);
+			Assert(p1.Inv.AddItem((ushort)34169, 1) > 0, "212c Added 34169 竹蜻蜓");
+			DrainOutgoingPackets(p1);
+			{
+				byte[] nameBytes = System.Text.Encoding.ASCII.GetBytes("NoSuchTargetPlayer999");
+				byte[] raw = new byte[6 + 1 + nameBytes.Length];
+				raw[0] = 244; raw[1] = 68;
+				ushort plen = (ushort)(2 + 1 + nameBytes.Length);
+				raw[2] = (byte)(plen & 0xFF); raw[3] = (byte)((plen >> 8) & 0xFF);
+				raw[4] = 23; raw[5] = 109;
+				raw[6] = (byte)nameBytes.Length;
+				Buffer.BlockCopy(nameBytes, 0, raw, 7, nameBytes.Length);
+				RecievePacket rp = new RecievePacket(raw);
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> outCop = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34169) == 1 && HasAC23Unlock15(outCop),
+				"212c AC 23,109 unknown target kept 34169 unconsumed and emitted AC 23,15");
+
+			// 212d. AC 23, 94 / 92 / 93 (34022 帳篷調色盤 & 34160 造型黏土)
+			ClearBag(p1);
+			Assert(p1.Inv.AddItem((ushort)34022, 2) > 0 && p1.Inv.AddItem((ushort)34160, 2) > 0,
+				"212d Added 34022 x2 and 34160 x2");
+			byte sPal = FindSlot(p1, 34022);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 94, sPal, 1 });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out94Pal = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34022) == 1 && HasAC23Unlock15(out94Pal),
+				"212d AC 23,94 mode=1 processed 34022 and emitted AC 23,15");
+
+			sPal = FindSlot(p1, 34022);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 6, 0, 23, 92, sPal, 3, (byte)(34022 & 0xFF), (byte)((34022 >> 8) & 0xFF) });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out92Pal = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34022) == 0 && HasAC23Unlock15(out92Pal),
+				"212d AC 23,92 applied 34022 color and emitted AC 23,15");
+
+			byte sClay = FindSlot(p1, 34160);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 94, sClay, 2 });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out94Clay = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34160) == 1 && HasAC23Unlock15(out94Clay),
+				"212d AC 23,94 mode=2 processed 34160 and emitted AC 23,15");
+
+			sClay = FindSlot(p1, 34160);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 6, 0, 23, 93, sClay, 3, (byte)(34160 & 0xFF), (byte)((34160 >> 8) & 0xFF) });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out93Clay = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34160) == 0 && HasAC23Unlock15(out93Clay),
+				"212d AC 23,93 applied 34160 tent type and emitted AC 23,15");
+
+			// 212e. AC 23,76 / 23,82 / 23,112 / 62,34 / 23,91 / 23,134 / 23,181 / 62,50 + battle guard
+			ClearBag(p1);
+			// 23, 76: 34058 遙控器
+			p1.RemoteRemainingSec = 600;
+			Assert(p1.Inv.AddItem((ushort)34058, 1) > 0, "212e Added 34058 遙控器");
+			byte sRem = FindSlot(p1, 34058);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 76, sRem });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out76 = DrainOutgoingPackets(p1);
+			Assert(RemoteControlManager.IsRemoteActive(p1.CharID) && CountItem(p1, 34058) == 1 && HasAC23Unlock15(out76),
+				"212e AC 23,76 activated remote control without consuming 34058 and emitted AC 23,15");
+			RemoteControlManager.ClearPlayer(p1.CharID);
+
+			// 23, 82: alternate item use (35108 傢俱組合包)
+			Assert(p1.Inv.AddItem((ushort)35108, 1) > 0, "212e Added 35108 for AC 23,82");
+			byte sAlt = FindSlot(p1, 35108);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 6, 0, 23, 82, sAlt, 1, 0, 0 });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out82 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 35108) == 0 && CountItem(p1, 39091) >= 1 && CountItem(p1, 39083) >= 1 && HasAC23Unlock15(out82),
+				"212e AC 23,82 opened 35108 via alternate use and emitted AC 23,15");
+
+			// 23, 112 & 62, 34: 34194 包裝盒 (safe non-consume) & 34059 轉蛋 (open box)
+			ClearBag(p1);
+			Assert(p1.Inv.AddItem((ushort)34194, 1) > 0 && p1.Inv.AddItem((ushort)34059, 1) > 0,
+				"212e Added 34194 & 34059");
+			byte sPack = FindSlot(p1, 34194);
+			byte sGacha = FindSlot(p1, 34059);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 112, 1, sPack, sGacha });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out112 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34194) == 1 && HasAC23Unlock15(out112),
+				"212e AC 23,112 safely kept 34194 unconsumed and emitted AC 23,15");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 62, 34, sPack });
+				rp.Unpack8();
+				ac62.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out62_34p = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34194) == 1 && HasAC23Unlock15(out62_34p),
+				"212e AC 62,34 (34194) safely kept 34194 unconsumed and emitted AC 23,15");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 62, 34, sGacha });
+				rp.Unpack8();
+				ac62.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out62_34g = DrainOutgoingPackets(p1);
+			int gachaReward = CountItem(p1, 34146) + CountItem(p1, 34101) + CountItem(p1, 34137) + CountItem(p1, 34105) + CountItem(p1, 34269);
+			Assert(CountItem(p1, 34059) == 0 && gachaReward >= 1 && HasAC23Unlock15(out62_34g),
+				"212e AC 62,34 (34059) opened gacha, granted reward, and emitted AC 23,15");
+
+			// 23, 91: 34017 狗骨頭 (0B payload)
+			ClearBag(p1);
+			Assert(p1.Inv.AddItem((ushort)34017, 1) > 0, "212e Added 34017 狗骨頭");
+			PetData bonePet = new PetData();
+			bonePet.NpcID = 17001;
+			bonePet.Name = "BoneTestPet";
+			bonePet.Level = 10;
+			bonePet.Con = 20;
+			bonePet.Amity = 60;
+			bonePet.EnsureArrays();
+			bonePet.CurHP = 1;
+			Assert(p1.AddPet(bonePet, false), "212e Added pet for 34017");
+			p1.SetActivePet(bonePet.Slot, false);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 2, 0, 23, 91 });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out91 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34017) == 0 && bonePet.CurHP == bonePet.FullHP && bonePet.Amity == 62 && HasAC23Unlock15(out91),
+				"212e AC 23,91 consumed 34017, restored pet HP, Amity 60->62, and emitted AC 23,15");
+
+			// 23, 134 (34399 燃料儲存罐), 23, 181, 62, 50 (34106 超級手提包)
+			Assert(p1.Inv.AddItem((ushort)34399, 1) > 0, "212e Added 34399 燃料儲存罐");
+			byte sFuel = FindSlot(p1, 34399);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 134, 1, sFuel });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out134 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34399) == 1 && HasAC23Unlock15(out134),
+				"212e AC 23,134 safely kept 34399 unconsumed and emitted AC 23,15");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 181, sFuel });
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out181 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34399) == 1 && HasAC23Unlock15(out181),
+				"212e AC 23,181 safely unlocked with AC 23,15");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 2, 0, 62, 50 });
+				rp.Unpack8();
+				ac62.ProcessPkt(p1, rp);
+			}
+			List<byte[]> out62_50 = DrainOutgoingPackets(p1);
+			Assert(HasAC23Unlock15(out62_50), "212e AC 62,50 emitted AC 23,15 unlock");
+
+			// In-battle IsPlayerBusy guard for all new AC 23 & AC 62 bag subcodes
+			ClearBag(p1);
+			Assert(p1.Inv.AddItem((ushort)35100, 1) > 0 && p1.Inv.AddItem((ushort)34078, 1) > 0 &&
+				p1.Inv.AddItem((ushort)34059, 1) > 0 && p1.Inv.AddItem((ushort)34017, 1) > 0,
+				"212e Added items for battle guard test");
+			byte bs35100 = FindSlot(p1, 35100);
+			byte bs34078 = FindSlot(p1, 34078);
+			byte bs34059 = FindSlot(p1, 34059);
+			List<NpcInfo> wildMobs = new List<NpcInfo>();
+			wildMobs.Add(NpcDatLoader.Get(17000));
+			BattleManager.StartWildBattle(p1, wildMobs, 10003);
+			Assert(BattleManager.IsInBattle(p1.CharID), "212e Entered battle for busy guard verification");
+
+			byte[][] battleAc23Pkts = new byte[][]
+			{
+				new byte[] { 244, 68, 3, 0, 23, 120, bs35100 },
+				new byte[] { 244, 68, 3, 0, 23, 74, bs34078 },
+				new byte[] { 244, 68, 5, 0, 23, 105, 2, bs35100, bs34078 },
+				new byte[] { 244, 68, 2, 0, 23, 109 },
+				new byte[] { 244, 68, 4, 0, 23, 94, bs35100, 1 },
+				new byte[] { 244, 68, 4, 0, 23, 92, bs35100, 1 },
+				new byte[] { 244, 68, 4, 0, 23, 93, bs35100, 1 },
+				new byte[] { 244, 68, 3, 0, 23, 76, bs35100 },
+				new byte[] { 244, 68, 6, 0, 23, 82, bs35100, 1, 0, 0 },
+				new byte[] { 244, 68, 5, 0, 23, 112, 1, bs35100, bs34078 },
+				new byte[] { 244, 68, 2, 0, 23, 91 },
+				new byte[] { 244, 68, 4, 0, 23, 134, 1, bs35100 },
+				new byte[] { 244, 68, 3, 0, 23, 181, bs35100 }
+			};
+			for (int bi = 0; bi < battleAc23Pkts.Length; bi++)
+			{
+				DrainOutgoingPackets(p1);
+				RecievePacket rp = new RecievePacket(battleAc23Pkts[bi]);
+				rp.Unpack8();
+				ac23.ProcessPkt(p1, rp);
+				List<byte[]> bout = DrainOutgoingPackets(p1);
+				Assert(HasAC23Unlock15(bout), "212e In-battle AC 23," + battleAc23Pkts[bi][5] + " blocked and emitted AC 23,15");
+			}
+
+			byte[][] battleAc62Pkts = new byte[][]
+			{
+				new byte[] { 244, 68, 3, 0, 62, 34, bs34059 },
+				new byte[] { 244, 68, 2, 0, 62, 50 }
+			};
+			for (int bi = 0; bi < battleAc62Pkts.Length; bi++)
+			{
+				DrainOutgoingPackets(p1);
+				RecievePacket rp = new RecievePacket(battleAc62Pkts[bi]);
+				rp.Unpack8();
+				ac62.ProcessPkt(p1, rp);
+				List<byte[]> bout = DrainOutgoingPackets(p1);
+				Assert(HasAC23Unlock15(bout), "212e In-battle AC 62," + battleAc62Pkts[bi][5] + " blocked and emitted AC 23,15");
+			}
+			Assert(CountItem(p1, 35100) == 1 && CountItem(p1, 34078) == 1 && CountItem(p1, 34059) == 1 && CountItem(p1, 34017) == 1,
+				"212e In-battle guard consumed zero items across all new subcodes");
+		}
+		finally
+		{
+			BattleManager.ForceClear(p1.CharID);
+			RemoteControlManager.ClearPlayer(p1.CharID);
+			p1.RemoteRemainingSec = prevRemoteSec;
+			if (p1.Tent != null)
+			{
+				p1.Tent.FloorColor = prevFloor;
+				p1.Tent.WallColor = prevWall;
+				p1.Tent.TentType = prevTentType;
+			}
+			ClearAllPets(p1);
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

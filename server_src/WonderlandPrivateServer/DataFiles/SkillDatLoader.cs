@@ -446,14 +446,38 @@ namespace DataFiles
 		public static bool IsHotFireBuffSkill(SkillInfo sk)
 		{
 			if (sk == null) return false;
-			if (sk.SkillID == 11072)
+			if (sk.SkillID == 15189)
 			{
 				return true;
 			}
+			if (sk.SkillID == 11072 || sk.SkillID == 15171)
+			{
+				return false;
+			}
 			if (sk.EffectType == 19 && sk.Name != null)
 			{
-				if (sk.Name.IndexOf("熱火", StringComparison.Ordinal) >= 0 ||
-					sk.Name.IndexOf("烈火", StringComparison.Ordinal) >= 0)
+				if (sk.Name.IndexOf("熱火", StringComparison.Ordinal) >= 0)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public static bool IsFireCondenseBuffSkill(SkillInfo sk)
+		{
+			if (sk == null) return false;
+			if (sk.SkillID == 15171)
+			{
+				return true;
+			}
+			if (sk.SkillID == 11072 || sk.SkillID == 15189)
+			{
+				return false;
+			}
+			if (sk.EffectType == 19 && sk.Name != null)
+			{
+				if (sk.Name.IndexOf("火凝", StringComparison.Ordinal) >= 0)
 				{
 					return true;
 				}

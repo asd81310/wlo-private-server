@@ -235,15 +235,23 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 54:
 				RecvFishingStop(r, p);
 				break;
+			case 74:
 			case 75:
+			case 120:
 			case 128:
 				RecvOpenLuckyBag(r, p);
+				break;
+			case 76:
+				RecvRemoteItemUse(r, p);
 				break;
 			case 78:
 				RecvRemoteStart(r, p);
 				break;
 			case 79:
 				RecvRemoteStop(r, p);
+				break;
+			case 82:
+				RecvAltUseItem(r, p);
 				break;
 			case 84:
 				RecvRepairItemUi(r, p);
@@ -254,11 +262,30 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 89:
 				RecvTeleportScroll(r, p);
 				break;
+			case 91:
+				RecvDogBone(r, p);
+				break;
+			case 92:
+			case 93:
+				RecvTentCustomizeApply(r, p, b);
+				break;
+			case 94:
+				RecvTentCustomizeStart(r, p);
+				break;
 			case 96:
 				RecvUseExchangeTicket(r, p);
 				break;
+			case 105:
+				RecvEquipUiConfirm(r, p);
+				break;
 			case 107:
 				RecvBattleDelayClock(r, p);
+				break;
+			case 109:
+				RecvBambooCopter(r, p);
+				break;
+			case 112:
+				RecvGiftPackBox(r, p);
 				break;
 			case 114:
 				RecvTransformRiceball(r, p);
@@ -273,6 +300,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 133:
 				RecvChoiceCard(r, p);
 				break;
+			case 134:
+				RecvFuelTank(r, p);
+				break;
 			case 135:
 				RecvCompanionRebirthPill(r, p);
 				break;
@@ -281,6 +311,9 @@ namespace Wonderland_Private_Server.ActionCodes
 				break;
 			case 137:
 				RecvCapsuleFurniture(r, p);
+				break;
+			case 181:
+				RecvMiscBagOpen(r, p);
 				break;
 			}
 		}
@@ -1504,20 +1537,32 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private void RecvOpenLuckyBag(Player r, RecievePacket p)
 		{
-			if (r == null || p == null) return;
-			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+			try
 			{
-				SendUnlock15(r);
-				return;
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+				if (HasBytes(p, 1))
+				{
+					p.Unpack8();
+				}
+				if (slot < 1 || slot > 50 || !MallBoxHelper.TryOpenBox(r, slot, 0, false))
+				{
+					ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
+					byte ammt = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].Ammt : (byte)0;
+					Log(string.Format("[{0}] RecvOpenLuckyBag FAIL char={1} slot={2} item={3} ammt={4}",
+						DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, iid, ammt));
+					SendUnlock15(r);
+				}
 			}
-			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
-			if (slot < 1 || slot > 50 || !MallBoxHelper.TryOpenBox(r, slot, 0, false))
+			catch (Exception ex)
 			{
-				ushort iid = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].ItemID : (ushort)0;
-				byte ammt = (r.Inv != null && slot >= 1 && slot <= 50 && r.Inv[slot] != null) ? r.Inv[slot].Ammt : (byte)0;
-				Log(string.Format("[{0}] RecvOpenLuckyBag FAIL char={1} slot={2} item={3} ammt={4}",
-					DateTime.Now.ToString("HH:mm:ss"), r.CharID, slot, iid, ammt));
 				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvOpenLuckyBag EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
 			}
 		}
 
@@ -1796,6 +1841,707 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			SendUnlock15(r);
+		}
+
+		private static void SavePlayerTent(Player p)
+		{
+			if (p == null || p.CharID == 0 || p.Tent == null) return;
+			if (global::System.cGlobal.gCharacterDataBase != null)
+			{
+				try
+				{
+					global::System.cGlobal.gCharacterDataBase.SaveTent(p.CharID, p.Tent);
+				}
+				catch
+				{
+				}
+			}
+			PersistPlayer(p);
+		}
+
+		private static string ResolveDisplayItemName(ushort itemId)
+		{
+			ItemPriceInfo info = ItemDatLoader.Loaded ? ItemDatLoader.Get(itemId) : null;
+			if (info != null && !string.IsNullOrEmpty(info.Name))
+			{
+				return info.Name;
+			}
+			return itemId.ToString();
+		}
+
+		// C->S AC 23, 105 (0x69): Equip UI Confirm (mode=1 34167/34170, mode=2 34198, mode=3 34631)
+		private void RecvEquipUiConfirm(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte mode = p.Unpack8();
+				if (mode == 1)
+				{
+					if (!HasBytes(p, 3))
+					{
+						SendUnlock15(r);
+						return;
+					}
+					byte s1 = ResolveAnchorSlot(r.Inv, p.Unpack8());
+					byte s2 = ResolveAnchorSlot(r.Inv, p.Unpack8());
+					byte s3 = ResolveAnchorSlot(r.Inv, p.Unpack8());
+					if (s1 < 1 || s1 > 50 || s2 < 1 || s2 > 50 || s3 < 1 || s3 > 50 ||
+						s1 == s2 || s1 == s3 || s2 == s3)
+					{
+						SendUnlock15(r);
+						return;
+					}
+					TryHandleSpecialCompoundTriple(r, s1, s2, s3);
+					SendUnlock15(r);
+					return;
+				}
+				if (mode == 2)
+				{
+					if (!HasBytes(p, 2))
+					{
+						SendUnlock15(r);
+						return;
+					}
+					byte slotA = ResolveAnchorSlot(r.Inv, p.Unpack8());
+					byte slotB = ResolveAnchorSlot(r.Inv, p.Unpack8());
+					if (slotA < 1 || slotA > 50 || slotB < 1 || slotB > 50 || slotA == slotB)
+					{
+						SendUnlock15(r);
+						return;
+					}
+					InvItem itA = r.Inv[slotA];
+					InvItem itB = r.Inv[slotB];
+					bool aIsBox = (itA != null && itA.ItemID == 34198 && itA.Ammt > 0);
+					bool bIsBox = (itB != null && itB.ItemID == 34198 && itB.Ammt > 0);
+					if (!aIsBox && !bIsBox)
+					{
+						SendChatNotice(r, "[還原寶盒] 找不到還原寶盒，未消耗任何道具！");
+						SendUnlock15(r);
+						return;
+					}
+					byte boxSlot = aIsBox ? slotA : slotB;
+					byte eqSlot = aIsBox ? slotB : slotA;
+					InvItem eq = r.Inv[eqSlot];
+					if (eq == null || eq.ItemID == 0 || eq.Ammt == 0 || (byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6)
+					{
+						SendChatNotice(r, "[還原寶盒] 請放入可穿戴的裝備！");
+						SendUnlock15(r);
+						return;
+					}
+					if (eq.Forge == 0 && eq.SocketID == 0 && eq.BombID == 0 && eq.SewID == 0 && eq.Damage == 0)
+					{
+						SendChatNotice(r, "[還原寶盒] 該裝備沒有強化、鑲嵌、縫合或損壞狀態，無需還原！");
+						SendUnlock15(r);
+						return;
+					}
+					InvItem removedBox = r.Inv.RemoveItem(boxSlot, 1, true);
+					if (removedBox == null || removedBox.ItemID == 0)
+					{
+						SendUnlock15(r);
+						return;
+					}
+					eq.Forge = 0;
+					eq.SocketID = 0;
+					eq.BombID = 0;
+					eq.SewID = 0;
+					eq.Damage = 0;
+					r.Inv.SendSlotRefresh(eqSlot);
+					PersistPlayer(r);
+					SendChatNotice(r, string.Format("[還原寶盒] 已將 {0} 的強化／鑲嵌／縫合／損壞狀態完全還原！", ResolveDisplayItemName(eq.ItemID)));
+					SendUnlock15(r);
+					Log(string.Format("[{0}] RecvEquipUiConfirm mode=2 OK char={1} eq={2} eqSlot={3} boxSlot={4}",
+						DateTime.Now.ToString("HH:mm:ss"), r.CharID, eq.ItemID, eqSlot, boxSlot));
+					return;
+				}
+				if (mode == 3)
+				{
+					byte slotA = HasBytes(p, 1) ? ResolveAnchorSlot(r.Inv, p.Unpack8()) : (byte)0;
+					byte slotB = HasBytes(p, 1) ? ResolveAnchorSlot(r.Inv, p.Unpack8()) : (byte)0;
+					byte[] checkSlots = new byte[] { slotA, slotB };
+					for (int i = 0; i < checkSlots.Length; i++)
+					{
+						byte cs = checkSlots[i];
+						if (cs >= 1 && cs <= 50)
+						{
+							InvItem cand = r.Inv[cs];
+							if (cand != null && cand.ItemID > 0 && cand.Ammt > 0 &&
+								MallBoxHelper.IsKnownFunctionalItem(cand.ItemID) &&
+								MallBoxHelper.TryUseFunctionalItem(r, cs, cand.ItemID, 0))
+							{
+								return;
+							}
+						}
+					}
+					SendChatNotice(r, "[道具] 目前尚未支援此特殊道具操作，未消耗任何道具。");
+					SendUnlock15(r);
+					return;
+				}
+				SendUnlock15(r);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvEquipUiConfirm EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		// C->S AC 23, 109 (0x6D): 34169 竹蜻蜓 / 34332 神奇竹蜻蜓
+		private void RecvBambooCopter(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte copterSlot = 0;
+				for (byte s = 1; s <= 50; s++)
+				{
+					InvItem cand = r.Inv[s];
+					if (cand != null && (cand.ItemID == 34169 || cand.ItemID == 34332) && cand.Ammt > 0)
+					{
+						copterSlot = s;
+						break;
+					}
+				}
+				if (copterSlot == 0)
+				{
+					SendChatNotice(r, "[竹蜻蜓] 背包中找不到竹蜻蜓，無法傳送！");
+					SendUnlock15(r);
+					return;
+				}
+				int ptr = p.GetPtr();
+				int rem = (p.Buffer != null && ptr >= 0 && ptr <= p.Count) ? (p.Count - ptr) : 0;
+				string targetText = "";
+				if (rem > 0 && ptr + rem <= p.Buffer.Length)
+				{
+					int strOffset = ptr;
+					int strLen = rem;
+					if (rem >= 2 && p.Buffer[ptr] == (byte)(rem - 1))
+					{
+						strOffset = ptr + 1;
+						strLen = rem - 1;
+					}
+					try
+					{
+						targetText = global::System.Text.Encoding.GetEncoding(950).GetString(p.Buffer, strOffset, strLen);
+					}
+					catch
+					{
+						targetText = global::System.Text.Encoding.ASCII.GetString(p.Buffer, strOffset, strLen);
+					}
+					targetText = (targetText != null) ? targetText.Trim('\0', ' ', '\r', '\n', '\t') : "";
+				}
+				byte destNum;
+				if (!string.IsNullOrEmpty(targetText) && byte.TryParse(targetText, out destNum) && destNum >= 1 && destNum <= 19)
+				{
+					if (!MallBoxHelper.TryUseTeleportScroll(r, copterSlot, destNum))
+					{
+						SendUnlock15(r);
+					}
+					return;
+				}
+				Player targetPlayer = null;
+				if (!string.IsNullOrEmpty(targetText) && global::System.cGlobal.gCharacterDataBase != null)
+				{
+					List<Player> online = global::System.cGlobal.gCharacterDataBase.GetAllOnlinePlayers();
+					if (online != null)
+					{
+						for (int i = 0; i < online.Count; i++)
+						{
+							Player cand = online[i];
+							if (cand == null || cand.CharID == r.CharID || string.IsNullOrEmpty(cand.CharName)) continue;
+							if (string.Equals(cand.CharName.Trim(), targetText, StringComparison.OrdinalIgnoreCase))
+							{
+								targetPlayer = cand;
+								break;
+							}
+						}
+					}
+				}
+				if (targetPlayer == null)
+				{
+					SendChatNotice(r, string.Format("[竹蜻蜓] 找不到線上玩家「{0}」，未消耗道具。",
+						string.IsNullOrEmpty(targetText) ? "(未指定)" : targetText));
+					SendUnlock15(r);
+					return;
+				}
+				GameMap targetMap = targetPlayer.CurMap as GameMap;
+				if (targetMap == null || (targetPlayer.CurMap is Tent) || targetMap.MapID == 0 || IsPlayerBusy(targetPlayer))
+				{
+					SendChatNotice(r, string.Format("[竹蜻蜓] 玩家「{0}」目前所在位置或狀態無法傳送，未消耗道具。", targetPlayer.CharName));
+					SendUnlock15(r);
+					return;
+				}
+				InvItem taken = r.Inv.RemoveItem(copterSlot, 1, true);
+				if (taken == null || taken.ItemID == 0)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				if (r.CurMap != null)
+				{
+					_lastTeleport[r.CharID] = DateTime.Now;
+					Game.Maps.WarpData wd = new Game.Maps.WarpData();
+					wd.DstMap = (ushort)targetMap.MapID;
+					wd.DstX_Axis = targetPlayer.CurX;
+					wd.DstY_Axis = targetPlayer.CurY;
+					try { r.CurMap.Teleport(TeleportType.CmD, r, 0, wd); } catch { }
+				}
+				PersistPlayer(r);
+				SendChatNotice(r, string.Format("[竹蜻蜓] 已飛往玩家「{0}」身邊（地圖 {1}）！", targetPlayer.CharName, targetMap.MapID));
+				SendUnlock15(r);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvBambooCopter EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		// C->S AC 23, 94 (0x5E): 34022 帳篷調色盤 / 34160 造型黏土 / 34455 海賊忠犬屋
+		private void RecvTentCustomizeStart(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte bagSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+				byte mode = HasBytes(p, 1) ? p.Unpack8() : (byte)0;
+				if (bagSlot < 1 || bagSlot > 50)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				InvItem it = r.Inv[bagSlot];
+				if (it == null || it.ItemID == 0 || it.Ammt == 0)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				ushort iid = it.ItemID;
+				bool validMode = (mode == 0) ||
+					(mode == 1 && iid == 34022) ||
+					(mode == 2 && iid == 34160) ||
+					(mode == 3 && iid == 34455);
+				if (!validMode || (iid != 34022 && iid != 34160 && iid != 34455))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				if (iid == 34022 || iid == 34160)
+				{
+					if (!MallBoxHelper.TryUseFunctionalItem(r, bagSlot, iid, 0))
+					{
+						SendUnlock15(r);
+					}
+					else
+					{
+						SavePlayerTent(r);
+					}
+					return;
+				}
+				// 34455 海賊忠犬屋
+				if (r.Tent == null)
+				{
+					SendChatNotice(r, "[小屋] 帳篷尚未就緒，無法套用海賊忠犬屋外觀！");
+					SendUnlock15(r);
+					return;
+				}
+				if (r.Inv.RemoveItem(bagSlot, 1, true) == null)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				r.Tent.TentType = 34455;
+				SavePlayerTent(r);
+				SendChatNotice(r, "[小屋] 已套用 海賊忠犬屋 帳篷外觀，下次開啟帳篷時生效！");
+				SendUnlock15(r);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvTentCustomizeStart EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		// C->S AC 23, 92 / 93 (0x5C / 0x5D): Tent palette / clay / skin apply
+		private void RecvTentCustomizeApply(Player r, RecievePacket p, byte sub)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte rawSlot = p.Unpack8();
+				byte param = HasBytes(p, 1) ? p.Unpack8() : (byte)0;
+				ushort pktItemId = HasBytes(p, 2) ? p.Unpack16() : (ushort)0;
+				if (r.Tent == null)
+				{
+					SendChatNotice(r, "[小屋] 帳篷尚未就緒，無法變更帳篷外觀或配色！");
+					SendUnlock15(r);
+					return;
+				}
+				byte useSlot = 0;
+				ushort useItemId = 0;
+				byte anchor = ResolveAnchorSlot(r.Inv, rawSlot);
+				if (anchor >= 1 && anchor <= 50)
+				{
+					InvItem cand = r.Inv[anchor];
+					if (cand != null && cand.Ammt > 0 &&
+						(cand.ItemID == 34022 || cand.ItemID == 34160 || cand.ItemID == 34455))
+					{
+						useSlot = anchor;
+						useItemId = cand.ItemID;
+					}
+				}
+				if (useSlot == 0 && (pktItemId == 34022 || pktItemId == 34160 || pktItemId == 34455))
+				{
+					for (byte s = 1; s <= 50; s++)
+					{
+						InvItem cand = r.Inv[s];
+						if (cand != null && cand.ItemID == pktItemId && cand.Ammt > 0)
+						{
+							useSlot = s;
+							useItemId = cand.ItemID;
+							break;
+						}
+					}
+				}
+				if (useSlot == 0 || useItemId == 0)
+				{
+					SendChatNotice(r, "[小屋] 背包中找不到對應的帳篷改造道具，未進行變更。");
+					SendUnlock15(r);
+					return;
+				}
+				if (r.Inv.RemoveItem(useSlot, 1, true) == null)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				if (useItemId == 34022)
+				{
+					ushort color = (param >= 1 && param <= 6) ? (ushort)param : (ushort)((r.Tent.FloorColor % 6) + 1);
+					r.Tent.SetFloorColor(color);
+					r.Tent.SetWallColor(color);
+					SavePlayerTent(r);
+					SendChatNotice(r, string.Format("[小屋] 使用 帳篷調色盤，帳篷配色已變更為樣式 #{0}！", color));
+				}
+				else if (useItemId == 34160)
+				{
+					ushort[] tentTypes = new ushort[] { 36002, 36003, 36004, 36005, 36006 };
+					ushort nextType = (param >= 1 && param <= tentTypes.Length)
+						? tentTypes[param - 1]
+						: (ushort)((r.Tent.TentType == 36002) ? 36003 : 36002);
+					r.Tent.TentType = nextType;
+					SavePlayerTent(r);
+					SendChatNotice(r, string.Format("[小屋] 使用 造型黏土，帳篷外觀已變更為 #{0}，下次開啟帳篷時生效！", nextType));
+				}
+				else
+				{
+					r.Tent.TentType = 34455;
+					SavePlayerTent(r);
+					SendChatNotice(r, "[小屋] 已套用 海賊忠犬屋 帳篷外觀，下次開啟帳篷時生效！");
+				}
+				SendUnlock15(r);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvTentCustomizeApply sub={1} EX: {2}", DateTime.Now.ToString("HH:mm:ss"), sub, ex.Message));
+			}
+		}
+
+		// C->S AC 23, 76 (0x4C): 34058 遙控器 / 34128 電子遙控器 (SpecialStatus == 105)
+		private void RecvRemoteItemUse(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte bagSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+				if (bagSlot < 1 || bagSlot > 50)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				InvItem it = r.Inv[bagSlot];
+				if (it == null || it.ItemID == 0 || it.Ammt == 0)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				bool isRemote = (it.ItemID == 34058 || it.ItemID == 34128) ||
+					(Item.SpecialStatusResolver != null && Item.SpecialStatusResolver(it.ItemID) == 105);
+				if (!isRemote)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				if (RemoteControlManager.IsRemoteActive(r.CharID))
+				{
+					int remMins = (int)Math.Ceiling(Math.Max(0, r.RemoteRemainingSec) / 60.0);
+					SendChatNotice(r, string.Format("[遙控器] 自動遙控器運作中，剩餘約 {0} 分鐘（{1} 秒）。", remMins, r.RemoteRemainingSec));
+				}
+				else
+				{
+					byte[] savedCfg = RemoteControlManager.GetSavedConfig(r.CharID);
+					RemoteControlManager.StartRemote(r, savedCfg ?? new byte[0]);
+				}
+				SendUnlock15(r);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvRemoteItemUse EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		// C->S AC 23, 82 (0x52): FUN_007cbef8 alternate/hotkey item use
+		private void RecvAltUseItem(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 3))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte bagSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+				byte qty = p.Unpack8();
+				byte target = p.Unpack8();
+				if (HasBytes(p, 1))
+				{
+					p.Unpack8();
+				}
+				if (qty == 0) qty = 1;
+				if (bagSlot < 1 || bagSlot > 50 || r.Inv[bagSlot] == null || r.Inv[bagSlot].ItemID == 0 || r.Inv[bagSlot].Ammt == 0)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				if (MallBoxHelper.TryOpenBoxWithTarget(r, bagSlot, target, 0))
+				{
+					return;
+				}
+				r.Inv.onItemUsed(bagSlot, target, qty);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvAltUseItem EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		// C->S AC 23, 112 (0x70): 34194/34200 包裝盒 / 34515/34516 包裝箱
+		private void RecvGiftPackBox(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 1))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte mode = p.Unpack8();
+				byte slotA = HasBytes(p, 1) ? ResolveAnchorSlot(r.Inv, p.Unpack8()) : (byte)0;
+				byte slotB = HasBytes(p, 1) ? ResolveAnchorSlot(r.Inv, p.Unpack8()) : (byte)0;
+				if (mode == 2)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				if (mode == 1)
+				{
+					bool hasPackBox = false;
+					byte[] checkSlots = new byte[] { slotA, slotB };
+					for (int i = 0; i < checkSlots.Length; i++)
+					{
+						byte cs = checkSlots[i];
+						if (cs >= 1 && cs <= 50)
+						{
+							InvItem cand = r.Inv[cs];
+							if (cand != null && cand.Ammt > 0 &&
+								(cand.ItemID == 34194 || cand.ItemID == 34200 || cand.ItemID == 34515 || cand.ItemID == 34516))
+							{
+								hasPackBox = true;
+								break;
+							}
+						}
+					}
+					if (hasPackBox)
+					{
+						SendChatNotice(r, "[包裝盒] 目前單機版本不支援道具打包交易，未消耗包裝盒");
+					}
+					SendUnlock15(r);
+					return;
+				}
+				SendUnlock15(r);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvGiftPackBox EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		// C->S AC 23, 91 (0x5B): 34017 狗骨頭 (0B payload)
+		private void RecvDogBone(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte boneSlot = 0;
+				for (byte s = 1; s <= 50; s++)
+				{
+					InvItem cand = r.Inv[s];
+					if (cand != null && cand.ItemID == 34017 && cand.Ammt > 0)
+					{
+						boneSlot = s;
+						break;
+					}
+				}
+				if (boneSlot == 0)
+				{
+					SendChatNotice(r, "[狗骨頭] 背包中找不到狗骨頭！");
+					SendUnlock15(r);
+					return;
+				}
+				PetData pet = r.GetActivePet();
+				if (pet == null || pet.NpcID == 0)
+				{
+					SendChatNotice(r, "[狗骨頭] 目前沒有出戰中的寵物，未消耗狗骨頭！");
+					SendUnlock15(r);
+					return;
+				}
+				if (r.Inv.RemoveItem(boneSlot, 1, true) == null)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				if (pet.CurHP < pet.FullHP)
+				{
+					pet.CurHP = pet.FullHP;
+				}
+				pet.AdjustAmity(2);
+				r.SavePetsNow();
+				r.SendPetAllStats(pet);
+				PersistPlayer(r);
+				string petName = !string.IsNullOrEmpty(pet.Name) ? pet.Name : ("#" + pet.NpcID);
+				SendChatNotice(r, string.Format("[狗骨頭] 餵食出戰寵物 {0}，體力已回復且友好度 +2（目前 {1}）！", petName, pet.Amity));
+				SendUnlock15(r);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvDogBone EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		// C->S AC 23, 134 (0x86): 34399 燃料儲存罐 (mode(1), slot(1))
+		private void RecvFuelTank(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				byte mode = HasBytes(p, 1) ? p.Unpack8() : (byte)0;
+				byte rawSlot = HasBytes(p, 1) ? ResolveAnchorSlot(r.Inv, p.Unpack8()) : (byte)0;
+				bool hasTank = false;
+				if (rawSlot >= 1 && rawSlot <= 50 && r.Inv[rawSlot] != null && r.Inv[rawSlot].ItemID == 34399 && r.Inv[rawSlot].Ammt > 0)
+				{
+					hasTank = true;
+				}
+				if (!hasTank)
+				{
+					for (byte s = 1; s <= 50; s++)
+					{
+						InvItem cand = r.Inv[s];
+						if (cand != null && cand.ItemID == 34399 && cand.Ammt > 0)
+						{
+							hasTank = true;
+							break;
+						}
+					}
+				}
+				if (hasTank)
+				{
+					SendChatNotice(r, "[燃料儲存罐] 目前暫無可裝載／抽取燃料的載具，未消耗燃料儲存罐。");
+				}
+				else
+				{
+					SendChatNotice(r, "[燃料儲存罐] 背包中找不到燃料儲存罐。");
+				}
+				Log(string.Format("[{0}] RecvFuelTank char={1} mode={2} slot={3} hasTank={4}",
+					DateTime.Now.ToString("HH:mm:ss"), r.CharID, mode, rawSlot, hasTank));
+				SendUnlock15(r);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvFuelTank EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		// C->S AC 23, 181 (0xB5): FUN_00751ab4 misc bag open
+		private void RecvMiscBagOpen(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (r.Inv == null || IsPlayerBusy(r))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				if (HasBytes(p, 1))
+				{
+					byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+					if (slot >= 1 && slot <= 50 && r.Inv[slot] != null && r.Inv[slot].ItemID > 0 && r.Inv[slot].Ammt > 0)
+					{
+						if (MallBoxHelper.TryOpenBox(r, slot, 0, false))
+						{
+							return;
+						}
+					}
+				}
+				SendUnlock15(r);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvMiscBagOpen EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
 		}
 
 		private static void SendChatNotice(Player p, string msg)

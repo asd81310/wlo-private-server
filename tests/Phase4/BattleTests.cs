@@ -4527,7 +4527,7 @@ static partial class Phase4Tests
 
 	public static void T143_Battle_C12_HotFireBuffHigherMultiplier(Phase4Ctx c)
 	{
-		Console.WriteLine("[Test 143] C-12 Hot Fire Buff (11072, 1.8x) vs General ATK Buff (15171, 1.3x)");
+		Console.WriteLine("[Test 143] C-12 Official Fire Buffs: 15189 Hot Fire (3.0x) vs 15171 Fire Condense (2.0x) vs 11072 General ATK Buff (1.3x)");
 		Player p1 = c.P1;
 		uint cid1 = c.Cid1;
 		byte prevActivePet = p1.ActivePetSlot;
@@ -4537,13 +4537,18 @@ static partial class Phase4Tests
 			BattleManager.ForceClear(cid1);
 			p1.CurMap = c.Map;
 			p1.SetActivePet(0, false);
+			p1.unWear(3);
 			p1.FillHP(); p1.FillSP();
 			p1.SetBaseStat((byte)28, (ushort)120);
 
-			SkillInfo skHotFire = SkillDatLoader.Get(11072);
-			SkillInfo skAtkBuff = SkillDatLoader.Get(15171);
-			Assert(skHotFire != null && SkillDatLoader.IsHotFireBuffSkill(skHotFire), "143a: 11072 identified as HotFireBuffSkill");
-			Assert(skAtkBuff != null && !SkillDatLoader.IsHotFireBuffSkill(skAtkBuff), "143a: 15171 is general ATK buff (not HotFire)");
+			SkillInfo skHotFire = SkillDatLoader.Get(15189);
+			SkillInfo skCondense = SkillDatLoader.Get(15171);
+			SkillInfo skAtkBuff = SkillDatLoader.Get(11072);
+			Assert(skHotFire != null && SkillDatLoader.IsHotFireBuffSkill(skHotFire), "143a: 15189 identified as HotFireBuffSkill");
+			Assert(skCondense != null && !SkillDatLoader.IsHotFireBuffSkill(skCondense) && SkillDatLoader.IsFireCondenseBuffSkill(skCondense),
+				"143a: 15171 identified as FireCondenseBuffSkill");
+			Assert(skAtkBuff != null && !SkillDatLoader.IsHotFireBuffSkill(skAtkBuff) && !SkillDatLoader.IsFireCondenseBuffSkill(skAtkBuff),
+				"143a: 11072 is general ATK buff (neither HotFire nor FireCondense)");
 
 			NpcInfo mob = new NpcInfo();
 			mob.NpcID = 17943; mob.Name = "HotFireDummy"; mob.Level = 10;
@@ -4561,10 +4566,10 @@ static partial class Phase4Tests
 			MethodInfo execBuffMi = typeof(BattleManager).GetMethod("ExecuteAllyBuffSkill", BindingFlags.NonPublic | BindingFlags.Static);
 			MethodInfo getMultMi = typeof(BattleManager).GetMethod("GetParticipantAtkBuffMultiplier", BindingFlags.NonPublic | BindingFlags.Static);
 
-			// 143c. General ATK Buff (15171) -> 1.30x
-			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)15171, skAtkBuff, "Test143Gen" });
+			// 143c. General ATK Buff (11072) -> 1.30x
+			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)11072, skAtkBuff, "Test143Gen" });
 			double genMult = (double)getMultMi.Invoke(null, new object[] { part0, false, null });
-			Assert(Math.Abs(genMult - 1.30) < 1e-6, "143c: General ATK buff multiplier == 1.30 (actual=" + genMult + ")");
+			Assert(Math.Abs(genMult - 1.30) < 1e-6, "143c: 11072 general ATK buff multiplier == 1.30 (actual=" + genMult + ")");
 
 			long sumGen = 0;
 			for (int i = 0; i < 20; i++)
@@ -4572,20 +4577,27 @@ static partial class Phase4Tests
 				sumGen += BattleManager.CalcSkillDamage(p1.FullAtk, 40, Affinity.Normal, Affinity.Normal, false, genMult, false);
 			}
 
-			// 143d. Hot Fire Buff (11072) -> 1.80x physical (3 turns)
-			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)11072, skHotFire, "Test143Fire" });
+			// 143d. Fire Condense (15171) -> 2.00x (3 turns)
+			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)15171, skCondense, "Test143Condense" });
+			int condenseTurns = (int)part0.GetType().GetField("FireCondenseBuffTurns").GetValue(part0);
+			double condenseMult = (double)getMultMi.Invoke(null, new object[] { part0, false, null });
+			Assert(condenseTurns == 3 && Math.Abs(condenseMult - 2.00) < 1e-6,
+				"143d: 15171 FireCondenseBuffTurns==3 and multiplier==2.00 (turns=" + condenseTurns + ", mult=" + condenseMult + ")");
+
+			// 143e. Hot Fire Buff (15189) -> 3.00x (3 turns, overrides 15171 without stacking)
+			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)15189, skHotFire, "Test143Fire" });
 			int hotFireTurns = (int)part0.GetType().GetField("HotFireBuffTurns").GetValue(part0);
 			double hotFireMult = (double)getMultMi.Invoke(null, new object[] { part0, false, null });
-			Assert(hotFireTurns == 3 && Math.Abs(hotFireMult - 1.80) < 1e-6,
-				"143d: 11072 HotFireBuffTurns==3 and multiplier==1.80 (turns=" + hotFireTurns + ", mult=" + hotFireMult + ")");
+			Assert(hotFireTurns == 3 && Math.Abs(hotFireMult - 3.00) < 1e-6,
+				"143e: 15189 HotFireBuffTurns==3 and multiplier==3.00 (turns=" + hotFireTurns + ", mult=" + hotFireMult + ")");
 
 			long sumHotFire = 0;
 			for (int i = 0; i < 20; i++)
 			{
 				sumHotFire += BattleManager.CalcSkillDamage(p1.FullAtk, 40, Affinity.Normal, Affinity.Normal, false, hotFireMult, false);
 			}
-			Assert(sumHotFire > (long)(sumGen * 1.25),
-				"143e: Hot Fire physical damage (" + sumHotFire + ") significantly exceeds general ATK buff (" + sumGen + ")");
+			Assert(sumHotFire > (long)(sumGen * 2.0),
+				"143f: Hot Fire damage (" + sumHotFire + ") significantly exceeds general ATK buff (" + sumGen + ")");
 		}
 		finally
 		{
@@ -5168,12 +5180,12 @@ static partial class Phase4Tests
 			useItem(32001, hpPotSlot, p2X, p2Y);
 			Assert(p1.Inv[hpPotSlot].Ammt == 2, "179d: Normal HP potion NOT consumed on full-HP teammate (ammt=" + p1.Inv[hpPotSlot].Ammt + ")");
 
-			// 179e. Glaze 33042 (Fire) vs Wind mob (1.5x -> 675 dmg) & 33029 Scalding Rice Cake (half HP)
+			// 179e. Glaze 33042 (Fire) vs Wind mob (official 1.3x -> 585 dmg) & 33029 Scalding Rice Cake (half HP)
 			int hpBeforeGlaze = m0.CurHP; // 10000
 			useItem(33042, FindSlot(p1, 33042), m0.GridX, m0.GridY);
 			int glazeDmg = hpBeforeGlaze - m0.CurHP;
-			Assert(CountItem(p1, 33042) == 0 && glazeDmg == 675,
-				"179e: 33042 Fire Glaze dealt 1.5x elemental dmg to Wind mob (dmg=" + glazeDmg + ")");
+			Assert(CountItem(p1, 33042) == 0 && glazeDmg == 585,
+				"179e: 33042 Fire Glaze dealt 1.3x elemental dmg to Wind mob (dmg=" + glazeDmg + ")");
 
 			int hpBeforeScald = m0.CurHP; // 9325
 			useItem(33029, FindSlot(p1, 33029), m0.GridX, m0.GridY);
@@ -6067,7 +6079,7 @@ static partial class Phase4Tests
 			Assert(Math.Abs(BattleManager.CalcSkillDamageMultiplier(nanSk, 1, 1) - 1.15) < 1e-9,
 				"205c NaN/Infinity Power/Scale safely floors powerBonus at 0.15 (Lv.1 mult == 1.15)");
 
-			// 205d. Large AoE attenuation: 1..3 -> 1.0x, 4..5 -> 0.90x, 6+ -> 0.85x
+			// 205d. Official area-coeff attenuation: 1 -> 1.40/1.40, 2 -> 0.85/1.40, 3..4 -> 0.60/1.40, 5 -> 0.50/1.40, 6+ -> 0.45/1.40
 			SkillInfo aoeSk = new SkillInfo { SkillID = 65003, SpCost = 60, Power = 12.0, Scale = 1.0, EffectType = 2, TargetCount = 8 };
 			double t1 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 1);
 			double t2 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 2);
@@ -6076,9 +6088,10 @@ static partial class Phase4Tests
 			double t5 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 5);
 			double t6 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 6);
 			double t8 = BattleManager.CalcSkillDamageMultiplier(aoeSk, 5, 8);
-			Assert(Math.Abs(t1 - t2) < 1e-9 && Math.Abs(t1 - t3) < 1e-9, "205d Targets 1..3 keep 1.0x multiplier");
-			Assert(Math.Abs(t4 - t1 * 0.90) < 1e-9 && Math.Abs(t5 - t1 * 0.90) < 1e-9, "205d Targets 4..5 apply 0.90x attenuation");
-			Assert(Math.Abs(t6 - t1 * 0.85) < 1e-9 && Math.Abs(t8 - t1 * 0.85) < 1e-9, "205d Targets 6+ apply 0.85x attenuation");
+			Assert(Math.Abs(t2 - t1 * (0.85 / 1.40)) < 1e-9, "205d Target 2 applies 0.85/1.40 attenuation");
+			Assert(Math.Abs(t3 - t1 * (0.60 / 1.40)) < 1e-9 && Math.Abs(t4 - t1 * (0.60 / 1.40)) < 1e-9, "205d Targets 3..4 apply 0.60/1.40 attenuation");
+			Assert(Math.Abs(t5 - t1 * (0.50 / 1.40)) < 1e-9, "205d Target 5 applies 0.50/1.40 attenuation");
+			Assert(Math.Abs(t6 - t1 * (0.45 / 1.40)) < 1e-9 && Math.Abs(t8 - t1 * (0.45 / 1.40)) < 1e-9, "205d Targets 6+ apply 0.45/1.40 attenuation");
 
 			// 205e. In-battle BuildOffensiveAttackBlock: lockedPrimary (combo single target) keeps 1.0x vs 6-target AoE 0.85x
 			p1.CurMap = c.Map;
@@ -6140,6 +6153,303 @@ static partial class Phase4Tests
 			BattleManager.ForceClear(cid1);
 			p1.SetBaseStat((byte)28, prevStr);
 			p1.SetBaseStat((byte)29, prevInt);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T211_Battle_OfficialDamageFormulaAndRangedFixedDamage(Phase4Ctx c)
+	{
+		Console.WriteLine("[T211] Official WLO Battle Damage Formula, Ranged Fixed Damage, Priest Passive, Defend -70% & Fire 3-Buff Rules");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		ushort prevStr = p1.Str;
+		ushort prevInt = p1.Int;
+		PetData rangedPet = null;
+		try
+		{
+			BattleManager.ForceClear(cid1);
+
+			// 211a. Single-target physical ATK >= DEF vs ATK < DEF (0.179 break-defense margin)
+			bool critTmp;
+			long sumHighAtk = 0;
+			long sumLowAtk = 0;
+			const int samples = 40;
+			for (int i = 0; i < samples; i++)
+			{
+				// ATK=500, DEF=300 => 500*1.40 - 300*0.98 = 700 - 294 = 406 (±5)
+				sumHighAtk += BattleManager.CalcOfficialDamage(
+					500, 300, 100, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 1, 10001, false, RebornJob.none, RebornJob.none, false,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+				// ATK=300, DEF=500 => 300*1.40 - (300*0.98 + 200*0.179) = 420 - 329.8 = 90.2 (±5)
+				sumLowAtk += BattleManager.CalcOfficialDamage(
+					300, 500, 100, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 1, 10001, false, RebornJob.none, RebornJob.none, false,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+			}
+			double avgHighAtk = (double)sumHighAtk / (double)samples;
+			double avgLowAtk = (double)sumLowAtk / (double)samples;
+			Assert(avgHighAtk >= 398.0 && avgHighAtk <= 414.0,
+				"211a: Single phys ATK>=DEF expected ~406 (got " + avgHighAtk.ToString("0.0") + ")");
+			Assert(avgLowAtk >= 82.0 && avgLowAtk <= 98.0,
+				"211a: Single phys ATK<DEF (0.179 margin) expected ~90.2 (got " + avgLowAtk.ToString("0.0") + ")");
+
+			// 211b. Single-target magic uses max(DEF, MDEF), multi-target magic uses (DEF+MDEF)/2, plus 1/2/3/6 area coeffs
+			Assert(Math.Abs(BattleManager.GetOfficialAreaCoeff(1, 0) - 1.40) < 1e-9, "211b: AreaCoeff(1)=1.40");
+			Assert(Math.Abs(BattleManager.GetOfficialAreaCoeff(2, 0) - 0.85) < 1e-9, "211b: AreaCoeff(2)=0.85");
+			Assert(Math.Abs(BattleManager.GetOfficialAreaCoeff(3, 0) - 0.60) < 1e-9, "211b: AreaCoeff(3)=0.60");
+			Assert(Math.Abs(BattleManager.GetOfficialAreaCoeff(6, 0) - 0.45) < 1e-9, "211b: AreaCoeff(6)=0.45");
+			Assert(Math.Abs(BattleManager.GetOfficialAreaCoeff(3, 11041) - 0.515) < 1e-9, "211b: AreaCoeff(11041)=0.515");
+
+			long sumSingleMagDefHigh = 0;
+			long sumSingleMagBothHigh = 0;
+			long sumMulti2Mag = 0;
+			long sumMulti3Mag = 0;
+			long sumMulti6Mag = 0;
+			for (int i = 0; i < samples; i++)
+			{
+				// Single magic: DEF=400, MDEF=100 => max(400,100)=400 -> 600*1.40 - 400*0.98 = 448
+				sumSingleMagDefHigh += BattleManager.CalcOfficialDamage(
+					600, 400, 100, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 1, 11005, false, RebornJob.none, RebornJob.none, true,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+				// Single magic: DEF=100, MDEF=400 => max(100,400)=400 -> ~448
+				sumSingleMagBothHigh += BattleManager.CalcOfficialDamage(
+					600, 100, 400, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 1, 11005, false, RebornJob.none, RebornJob.none, true,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+				// 2-target magic: DEF=400, MDEF=100 => avg=250, area=0.85, defScale=0.85/1.40
+				sumMulti2Mag += BattleManager.CalcOfficialDamage(
+					600, 400, 100, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 2, 15094, false, RebornJob.none, RebornJob.none, true,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+				// 3-target magic: area=0.60
+				sumMulti3Mag += BattleManager.CalcOfficialDamage(
+					600, 400, 100, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 3, 15094, false, RebornJob.none, RebornJob.none, true,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+				// 6-target magic: area=0.45
+				sumMulti6Mag += BattleManager.CalcOfficialDamage(
+					600, 400, 100, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 6, 15094, false, RebornJob.none, RebornJob.none, true,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+			}
+			double avgSingleMag1 = (double)sumSingleMagDefHigh / (double)samples;
+			double avgSingleMag2 = (double)sumSingleMagBothHigh / (double)samples;
+			double avgMulti2 = (double)sumMulti2Mag / (double)samples;
+			double avgMulti3 = (double)sumMulti3Mag / (double)samples;
+			double avgMulti6 = (double)sumMulti6Mag / (double)samples;
+			Assert(avgSingleMag1 >= 440.0 && avgSingleMag1 <= 456.0 && Math.Abs(avgSingleMag1 - avgSingleMag2) <= 10.0,
+				"211b: Single magic uses max(DEF,MDEF) ~448 (def400=" + avgSingleMag1.ToString("0.0") + ", mdef400=" + avgSingleMag2.ToString("0.0") + ")");
+			Assert(avgSingleMag1 > avgMulti2 && avgMulti2 > avgMulti3 && avgMulti3 > avgMulti6,
+				"211b: Multi-target magic decays 1>2>3>6 (" + avgSingleMag1.ToString("0.0") + " > " + avgMulti2.ToString("0.0") + " > " + avgMulti3.ToString("0.0") + " > " + avgMulti6.ToString("0.0") + ")");
+
+			// 211c. Priest passive: MDEF * 0.5 added to effective physical DEF
+			long sumVsNone = 0;
+			long sumVsPriest = 0;
+			for (int i = 0; i < samples; i++)
+			{
+				// DEF=100, MDEF=400 => none effPhysDef=100 (dmg ~742), Priest effPhysDef=300 (dmg ~546 * 0.95 = ~519)
+				sumVsNone += BattleManager.CalcOfficialDamage(
+					600, 100, 400, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 1, 10001, false, RebornJob.none, RebornJob.none, false,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+				sumVsPriest += BattleManager.CalcOfficialDamage(
+					600, 100, 400, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 1, 10001, false, RebornJob.none, RebornJob.Priest, false,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+			}
+			double avgVsNone = (double)sumVsNone / (double)samples;
+			double avgVsPriest = (double)sumVsPriest / (double)samples;
+			Assert(avgVsNone - avgVsPriest > 180.0,
+				"211c: Priest MDEF*0.5 physical DEF passive lowers dmg by >180 (none=" + avgVsNone.ToString("0.0") + ", priest=" + avgVsPriest.ToString("0.0") + ")");
+
+			// 211d. Defend (-70%) reduces melee, while 20038 (450) & 13069 (420) fixed dmg fully penetrate Defend & DEF
+			long sumMeleeOpen = 0;
+			long sumMeleeDef = 0;
+			long sumRocketDef = 0;
+			long sumBowDef = 0;
+			int fixed20038 = BattleManager.CalcRangedWeaponFixedDamage(20038);
+			int fixed13069 = BattleManager.CalcRangedWeaponFixedDamage(13069);
+			for (int i = 0; i < samples; i++)
+			{
+				sumMeleeOpen += BattleManager.CalcOfficialDamage(
+					500, 100, 100, Affinity.Normal, Affinity.Normal, false,
+					0.0, 1.0, 1, 10002, false, RebornJob.none, RebornJob.none, false,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+				sumMeleeDef += BattleManager.CalcOfficialDamage(
+					500, 100, 100, Affinity.Normal, Affinity.Normal, true,
+					0.0, 1.0, 1, 10002, false, RebornJob.none, RebornJob.none, false,
+					0.0, 1.0, 0.0, 0.0, false, false, 0, out critTmp);
+				// Very high DEF=2000 + Defend=true + element disadvantage (Fire vs Water 0.7x): fixed dmg must still fully penetrate!
+				sumRocketDef += BattleManager.CalcOfficialDamage(
+					100, 2000, 2000, Affinity.Fire, Affinity.Water, true,
+					0.0, 1.0, 1, 10026, false, RebornJob.none, RebornJob.none, false,
+					0.0, 1.0, 0.0, 0.0, false, false, fixed20038, out critTmp);
+				sumBowDef += BattleManager.CalcOfficialDamage(
+					100, 2000, 2000, Affinity.Fire, Affinity.Water, true,
+					0.0, 1.0, 1, 10006, false, RebornJob.none, RebornJob.none, false,
+					0.0, 1.0, 0.0, 0.0, false, false, fixed13069, out critTmp);
+			}
+			double avgMeleeOpen = (double)sumMeleeOpen / (double)samples;
+			double avgMeleeDef = (double)sumMeleeDef / (double)samples;
+			double avgRocketDef = (double)sumRocketDef / (double)samples;
+			double avgBowDef = (double)sumBowDef / (double)samples;
+			double defendRatio = avgMeleeDef / avgMeleeOpen;
+			Assert(defendRatio >= 0.27 && defendRatio <= 0.33,
+				"211d: Defend reduces melee to ~30% (-70%) (ratio=" + defendRatio.ToString("0.###") + ", open=" + avgMeleeOpen.ToString("0.0") + ", def=" + avgMeleeDef.ToString("0.0") + ")");
+			Assert(avgRocketDef >= 445.0 && avgRocketDef <= 460.0,
+				"211d: 20038 Rocket 450 fixed dmg penetrates DEF & Defend (got " + avgRocketDef.ToString("0.0") + ")");
+			Assert(avgBowDef >= 415.0 && avgBowDef <= 430.0,
+				"211d: 13069 Bow 420 fixed dmg penetrates DEF & Defend (got " + avgBowDef.ToString("0.0") + ")");
+
+			// 211e. CalcRangedWeaponFixedDamage exact values & forge/socket invariance
+			Assert(BattleManager.CalcRangedWeaponFixedDamage(13041) == 130, "211e: 13041=130 (got " + BattleManager.CalcRangedWeaponFixedDamage(13041) + ")");
+			Assert(BattleManager.CalcRangedWeaponFixedDamage(13043) == 180, "211e: 13043=180 (got " + BattleManager.CalcRangedWeaponFixedDamage(13043) + ")");
+			Assert(fixed13069 == 420, "211e: 13069=420 (got " + fixed13069 + ")");
+			Assert(BattleManager.CalcRangedWeaponFixedDamage(13075) == 550, "211e: 13075=550 excluding MaxHP (got " + BattleManager.CalcRangedWeaponFixedDamage(13075) + ")");
+			Assert(BattleManager.CalcRangedWeaponFixedDamage(20031) == 100, "211e: 20031=100 (got " + BattleManager.CalcRangedWeaponFixedDamage(20031) + ")");
+			Assert(BattleManager.CalcRangedWeaponFixedDamage(20037) == 400, "211e: 20037=400 (got " + BattleManager.CalcRangedWeaponFixedDamage(20037) + ")");
+			Assert(fixed20038 == 450, "211e: 20038=450 (got " + fixed20038 + ")");
+			Assert(BattleManager.CalcRangedWeaponFixedDamage(20048) == 750, "211e: 20048=750 (got " + BattleManager.CalcRangedWeaponFixedDamage(20048) + ")");
+			Assert(BattleManager.CalcRangedWeaponFixedDamage(11031) == 0, "211e: 11031 melee=0 (got " + BattleManager.CalcRangedWeaponFixedDamage(11031) + ")");
+
+			PhxItemInfo info20038 = c.ItemDat.GetItemByID(20038);
+			Assert(info20038 != null && info20038.ItemID == 20038, "211e: Loaded 20038 from ItemDat");
+			Item forgedRocket = new Item();
+			forgedRocket.CopyFrom(info20038);
+			forgedRocket.Forge = 10;
+			forgedRocket.SocketID = 61022;
+			p1.Wear(3, forgedRocket);
+			Assert(BattleManager.CalcRangedWeaponFixedDamage(p1[(byte)3].ItemID) == 450,
+				"211e: Forge+10 and SocketID=61022 do not alter ranged fixed dmg (450)");
+			p1.unWear(3);
+
+			// 211f. Fire 3-buff verification (15189 HotFire 3.0x, 15171 FireCondense 2.0x, 11072 AtkBuff 1.3x)
+			p1.CurMap = c.Map;
+			p1.SetActivePet(0, false);
+			p1.FillHP(); p1.FillSP();
+			p1.SetBaseStat((byte)28, (ushort)120);
+			p1.SetBaseStat((byte)29, (ushort)120);
+			List<NpcInfo> fireMobs = new List<NpcInfo>();
+			fireMobs.Add(new NpcInfo { NpcID = 17944, Name = "OfficialDummy", Level = 10, HP = 50000, SP = 30, STR = 5, CON = 10, INT = 5, WIS = 5, AGI = 5 });
+			Assert(BattleManager.StartWildBattle(p1, fireMobs, 140), "211f: Started battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "211f: Retrieved session");
+			object sess = tArgs[1];
+			System.Collections.IList parts = (System.Collections.IList)sess.GetType().GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			MethodInfo execBuffMi = typeof(BattleManager).GetMethod("ExecuteAllyBuffSkill", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo getMultCoreMi = typeof(BattleManager).GetMethod("GetParticipantAtkBuffMultiplierCore", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(execBuffMi != null && getMultCoreMi != null, "211f: Found ExecuteAllyBuffSkill & GetParticipantAtkBuffMultiplierCore");
+
+			SkillInfo skHotFire = SkillDatLoader.Get(15189);
+			SkillInfo skCondense = SkillDatLoader.Get(15171);
+			SkillInfo skAtkBuff = SkillDatLoader.Get(11072);
+			SkillInfo skFireball = SkillDatLoader.Get(11005); // Magic skill
+			SkillInfo skArrowRain = SkillDatLoader.Get(11041); // Arrow Rain
+
+			// Apply 15171 Fire Condense only -> 2.0x for magic & melee, 1.0x for bow/rocket basic & 11041 arrow rain
+			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)15171, skCondense, "T211Cond" });
+			double condMagic = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, skFireball, (ushort)11005, (ushort)0 });
+			double condMelee = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, null, (ushort)10002, (ushort)0 });
+			double condBow = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, null, (ushort)10006, (ushort)13069 });
+			double condRocket = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, null, (ushort)10026, (ushort)20038 });
+			double condArrowRain = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, skArrowRain, (ushort)11041, (ushort)13069 });
+			Assert(Math.Abs(condMagic - 2.0) < 1e-6 && Math.Abs(condMelee - 2.0) < 1e-6,
+				"211f: 15171 Fire Condense applies 2.0x to magic (" + condMagic + ") and melee (" + condMelee + ")");
+			Assert(Math.Abs(condBow - 1.0) < 1e-6 && Math.Abs(condRocket - 1.0) < 1e-6 && Math.Abs(condArrowRain - 1.0) < 1e-6,
+				"211f: 15171 Fire Condense excludes bow/rocket/arrow-rain (" + condBow + "/" + condRocket + "/" + condArrowRain + ")");
+
+			// Apply 15189 Hot Fire on top of 15171 -> 3.0x (no stacking) for magic & melee, still 1.0x for bow/rocket/arrow-rain
+			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)15189, skHotFire, "T211Hot" });
+			double hotMagic = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, skFireball, (ushort)11005, (ushort)0 });
+			double hotMelee = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, null, (ushort)10002, (ushort)0 });
+			double hotBow = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, null, (ushort)10006, (ushort)13069 });
+			double hotArrowRain = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, skArrowRain, (ushort)11041, (ushort)13069 });
+			Assert(Math.Abs(hotMagic - 3.0) < 1e-6 && Math.Abs(hotMelee - 3.0) < 1e-6,
+				"211f: 15189 Hot Fire applies 3.0x (non-stacking) to magic (" + hotMagic + ") and melee (" + hotMelee + ")");
+			Assert(Math.Abs(hotBow - 1.0) < 1e-6 && Math.Abs(hotArrowRain - 1.0) < 1e-6,
+				"211f: 15189 Hot Fire excludes bow (" + hotBow + ") and arrow-rain (" + hotArrowRain + ")");
+
+			// Apply 11072 General ATK Buff -> bow/rocket/arrow-rain now receive 1.30x
+			execBuffMi.Invoke(null, new object[] { sess, part0, false, (byte)4, (byte)2, (ushort)11072, skAtkBuff, "T211Atk" });
+			double atkBow = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, null, (ushort)10006, (ushort)13069 });
+			double atkRocket = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, null, (ushort)10026, (ushort)20038 });
+			double atkArrowRain = (double)getMultCoreMi.Invoke(null, new object[] { part0, false, skArrowRain, (ushort)11041, (ushort)13069 });
+			Assert(Math.Abs(atkBow - 1.30) < 1e-6 && Math.Abs(atkRocket - 1.30) < 1e-6 && Math.Abs(atkArrowRain - 1.30) < 1e-6,
+				"211f: 11072 applies 1.30x to bow (" + atkBow + "), rocket (" + atkRocket + ") and arrow-rain (" + atkArrowRain + ")");
+
+			// 211g. Pet equipping ranged weapon 20048 (750 fixed dmg) applies fixed dmg & scales with crit
+			BattleManager.ForceClear(cid1);
+			rangedPet = PetHelper.CreateByNpcId(14162);
+			Assert(rangedPet != null, "211g: Created test pet 14162");
+			rangedPet.SetEquip(3, 20048, 0, 0, 0, 0, 0);
+			rangedPet.RecalcEquipBonuses(c.ItemDat);
+			rangedPet.CurHP = rangedPet.FullHP;
+			rangedPet.CurSP = rangedPet.FullSP;
+			Assert(p1.AddPet(rangedPet, false), "211g: Added test pet 14162");
+			p1.SetActivePet(rangedPet.Slot, false);
+
+			List<NpcInfo> tankMobs = new List<NpcInfo>();
+			tankMobs.Add(new NpcInfo { NpcID = 17945, Name = "HighDefTank", Level = 100, HP = 50000, SP = 30, STR = 5, CON = 2000, INT = 5, WIS = 2000, AGI = 5 });
+			Assert(BattleManager.StartWildBattle(p1, tankMobs, 140), "211g: Started pet ranged battle");
+			object[] tArgs2 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs2) && tArgs2[1] != null, "211g: Retrieved pet battle session");
+			object sess2 = tArgs2[1];
+			System.Collections.IList parts2 = (System.Collections.IList)sess2.GetType().GetField("Participants").GetValue(sess2);
+			object part20 = parts2[0];
+			System.Collections.IList mobs2 = (System.Collections.IList)sess2.GetType().GetField("Mobs").GetValue(sess2);
+			Game.Battle.MobFighter tankMob = (Game.Battle.MobFighter)mobs2[0];
+
+			Type ptType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			object petTurn = Activator.CreateInstance(ptType);
+			ptType.GetField("ActorIndex").SetValue(petTurn, -1);
+			ptType.GetField("ParticipantIndex").SetValue(petTurn, 0);
+			ptType.GetField("DstX").SetValue(petTurn, tankMob.GridX);
+			ptType.GetField("DstY").SetValue(petTurn, tankMob.GridY);
+			ptType.GetField("SkillId").SetValue(petTurn, BattleManager.ResolvePetBasicAttackSkill(rangedPet));
+
+			MethodInfo execPetMi = typeof(BattleManager).GetMethod("ExecuteParticipantPetTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			int hpBeforePetHit = tankMob.CurHP;
+			execPetMi.Invoke(null, new object[] { sess2, part20, rangedPet, petTurn });
+			int petHitDmg = hpBeforePetHit - tankMob.CurHP;
+			Assert(petHitDmg >= 745,
+				"211g: Pet with 20048 dealt >=745 ranged fixed dmg through high DEF (got " + petHitDmg + ")");
+
+			// Verify ranged fixed damage also multiplies on crit (e.g. 2.0x crit on 750 fixed -> ~1500)
+			int critHitCount = 0;
+			long critHitSum = 0;
+			int normHitCount = 0;
+			long normHitSum = 0;
+			for (int i = 0; i < 120; i++)
+			{
+				bool isC;
+				int d = BattleManager.CalcOfficialDamage(
+					100, 3000, 3000, Affinity.Normal, Affinity.Normal, true,
+					0.0, 1.0, 1, 10007, false, RebornJob.none, RebornJob.none, false,
+					0.50, 2.0, 0.0, 0.0, false, false, 750, out isC);
+				if (isC) { critHitCount++; critHitSum += d; }
+				else { normHitCount++; normHitSum += d; }
+			}
+			Assert(critHitCount > 0 && normHitCount > 0, "211g: Ranged 50% crit produced both crit & non-crit");
+			double rangedCritAvg = (double)critHitSum / (double)critHitCount;
+			double rangedNormAvg = (double)normHitSum / (double)normHitCount;
+			Assert(rangedCritAvg >= 1480.0 && rangedNormAvg >= 740.0 && rangedNormAvg <= 765.0,
+				"211g: Ranged 750 fixed dmg doubles on 2.0x crit (critAvg=" + rangedCritAvg.ToString("0.0") + ", normAvg=" + rangedNormAvg.ToString("0.0") + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.unWear(3);
+			p1.SetBaseStat((byte)28, prevStr);
+			p1.SetBaseStat((byte)29, prevInt);
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
 			DrainOutgoingPackets(p1);
 		}
 	}

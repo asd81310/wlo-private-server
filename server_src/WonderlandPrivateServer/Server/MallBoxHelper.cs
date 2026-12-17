@@ -635,6 +635,25 @@ namespace Server
 					new WeightedReward(33043, 1, 2500)  // 風琉璃
 				}
 			},
+			// 34078 糖果袋 (AC 23, 74)
+			{ 34078, new WeightedReward[]
+				{
+					new WeightedReward(33054, 1, 3000), // 好孩子棒棒糖
+					new WeightedReward(34121, 1, 2500), // 超滿足果凍
+					new WeightedReward(34119, 1, 2500), // 點頭果凍
+					new WeightedReward(34120, 1, 2000)  // 乖乖果凍
+				}
+			},
+			// 34059 轉蛋 (AC 62, 34)
+			{ 34059, new WeightedReward[]
+				{
+					new WeightedReward(34146, 1, 2500), // 2倍經驗聖水
+					new WeightedReward(34101, 1, 2500), // 金菩薩卷
+					new WeightedReward(34137, 1, 2000), // 遺忘寵卷
+					new WeightedReward(34105, 1, 1500), // 萬用接著劑
+					new WeightedReward(34269, 1, 1500)  // 潛能激發丸
+				}
+			},
 			// 34193 聖水福袋
 			{ 34193, new WeightedReward[]
 				{
@@ -2673,7 +2692,7 @@ namespace Server
 				return false;
 			}
 			InvItem src = r.Inv[slot];
-			if (src == null || (src.ItemID != 34163 && src.ItemID != 34169) || src.Ammt == 0)
+			if (src == null || (src.ItemID != 34163 && src.ItemID != 34169 && src.ItemID != 34332) || src.Ammt == 0)
 			{
 				return false;
 			}
@@ -2689,7 +2708,7 @@ namespace Server
 				return true;
 			}
 			ushort itemId = src.ItemID;
-			if (itemId == 34169)
+			if (itemId == 34169 || itemId == 34332)
 			{
 				InvItem remScroll = r.Inv.RemoveItem(slot, 1, true);
 				if (remScroll == null || remScroll.Ammt == 0)
@@ -3053,6 +3072,7 @@ namespace Server
 				}
 				ushort nextType = tentTypes[nextIdx];
 				r.Tent.TentType = nextType;
+				if (Tent.OnTentDirty != null && r.CharID > 0) { try { Tent.OnTentDirty(r.CharID, r.Tent); } catch { } }
 				r.Send(Tools.FromFormat("bb", 23, 15));
 				SendChatNotice(r, string.Format("[小屋] 使用 造型黏土，帳篷外觀已變更為「{0}」(#{1})，下次開啟帳篷時生效！",
 					tentNames[nextIdx], nextType));

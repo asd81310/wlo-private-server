@@ -51,6 +51,18 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private static void SendBagUnlock(Player p)
+		{
+			if (p == null) return;
+			try
+			{
+				p.Send(Tools.FromFormat("bb", 23, 15));
+			}
+			catch
+			{
+			}
+		}
+
 		private static void MarkPlayerDirty(Player r)
 		{
 			if (r != null && Player.OnPlayerDirty != null && r.CharID > 0)
@@ -203,21 +215,27 @@ namespace Wonderland_Private_Server.ActionCodes
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
+			bool isBagSub = false;
 			try
 			{
-				if (r.IsInActiveBattle() || r.IsInActiveTrade() || (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))))
-				{
-					SendUnlock(r);
-					return;
-				}
 				if (p.GetPtr() + 1 > p.Count)
 				{
 					SendUnlock(r);
 					return;
 				}
 				byte sub = p.Unpack8();
+				isBagSub = (sub == 34 || sub == 50);
+				if (r.IsInActiveBattle() || r.IsInActiveTrade() || (r.CharID > 0 && (BattleManager.IsInBattle(r.CharID) || TradeManager.IsInTrade(r.CharID))))
+				{
+					if (isBagSub)
+					{
+						SendBagUnlock(r);
+					}
+					SendUnlock(r);
+					return;
+				}
 				Tent tent = (r.CurMap as Tent) ?? r.Tent;
-				if (tent == null)
+				if (tent == null && !isBagSub)
 				{
 					SendUnlock(r);
 					return;
@@ -1333,6 +1351,45 @@ namespace Wonderland_Private_Server.ActionCodes
 					}
 					break;
 				}
+				case 34:
+				{
+					// C->S 62, 34 (0x22): 34059 轉蛋 / 34194/34200/34515/34516 包裝盒／包裝箱: bagSlot(1)
+					if (r.Inv == null || p.GetPtr() + 1 > p.Count)
+					{
+						SendBagUnlock(r);
+						SendUnlock(r);
+						return;
+					}
+					byte bagSlot = ResolveBagSlot(r, p.Unpack8());
+					InvItem it = (bagSlot >= 1 && bagSlot <= 50) ? r.Inv[bagSlot] : null;
+					if (it != null && it.ItemID == 34059 && it.Ammt > 0)
+					{
+						if (!MallBoxHelper.TryOpenBox(r, bagSlot, 34059, false))
+						{
+							SendBagUnlock(r);
+						}
+						SendUnlock(r);
+						return;
+					}
+					if (it != null && it.Ammt > 0 &&
+						(it.ItemID == 34194 || it.ItemID == 34200 || it.ItemID == 34515 || it.ItemID == 34516))
+					{
+						SendNotice(r, "[包裝盒] 目前單機版本不支援道具打包交易，未消耗包裝盒");
+						SendBagUnlock(r);
+						SendUnlock(r);
+						return;
+					}
+					SendBagUnlock(r);
+					SendUnlock(r);
+					break;
+				}
+				case 50:
+				{
+					// C->S 62, 50 (0x32): 34106 超級手提包 — safe bag unlock
+					SendBagUnlock(r);
+					SendUnlock(r);
+					break;
+				}
 				case 51:
 				{
 					// C->S 62, 51 (0x33): Open Garage (39069) UI: furnSlot(2 LE) -> S->C 62, 51, 2 (unlock all 4 slots)
@@ -1447,6 +1504,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			catch
 			{
+				if (isBagSub)
+				{
+					SendBagUnlock(r);
+				}
 				SendUnlock(r);
 			}
 		}
