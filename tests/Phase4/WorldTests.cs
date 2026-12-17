@@ -3226,4 +3226,156 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T207_World_AC40HotkeysPersistenceAndAC104AC183Guards(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 207] AC 40 Hotkeys Persistence & Login Restore + AC 104 / AC 183 Solo Guards");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+
+		Wonderland_Private_Server.ActionCodes.AC40 ac40 = new Wonderland_Private_Server.ActionCodes.AC40();
+		Wonderland_Private_Server.ActionCodes.AC104 ac104 = new Wonderland_Private_Server.ActionCodes.AC104();
+		Wonderland_Private_Server.ActionCodes.AC183 ac183 = new Wonderland_Private_Server.ActionCodes.AC183();
+
+		Assert(ac40.ID == 40, "207a AC40.ID == 40");
+		Assert(ac104.ID == 104, "207a AC104.ID == 104");
+		Assert(ac183.ID == 183, "207a AC183.ID == 183");
+
+		try
+		{
+			Wonderland_Private_Server.ActionCodes.AC40.CleanupPlayer(cid1);
+			cdb.DeleteCharState(cid1, Wonderland_Private_Server.ActionCodes.AC40.StateKeyHotkeys);
+			DrainOutgoingPackets(p1);
+
+			// Helper: send C->S 40, 1, kind(1), id(2 LE), page(1), slot(1)
+			Action<byte, ushort, byte, byte> sendHotkey = delegate(byte kind, ushort id, byte page, byte slot)
+			{
+				byte[] raw = new byte[]
+				{
+					244, 68, 7, 0,
+					40, 1,
+					kind,
+					(byte)(id & 0xFF),
+					(byte)((id >> 8) & 0xFF),
+					page,
+					slot
+				};
+				RecievePacket rp = new RecievePacket(raw);
+				rp.Unpack8();
+				ac40.ProcessPkt(p1, rp);
+			};
+
+			// 1. Write item (kind=1) and skills (kind=2) to different (page, slot), overwrite same slot, clear with id=0
+			sendHotkey(1, 32162, 1, 3);  // item 32162 at (1, 3)
+			sendHotkey(2, 11001, 1, 1);  // skill 11001 at (1, 1)
+			sendHotkey(2, 0x1234, 2, 8); // skill 0x1234 (4660) at (2, 8)
+			sendHotkey(1, 34001, 1, 3);  // overwrite (1, 3) -> item 34001
+			sendHotkey(2, 0, 1, 1);      // clear (1, 1) via id=0
+
+			// Out-of-bounds and truncated payloads must be ignored safely
+			sendHotkey(1, 32162, 0, 1);  // page=0 out of range
+			sendHotkey(1, 32162, 11, 1); // page=11 out of range
+			sendHotkey(1, 32162, 1, 0);  // slot=0 out of range
+			sendHotkey(1, 32162, 1, 9);  // slot=9 out of range
+			sendHotkey(9, 32162, 1, 2);  // kind=9 out of range
+			{
+				RecievePacket shortRp = new RecievePacket(new byte[] { 244, 68, 4, 0, 40, 1, 1, 10 });
+				shortRp.Unpack8();
+				ac40.ProcessPkt(p1, shortRp);
+			}
+
+			// 2. Verify charstate("hotkeys") persisted in DB, clear cache, reload, and verify exact S->C 40,1 bytes
+			Dictionary<string, string> dbStates = cdb.LoadCharStates(cid1);
+			string rawState;
+			Assert(dbStates.TryGetValue(Wonderland_Private_Server.ActionCodes.AC40.StateKeyHotkeys, out rawState)
+				&& rawState == "1:34001:1:3;2:4660:2:8",
+				"207b DB charstate(hotkeys) persisted exact sorted entries: " + rawState);
+
+			Wonderland_Private_Server.ActionCodes.AC40.CleanupPlayer(cid1);
+			Assert(!Wonderland_Private_Server.ActionCodes.AC40.HasCachedHotkeys(cid1),
+				"207b CleanupPlayer cleared in-memory hotkey cache");
+
+			Wonderland_Private_Server.ActionCodes.AC40.ReloadPlayerStateFromDb(cid1);
+			SendPacket builtPkt = Wonderland_Private_Server.ActionCodes.AC40.BuildHotkeysPacket(cid1);
+			Assert(builtPkt != null && builtPkt.Buffer != null && builtPkt.Buffer.Length == 16,
+				"207c BuildHotkeysPacket length == 16 (4B hdr + 2B AC/sub + 2*5B entries)");
+
+			DrainOutgoingPackets(p1);
+			Wonderland_Private_Server.ActionCodes.AC40.SendHotkeysOnLogin(p1);
+			List<byte[]> hkOut = DrainOutgoingPackets(p1);
+			Assert(hkOut.Count == 1, "207c SendHotkeysOnLogin queued exactly 1 packet");
+			byte[] b = hkOut[0];
+			Assert(b.Length == 16 && b[4] == 40 && b[5] == 1, "207c Packet header is AC 40,1");
+			// Entry 0: kind=1, id=34001 (0x84D1 -> D1 84 LE), page=1, slot=3
+			Assert(b[6] == 1 && b[7] == 0xD1 && b[8] == 0x84 && b[9] == 1 && b[10] == 3,
+				"207c Entry 0 exact bytes (kind=1, id=34001 LE, page=1, slot=3)");
+			// Entry 1: kind=2, id=0x1234 (34 12 LE), page=2, slot=8
+			Assert(b[11] == 2 && b[12] == 0x34 && b[13] == 0x12 && b[14] == 2 && b[15] == 8,
+				"207c Entry 1 exact bytes (kind=2, id=0x1234 LE, page=2, slot=8)");
+
+			// RestoreCharStates with empty dict clears old cache and SendHotkeysOnLogin emits nothing
+			Wonderland_Private_Server.ActionCodes.AC40.RestoreCharStates(cid1, new Dictionary<string, string>());
+			Assert(Wonderland_Private_Server.ActionCodes.AC40.BuildHotkeysPacket(cid1) == null,
+				"207d RestoreCharStates(empty) cleared old cache and returned null packet");
+			DrainOutgoingPackets(p1);
+			Wonderland_Private_Server.ActionCodes.AC40.SendHotkeysOnLogin(p1);
+			Assert(DrainOutgoingPackets(p1).Count == 0,
+				"207d SendHotkeysOnLogin sends no packet when character has 0 hotkeys");
+
+			// 3. AC 104 guards: 104,1 -> 104,1,1,0,0; 104,2 -> NO 104,2 emitted
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp104_1 = new RecievePacket(new byte[] { 244, 68, 2, 0, 104, 1 });
+				rp104_1.Unpack8();
+				ac104.ProcessPkt(p1, rp104_1);
+			}
+			List<byte[]> out104_1 = DrainOutgoingPackets(p1);
+			bool saw104Empty = out104_1.Exists(delegate(byte[] pk)
+			{
+				return pk.Length == 9 && pk[4] == 104 && pk[5] == 1 && pk[6] == 1 && pk[7] == 0 && pk[8] == 0;
+			});
+			Assert(saw104Empty, "207e AC 104,1 replied exact empty reward list 104,1,1,0,0");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp104_2 = new RecievePacket(new byte[] { 244, 68, 2, 0, 104, 2 });
+				rp104_2.Unpack8();
+				ac104.ProcessPkt(p1, rp104_2);
+			}
+			List<byte[]> out104_2 = DrainOutgoingPackets(p1);
+			bool saw104_2 = out104_2.Exists(delegate(byte[] pk) { return pk.Length >= 6 && pk[4] == 104 && pk[5] == 2; });
+			bool saw104_2Notice = out104_2.Exists(delegate(byte[] pk) { return pk.Length >= 6 && pk[4] == 2 && pk[5] == 2; });
+			Assert(!saw104_2 && saw104_2Notice, "207e AC 104,2 did NOT emit S->C 104,2 and sent system chat notice");
+
+			// 4. AC 183 guards: 183,1 -> 183,29 unlock; 183,9 -> silent
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp183_1 = new RecievePacket(new byte[] { 244, 68, 6, 0, 183, 1, 1, 0, 0, 0 });
+				rp183_1.Unpack8();
+				ac183.ProcessPkt(p1, rp183_1);
+			}
+			List<byte[]> out183_1 = DrainOutgoingPackets(p1);
+			bool saw183Unlock = out183_1.Exists(delegate(byte[] pk)
+			{
+				return pk.Length == 6 && pk[4] == 183 && pk[5] == 29;
+			});
+			Assert(saw183Unlock, "207f AC 183,1 replied S->C 183,29 matchmaking unlock");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp183_9 = new RecievePacket(new byte[] { 244, 68, 2, 0, 183, 9 });
+				rp183_9.Unpack8();
+				ac183.ProcessPkt(p1, rp183_9);
+			}
+			List<byte[]> out183_9 = DrainOutgoingPackets(p1);
+			Assert(out183_9.Count == 0, "207f AC 183,9 silently consumed with 0 outgoing packets");
+		}
+		finally
+		{
+			Wonderland_Private_Server.ActionCodes.AC40.CleanupPlayer(cid1);
+			cdb.DeleteCharState(cid1, Wonderland_Private_Server.ActionCodes.AC40.StateKeyHotkeys);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

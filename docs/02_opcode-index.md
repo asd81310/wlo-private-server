@@ -37,7 +37,7 @@
 | **32** | `0x20` | C↔S | 表情動作（`2`表情、`3`姿勢/坐下） | `0x006de117` | `0x006c4edb` | `ActionCodes/AC32.cs` |
 | **34** | `0x22` | C↔S | **商城／點數餘額與目錄同步請求**（C→S `sub 1`：開啟商城／遊樂場機台前查詢，伺服端回覆 `AC 35,4` ＋ `AC 75,1/3/9`；另含 `sub 2`；**非載具上下車**，載具上下車為 `AC 15`） | `0x006de3d8` | `0x006c53a6` | `ActionCodes/AC34.cs`、`AC75.cs` |
 | **35** | `0x23` | C↔S | 創角/選角/登入流程控制（`2`登入完成確認） | `0x006de498` | `0x006c54c1` | `Network.ActionCodes/AC35.cs` |
-| **40** | `0x28` | C↔S | **快捷鍵列 F1～F8（道具／技能綁定與登入還原）**（C→S `40, 1, kind(1), id(2 LE), page(1), slot(1)`：`kind=1`道具/`2`技能；S→C `40, 1, [kind(1), id(2 LE), page(1), slot(1)]*N` → `RE_00673f5c`） | `0x006e0494` | `0x006c6f52` | 待實作 `ActionCodes/AC40.cs` |
+| **40** | `0x28` | C↔S | **快捷鍵列 F1～F8（道具／技能綁定與登入還原）**（C→S `40, 1, kind(1), id(2 LE), page(1), slot(1)`：`kind=1`道具/`2`技能；S→C `40, 1, [kind(1), id(2 LE), page(1), slot(1)]*N` → `RE_00673f5c`） | `0x006e0494` | `0x006c6f52` | `ActionCodes/AC40.cs`、`WorldServer.cs` |
 | **50** | `0x32` | C↔S | **戰鬥指令與演出**（C→S：玩家/寵物出招；S→C：`1`單人或合擊多區塊行動封包 `BuildComboActionPacket`、`6`回合切換） | `0x006e0b68` | `0x006c7b8d` | `ActionCodes/AC50.cs`、`BattleManager.cs` |
 | **57** | `0x39` | C↔S | **遊樂場小遊戲開關**（S→C `1`開啟小遊戲視窗 `57,1,type,param(2),flag`、`2`關閉；C→S `1,0` / `2`關閉小遊戲並發送 `20,8`） | `0x006e0ebe` | `0x006c8316` | `ActionCodes/AC57.cs`、`QuestEventEngine.cs` |
 | **62** | `0x3e` | C↔S | 帳篷家具擺設/移動/收納/地板牆壁樣式/置物櫃/寵物家具/車庫與展示台/點唱機 BGM（`sub 1..9, 12, 14, 15, 19, 20, 41..44, 47..49, 51, 52, 55, 61`；S→C `50, 54, 55, 57, 59`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Tent.cs` |
@@ -51,8 +51,8 @@
 | **89** | `0x59` | C↔S | **登入/活動通知封包**（C→S `0, param(4)` 登入固定送 `59 00 5f 00 00 00`、另有 `sub 1`；S→C 僅處理 `1, 1, val(4)` 聊天訊息+頭頂氣泡，無輸入鎖，單機靜默消費） | `0x006e305b` | `0x006d069c` | `ActionCodes/AC89.cs` |
 | **91** | `0x5b` | C↔S | **福袋內容右鍵預覽**（C→S `1, bagItemId(2), cachedVer(1)`；S→C `2, bagItemId(2), version(1), [itemId(2), qty(1)]*N` → `RE_0058474c`） | `0x006e3153` | `0x006d088e` | `ActionCodes/AC91.cs`、`MallBoxHelper.cs` |
 | **92** | `0x5c` | C↔S | **客戶端布林旗標同步**（C→S 固定 2B `[92, flag(0\|1)]` 對應 `Player+0x2164`，登入送 `5c 01` 無等待鎖；S→C 轉交 `[0x008b45bc]->0x008406e4` 未反編譯，單機靜默消費） | `0x006e3167` | `0x006d095e` | `ActionCodes/AC92.cs` |
-| **104** | `0x68` | C↔S | **活動領獎清單／網頁儲值跳轉**（C→S `104, 1` 查詢獎勵、`104, 2` 開啟外部儲值頁；S→C `104, 1, 1, flag(1), count(1), [itemId(2 LE), qty(1)]*N` → `RE_0054a3c8`；`104, 2` 呼叫 `ShellExecuteA("http://rhodestory.com/pay...")`；單機安全消費） | `0x006e317b` | `0x006d09b5` | 待實作 `ActionCodes/AC104.cs` |
-| **183** | `0xb7` | C↔S | **跨服／PVP 自動搓合配對**（C→S `1/2, charId(4)` 報名/取消、`7/8/9` 刷新查詢、`11/12/17` 配對操作；S→C `183, 29 (0x1d)` 顯示「伺服器忙碌中, 請稍候再試」並清除客戶端配對鎖 `0x00547794/774/784`） | `0x006e3211` | `0x006d0b27` | 待實作 `ActionCodes/AC183.cs` |
+| **104** | `0x68` | C↔S | **活動領獎清單／網頁儲值跳轉**（C→S `104, 1` 查詢獎勵、`104, 2` 開啟外部儲值頁；S→C `104, 1, 1, flag(1), count(1), [itemId(2 LE), qty(1)]*N` → `RE_0054a3c8`；`104, 2` 呼叫 `ShellExecuteA("http://rhodestory.com/pay...")`；單機安全消費） | `0x006e317b` | `0x006d09b5` | `ActionCodes/AC104.cs` |
+| **183** | `0xb7` | C↔S | **跨服／PVP 自動搓合配對**（C→S `1/2, charId(4)` 報名/取消、`7/8/9` 刷新查詢、`11/12/17` 配對操作；S→C `183, 29 (0x1d)` 顯示「伺服器忙碌中, 請稍候再試」並清除客戶端配對鎖 `0x00547794/774/784`） | `0x006e3211` | `0x006d0b27` | `ActionCodes/AC183.cs` |
 | **195** | `0xc3` | S→C | 登入驗證初始封包 | - | - | `Network.ActionCodes/AC195.cs` |
 
 ---

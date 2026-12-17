@@ -28,6 +28,8 @@ public class Phase4Ctx
 		QuestEventEngine.ClearPlayerState(Cid2);
 		MallBoxHelper.ClearPlayerState(Cid1);
 		MallBoxHelper.ClearPlayerState(Cid2);
+		Wonderland_Private_Server.ActionCodes.AC40.CleanupPlayer(Cid1);
+		Wonderland_Private_Server.ActionCodes.AC40.CleanupPlayer(Cid2);
 		P1 = TestEnv.CreateTestPlayer(Cid1, "TestLeader", ItemDat);
 		P2 = TestEnv.CreateTestPlayer(Cid2, "TestMate", ItemDat);
 		Map = new GameMap();
@@ -49,6 +51,8 @@ public class Phase4Ctx
 		QuestEventEngine.ClearPlayerState(Cid2);
 		MallBoxHelper.ClearPlayerState(Cid1);
 		MallBoxHelper.ClearPlayerState(Cid2);
+		Wonderland_Private_Server.ActionCodes.AC40.CleanupPlayer(Cid1);
+		Wonderland_Private_Server.ActionCodes.AC40.CleanupPlayer(Cid2);
 		TestEnv.CleanupAll(Cdb, Cid1);
 		TestEnv.CleanupAll(Cdb, Cid2);
 		P1 = null;

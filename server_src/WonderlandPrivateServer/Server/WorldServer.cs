@@ -494,7 +494,11 @@ namespace Server
 			src.Send(src2);
 			if (cGlobal.gCharacterDataBase != null) cGlobal.gCharacterDataBase.FlushAndReplaceOnline(src, CleanupEvictedPlayer);
 			if (cGlobal.gGameDataBase != null) cGlobal.gGameDataBase.LoadFinalData(src);
-			if (Player.OnCharStatesLoaded == null && src != null && src.CharID > 0) MallBoxHelper.ReloadPlayerStateFromDb(src.CharID);
+			if (Player.OnCharStatesLoaded == null && src != null && src.CharID > 0)
+			{
+				MallBoxHelper.ReloadPlayerStateFromDb(src.CharID);
+				AC40.ReloadPlayerStateFromDb(src.CharID);
+			}
 			if (src.SkillCount == 0 && DataFiles.SkillDatLoader.Loaded)
 			{
 				ushort[] starters = DataFiles.SkillDatLoader.GetStarterSkills(src.Element);
@@ -587,6 +591,8 @@ namespace Server
 				1, 91, 2, 1, 189, 2, 2, 190, 2, 1,
 				191, 2, 1
 			}));
+			// AC 40,1 hotbar restore MUST be sent after skills (5,3), pets, inventory (23,5), and equipment (23,11).
+			try { AC40.SendHotkeysOnLogin(src); } catch { }
 			src.Send(Tools.FromFormat("bbdddd", 35, 4, (uint)Math.Max(0, im), 0u, 0u, 0u));
 			src.Send(Tools.FromFormat("bbbbbb", 90, 1, 0, 2, 2, 3));
 			src.Send(Tools.FromFormat("bb", 5, 4));
@@ -634,6 +640,7 @@ namespace Server
 			try { if (charId > 0) RemoteControlManager.ClearPlayer(charId); } catch { }
 			try { if (charId > 0) AC31.CleanupPlayer(charId); } catch { }
 			try { if (charId > 0) AC32.CleanupPlayer(charId); } catch { }
+			try { if (charId > 0) AC40.CleanupPlayer(charId); } catch { }
 			try { if (charId > 0) AC80.CleanupPlayer(charId); } catch { }
 			try { if (charId > 0) PartyManager.OnPlayerDisconnect(charId); } catch { }
 			try { if (charId > 0) TradeManager.OnPlayerDisconnect(charId); } catch { }
