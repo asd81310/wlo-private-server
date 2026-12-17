@@ -2156,6 +2156,7 @@ namespace Server
 			public int Buy;
 			public string Stats;
 			public string Desc;
+			public string SetBonus;
 			public string PlusVariants;
 			public string Sources;
 			public string SearchText;
@@ -2298,11 +2299,17 @@ namespace Server
 						e.Buy = GetInt(obj, "buy", 0);
 						e.Stats = GetString(obj, "stats", "");
 						e.Desc = GetString(obj, "desc", "");
+						string setSummary = (e.Id > 0 && e.Id <= ushort.MaxValue) ? Game.Code.EquipmentSetHelper.GetSetSummaryForItem((ushort)e.Id) : "";
+						e.SetBonus = setSummary;
+						if (!string.IsNullOrEmpty(setSummary))
+						{
+							e.Desc = string.IsNullOrEmpty(e.Desc) ? setSummary : (e.Desc + " ｜ " + setSummary);
+						}
 						e.PlusVariants = GetString(obj, "plusVariants", "");
 						e.Sources = BuildWikiItemSources(obj);
 						e.SearchText = e.Id.ToString(global::System.Globalization.CultureInfo.InvariantCulture) + " " +
 							(e.Name ?? "") + " " + (e.Stats ?? "") + " " + (e.Desc ?? "") + " " +
-							(e.PlusVariants ?? "") + " " + (e.Sources ?? "");
+							(e.SetBonus ?? "") + " " + (e.PlusVariants ?? "") + " " + (e.Sources ?? "");
 						list.Add(e);
 					}
 				}
@@ -2778,6 +2785,7 @@ namespace Server
 				AppendKV(sb, "buy", it.Buy, false);
 				AppendKVStr(sb, "stats", it.Stats, false);
 				AppendKVStr(sb, "desc", it.Desc, false);
+				AppendKVStr(sb, "setBonus", it.SetBonus, false);
 				AppendKVStr(sb, "plusVariants", it.PlusVariants, false);
 				AppendKVStr(sb, "sources", it.Sources, false);
 				sb.Append('}');

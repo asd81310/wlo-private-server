@@ -264,6 +264,7 @@ namespace Game
 			long matk = 0L;
 			long mdef = 0L;
 			long spd = 0L;
+			Game.Code.EquipSetBonusResult setBonus = Game.Code.EquipmentSetHelper.EvaluatePet(this);
 
 			if (itemDat != null && itemDat.Count > 0 && EquipIds != null)
 			{
@@ -362,13 +363,14 @@ namespace Game
 						PhxItemInfo jewel = itemDat.GetItemByID(socketId);
 						if (jewel != null && jewel.StatusType != null && jewel.StatusUp != null)
 						{
+							int socketMult = (setBonus.DoubleSocketStats && GetEquipDamage(i) < 100 && setBonus.IsDoubleSocketItem(iid)) ? 2 : 1;
 							bool appliedDirect = false;
 							int jLen = Math.Min(jewel.StatusType.Length, jewel.StatusUp.Length);
 							for (int j = 0; j < jLen; j++)
 							{
 								if (jewel.StatusUp[j] > 100)
 								{
-									long jBonus = (long)jewel.StatusUp[j] - 100L;
+									long jBonus = ((long)jewel.StatusUp[j] - 100L) * (long)socketMult;
 									switch (jewel.StatusType[j])
 									{
 										case 207: hp += jBonus; appliedDirect = true; break;
@@ -400,7 +402,7 @@ namespace Game
 										}
 									}
 								}
-								int totalPts = Math.Max(1, (int)jewel.rank) * 2;
+								int totalPts = Math.Max(1, (int)jewel.rank) * 2 * socketMult;
 								if (posCount > 0)
 								{
 									int per = totalPts / posCount;
@@ -428,6 +430,14 @@ namespace Game
 					}
 				}
 			}
+
+			hp += (long)setBonus.MaxHp;
+			sp += (long)setBonus.MaxSp;
+			atk += (long)setBonus.Atk;
+			def += (long)setBonus.Def;
+			matk += (long)setBonus.Matk;
+			mdef += (long)setBonus.Mdef;
+			spd += (long)setBonus.Spd;
 
 			EquipMaxHP = ClampStatInt(hp, int.MinValue);
 			EquipMaxSP = ClampStatInt(sp, int.MinValue);

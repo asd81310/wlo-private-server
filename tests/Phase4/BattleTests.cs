@@ -6453,4 +6453,430 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	private static void SetTestEquipSlotFromDat(Player p, PhxItemDat itemDat, byte slot, ushort itemId, byte dmg, ushort socketId)
+	{
+		if (p == null) return;
+		p[slot].Clear();
+		if (itemId != 0)
+		{
+			PhxItemInfo pi = (itemDat != null) ? itemDat.GetItemByID(itemId) : null;
+			if (pi == null)
+			{
+				pi = new PhxItemInfo();
+				pi.ItemID = itemId;
+			}
+			p[slot].CopyFrom(pi);
+			p[slot].Damage = dmg;
+			p[slot].SocketID = socketId;
+		}
+	}
+
+	public static void T213_Battle_EquipmentSetBonusesPlayerAndPet(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 213] Complete Equipment Set Bonuses (Player/Pet Panel, DoubleSocket, Tiered, BowFlat, ElementSet, Wiki)");
+		Player p1 = c.P1;
+		uint cid1 = p1.CharID;
+		BattleManager.ForceClear(cid1);
+
+		// Snapshot original player equips, stats, and bag slot 1
+		Equip[] savedEquips = new Equip[7];
+		for (byte s = 1; s <= 6; s++)
+		{
+			savedEquips[s] = new Equip();
+			if (p1[s].ItemID != 0) savedEquips[s].CopyFrom(p1[s]);
+		}
+		InvItem savedBag1 = new InvItem();
+		if (p1.Inv[1].ItemID != 0) savedBag1.CopyFrom(p1.Inv[1]);
+		ushort prevStr = p1.Str;
+		ushort prevInt = p1.Int;
+		ushort prevAgi = p1.Agi;
+		ushort prevCon = p1.Con;
+		ushort prevWis = p1.Wis;
+
+		try
+		{
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			p1.Inv[1].Clear();
+
+			// Verify full catalog registration
+			Assert(EquipmentSetHelper.RegisteredSetCount >= 43 && EquipmentSetHelper.RegisteredItemCount >= 234,
+				"213 Registry loaded all sets (" + EquipmentSetHelper.RegisteredSetCount + " sets, " + EquipmentSetHelper.RegisteredItemCount + " items)");
+			string inariSummary = EquipmentSetHelper.GetSetSummaryForItem(12186);
+			Assert(!string.IsNullOrEmpty(inariSummary) && inariSummary.IndexOf("伏見稻荷", StringComparison.Ordinal) >= 0,
+				"213 GetSetSummaryForItem(12186) contains 伏見稻荷: " + inariSummary);
+
+			// 213a. 涼風套裝 (+100 SPD) & 聖誕馴鹿套裝 (+450 MaxHP + CurHP clip on unWear)
+			int spdBeforeCool = p1.FullSpd;
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21376, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22609, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23223, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24273, 0, 0);
+			int itemSpdSum = p1[1].SPD + p1[2].SPD + p1[4].SPD + p1[5].SPD;
+			Assert(p1.FullSpd == spdBeforeCool + itemSpdSum + 100,
+				"213a 涼風套裝 4/4 grants +100 FullSpd (expected " + (spdBeforeCool + itemSpdSum + 100) + ", got " + p1.FullSpd + ")");
+			int piece5Spd = p1[5].SPD;
+			p1[5].Clear();
+			Assert(p1.FullSpd == spdBeforeCool + (itemSpdSum - piece5Spd),
+				"213a Unequipping 1 piece of 涼風套裝 removes +100 FullSpd immediately");
+
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			int hpBeforeDeer = p1.FullHP;
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21599, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22819, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23323, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24358, 0, 0);
+			int deerItemHp = p1[1].HP + p1[2].HP + p1[4].HP + p1[5].HP;
+			int expectedDeerHp = hpBeforeDeer + deerItemHp + 450;
+			Assert(p1.FullHP == expectedDeerHp,
+				"213a 聖誕馴鹿套裝 4/4 grants +450 FullHP (expected " + expectedDeerHp + ", got " + p1.FullHP + ")");
+			p1.CurHP = p1.FullHP;
+			int hpPiece1 = p1[1].HP;
+			// Unequip slot 1 via AC23 sub 12 to verify real-time CurHP clamping
+			byte[] unwearRaw = new byte[] { 244, 68, 4, 0, 23, 12, 1, 1 };
+			RecievePacket unwearPkt = new RecievePacket(unwearRaw);
+			unwearPkt.SetPtr(5);
+			p1.ProcessSocket(p1, unwearPkt);
+			int expectedAfterUnwear = hpBeforeDeer + (deerItemHp - hpPiece1);
+			Assert(p1.FullHP == expectedAfterUnwear && p1.CurHP == expectedAfterUnwear,
+				"213a AC23 unWear drops 聖誕馴鹿 +450 FullHP and clamps CurHP (FullHP=" + p1.FullHP + ", CurHP=" + p1.CurHP + ")");
+			p1.Inv[1].Clear();
+
+			// 213b. 殺手套裝 5/5 DoubleSocketStats with gem 61044
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 3, 10069, 0, 61044);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21190, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22198, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23144, 0, 0);
+			EquipSetBonusResult assassin4 = EquipmentSetHelper.EvaluatePlayer(p1);
+			Assert(!assassin4.DoubleSocketStats, "213b 殺手套裝 4/5 does NOT trigger DoubleSocketStats");
+			int atk4 = p1.FullAtk;
+			int def4 = p1.FullDef;
+			int matk4 = p1.FullMatk;
+			int mdef4 = p1.FullMdef;
+			int spd4 = p1.FullSpd;
+			int hp4 = p1.FullHP;
+			int sp4 = p1.FullSP;
+
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24152, 0, 0);
+			EquipSetBonusResult assassin5 = EquipmentSetHelper.EvaluatePlayer(p1);
+			Assert(assassin5.DoubleSocketStats, "213b 殺手套裝 5/5 enables DoubleSocketStats");
+			int sockAtk = p1[3].GetSocketStatBonus(210);
+			int sockDef = p1[3].GetSocketStatBonus(211);
+			int sockMatk = p1[3].GetSocketStatBonus(215);
+			int sockMdef = p1[3].GetSocketStatBonus(216);
+			int sockSpd = p1[3].GetSocketStatBonus(214);
+			int sockHp = p1[3].GetSocketStatBonus(207);
+			int sockSp = p1[3].GetSocketStatBonus(208);
+			int totalSockStats = sockAtk + sockDef + sockMatk + sockMdef + sockSpd + sockHp + sockSp;
+			Assert(totalSockStats > 0, "213b Gem 61044 provides non-zero socket stats (" + totalSockStats + ")");
+			Assert(p1.FullAtk == atk4 + p1[5].ATK + sockAtk
+				&& p1.FullDef == def4 + p1[5].DEF + sockDef
+				&& p1.FullMatk == matk4 + p1[5].MAT + sockMatk
+				&& p1.FullMdef == mdef4 + p1[5].MDF + sockMdef
+				&& p1.FullSpd == spd4 + p1[5].SPD + sockSpd
+				&& p1.FullHP == hp4 + p1[5].HP + sockHp
+				&& p1.FullSP == sp4 + p1[5].SP + sockSp,
+				"213b 殺手套裝 5/5 doubles 61044 socket stats across all panel stats");
+
+			// 213c. Tiered sets (伏見稻荷, 騎皇, 處刑者, 不滅, 冥海, 大正爛漫) + Damage=100 invalidation
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 3, 12186, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21690, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22896, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23364, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24425, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 6, 25946, 0, 0);
+			EquipSetBonusResult inari6 = EquipmentSetHelper.EvaluatePlayer(p1);
+			Assert(inari6.Def == 30 && inari6.Mdef == 30 && inari6.Atk == 20 && inari6.Matk == 20
+				&& Math.Abs(inari6.AntiSealBonus - 0.05) < 1e-6
+				&& Math.Abs(inari6.DamageReductionPct - 0.05) < 1e-6
+				&& Math.Abs(inari6.DamageBonusPct - 0.05) < 1e-6
+				&& inari6.ActiveSetSummaries.Contains("伏見稻荷 (6/6)"),
+				"213c 伏見稻荷 6/6 applies all cumulative tiers");
+			// Break slot 6 (Damage=100) -> drops to 5/6 (loses 6pc DmgBonus+5%)
+			p1[6].Damage = 100;
+			EquipSetBonusResult inari5Broken = EquipmentSetHelper.EvaluatePlayer(p1);
+			Assert(Math.Abs(inari5Broken.DamageBonusPct) < 1e-6
+				&& Math.Abs(inari5Broken.DamageReductionPct - 0.05) < 1e-6
+				&& inari5Broken.ActiveSetSummaries.Contains("伏見稻荷 (5/6)"),
+				"213c Damage=100 excludes broken piece from 伏見稻荷 set count (5/6)");
+
+			// 騎皇 6/6
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 3, 12190, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21725, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22928, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23388, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24446, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 6, 25980, 0, 0);
+			EquipSetBonusResult king6 = EquipmentSetHelper.EvaluatePlayer(p1);
+			Assert(king6.MaxHp == 300 && king6.MaxSp == 300
+				&& Math.Abs(king6.DamageReductionPct - 0.05) < 1e-6
+				&& Math.Abs(king6.DamageBonusPct - 0.05) < 1e-6
+				&& Math.Abs(king6.CritDamageBonus - 0.05) < 1e-6
+				&& Math.Abs(king6.AntiSealBonus - 0.10) < 1e-6,
+				"213c 騎皇 6/6 cumulative stats & combat passives verified");
+
+			// 處刑者 5/5
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 3, 11281, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21747, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22951, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23407, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24460, 0, 0);
+			EquipSetBonusResult exec5 = EquipmentSetHelper.EvaluatePlayer(p1);
+			Assert(exec5.MaxHp == 200 && exec5.MaxSp == 200
+				&& Math.Abs(exec5.AntiSealBonus - 0.05) < 1e-6
+				&& Math.Abs(exec5.CritChanceBonus - 0.05) < 1e-6
+				&& Math.Abs(exec5.DamageBonusPct - 0.05) < 1e-6,
+				"213c 處刑者 5/5 verified");
+
+			// 不滅 6/6 LowHP bonus (HP < 50% vs full HP)
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 3, 10133, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21568, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22718, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23326, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24365, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 6, 25880, 0, 0);
+			p1.FillHP();
+			double lowHpFull = EquipmentPassiveHelper.GetPlayerLowHpDamageBonus(p1);
+			p1.CurHP = Math.Max(1, p1.FullHP / 4);
+			double lowHpHalf = EquipmentPassiveHelper.GetPlayerLowHpDamageBonus(p1);
+			p1.FillHP();
+			Assert(lowHpHalf >= lowHpFull + 0.10 - 1e-6,
+				"213c 不滅 6/6 grants +10% LowHpDamageBonus when HP < 50% (full=" + lowHpFull + ", low=" + lowHpHalf + ")");
+
+			// 冥海 6/6 DamageReduction (+8% non-cumulative)
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 3, 14234, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21623, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22837, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23333, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24376, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 6, 25884, 0, 0);
+			EquipSetBonusResult abyss6 = EquipmentSetHelper.EvaluatePlayer(p1);
+			Assert(Math.Abs(abyss6.DamageReductionPct - 0.08) < 1e-6,
+				"213c 冥海 6/6 grants exact 8% DamageReductionPct (non-cumulative)");
+
+			// 大正爛漫 6/6 FireDamageReduction (+12% vs Fire, 0% vs Water)
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 3, 11238, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21657, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22862, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23341, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24391, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 6, 25912, 0, 0);
+			double drFire = EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Fire, true);
+			double drWater = EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Water, true);
+			Assert(drFire >= drWater + 0.12 - 1e-6,
+				"213c 大正爛漫 6/6 grants +12% FireDamageReduction vs Fire attacks (fire=" + drFire + ", water=" + drWater + ")");
+
+			// 213d. 兔女郎 6/6 BowFlatDamageBonus (+1000) & 火系套裝 5/5 ElementSet (+20% vs Wind, x0.50 vs Water)
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 3, 13089, 0, 0);
+			Assert(EquipmentPassiveHelper.GetPlayerBowFlatDamageBonus(p1) == 0, "213d 1pc 兔女郎 bow has 0 flat bonus");
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21643, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22853, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23338, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24385, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 6, 25900, 0, 0);
+			Assert(EquipmentPassiveHelper.GetPlayerBowFlatDamageBonus(p1) == 1000,
+				"213d 兔女郎 6/6 with 13089 bow grants +1000 BowFlatDamageBonus");
+
+			// Real battle damage check using BuildOffensiveAttackBlockCore
+			p1.CurMap = c.Map;
+			p1.FillHP(); p1.FillSP();
+			List<NpcInfo> setTestMobs = new List<NpcInfo>();
+			NpcInfo windMob = new NpcInfo { NpcID = 17001, Name = "SetWindMob", Level = 10, HP = 50000, SP = 10, STR = 5, CON = 5, INT = 5, WIS = 5, AGI = 1, Element = 4 };
+			NpcInfo waterMob = new NpcInfo { NpcID = 17002, Name = "SetWaterMob", Level = 10, HP = 50000, SP = 10, STR = 5, CON = 5, INT = 5, WIS = 5, AGI = 1, Element = 2 };
+			setTestMobs.Add(windMob);
+			setTestMobs.Add(waterMob);
+			Assert(BattleManager.StartWildBattle(p1, setTestMobs, 140), "213d Started battle for BowFlat & FireSet verification");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "213d Retrieved BattleSession");
+			object sess = tArgs[1];
+			System.Collections.IList sessMobs = (System.Collections.IList)sess.GetType().GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mobWind = (Game.Battle.MobFighter)sessMobs[0];
+			Game.Battle.MobFighter mobWater = (Game.Battle.MobFighter)sessMobs[1];
+			Assert(mobWind.Element == Affinity.Wind && mobWater.Element == Affinity.Water,
+				"213d Battle mobs initialized with Wind and Water affinities");
+
+			MethodInfo buildCoreMi = typeof(BattleManager).GetMethod("BuildOffensiveAttackBlockCore", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(buildCoreMi != null, "213d Found BuildOffensiveAttackBlockCore");
+
+			long bowBaseSum = 0;
+			long bowBonusSum = 0;
+			for (int sample = 0; sample < 60; sample++)
+			{
+				mobWind.CurHP = 50000;
+				buildCoreMi.Invoke(null, new object[]
+				{
+					sess, (byte)4, (byte)2, mobWind.GridX, mobWind.GridY, (ushort)10006,
+					300, 100, Affinity.Normal, null, 1, 1.0, mobWind, "T213BowBase",
+					RebornJob.none, 0.0, 1.0, 0.0, 0, false, false, 0.0, (ushort)0, 0, Affinity.Normal
+				});
+				bowBaseSum += (50000 - mobWind.CurHP);
+
+				mobWind.CurHP = 50000;
+				buildCoreMi.Invoke(null, new object[]
+				{
+					sess, (byte)4, (byte)2, mobWind.GridX, mobWind.GridY, (ushort)10006,
+					300, 100, Affinity.Normal, null, 1, 1.0, mobWind, "T213Bow1000",
+					RebornJob.none, 0.0, 1.0, 0.0, 0, false, false, 0.0, (ushort)0, 1000, Affinity.Normal
+				});
+				bowBonusSum += (50000 - mobWind.CurHP);
+			}
+			double bowAvgDiff = (double)(bowBonusSum - bowBaseSum) / 60.0;
+			Assert(bowAvgDiff >= 900.0 && bowAvgDiff <= 1100.0,
+				"213d 兔女郎 6/6 bow basic attack (10006) adds ~+1000 flat damage (avgDiff=" + bowAvgDiff.ToString("F1") + ")");
+
+			// 火系套裝 5/5
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 3, 12507, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 1, 21227, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 2, 22226, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 4, 23158, 0, 0);
+			SetTestEquipSlotFromDat(p1, c.ItemDat, 5, 24171, 0, 0);
+			EquipSetBonusResult fireSet = EquipmentSetHelper.EvaluatePlayer(p1);
+			Assert(fireSet.ElementSetAffinity == Affinity.Fire, "213d 火系套裝 5/5 sets ElementSetAffinity=Fire");
+			Assert(Math.Abs(BattleManager.GetElementSetMultiplier(Affinity.Fire, Affinity.Wind) - 1.20) < 1e-9
+				&& Math.Abs(BattleManager.GetElementSetMultiplier(Affinity.Fire, Affinity.Water) - 0.50) < 1e-9
+				&& Math.Abs(BattleManager.GetElementSetMultiplier(Affinity.Fire, Affinity.Fire) - 1.00) < 1e-9,
+				"213d GetElementSetMultiplier Fire: +20% vs Wind, x0.50 vs Water, x1.00 vs Fire");
+
+			long fireNoSetWind = 0;
+			long fireSetWind = 0;
+			long fireNoSetWater = 0;
+			long fireSetWater = 0;
+			for (int sample = 0; sample < 80; sample++)
+			{
+				mobWind.CurHP = 50000;
+				buildCoreMi.Invoke(null, new object[]
+				{
+					sess, (byte)4, (byte)2, mobWind.GridX, mobWind.GridY, (ushort)10000,
+					600, 100, Affinity.Normal, null, 1, 1.0, mobWind, "T213NoSetWind",
+					RebornJob.none, 0.0, 1.0, 0.0, 0, false, false, 0.0, (ushort)0, 0, Affinity.Normal
+				});
+				fireNoSetWind += (50000 - mobWind.CurHP);
+
+				mobWind.CurHP = 50000;
+				buildCoreMi.Invoke(null, new object[]
+				{
+					sess, (byte)4, (byte)2, mobWind.GridX, mobWind.GridY, (ushort)10000,
+					600, 100, Affinity.Normal, null, 1, 1.0, mobWind, "T213FireSetWind",
+					RebornJob.none, 0.0, 1.0, 0.0, 0, false, false, 0.0, (ushort)0, 0, Affinity.Fire
+				});
+				fireSetWind += (50000 - mobWind.CurHP);
+
+				mobWater.CurHP = 50000;
+				buildCoreMi.Invoke(null, new object[]
+				{
+					sess, (byte)4, (byte)2, mobWater.GridX, mobWater.GridY, (ushort)10000,
+					600, 100, Affinity.Normal, null, 1, 1.0, mobWater, "T213NoSetWater",
+					RebornJob.none, 0.0, 1.0, 0.0, 0, false, false, 0.0, (ushort)0, 0, Affinity.Normal
+				});
+				fireNoSetWater += (50000 - mobWater.CurHP);
+
+				mobWater.CurHP = 50000;
+				buildCoreMi.Invoke(null, new object[]
+				{
+					sess, (byte)4, (byte)2, mobWater.GridX, mobWater.GridY, (ushort)10000,
+					600, 100, Affinity.Normal, null, 1, 1.0, mobWater, "T213FireSetWater",
+					RebornJob.none, 0.0, 1.0, 0.0, 0, false, false, 0.0, (ushort)0, 0, Affinity.Fire
+				});
+				fireSetWater += (50000 - mobWater.CurHP);
+			}
+			double windRatio = (double)fireSetWind / (double)Math.Max(1L, fireNoSetWind);
+			double waterRatio = (double)fireSetWater / (double)Math.Max(1L, fireNoSetWater);
+			Assert(windRatio > 1.12 && windRatio < 1.28 && waterRatio > 0.44 && waterRatio < 0.56,
+				"213d 火系套裝 5/5 battle damage ratio vs Wind=" + windRatio.ToString("F2") + " (~1.20), vs Water=" + waterRatio.ToString("F2") + " (~0.50)");
+
+			BattleManager.ForceClear(cid1);
+
+			// 213e. PetData symmetry: 貓又 5/5 & 伏見稻荷 6/6
+			PetData testPet = new PetData();
+			testPet.Level = 100;
+			testPet.Str = 50; testPet.Con = 50; testPet.Int = 50; testPet.Wis = 50; testPet.Agi = 50;
+			testPet.EquipIds = new ushort[6];
+			testPet.EquipDamages = new byte[6];
+			testPet.EquipSockets = new ushort[6];
+			testPet.EquipForges = new byte[6];
+			testPet.EquipSewIds = new ushort[6];
+			testPet.EquipBombIds = new byte[6];
+
+			// 貓又 5/5 (MaxHP+250, ATK+30, MATK+30, AntiSeal+10%, DmgBonus+5%)
+			testPet.EquipIds[0] = 21658;
+			testPet.EquipIds[1] = 22863;
+			testPet.EquipIds[2] = 10147;
+			testPet.EquipIds[3] = 23342;
+			testPet.EquipIds[4] = 24392;
+			testPet.RecalcEquipBonuses(c.ItemDat);
+			int petNekoHp5 = testPet.EquipMaxHP;
+			int petNekoAtk5 = testPet.EquipAtk;
+			int petNekoMatk5 = testPet.EquipMatk;
+			EquipSetBonusResult petNekoRes = EquipmentSetHelper.EvaluatePet(testPet);
+			Assert(petNekoRes.MaxHp == 250 && petNekoRes.Atk == 30 && petNekoRes.Matk == 30
+				&& Math.Abs(petNekoRes.AntiSealBonus - 0.10) < 1e-6
+				&& Math.Abs(petNekoRes.DamageBonusPct - 0.05) < 1e-6,
+				"213e PetData 貓又 5/5 EvaluatePet matches Player");
+			Assert(EquipmentPassiveHelper.GetPetAntiSealChance(testPet) >= 0.10 - 1e-6,
+				"213e PetData 貓又 5/5 grants >=10% AntiSealChance");
+			// Verify RecalcEquipBonuses drops set flat bonuses when 1 piece breaks (Damage=100 -> 4/5 keeps HP+250, ATK+30, MATK+30; break 4 pieces -> 1/5 loses all)
+			testPet.EquipDamages[0] = 100;
+			testPet.EquipDamages[1] = 100;
+			testPet.EquipDamages[3] = 100;
+			testPet.EquipDamages[4] = 100;
+			testPet.RecalcEquipBonuses(c.ItemDat);
+			Assert(testPet.EquipMaxHP < petNekoHp5 && testPet.EquipAtk <= petNekoAtk5 - 30 && testPet.EquipMatk <= petNekoMatk5 - 30,
+				"213e PetData RecalcEquipBonuses reflects 貓又 flat stats and Damage=100 drop");
+
+			// 伏見稻荷 6/6 on PetData + ResolvePetAttackPassives symmetry
+			for (int i = 0; i < 6; i++) testPet.EquipDamages[i] = 0;
+			testPet.EquipIds[0] = 21690;
+			testPet.EquipIds[1] = 22896;
+			testPet.EquipIds[2] = 12186;
+			testPet.EquipIds[3] = 23364;
+			testPet.EquipIds[4] = 24425;
+			testPet.EquipIds[5] = 25946;
+			testPet.RecalcEquipBonuses(c.ItemDat);
+			EquipSetBonusResult petInariRes = EquipmentSetHelper.EvaluatePet(testPet);
+			Assert(petInariRes.Def == 30 && petInariRes.Mdef == 30 && petInariRes.Atk == 20 && petInariRes.Matk == 20
+				&& Math.Abs(petInariRes.AntiSealBonus - 0.05) < 1e-6
+				&& Math.Abs(petInariRes.DamageReductionPct - 0.05) < 1e-6
+				&& Math.Abs(petInariRes.DamageBonusPct - 0.05) < 1e-6,
+				"213e PetData 伏見稻荷 6/6 EvaluatePet matches Player");
+			Assert(EquipmentPassiveHelper.GetPetDamageReduction(testPet, false, Affinity.Normal, false) >= 0.05 - 1e-6,
+				"213e PetData 伏見稻荷 6/6 DamageReduction >= 5%");
+			MethodInfo resolvePetMi = typeof(BattleManager).GetMethod("ResolvePetAttackPassives", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(resolvePetMi != null, "213e Found ResolvePetAttackPassives");
+			object petEpObj = resolvePetMi.Invoke(null, new object[] { testPet });
+			double petSetDmgBonus = (double)petEpObj.GetType().GetField("SetDamageBonus").GetValue(petEpObj);
+			Assert(Math.Abs(petSetDmgBonus - 0.05) < 1e-6,
+				"213e PetData 伏見稻荷 6/6 ResolvePetAttackPassives.SetDamageBonus == 0.05");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			for (byte s = 1; s <= 6; s++)
+			{
+				p1[s].Clear();
+				if (savedEquips[s].ItemID != 0) p1[s].CopyFrom(savedEquips[s]);
+			}
+			p1.Inv[1].Clear();
+			if (savedBag1.ItemID != 0) p1.Inv[1].CopyFrom(savedBag1);
+			p1.SetBaseStat((byte)28, prevStr);
+			p1.SetBaseStat((byte)29, prevInt);
+			p1.SetBaseStat((byte)30, prevAgi);
+			p1.SetBaseStat((byte)27, prevCon);
+			p1.SetBaseStat((byte)31, prevWis);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

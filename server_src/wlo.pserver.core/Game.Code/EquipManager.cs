@@ -1039,6 +1039,24 @@ namespace Game.Code
 			}
 		}
 
+		private int GetDoubleSocketBonusLocked(EquipSetBonusResult setBonus, byte statType)
+		{
+			if (setBonus == null || !setBonus.DoubleSocketStats)
+			{
+				return 0;
+			}
+			int extra = 0;
+			for (byte b = 1; b < 7; b++)
+			{
+				Equip eq = this[b];
+				if (eq != null && eq.ItemID != 0 && eq.Damage < 100 && setBonus.IsDoubleSocketItem(eq.ItemID))
+				{
+					extra += eq.GetSocketStatBonus(statType);
+				}
+			}
+			return extra;
+		}
+
 		protected int EquippedMaxHP
 		{
 			get
@@ -1050,6 +1068,8 @@ namespace Game.Code
 					{
 						num += this[b].HP;
 					}
+					EquipSetBonusResult sb = EquipmentSetHelper.EvaluateEquipManager(this);
+					num += sb.MaxHp + GetDoubleSocketBonusLocked(sb, 207);
 					return num;
 				}
 			}
@@ -1066,6 +1086,8 @@ namespace Game.Code
 					{
 						num += this[b].SP;
 					}
+					EquipSetBonusResult sb = EquipmentSetHelper.EvaluateEquipManager(this);
+					num += sb.MaxSp + GetDoubleSocketBonusLocked(sb, 208);
 					return num;
 				}
 			}
@@ -1082,6 +1104,8 @@ namespace Game.Code
 					{
 						num += this[b].ATK;
 					}
+					EquipSetBonusResult sb = EquipmentSetHelper.EvaluateEquipManager(this);
+					num += sb.Atk + GetDoubleSocketBonusLocked(sb, 210);
 					return num;
 				}
 			}
@@ -1098,6 +1122,8 @@ namespace Game.Code
 					{
 						num += this[b].DEF;
 					}
+					EquipSetBonusResult sb = EquipmentSetHelper.EvaluateEquipManager(this);
+					num += sb.Def + GetDoubleSocketBonusLocked(sb, 211);
 					return num;
 				}
 			}
@@ -1114,6 +1140,8 @@ namespace Game.Code
 					{
 						num += this[b].MAT;
 					}
+					EquipSetBonusResult sb = EquipmentSetHelper.EvaluateEquipManager(this);
+					num += sb.Matk + GetDoubleSocketBonusLocked(sb, 215);
 					return num;
 				}
 			}
@@ -1130,6 +1158,8 @@ namespace Game.Code
 					{
 						num += this[b].MDF;
 					}
+					EquipSetBonusResult sb = EquipmentSetHelper.EvaluateEquipManager(this);
+					num += sb.Mdef + GetDoubleSocketBonusLocked(sb, 216);
 					return num;
 				}
 			}
@@ -1146,6 +1176,8 @@ namespace Game.Code
 					{
 						num += this[b].SPD;
 					}
+					EquipSetBonusResult sb = EquipmentSetHelper.EvaluateEquipManager(this);
+					num += sb.Spd + GetDoubleSocketBonusLocked(sb, 214);
 					return num;
 				}
 			}
@@ -1656,6 +1688,8 @@ namespace Game.Code
 					}
 					dstSlot = s;
 				}
+				if (CurHP > FullHP) CurHP = FullHP;
+				if (CurSP > FullSP) CurSP = FullSP;
 				Send8_1();
 				SendPacket ackPkt = new SendPacket(17652);
 				ackPkt.Pack8(23);

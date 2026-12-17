@@ -55,7 +55,7 @@ namespace DataFiles
 		public const double CritDamageArmorStep = 0.15;
 		public const double MaxAntiSealChance = 0.80;
 		public const double MaxLowHpDamageBonus = 0.30;
-		public const double MaxDamageReduction = 0.40;
+		public const double MaxDamageReduction = 0.75;
 		public const int EscapeLeggingsFleeBonus = 50;
 		public const int CaptureNetChanceBonus = 25;
 		public const int CaptureNetLevelRangeBonus = 10;
@@ -68,7 +68,7 @@ namespace DataFiles
 		public const double MaxDrainRatio = 0.50;
 		public const double MaxSpDrainWeaponRatio = 0.90;
 		public const byte SpDrainWeaponAttackWear = 3;
-		public const double MaxWeaponTypeDamageBonus = 0.30;
+		public const double MaxWeaponTypeDamageBonus = 0.50;
 
 		private sealed class ParsedPassive
 		{
@@ -748,12 +748,14 @@ namespace DataFiles
 
 		public static double GetPlayerCritDamageBonus(Player p)
 		{
-			return GetCritDamageBonus(CollectPlayerEquipIds(p));
+			if (p == null) return 0.0;
+			return GetCritDamageBonus(CollectPlayerEquipIds(p)) + EquipmentSetHelper.EvaluatePlayer(p).CritDamageBonus;
 		}
 
 		public static double GetPetCritDamageBonus(PetData pet)
 		{
-			return GetCritDamageBonus(CollectPetEquipIds(pet));
+			if (pet == null) return 0.0;
+			return GetCritDamageBonus(CollectPetEquipIds(pet)) + EquipmentSetHelper.EvaluatePet(pet).CritDamageBonus;
 		}
 
 		public static double GetAntiSealChance(ushort[] equipIds)
@@ -775,12 +777,16 @@ namespace DataFiles
 
 		public static double GetPlayerAntiSealChance(Player p)
 		{
-			return GetAntiSealChance(CollectPlayerEquipIds(p));
+			if (p == null) return 0.0;
+			double total = GetAntiSealChance(CollectPlayerEquipIds(p)) + EquipmentSetHelper.EvaluatePlayer(p).AntiSealBonus;
+			return (total > MaxAntiSealChance) ? MaxAntiSealChance : total;
 		}
 
 		public static double GetPetAntiSealChance(PetData pet)
 		{
-			return GetAntiSealChance(CollectPetEquipIds(pet));
+			if (pet == null) return 0.0;
+			double total = GetAntiSealChance(CollectPetEquipIds(pet)) + EquipmentSetHelper.EvaluatePet(pet).AntiSealBonus;
+			return (total > MaxAntiSealChance) ? MaxAntiSealChance : total;
 		}
 
 		public static double GetLowHpDamageBonus(ushort[] equipIds, int curHp, int fullHp)
@@ -803,14 +809,16 @@ namespace DataFiles
 
 		public static double GetPlayerLowHpDamageBonus(Player p)
 		{
-			if (p == null) return 0.0;
-			return GetLowHpDamageBonus(CollectPlayerEquipIds(p), p.CurHP, p.FullHP);
+			if (p == null || p.CurHP <= 0 || p.FullHP <= 0 || (long)p.CurHP * 2L >= (long)p.FullHP) return 0.0;
+			double total = GetLowHpDamageBonus(CollectPlayerEquipIds(p), p.CurHP, p.FullHP) + EquipmentSetHelper.EvaluatePlayer(p).LowHpDamageBonus;
+			return (total > MaxLowHpDamageBonus) ? MaxLowHpDamageBonus : total;
 		}
 
 		public static double GetPetLowHpDamageBonus(PetData pet)
 		{
-			if (pet == null) return 0.0;
-			return GetLowHpDamageBonus(CollectPetEquipIds(pet), pet.CurHP, pet.FullHP);
+			if (pet == null || pet.CurHP <= 0 || pet.FullHP <= 0 || (long)pet.CurHP * 2L >= (long)pet.FullHP) return 0.0;
+			double total = GetLowHpDamageBonus(CollectPetEquipIds(pet), pet.CurHP, pet.FullHP) + EquipmentSetHelper.EvaluatePet(pet).LowHpDamageBonus;
+			return (total > MaxLowHpDamageBonus) ? MaxLowHpDamageBonus : total;
 		}
 
 		private static ushort[] CollectPlayerUndamagedEquipIds(Player p)
@@ -888,24 +896,40 @@ namespace DataFiles
 			return (reduce > MaxDamageReduction) ? MaxDamageReduction : reduce;
 		}
 
+		private static double AddSetDamageReduction(double baseReduce, EquipSetBonusResult setBonus, Affinity attackElement, bool includeElemental)
+		{
+			if (setBonus == null) return baseReduce;
+			double total = baseReduce + setBonus.DamageReductionPct;
+			if (includeElemental)
+			{
+				if (attackElement == Affinity.Fire) total += setBonus.FireDamageReductionPct;
+				else if (attackElement == Affinity.Normal) total += setBonus.NormalElemDamageReductionPct;
+			}
+			return (total > MaxDamageReduction) ? MaxDamageReduction : total;
+		}
+
 		public static double GetPlayerDamageReduction(Player p, bool isMagic)
 		{
-			return GetDamageReductionInternal(CollectPlayerUndamagedEquipIds(p), isMagic, Affinity.Normal, false, false);
+			double r = GetDamageReductionInternal(CollectPlayerUndamagedEquipIds(p), isMagic, Affinity.Normal, false, false);
+			return AddSetDamageReduction(r, EquipmentSetHelper.EvaluatePlayer(p), Affinity.Normal, false);
 		}
 
 		public static double GetPlayerDamageReduction(Player p, bool isMagic, Affinity attackElement, bool isRanged)
 		{
-			return GetDamageReductionInternal(CollectPlayerUndamagedEquipIds(p), isMagic, attackElement, isRanged, true);
+			double r = GetDamageReductionInternal(CollectPlayerUndamagedEquipIds(p), isMagic, attackElement, isRanged, true);
+			return AddSetDamageReduction(r, EquipmentSetHelper.EvaluatePlayer(p), attackElement, true);
 		}
 
 		public static double GetPetDamageReduction(PetData pet, bool isMagic)
 		{
-			return GetDamageReductionInternal(CollectPetUndamagedEquipIds(pet), isMagic, Affinity.Normal, false, false);
+			double r = GetDamageReductionInternal(CollectPetUndamagedEquipIds(pet), isMagic, Affinity.Normal, false, false);
+			return AddSetDamageReduction(r, EquipmentSetHelper.EvaluatePet(pet), Affinity.Normal, false);
 		}
 
 		public static double GetPetDamageReduction(PetData pet, bool isMagic, Affinity attackElement, bool isRanged)
 		{
-			return GetDamageReductionInternal(CollectPetUndamagedEquipIds(pet), isMagic, attackElement, isRanged, true);
+			double r = GetDamageReductionInternal(CollectPetUndamagedEquipIds(pet), isMagic, attackElement, isRanged, true);
+			return AddSetDamageReduction(r, EquipmentSetHelper.EvaluatePet(pet), attackElement, true);
 		}
 
 		public static double GetPlayerRangedDamageReduction(Player p)
@@ -1269,7 +1293,9 @@ namespace DataFiles
 			byte wType = ResolveWeaponItemType(weapon.ItemID, (byte)weapon.Type);
 			bool isBow = (wType == 4);
 			bool isSwordGun = (wType == 1 || wType == 2 || wType == 11);
-			if (!isBow && !isSwordGun) return 0.0;
+			bool isBladeClub = (wType == 1 || wType == 9);
+			bool isSpear = (wType == 3);
+			if (!isBow && !isSwordGun && !isBladeClub && !isSpear) return 0.0;
 			int totalPct = 0;
 			for (byte slot = 1; slot <= 6; slot++)
 			{
@@ -1280,8 +1306,12 @@ namespace DataFiles
 				if (isBow && pp.BowDmgBoostPct > 0) totalPct += pp.BowDmgBoostPct;
 				if (isSwordGun && pp.SwordGunDmgBoostPct > 0) totalPct += pp.SwordGunDmgBoostPct;
 			}
-			if (totalPct <= 0) return 0.0;
 			double bonus = (double)totalPct / 100.0;
+			EquipSetBonusResult setBonus = EquipmentSetHelper.EvaluatePlayer(p);
+			if (isSwordGun) bonus += setBonus.WeaponTypeBonusSwordGun;
+			if (isBladeClub) bonus += setBonus.WeaponTypeBonusBladeClub;
+			if (isSpear) bonus += setBonus.WeaponTypeBonusSpear;
+			if (bonus <= 0.0) return 0.0;
 			return (bonus > MaxWeaponTypeDamageBonus) ? MaxWeaponTypeDamageBonus : bonus;
 		}
 
@@ -1293,7 +1323,9 @@ namespace DataFiles
 			byte wType = ResolveWeaponItemType(weaponId, 0);
 			bool isBow = (wType == 4);
 			bool isSwordGun = (wType == 1 || wType == 2 || wType == 11);
-			if (!isBow && !isSwordGun) return 0.0;
+			bool isBladeClub = (wType == 1 || wType == 9);
+			bool isSpear = (wType == 3);
+			if (!isBow && !isSwordGun && !isBladeClub && !isSpear) return 0.0;
 			int totalPct = 0;
 			for (int i = 0; i < 6; i++)
 			{
@@ -1304,9 +1336,33 @@ namespace DataFiles
 				if (isBow && pp.BowDmgBoostPct > 0) totalPct += pp.BowDmgBoostPct;
 				if (isSwordGun && pp.SwordGunDmgBoostPct > 0) totalPct += pp.SwordGunDmgBoostPct;
 			}
-			if (totalPct <= 0) return 0.0;
 			double bonus = (double)totalPct / 100.0;
+			EquipSetBonusResult setBonus = EquipmentSetHelper.EvaluatePet(pet);
+			if (isSwordGun) bonus += setBonus.WeaponTypeBonusSwordGun;
+			if (isBladeClub) bonus += setBonus.WeaponTypeBonusBladeClub;
+			if (isSpear) bonus += setBonus.WeaponTypeBonusSpear;
+			if (bonus <= 0.0) return 0.0;
 			return (bonus > MaxWeaponTypeDamageBonus) ? MaxWeaponTypeDamageBonus : bonus;
+		}
+
+		public static int GetPlayerBowFlatDamageBonus(Player p)
+		{
+			if (p == null) return 0;
+			Equip weapon = p[(byte)3];
+			if (weapon == null || weapon.ItemID == 0 || weapon.Damage >= 100) return 0;
+			byte wType = ResolveWeaponItemType(weapon.ItemID, (byte)weapon.Type);
+			if (wType != 4) return 0;
+			return EquipmentSetHelper.EvaluatePlayer(p).BowFlatDamageBonus;
+		}
+
+		public static int GetPetBowFlatDamageBonus(PetData pet)
+		{
+			if (pet == null) return 0;
+			ushort weaponId = pet.GetEquipId(2);
+			if (weaponId == 0 || pet.GetEquipDamage(2) >= 100) return 0;
+			byte wType = ResolveWeaponItemType(weaponId, 0);
+			if (wType != 4) return 0;
+			return EquipmentSetHelper.EvaluatePet(pet).BowFlatDamageBonus;
 		}
 
 		/// <summary>
@@ -1464,7 +1520,8 @@ namespace DataFiles
 					ids[slot - 1] = eq.ItemID;
 				}
 			}
-			return GetCounterChance(ids);
+			double total = GetCounterChance(ids) + EquipmentSetHelper.EvaluatePlayer(p).CounterChanceBonus;
+			return (total > MaxCounterChance) ? MaxCounterChance : total;
 		}
 
 		public static double GetPetCounterChance(PetData pet)
@@ -1478,7 +1535,8 @@ namespace DataFiles
 				if (pet.EquipDamages != null && i < pet.EquipDamages.Length && pet.EquipDamages[i] >= 100) continue;
 				ids[i] = itemId;
 			}
-			return GetCounterChance(ids);
+			double total = GetCounterChance(ids) + EquipmentSetHelper.EvaluatePet(pet).CounterChanceBonus;
+			return (total > MaxCounterChance) ? MaxCounterChance : total;
 		}
 
 		private static bool IsRangedWeaponItem(ushort itemId)

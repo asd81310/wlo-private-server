@@ -9,11 +9,13 @@
    tools\dev.ps1 -SkipBuild -TestFilter Tent      # Phase4 tests whose method name contains 'Tent'
    tools\dev.ps1 -SkipBuild -TestFilter T05,World_7
    tools\dev.ps1 -KeepServer              # do not stop the running server (skips build+deploy, tests only)
+   tools\dev.ps1 -SkipAudit               # skip Layer-3 item/AC23 protocol coverage audit
 #>
 param(
     [switch]$BuildOnly,
     [switch]$SkipBuild,
     [switch]$KeepServer,
+    [switch]$SkipAudit,
     [string[]]$Suite,
     [string[]]$TestFilter
 )
@@ -92,6 +94,23 @@ foreach ($s in $Suite) {
     $code = $LASTEXITCODE
     $sw.Stop()
     $results += [pscustomobject]@{ Suite = $name; Result = $(if ($code -eq 0) { 'PASS' } else { "FAIL(exit=$code)" }); Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
+}
+
+# ---------------- 4. Layer-3 item / AC23 protocol coverage audit ----------------
+if (-not $SkipAudit) {
+    $auditScript = Join-Path $root 'tools\audit_item_protocol.py'
+    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if ((Test-Path $auditScript) -and $pyCmd) {
+        Write-Host '[dev] Running AuditAC23 (mall.csv & AC23 client SEND coverage) ...'
+        $auditLog = Join-Path $outDir 'logs\AuditAC23.log'
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        & $pyCmd.Source $auditScript --mall-only --fail-on-mall-gap 2>&1 | Tee-Object -FilePath $auditLog | ForEach-Object { $_ }
+        $acode = $LASTEXITCODE
+        $sw.Stop()
+        $results += [pscustomobject]@{ Suite = 'AuditAC23'; Result = $(if ($acode -eq 0) { 'PASS' } else { "FAIL(exit=$acode)" }); Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
+    } elseif (-not $pyCmd) {
+        Write-Host '[dev] Warning: python not found on PATH; skipping AuditAC23.'
+    }
 }
 
 Write-Host ''

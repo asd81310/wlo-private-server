@@ -70,50 +70,60 @@ namespace Game.Code
 			}
 
 			// Socketed gem / diamond bonus
-			if (base.SocketID != 0 && Item.ItemResolver != null)
+			num += GetSocketStatBonus(statType);
+
+			return num;
+		}
+
+		public int GetSocketStatBonus(byte statType)
+		{
+			if (base.SocketID == 0 || Item.ItemResolver == null)
 			{
-				PhxItemInfo jewel = Item.ItemResolver(base.SocketID);
-				if (jewel != null)
+				return 0;
+			}
+			PhxItemInfo jewel = Item.ItemResolver(base.SocketID);
+			if (jewel == null)
+			{
+				return 0;
+			}
+			int direct = GetRawStatBonus(jewel, statType);
+			if (direct > 0)
+			{
+				return direct;
+			}
+			if (jewel.ItemType == 52)
+			{
+				PhxItemInfo d = base.RawData;
+				// 彩鑽: total attribute bonus = Rank * 2, distributed across positive combat stats
+				byte[] combatStats = new byte[5] { 210, 211, 214, 215, 216 };
+				int isCombatIdx = -1;
+				int posCount = 0;
+				int firstPosIdx = -1;
+				for (int i = 0; i < combatStats.Length; i++)
 				{
-					int direct = GetRawStatBonus(jewel, statType);
-					if (direct > 0)
+					if (combatStats[i] == statType) isCombatIdx = i;
+					if (GetRawStatBonus(d, combatStats[i]) > 0)
 					{
-						num += direct;
+						if (firstPosIdx < 0) firstPosIdx = i;
+						posCount++;
 					}
-					else if (jewel.ItemType == 52)
+				}
+				if (isCombatIdx >= 0)
+				{
+					int totalPts = Math.Max(1, (int)jewel.rank) * 2;
+					if (posCount > 0 && GetRawStatBonus(d, statType) > 0)
 					{
-						// 彩鑽: total attribute bonus = Rank * 2, distributed across positive combat stats
-						byte[] combatStats = new byte[5] { 210, 211, 214, 215, 216 };
-						int isCombatIdx = -1;
-						int posCount = 0;
-						int firstPosIdx = -1;
-						for (int i = 0; i < combatStats.Length; i++)
-						{
-							if (combatStats[i] == statType) isCombatIdx = i;
-							if (GetRawStatBonus(d, combatStats[i]) > 0)
-							{
-								if (firstPosIdx < 0) firstPosIdx = i;
-								posCount++;
-							}
-						}
-						if (isCombatIdx >= 0)
-						{
-							int totalPts = Math.Max(1, (int)jewel.rank) * 2;
-							if (posCount > 0 && GetRawStatBonus(d, statType) > 0)
-							{
-								num += totalPts / posCount;
-								if (isCombatIdx == firstPosIdx) num += totalPts % posCount;
-							}
-							else if (posCount == 0 && statType == 210)
-							{
-								num += totalPts;
-							}
-						}
+						int add = totalPts / posCount;
+						if (isCombatIdx == firstPosIdx) add += totalPts % posCount;
+						return add;
+					}
+					else if (posCount == 0 && statType == 210)
+					{
+						return totalPts;
 					}
 				}
 			}
-
-			return num;
+			return 0;
 		}
 
 		public int HP { get { return GetStatBonus(207); } }
