@@ -223,8 +223,12 @@
 - **C→S `75, 3`（商城強化／鍛造，`0x006ce989`）**：`75, 3, slot(1)` — 若無 `slot` 位元組則為查詢點數餘額；有 `slot` 時對 `+N` 商城裝備消耗 `30101 強化卷` 升級（`75, 6, 6` 成功 / `5` 缺強化卷 / `7` 失敗），對一般裝備扣 10 IM 進行鍛造（`75, 6, 1, slot, forge, bomb` 成功 / `2` 鍛造失敗 / `4` 點數不足）。
 - **C→S `75, 4`（商城「遊戲屋」開啟小遊戲機台）**：`75, 4, machineType(1)`（`6..22`，例如 `21`=轉轉樂、`7`=夾娃娃機、`8`=彩鑽拉霸、`10`=爆擊彩鑽、`16`=翻翻樂、`19`=藥水拉霸、`20`=戳戳樂、`22`=轉蛋 2 代）— Server 關閉前一個 singleton（如有，發 `57, 2`）後發送 `S→C 57, 1, machineType, 10000, 1` 開啟對應機台視窗；若無 payload 則相容回送目錄與餘額。
 
-### `AC = 57` & `AC = 71` 遊樂場機台（Map `11094`，`eve.Emg` `dp=9`，`client_re/ac_handlers/AC71.txt` / `AC57_open_007b07b0.txt`）
-- **開啟/關閉機台 (`AC 57`)**：`eve.Emg` `dp=9, d1=6..22` → Server 發 `S→C 57, 1, type(1), param(2), flag(1)`（`FUN_007b07b0`）；關閉時 Client 發 `C→S 57, 1, 0`（或 `57, 2`）→ Server 回 `S→C 57, 2` 與 `S→C 20, 8`。
+### `AC = 57` & `AC = 71` 任務小遊戲與遊樂場機台（`eve.Emg` `dp=9`，`client_re/ac_handlers/AC71.txt` / `AC57_open_007b07b0.txt`）
+- **任務小遊戲（`eve.Emg` `dp=9, d1=1..5`，全 1,107 張地圖共 44 處：`d1=1`×2、`d1=3`×24 含克蘭村打兔子 `12000 ev=41/42`、`d1=4`×16、`d1=5`×2 含克蘭村 `12000 ev=17`）**：
+  - **開啟 S→C `AC 57, 1`**（`FUN_007b07b0`）：`d1=1` 送 `"bbbWbb", 57, 1, 1, d2, (byte)d3, (byte)d4`（`FUN_00585008` 讀取第 6 位元組 `param_4` 對應 `59000 + param_4`）；`d1=2..5` 送 `"bbbWb", 57, 1, type, d2, (byte)d3`（`type=3` 打兔子/地鼠 `[0x008b47cc]` `FUN_00589720`、`type=4` 射擊/閃避 `[0x008b46a0]` `FUN_0056d2f8`、`type=5` 平衡/獨木橋 `[0x008b4450]` `FUN_0052a33c`）。發送後 `QuestEventEngine` 須掛起 `EventSession`（`WaitingMiniGame = true`）等待結果，不可立即 `ClearSession`。
+  - **回報結果 C→S `AC 57, 1, resultByte`**（`FUN_00585574` / `FUN_0058a338` / `FUN_0056d438` / `FUN_0052a4ac` / `FUN_0052b478` → `FUN_007b13bc` → `RE_006c835f`）：寫入 `[0x008b4650]+5 = resultByte`（`1` = 過關、`0` = 失敗／取消）並發送 `[57, 1, resultByte]`；伺服端先回 `S→C 57, 2` 關閉客戶端小遊戲單例，再交由 `QuestEventEngine.OnMiniGameResult(r, resultByte)` 續跑該事件的勝負分支（不可在續跑對話前偷送 `20, 8`）。
+  - **`eve.Emg` 勝負分支條件**：同事件內具 `dp=9, d1=M`（`M ∈ 1..5`）時，`(w0 == M, w1 == 0, w2 == 0, w3 = op | (target << 8))` 為小遊戲結果條件（`M == 1` 須限縮於分支 `Head` 即 `Conditions[0]`，避免誤傷 `Conditions[1..]` 之背包空格檢查 `[1,0,0,5]`/`[1,0,0,2]`；`M ∈ 2..5` 可出現於 `Head` 或後續條件如 `60005 ev=37 SUB#16+17`、`11175 ev=3 SUB#13+15`）；一般點擊／未完成小遊戲前必須跳過這些結果分支，僅於 `OnMiniGameResult`（含其觸發之 `ChainBranch`）以 `CompareOp(result, op, target)`（`op == 0` 視為 `result == 0`）求值。
+- **遊樂場機台（Map `11094` / 商城遊戲屋，`dp=9, d1=6..22`）**：Server 發 `S→C 57, 1, type(1), param(2), flag(1)`（`FUN_007b07b0`）；關閉時 Client 發 `C→S 57, 1, 0`（或 `57, 2`）→ Server 回 `S→C 57, 2` 與 `S→C 20, 8`。
 - **通用防呆與餘額同步**：發放任何獎品前均驗證 `ItemDatLoader.Get(itemId)`（不存在則安全回退至 `32162` 披薩），並先檢查 `CanAddBatch` 滿包防呆、戰鬥中／交易中攔截；`payMode=0` 正規化為 `1`，`payMode=1` 扣點後同步發送 `AC 75, 3` 與 `AC 75, 9`，`payMode=2` 支援扣 `34007 遊樂代幣`／`34008 歡樂代幣`／`34157 遊樂場代幣` 並同步發送 `AC 23, 9`。
 - **`AC 71` 完整跳表對照（RECV `0x006e1af2` / SEND `0x006cdc4d`，`idx = sub - 6` 對應 `sub = 6..22`）**：
 
