@@ -1527,6 +1527,23 @@ namespace Server
 			return rewards;
 		}
 
+		private static bool HasRandomPoolRewardInSegment(List<EvSubSub> actions, int startIndex)
+		{
+			if (actions == null) return false;
+			for (int i = startIndex; i < actions.Count; i++)
+			{
+				EvSubSub a = actions[i];
+				if (a == null) continue;
+				if (a.dialogPtr == 4 || a.dialogPtr == 7) break;
+				if (a.dialogPtr == 1 && a.d1 == 3) break;
+				if (a.dialogPtr == 1 && a.d1 == 4 && a.d2 > 0) break;
+				if (a.dialogPtr == 2 && a.d2 == 6 && a.d3 > 0) break;
+				if (a.dialogPtr == 1 && a.d1 == 1 && a.d2 == 6) return true;
+				if (a.dialogPtr == 1 && a.d1 == 8 && a.d2 == 1 && a.d3 > 0) return true;
+			}
+			return false;
+		}
+
 		private static void AdvanceSession(Player p, EventSession session)
 		{
 			if (p == null) return;
@@ -1548,6 +1565,14 @@ namespace Server
 					Log(string.Format("[WARN] RewardBagFull char={0} map={1} click={2} rewardTypes={3} -> abort before side effects",
 						p.CharID, session.MapId, session.ClickId, pendingRewards.Count));
 					SendQuestChatNotice(p, "[任務] 背包空間不足，請先清理背包後再領取任務獎勵！");
+					SafeUnlockDialog(p);
+					return;
+				}
+				if (HasRandomPoolRewardInSegment(actions, session.ActionIndex) && p.Inv.FindFirstEmptySlot() == 0)
+				{
+					Log(string.Format("[WARN] RandomPoolBagFull char={0} map={1} click={2} -> abort before side effects",
+						p.CharID, session.MapId, session.ClickId));
+					SendQuestChatNotice(p, "[任務] 背包空間不足，請先清出至少 1 格後再試！");
 					SafeUnlockDialog(p);
 					return;
 				}
@@ -1722,7 +1747,8 @@ namespace Server
 							SendQuestChatNotice(p, "[採集] 背包空間不足！");
 							Log(string.Format("GatherBagFull char={0} map={1} click={2} item={3} qty={4}",
 								p.CharID, session.MapId, session.ClickId, itemId, qty));
-							continue;
+							SafeUnlockDialog(p);
+							return;
 						}
 						int added = p.Inv.AddItem(itemId, (byte)qty);
 						if (added > 0)
@@ -1857,7 +1883,8 @@ namespace Server
 							SendQuestChatNotice(p, "[摸彩] 背包空間不足，請先清出至少 1 格再抽獎！");
 							Log(string.Format("ShrineLotteryBagFull char={0} map={1} click={2} poolCount={3} chosen={4}",
 								p.CharID, session.MapId, session.ClickId, lotteryPool.Count, chosenId));
-							continue;
+							SafeUnlockDialog(p);
+							return;
 						}
 						int added = p.Inv.AddItem(chosenId, 1);
 						if (added > 0)

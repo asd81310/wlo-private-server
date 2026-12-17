@@ -460,6 +460,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					expNeeded = 1L;
 				}
 				r.GainExp(expNeeded);
+				r.Send8_1(true);
 				if (Player.OnPlayerDirty != null && r.CharID > 0)
 				{
 					Player.OnPlayerDirty(r.CharID, r);

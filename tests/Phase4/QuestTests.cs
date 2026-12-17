@@ -2671,7 +2671,7 @@ static partial class Phase4Tests
 			Assert(QuestEventEngine.DecodeSigned24(51200, 0x01000000u) == 200, "201a DecodeSigned24 11044 EV#3 == +200");
 			Assert(QuestEventEngine.DecodeSigned24(59392, 0x01000003u) == 1000, "201a DecodeSigned24 11048 EV#3 == +1000");
 
-			// Fill all 50 bag slots to verify d2=2 (Gold), d2=5 (EXP), d2=6 (Gather) are NOT blocked by CollectPendingRewardItems
+			// Fill all 50 bag slots to verify d2=2 (Gold) & d2=5 (EXP) are NOT blocked by CollectPendingRewardItems
 			for (byte s = 1; s <= 50; s++)
 			{
 				InvItem filler = new InvItem();
@@ -2683,16 +2683,22 @@ static partial class Phase4Tests
 
 			EvMap synMap = new EvMap();
 
-			// ev=1: dp=1,d1=1 with d2=2 (gold -30000, +1000, -500), d2=5 (EXP +1000), d2=6 (gather resType=3)
+			// ev=1: dp=1,d1=1 with d2=2 (gold -30000, +1000, -500) and d2=5 (EXP +1000)
 			EvEvent ev1 = new EvEvent { clickID = 1, ubyte1 = 1 };
 			EvSub sub1 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
 			sub1.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = 53248, dw1 = 0x01FFFF8Au }); // -30000
 			sub1.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = 59392, dw1 = 0x01000003u }); // +1000
 			sub1.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = 3072, dw1 = 0x02FFFFFEu });  // -500
 			sub1.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 1, d1 = 1, d2 = 5, d3 = 1, d4 = 59392, dw1 = 0x01000003u }); // EXP +1000
-			sub1.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 1, d1 = 1, d2 = 6, d3 = 3, d4 = 256 });                      // gather no-op
 			ev1.subs.Add(sub1);
 			synMap.events[1] = ev1;
+
+			// ev=11: dp=1,d1=1,d2=6 (gather resType=3) tested in its own branch with free bag space
+			EvEvent ev11 = new EvEvent { clickID = 11, ubyte1 = 1 };
+			EvSub sub11 = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			sub11.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 6, d3 = 3, d4 = 256 });
+			ev11.subs.Add(sub11);
+			synMap.events[11] = ev11;
 
 			// ev=2: dp=1,d1=1,d2=2 large deduct -1,000,000 clamps gold safely to 0
 			EvEvent ev2 = new EvEvent { clickID = 2, ubyte1 = 1 };
@@ -2799,6 +2805,12 @@ static partial class Phase4Tests
 
 			QuestEventEngine.StartNpcInteraction(p1, 65499, 5, npc5);
 			Assert(p1.Inv.ContainsItem(10002), "201d dp=1,d1=10 granted equipment 10002 after freeing slots");
+
+			// Run ev=11: dp=1,d1=1,d2=6 (gather resType=3) with free bag space grants real gather material, not fake ItemID=3
+			p1.Inv[3].Clear();
+			EvNpc npc11 = new EvNpc { clickId = 11, npcId = 9911 }; npc11.ev.Add((byte)11);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65499, 11, npc11), "201d ev=11 dp=1,d1=1,d2=6 ran cleanly with free bag slot");
+			Assert(!p1.Inv.ContainsItem(3), "201d dp=1,d1=1,d2=6 did not grant fake ItemID=3");
 
 			// Run ev=6 & ev=7: dp=3 d1=3 join & d1=4 leave (30178 魚人)
 			EvNpc npc6 = new EvNpc { clickId = 6, npcId = 9906 }; npc6.ev.Add((byte)6);
@@ -3109,6 +3121,207 @@ static partial class Phase4Tests
 			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
 			p1.SetTransformNpc(0, false);
 			mapsDict.Remove(65498);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T208_AuditPlanB_GatherFullBagAC80SyncRebornRefreshAndMiniGameCleanup(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 208] Plan B Audit Fixes: [B-01] RandomPool Full-Bag Guard, [B-02] AC80 Send8_1, [B-03] Rebirth Refresh Order, [B-04] MiniGame Cleanup");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.Static | BindingFlags.NonPublic);
+		Assert(fiMaps != null, "208 Found EveEventLoader._maps");
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		Assert(mapsDict != null, "208 EveEventLoader._maps loaded");
+
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		Type cGlobalType = typeof(Wonderland_Private_Server.ActionCodes.AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+		long prevExp = p1.TotalExp;
+		uint prevGold = p1.Gold;
+		const ushort testMapId = 65497;
+
+		try
+		{
+			// =========================================================================
+			// [B-01] Full-bag pre-check for gather (dp=1,d1=1,d2=6) & shrine lottery (dp=1,d1=8,d2=1)
+			// =========================================================================
+			QuestEventEngine.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem filler = new InvItem();
+				filler.CopyFrom(c.ItemDat.GetItemByID(34163));
+				filler.Ammt = 1;
+				p1.Inv.AddItem(filler, s, false);
+			}
+			Assert(p1.Inv.FindFirstEmptySlot() == 0, "208a Bag is 50/50 full");
+
+			EvMap synMap = new EvMap();
+
+			// ev=1: gather (dp=1,d1=1,d2=6) followed by dp=14 cooldown (11020)
+			EvEvent evGather = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub subGather = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subGather.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 6, d3 = 1, d4 = 256 });
+			subGather.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 14, d1 = 11020, d2 = 1, d3 = 0, d4 = (ushort)(180 << 8) });
+			evGather.subs.Add(subGather);
+			synMap.events[1] = evGather;
+
+			// ev=2: deduct 500 gold (dp=1,d1=1,d2=2) followed by shrine lottery (dp=1,d1=8,d2=1)
+			EvEvent evLottery = new EvEvent { clickID = 2, ubyte1 = 1 };
+			EvSub subLottery = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subLottery.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 1, d2 = 2, d3 = 0, d4 = 3072, dw1 = 0x02FFFFFEu }); // -500 gold
+			subLottery.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 8, d2 = 1, d3 = 30028, d4 = 0 });
+			subLottery.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 1, d1 = 8, d2 = 1, d3 = 30029, d4 = 0 });
+			evLottery.subs.Add(subLottery);
+			synMap.events[2] = evLottery;
+
+			mapsDict[testMapId] = synMap;
+
+			EvNpc npcGather = new EvNpc { clickId = 1, npcId = 9951 }; npcGather.ev.Add((byte)1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, testMapId, 1, npcGather), "208a Full-bag gather returned cleanly");
+			List<byte[]> gatherFullPkts = DrainOutgoingPackets(p1);
+			Assert(gatherFullPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"208a Full-bag gather emitted AC 20,8 unlock");
+			Assert(!QuestEventEngine.IsGatherCooldownActive(cid1, 11020),
+				"208a Full-bag gather aborted before writing dp=14 cooldown 11020");
+
+			p1.SetGold(10000);
+			EvNpc npcLottery = new EvNpc { clickId = 2, npcId = 9952 }; npcLottery.ev.Add((byte)2);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, testMapId, 2, npcLottery), "208a Full-bag shrine lottery returned cleanly");
+			List<byte[]> lotFullPkts = DrainOutgoingPackets(p1);
+			Assert(lotFullPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"208a Full-bag shrine lottery emitted AC 20,8 unlock");
+			Assert(p1.Gold == 10000u, "208a Full-bag shrine lottery aborted before deducting 500 gold (still 10000)");
+
+			// =========================================================================
+			// [B-02] AC80,2 player level-up emits AC 8,1 immediate sync packet & Level +1
+			// =========================================================================
+			fiUdb.SetValue(null, udb);
+			uint testUid = 0u;
+			string[] udOut = null;
+			udb.GetUserData("phase4_mall_test", "pw", out testUid, out udOut);
+			udb.UpdateUser(testUid, null, 200);
+			User ua = new User();
+			ua.DataBaseID = testUid;
+			ua.UserName = "phase4_mall_test";
+			ua.IM = 200;
+			fiUa.SetValue(p1, ua);
+			p1.Slot = 1;
+
+			byte reb = BitConverter.GetBytes(p1.Reborn)[0];
+			long expToLv10 = 6L;
+			for (int lv = 1; lv < 10; lv++) expToLv10 += p1.CalcMaxExp(reb, lv);
+			p1.TotalExp = expToLv10;
+			Assert(p1.Level == 10, "208b Player initialized to Lv.10");
+
+			MethodInfo miOpenShop = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetMethod("OpenShop", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			Assert(miOpenShop != null, "208b Found AC20.OpenShop");
+			miOpenShop.Invoke(null, new object[] { p1, new EvSubSub { dialogPtr = 7, d1 = 21 } });
+			DrainOutgoingPackets(p1);
+
+			Wonderland_Private_Server.ActionCodes.AC80 ac80 = new Wonderland_Private_Server.ActionCodes.AC80();
+			RecievePacket upConfirm = new RecievePacket(new byte[] { 244, 68, 2, 0, 80, 2 });
+			upConfirm.Unpack8();
+			ac80.ProcessPkt(p1, upConfirm);
+			List<byte[]> upOut = DrainOutgoingPackets(p1);
+			Assert(p1.Level == 11, "208b AC80,2 leveled player from Lv.10 to Lv.11");
+			Assert(upOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 1; }),
+				"208b AC80,2 emitted AC 8,1 immediate level/stat sync packet");
+			Wonderland_Private_Server.ActionCodes.AC80.CleanupPlayer(p1.CharID);
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+
+			// =========================================================================
+			// [B-03] Rebirth pill (34421) refreshes active pet with AC 15,2 before AC 15,1
+			// =========================================================================
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			for (byte ps = 1; ps <= 4; ps++) { if (p1.GetPet(ps) != null) p1.RemovePet(ps, false); }
+
+			PetData impLoca = PetHelper.CreateByNpcId(17999);
+			Assert(impLoca != null && p1.AddPet(impLoca, false), "208c Added 17999 Imperial Loca");
+			byte locaSlot = impLoca.Slot;
+			p1.SetActivePet(locaSlot, false);
+			p1.Inv.AddItem((ushort)34421, 1);
+			byte pillSlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34421) { pillSlot = s; break; } }
+			Assert(pillSlot > 0, "208c Found 34421 in bag");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(pillSlot, 0, 1);
+			List<byte[]> rebOut = DrainOutgoingPackets(p1);
+			int idxRemove = -1;
+			int idxAdd = -1;
+			for (int i = 0; i < rebOut.Count; i++)
+			{
+				byte[] b = rebOut[i];
+				if (b == null) continue;
+				if (idxRemove < 0 && b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == locaSlot)
+				{
+					idxRemove = i;
+				}
+				if (idxAdd < 0 && b.Length >= 12 && b[4] == 15 && b[5] == 1 && (ushort)(b[10] | (b[11] << 8)) == 31082)
+				{
+					idxAdd = i;
+				}
+			}
+			Assert(idxRemove >= 0 && idxAdd >= 0 && idxRemove < idxAdd,
+				string.Format("208c Rebirth pill emitted AC 15,2 (idx={0}) strictly before AC 15,1 (idx={1})", idxRemove, idxAdd));
+
+			// =========================================================================
+			// [B-04] WorldServer.CleanupPlayerSession clears AC57 & AC71 mini-game sessions
+			// =========================================================================
+			Type ac57Type = typeof(Wonderland_Private_Server.ActionCodes.AC57);
+			Type ac71Type = typeof(Wonderland_Private_Server.ActionCodes.AC71);
+			MethodInfo miTrack = ac57Type.GetMethod("TrackMiniGameOpen", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			MethodInfo miHas57 = ac57Type.GetMethod("HasActiveMiniGame", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			MethodInfo miHas71 = ac71Type.GetMethod("HasActiveFlipCardSession", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			FieldInfo fiFlipDict = ac71Type.GetField("_flipSessions", BindingFlags.Static | BindingFlags.NonPublic);
+			Type flipSessType = ac71Type.GetNestedType("FlipCardSession", BindingFlags.NonPublic | BindingFlags.Public);
+			Assert(miTrack != null && miHas57 != null && miHas71 != null && fiFlipDict != null && flipSessType != null,
+				"208d Resolved AC57/AC71 mini-game state reflection handles");
+
+			miTrack.Invoke(null, new object[] { cid1, (byte)1 });
+			object flipDictObj = fiFlipDict.GetValue(null);
+			object flipSessObj = Activator.CreateInstance(flipSessType);
+			PropertyInfo piIndexer = flipDictObj.GetType().GetProperty("Item");
+			piIndexer.SetValue(flipDictObj, flipSessObj, new object[] { cid1 });
+
+			object[] has57ArgsBefore = new object[] { cid1, (byte)0 };
+			bool active57Before = (bool)miHas57.Invoke(null, has57ArgsBefore);
+			bool active71Before = (bool)miHas71.Invoke(null, new object[] { cid1 });
+			Assert(active57Before && active71Before, "208d AC57 active mini-game and AC71 flip session populated before cleanup");
+
+			WorldServer.CleanupPlayerSession(p1, false, false);
+
+			object[] has57ArgsAfter = new object[] { cid1, (byte)0 };
+			bool active57After = (bool)miHas57.Invoke(null, has57ArgsAfter);
+			bool active71After = (bool)miHas71.Invoke(null, new object[] { cid1 });
+			Assert(!active57After && !active71After, "208d WorldServer.CleanupPlayerSession cleared both AC57 and AC71 sessions");
+		}
+		finally
+		{
+			mapsDict.Remove(testMapId);
+			fiUdb.SetValue(null, prevUdb);
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			p1.TotalExp = prevExp;
+			p1.SetGold((int)prevGold);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			for (byte ps = 1; ps <= 4; ps++) { if (p1.GetPet(ps) != null) p1.RemovePet(ps, false); }
+			Wonderland_Private_Server.ActionCodes.AC80.CleanupPlayer(cid1);
+			MethodInfo miClear57 = typeof(Wonderland_Private_Server.ActionCodes.AC57).GetMethod("ClearActiveMiniGame", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			if (miClear57 != null) miClear57.Invoke(null, new object[] { cid1 });
 			QuestEventEngine.ClearPlayerState(cid1);
 			DrainOutgoingPackets(p1);
 		}

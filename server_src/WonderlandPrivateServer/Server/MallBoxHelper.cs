@@ -4573,9 +4573,8 @@ namespace Server
 					SendChatNotice(r, "[轉生] 夥伴轉生失敗，請稍後再試！");
 					return true;
 				}
+				r.RefreshRebornPetClient(targetPet);
 				if (r.MountedPetSlot == targetPet.Slot) r.RecalcMountedSaddleBonuses(true);
-				r.SendPetAdd(targetPet);
-				r.SendPetAllStats(targetPet);
 				r.SavePetsNow();
 				if (Player.OnPlayerDirty != null && r.CharID > 0)
 				{
@@ -4682,9 +4681,8 @@ namespace Server
 					SendChatNotice(r, "[轉生] 夥伴轉生失敗，請稍後再試！");
 					return true;
 				}
+				r.RefreshRebornPetClient(dynPet);
 				if (r.MountedPetSlot == dynPet.Slot) r.RecalcMountedSaddleBonuses(true);
-				r.SendPetAdd(dynPet);
-				r.SendPetAllStats(dynPet);
 				r.SavePetsNow();
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				r.Send(Tools.FromFormat("bb", 23, 15));
