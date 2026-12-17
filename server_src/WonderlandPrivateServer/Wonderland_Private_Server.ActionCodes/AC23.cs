@@ -276,6 +276,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 135:
 				RecvCompanionRebirthPill(r, p);
 				break;
+			case 136:
+				RecvEnhancePetSaddle(r, p);
+				break;
 			case 137:
 				RecvCapsuleFurniture(r, p);
 				break;
@@ -1323,6 +1326,141 @@ namespace Wonderland_Private_Server.ActionCodes
 			PersistPlayer(p);
 			Log(string.Format("[{0}] PetUnequip char={1} petSlot={2} eqSlot={3} item={4} dstSlot={5}",
 				DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, eqSlot, eqId, dstSlot));
+			return true;
+		}
+
+		private static bool IsEnhanceableSaddle(ushort saddleId)
+		{
+			switch (saddleId)
+			{
+			case 25208: // 敏捷馬鞍
+			case 25535: // 猛擊馬鞍
+			case 25536: // 睿智馬鞍
+			case 25539: // 防禦馬鞍
+			case 25625: // 魔防馬鞍
+			case 25641: // 體力馬鞍
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		private static string GetSaddleDisplayName(ushort saddleId)
+		{
+			DataFiles.ItemPriceInfo info = DataFiles.ItemDatLoader.Get(saddleId);
+			if (info != null && !string.IsNullOrEmpty(info.Name))
+			{
+				return info.Name;
+			}
+			switch (saddleId)
+			{
+			case 25208: return "敏捷馬鞍";
+			case 25535: return "猛擊馬鞍";
+			case 25536: return "睿智馬鞍";
+			case 25539: return "防禦馬鞍";
+			case 25625: return "魔防馬鞍";
+			case 25641: return "體力馬鞍";
+			default: return "馬鞍";
+			}
+		}
+
+		private void RecvEnhancePetSaddle(Player p, RecievePacket r)
+		{
+			try
+			{
+				if (p == null || r == null || !HasBytes(r, 2))
+				{
+					SendUnlock15(p);
+					return;
+				}
+				byte bagSlot = r.Unpack8();
+				byte petSlot = r.Unpack8();
+				ProcessEnhancePetSaddle(p, bagSlot, petSlot);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(p);
+				Log(string.Format("[{0}] RecvEnhancePetSaddle EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		public static bool ProcessEnhancePetSaddle(Player p, byte bagSlot, byte petSlot)
+		{
+			const byte MaxSaddleForge = 80;
+			if (p == null || p.Inv == null) return false;
+			if (IsPlayerBusy(p))
+			{
+				SendUnlock15(p);
+				return false;
+			}
+			if (bagSlot < 1 || bagSlot > 50 || petSlot < 1 || petSlot > 4)
+			{
+				SendUnlock15(p);
+				return false;
+			}
+			bagSlot = ResolveAnchorSlot(p.Inv, bagSlot);
+			if (bagSlot < 1 || bagSlot > 50)
+			{
+				SendUnlock15(p);
+				return false;
+			}
+			InvItem pill = p.Inv[bagSlot];
+			if (pill == null || pill.ItemID != 34477 || pill.Ammt == 0)
+			{
+				SendUnlock15(p);
+				return false;
+			}
+			PetData pet = p.GetPet(petSlot);
+			if (pet == null || pet.NpcID == 0)
+			{
+				SendUnlock15(p);
+				return false;
+			}
+			pet.EnsureArrays();
+			ushort saddleId = pet.EquipIds[5];
+			if (!IsEnhanceableSaddle(saddleId))
+			{
+				if (saddleId == 0)
+				{
+					SendChatNotice(p, "[馬鞍強化] 該寵物尚未裝備馬鞍，無法強化！");
+				}
+				else
+				{
+					SendChatNotice(p, "[馬鞍強化] 此馬鞍無法進行強化！");
+				}
+				SendUnlock15(p);
+				return false;
+			}
+			if (pet.EquipForges[5] >= MaxSaddleForge)
+			{
+				SendChatNotice(p, "[馬鞍強化] 此馬鞍已達強化上限 (+80)！");
+				SendUnlock15(p);
+				return false;
+			}
+			InvItem taken = p.Inv.RemoveItem(bagSlot, 1, true);
+			if (taken == null || taken.ItemID == 0)
+			{
+				SendUnlock15(p);
+				return false;
+			}
+			byte newForge = (byte)(pet.EquipForges[5] + 1);
+			pet.EquipForges[5] = newForge;
+			if (global::System.cGlobal.ItemDatManager != null)
+			{
+				pet.RecalcEquipBonuses(global::System.cGlobal.ItemDatManager);
+			}
+			p.SavePetsNow();
+			p.SendPetEquipList(pet);
+			if (p.MountedPetSlot == pet.Slot)
+			{
+				p.RecalcMountedSaddleBonuses(true);
+			}
+			PersistPlayer(p);
+			string saddleName = GetSaddleDisplayName(saddleId);
+			SendChatNotice(p, string.Format("[馬鞍強化] {0} 強化成功（目前 +{1} / 上限 +{2}）！", saddleName, newForge, MaxSaddleForge));
+			SendUnlock15(p);
+			Log(string.Format("[{0}] EnhancePetSaddle char={1} petSlot={2} saddle={3} forge={4} bagSlot={5}",
+				DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, saddleId, newForge, bagSlot));
 			return true;
 		}
 

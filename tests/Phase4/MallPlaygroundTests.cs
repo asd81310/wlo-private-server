@@ -5649,4 +5649,159 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T210_Mall_SaddleEnhancePillAC23_136(Phase4Ctx c)
+	{
+		Console.WriteLine("[T210] C->S AC 23,136 (0x88) Saddle Enhancement Pill (34477): enhance, mounted ATK refresh, reject list, +80 cap, battle guard & DB round-trip");
+		Player p1 = c.P1;
+		AC23 ac23 = new AC23();
+		ClearBag(p1);
+		ClearAllPets(p1);
+		p1.DismountPet(false);
+		p1.DismountVehicle(false);
+		DrainOutgoingPackets(p1);
+
+		try
+		{
+			// 1a. Equip 25535 (猛擊馬鞍) on pet & add 34477 x3; send C->S AC 23, 136, bagSlot, petSlot
+			PetData pet = new PetData();
+			pet.NpcID = 17001;
+			pet.Name = "SaddleEnhancePet";
+			pet.Level = 100;
+			pet.Str = 300;
+			pet.Con = 60;
+			pet.Agi = 60;
+			pet.EnsureArrays();
+			pet.CurHP = pet.FullHP;
+			pet.CurSP = pet.FullSP;
+			pet.EquipIds[5] = 25535;
+			pet.EquipDamages[5] = 0;
+			pet.EquipForges[5] = 0;
+			Assert(p1.AddPet(pet, false), "210a Added mount pet with 25535 saddle");
+			Assert(p1.Inv.AddItem((ushort)34477, 3) > 0, "210a Added 34477 x3 to bag");
+			byte pillSlot = FindSlot(p1, 34477);
+			Assert(pillSlot >= 1 && CountItem(p1, 34477) == 3, "210a Found 34477 x3 at bag slot " + pillSlot);
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp1 = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 136, pillSlot, pet.Slot });
+				rp1.Unpack8();
+				ac23.ProcessPkt(p1, rp1);
+			}
+			List<byte[]> out1 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34477) == 2 && pet.EquipForges[5] == 1,
+				"210a AC 23,136 consumed 1 pill (rem=2) and incremented EquipForges[5] 0->1");
+			Assert(out1.Exists(delegate(byte[] b) {
+				return b.Length >= 27 && b[4] == 23 && b[5] == 24 && b[6] == pet.Slot &&
+					(ushort)(b[7] | (b[8] << 8)) == 25535 && b[22] == 1;
+			}), "210a AC 23,136 emitted AC 23,24 EquipLogin with forge byte [22]==1");
+			Assert(HasAC23Unlock15(out1), "210a AC 23,136 emitted AC 23,15 unlock");
+
+			// 1b. While mounted, send AC 23, 136 again: forge 1->2, FullAtk increases, AC 8,1 emitted
+			Assert(p1.MountPet(pet.Slot, false), "210b Mounted pet");
+			int atkBefore = p1.FullAtk;
+			pillSlot = FindSlot(p1, 34477);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp2 = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 136, pillSlot, pet.Slot });
+				rp2.Unpack8();
+				ac23.ProcessPkt(p1, rp2);
+			}
+			List<byte[]> out2 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34477) == 1 && pet.EquipForges[5] == 2,
+				"210b Mounted AC 23,136 consumed 1 pill (rem=1) and incremented EquipForges[5] 1->2");
+			Assert(p1.FullAtk > atkBefore,
+				"210b Mounted player FullAtk increased (" + atkBefore + " -> " + p1.FullAtk + ")");
+			Assert(out2.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 1; }),
+				"210b Mounted AC 23,136 emitted AC 8,1 stat sync");
+			Assert(out2.Exists(delegate(byte[] b) {
+				return b.Length >= 27 && b[4] == 23 && b[5] == 24 && b[6] == pet.Slot &&
+					(ushort)(b[7] | (b[8] << 8)) == 25535 && b[22] == 2;
+			}), "210b Mounted AC 23,136 emitted AC 23,24 with forge byte [22]==2");
+			Assert(HasAC23Unlock15(out2), "210b Mounted AC 23,136 emitted AC 23,15 unlock");
+			p1.DismountPet(false);
+
+			// 2. Non-enhanceable saddles (25214 舒適馬鞍 & 25540 降敏馬鞍): rejected without consuming pill, AC 23,15 emitted
+			ushort[] nonEnhanceable = new ushort[] { 25214, 25540 };
+			for (int i = 0; i < nonEnhanceable.Length; i++)
+			{
+				pet.EquipIds[5] = nonEnhanceable[i];
+				pet.EquipForges[5] = 0;
+				pillSlot = FindSlot(p1, 34477);
+				DrainOutgoingPackets(p1);
+				RecievePacket rpRej = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 136, pillSlot, pet.Slot });
+				rpRej.Unpack8();
+				ac23.ProcessPkt(p1, rpRej);
+				List<byte[]> outRej = DrainOutgoingPackets(p1);
+				Assert(CountItem(p1, 34477) == 1 && pet.EquipForges[5] == 0 && HasAC23Unlock15(outRej),
+					"210c Non-enhanceable saddle " + nonEnhanceable[i] + " rejected without consuming 34477 and emitted AC 23,15");
+			}
+
+			// 3. Cap +80 guard: blocked without consuming pill, stays at 80, emits AC 23,15
+			pet.EquipIds[5] = 25535;
+			pet.EquipForges[5] = 80;
+			pillSlot = FindSlot(p1, 34477);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpCap = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 136, pillSlot, pet.Slot });
+				rpCap.Unpack8();
+				ac23.ProcessPkt(p1, rpCap);
+			}
+			List<byte[]> outCap = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34477) == 1 && pet.EquipForges[5] == 80 && HasAC23Unlock15(outCap),
+				"210d Saddle at cap +80 blocked without consuming 34477 and emitted AC 23,15");
+
+			// 4. In-battle guard: blocked without consuming pill, emits AC 23,15
+			pet.EquipForges[5] = 5;
+			List<NpcInfo> wildMobs = new List<NpcInfo>();
+			wildMobs.Add(NpcDatLoader.Get(17000));
+			BattleManager.StartWildBattle(p1, wildMobs, 10003);
+			Assert(BattleManager.IsInBattle(p1.CharID), "210e Entered battle for AC 23,136 guard test");
+			pillSlot = FindSlot(p1, 34477);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpBat = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 136, pillSlot, pet.Slot });
+				rpBat.Unpack8();
+				ac23.ProcessPkt(p1, rpBat);
+			}
+			List<byte[]> outBat = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34477) == 1 && pet.EquipForges[5] == 5 && HasAC23Unlock15(outBat),
+				"210e In-battle AC 23,136 blocked without consuming 34477 and emitted AC 23,15");
+			BattleManager.ForceClear(p1.CharID);
+
+			// 5. Unequip & re-equip saddle + DB reload preserves EquipForges[5]
+			pillSlot = FindSlot(p1, 34477);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpPost = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 136, pillSlot, pet.Slot });
+				rpPost.Unpack8();
+				ac23.ProcessPkt(p1, rpPost);
+			}
+			DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34477) == 0 && pet.EquipForges[5] == 6,
+				"210f Post-battle AC 23,136 consumed last pill and enhanced EquipForges[5] 5->6");
+
+			Assert(AC23.ProcessPetUnequip(p1, pet.Slot, 6, 10), "210f Unequipped enhanced saddle to bag");
+			byte saddleBagSlot = FindSlot(p1, 25535);
+			Assert(pet.EquipIds[5] == 0 && saddleBagSlot >= 1 && p1.Inv[saddleBagSlot].Forge == 6,
+				"210f Unequipped 25535 in bag retained Forge=6");
+
+			Assert(AC23.ProcessPetEquip(p1, pet.Slot, saddleBagSlot), "210f Re-equipped enhanced saddle onto pet");
+			Assert(pet.EquipIds[5] == 25535 && pet.EquipForges[5] == 6,
+				"210f Re-equipped pet saddle retained EquipForges[5]=6");
+
+			List<PetData> dbPets = c.Cdb.LoadPets(c.Cid1);
+			Assert(dbPets != null && dbPets.Count == 1 && dbPets[0].EquipIds != null &&
+				dbPets[0].EquipIds[5] == 25535 && dbPets[0].EquipForges != null && dbPets[0].EquipForges[5] == 6,
+				"210f DB LoadPets preserved saddle 25535 and EquipForges[5]=6");
+		}
+		finally
+		{
+			BattleManager.ForceClear(p1.CharID);
+			p1.DismountPet(false);
+			ClearAllPets(p1);
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

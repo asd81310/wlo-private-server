@@ -1,0 +1,2516 @@
+{
+  "meta": {
+    "binary": "aLogin.exe",
+    "send_dispatcher_va": "0x006b6200",
+    "ac23_send_jt_va": "0x006bc0aa",
+    "total_send_xrefs": 596,
+    "total_ac23_xrefs": 169,
+    "unresolved_send_xrefs": 0,
+    "active_ac23_jt_subcodes": 114,
+    "generated_by": "tools/ghidra_scripts/ExportAc23Matrix.java + tools/build_ac23_matrix.py"
+  },
+  "send_ac23_subcodes": {
+    "1": {
+      "sub": 1,
+      "hex": "0x01",
+      "jt_va": "0x006bc392",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x0079b666"
+      ]
+    },
+    "2": {
+      "sub": 2,
+      "hex": "0x02",
+      "jt_va": "0x006bc3fc",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x007c5b3d"
+      ]
+    },
+    "3": {
+      "sub": 3,
+      "hex": "0x03",
+      "jt_va": "0x006bc497",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007cb880"
+      ],
+      "callsites": [
+        "0x007cbd57"
+      ]
+    },
+    "4": {
+      "sub": 4,
+      "hex": "0x04",
+      "jt_va": "0x006bc59a",
+      "caller_count": 2,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x0068df38",
+        "0x0068df54"
+      ]
+    },
+    "10": {
+      "sub": 10,
+      "hex": "0x0a",
+      "jt_va": "0x006bc6f0",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007cb56c"
+      ],
+      "callsites": [
+        "0x007cb81a"
+      ]
+    },
+    "11": {
+      "sub": 11,
+      "hex": "0x0b",
+      "jt_va": "0x006bc80b",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007f6b6c"
+      ],
+      "callsites": [
+        "0x007f6fa1"
+      ]
+    },
+    "12": {
+      "sub": 12,
+      "hex": "0x0c",
+      "jt_va": "0x006bc8b0",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007f76b0"
+      ],
+      "callsites": [
+        "0x007f78a3"
+      ]
+    },
+    "13": {
+      "sub": 13,
+      "hex": "0x0d",
+      "jt_va": "0x006bc990",
+      "caller_count": 2,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00842807",
+        "0x00843ead"
+      ]
+    },
+    "14": {
+      "sub": 14,
+      "hex": "0x0e",
+      "jt_va": "0x006bca35",
+      "caller_count": 2,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x0060c927",
+        "0x0060e1ab"
+      ]
+    },
+    "15": {
+      "sub": 15,
+      "hex": "0x0f",
+      "jt_va": "0x006bca53",
+      "caller_count": 2,
+      "caller_funcs": [
+        "(no_func)",
+        "FUN_007cbef8"
+      ],
+      "callsites": [
+        "0x007cd0e0",
+        "0x0075622d"
+      ]
+    },
+    "16": {
+      "sub": 16,
+      "hex": "0x10",
+      "jt_va": "0x006bcba9",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00697e3b"
+      ]
+    },
+    "17": {
+      "sub": 17,
+      "hex": "0x11",
+      "jt_va": "0x006bcc52",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007f6b6c"
+      ],
+      "callsites": [
+        "0x007f7591"
+      ]
+    },
+    "18": {
+      "sub": 18,
+      "hex": "0x12",
+      "jt_va": "0x006bcd32",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007f76b0"
+      ],
+      "callsites": [
+        "0x007f7abb"
+      ]
+    },
+    "19": {
+      "sub": 19,
+      "hex": "0x13",
+      "jt_va": "0x006bce4d",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00842861"
+      ]
+    },
+    "20": {
+      "sub": 20,
+      "hex": "0x14",
+      "jt_va": "0x006bcf2d",
+      "caller_count": 2,
+      "caller_funcs": [
+        "FUN_00648cd0",
+        "FUN_006491d8"
+      ],
+      "callsites": [
+        "0x00649141",
+        "0x00649550"
+      ]
+    },
+    "30": {
+      "sub": 30,
+      "hex": "0x1e",
+      "jt_va": "0x006bd08b",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x007146d0"
+      ]
+    },
+    "31": {
+      "sub": 31,
+      "hex": "0x1f",
+      "jt_va": "0x006bd190",
+      "caller_count": 4,
+      "caller_funcs": [
+        "(no_func)",
+        "FUN_00714058",
+        "FUN_00832bd4"
+      ],
+      "callsites": [
+        "0x00714116",
+        "0x0071422d",
+        "0x0071494b",
+        "0x00832bf6"
+      ]
+    },
+    "32": {
+      "sub": 32,
+      "hex": "0x20",
+      "jt_va": "0x006bd1fa",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x007cf282"
+      ]
+    },
+    "33": {
+      "sub": 33,
+      "hex": "0x21",
+      "jt_va": "0x006bd28f",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00711a34"
+      ],
+      "callsites": [
+        "0x00711af5"
+      ]
+    },
+    "34": {
+      "sub": 34,
+      "hex": "0x22",
+      "jt_va": "0x006bd2ad",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "35": {
+      "sub": 35,
+      "hex": "0x23",
+      "jt_va": "0x006bd330",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "36": {
+      "sub": 36,
+      "hex": "0x24",
+      "jt_va": "0x006bd3b3",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "37": {
+      "sub": 37,
+      "hex": "0x25",
+      "jt_va": "0x006bd436",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "38": {
+      "sub": 38,
+      "hex": "0x26",
+      "jt_va": "0x006bd4b9",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005a9b24"
+      ],
+      "callsites": [
+        "0x005a9b34"
+      ]
+    },
+    "39": {
+      "sub": 39,
+      "hex": "0x27",
+      "jt_va": "0x006bd61b",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00712f64"
+      ]
+    },
+    "40": {
+      "sub": 40,
+      "hex": "0x28",
+      "jt_va": "0x006bd764",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x0074b8a9"
+      ]
+    },
+    "41": {
+      "sub": 41,
+      "hex": "0x29",
+      "jt_va": "0x006bd7e7",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "42": {
+      "sub": 42,
+      "hex": "0x2a",
+      "jt_va": "0x006bd86a",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "43": {
+      "sub": 43,
+      "hex": "0x2b",
+      "jt_va": "0x006bd8d4",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "44": {
+      "sub": 44,
+      "hex": "0x2c",
+      "jt_va": "0x006bd957",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "45": {
+      "sub": 45,
+      "hex": "0x2d",
+      "jt_va": "0x006bd9c1",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "51": {
+      "sub": 51,
+      "hex": "0x33",
+      "jt_va": "0x006bd9df",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00841b70"
+      ],
+      "callsites": [
+        "0x00841c45"
+      ]
+    },
+    "52": {
+      "sub": 52,
+      "hex": "0x34",
+      "jt_va": "0x006bda49",
+      "caller_count": 3,
+      "caller_funcs": [
+        "FUN_00668e30",
+        "FUN_00841b70",
+        "FUN_00841c50"
+      ],
+      "callsites": [
+        "0x00841c02",
+        "0x00668e74",
+        "0x00841c6b"
+      ]
+    },
+    "53": {
+      "sub": 53,
+      "hex": "0x35",
+      "jt_va": "0x006bdab3",
+      "caller_count": 2,
+      "caller_funcs": [
+        "FUN_00841c74"
+      ],
+      "callsites": [
+        "0x00841fde",
+        "0x00842107"
+      ]
+    },
+    "54": {
+      "sub": 54,
+      "hex": "0x36",
+      "jt_va": "0x006bdb99",
+      "caller_count": 6,
+      "caller_funcs": [
+        "FUN_00668848",
+        "FUN_00668e30",
+        "FUN_0080a24c",
+        "FUN_0082ce44",
+        "FUN_0082d1fc",
+        "FUN_00842204"
+      ],
+      "callsites": [
+        "0x00668895",
+        "0x00668ebc",
+        "0x0080a2d6",
+        "0x0082d2cc",
+        "0x0082cf1b",
+        "0x00842214"
+      ]
+    },
+    "55": {
+      "sub": 55,
+      "hex": "0x37",
+      "jt_va": "0x006bdc03",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x006da406"
+      ]
+    },
+    "56": {
+      "sub": 56,
+      "hex": "0x38",
+      "jt_va": "0x006bdcb9",
+      "caller_count": 2,
+      "caller_funcs": [
+        "FUN_008315c4",
+        "FUN_00843bb4"
+      ],
+      "callsites": [
+        "0x00843bcb",
+        "0x008316ed"
+      ]
+    },
+    "60": {
+      "sub": 60,
+      "hex": "0x3c",
+      "jt_va": "0x006bdd81",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "61": {
+      "sub": 61,
+      "hex": "0x3d",
+      "jt_va": "0x006bde86",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "62": {
+      "sub": 62,
+      "hex": "0x3e",
+      "jt_va": "0x006bdef0",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x007cf2a5"
+      ]
+    },
+    "63": {
+      "sub": 63,
+      "hex": "0x3f",
+      "jt_va": "0x006bdf85",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_0071f3ec"
+      ],
+      "callsites": [
+        "0x0071f625"
+      ]
+    },
+    "65": {
+      "sub": 65,
+      "hex": "0x41",
+      "jt_va": "0x006bdfa3",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00720d64"
+      ],
+      "callsites": [
+        "0x00721200"
+      ]
+    },
+    "66": {
+      "sub": 66,
+      "hex": "0x42",
+      "jt_va": "0x006be0a8",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00721438"
+      ]
+    },
+    "67": {
+      "sub": 67,
+      "hex": "0x43",
+      "jt_va": "0x006be112",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x007cf2c8"
+      ]
+    },
+    "68": {
+      "sub": 68,
+      "hex": "0x44",
+      "jt_va": "0x006be1a7",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007228d4"
+      ],
+      "callsites": [
+        "0x00722a61"
+      ]
+    },
+    "69": {
+      "sub": 69,
+      "hex": "0x45",
+      "jt_va": "0x006be1c5",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "70": {
+      "sub": 70,
+      "hex": "0x46",
+      "jt_va": "0x006be248",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "71": {
+      "sub": 71,
+      "hex": "0x47",
+      "jt_va": "0x006be2cb",
+      "caller_count": 3,
+      "caller_funcs": [
+        "FUN_007da694"
+      ],
+      "callsites": [
+        "0x007daac6",
+        "0x007dafaa",
+        "0x007db40f"
+      ]
+    },
+    "72": {
+      "sub": 72,
+      "hex": "0x48",
+      "jt_va": "0x006be390",
+      "caller_count": 3,
+      "caller_funcs": [
+        "FUN_00818ee8",
+        "FUN_0081a574"
+      ],
+      "callsites": [
+        "0x00819f79",
+        "0x0081a030",
+        "0x0081a587"
+      ]
+    },
+    "73": {
+      "sub": 73,
+      "hex": "0x49",
+      "jt_va": "0x006be3fa",
+      "caller_count": 4,
+      "caller_funcs": [
+        "FUN_0080a24c",
+        "FUN_0082ce44",
+        "FUN_0082d1fc",
+        "FUN_00847928"
+      ],
+      "callsites": [
+        "0x0080a305",
+        "0x0082d2fb",
+        "0x0082cf4a",
+        "0x00847a28"
+      ]
+    },
+    "74": {
+      "sub": 74,
+      "hex": "0x4a",
+      "jt_va": "0x006be4a2",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00751ab4"
+      ],
+      "callsites": [
+        "0x00752339"
+      ]
+    },
+    "75": {
+      "sub": 75,
+      "hex": "0x4b",
+      "jt_va": "0x006be54a",
+      "caller_count": 2,
+      "caller_funcs": [
+        "FUN_00751ab4"
+      ],
+      "callsites": [
+        "0x007526aa",
+        "0x00752a44"
+      ]
+    },
+    "76": {
+      "sub": 76,
+      "hex": "0x4c",
+      "jt_va": "0x006be630",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00751ab4"
+      ],
+      "callsites": [
+        "0x00752f84"
+      ]
+    },
+    "77": {
+      "sub": 77,
+      "hex": "0x4d",
+      "jt_va": "0x006be6d8",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00878d58"
+      ],
+      "callsites": [
+        "0x00878d65"
+      ]
+    },
+    "78": {
+      "sub": 78,
+      "hex": "0x4e",
+      "jt_va": "0x006be742",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "79": {
+      "sub": 79,
+      "hex": "0x4f",
+      "jt_va": "0x006be7c5",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005b1e8c"
+      ],
+      "callsites": [
+        "0x005b1f35"
+      ]
+    },
+    "80": {
+      "sub": 80,
+      "hex": "0x50",
+      "jt_va": "0x006be82f",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "81": {
+      "sub": 81,
+      "hex": "0x51",
+      "jt_va": "0x006bea5b",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00895514"
+      ],
+      "callsites": [
+        "0x00895c8f"
+      ]
+    },
+    "82": {
+      "sub": 82,
+      "hex": "0x52",
+      "jt_va": "0x006beac5",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007cbef8"
+      ],
+      "callsites": [
+        "0x007cd0f4"
+      ]
+    },
+    "83": {
+      "sub": 83,
+      "hex": "0x53",
+      "jt_va": "0x006bec1b",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x0074d249"
+      ]
+    },
+    "84": {
+      "sub": 84,
+      "hex": "0x54",
+      "jt_va": "0x006bed74",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "85": {
+      "sub": 85,
+      "hex": "0x55",
+      "jt_va": "0x006bee58",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00755211"
+      ]
+    },
+    "86": {
+      "sub": 86,
+      "hex": "0x56",
+      "jt_va": "0x006befef",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005e6e34"
+      ],
+      "callsites": [
+        "0x005e6f84"
+      ]
+    },
+    "88": {
+      "sub": 88,
+      "hex": "0x58",
+      "jt_va": "0x006bf113",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005ebc7c"
+      ],
+      "callsites": [
+        "0x005ebf32"
+      ]
+    },
+    "89": {
+      "sub": 89,
+      "hex": "0x59",
+      "jt_va": "0x006bf273",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005f8210"
+      ]
+    },
+    "90": {
+      "sub": 90,
+      "hex": "0x5a",
+      "jt_va": "0x006bf397",
+      "caller_count": 13,
+      "caller_funcs": [
+        "(no_func)",
+        "FUN_005cba14",
+        "FUN_005cc374"
+      ],
+      "callsites": [
+        "0x005cb8c5",
+        "0x005cc381",
+        "0x005cbb41",
+        "0x005cc1cb",
+        "0x005cc1f4",
+        "0x005cc218",
+        "0x005cc244",
+        "0x005cc283"
+      ]
+    },
+    "91": {
+      "sub": 91,
+      "hex": "0x5b",
+      "jt_va": "0x006bf6d9",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005ead88"
+      ],
+      "callsites": [
+        "0x005eada8"
+      ]
+    },
+    "92": {
+      "sub": 92,
+      "hex": "0x5c",
+      "jt_va": "0x006bf743",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005eda98"
+      ],
+      "callsites": [
+        "0x005edb9b"
+      ]
+    },
+    "93": {
+      "sub": 93,
+      "hex": "0x5d",
+      "jt_va": "0x006bf7c6",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005edcc0"
+      ]
+    },
+    "94": {
+      "sub": 94,
+      "hex": "0x5e",
+      "jt_va": "0x006bf849",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005ed1a0"
+      ],
+      "callsites": [
+        "0x005ed1ed"
+      ]
+    },
+    "95": {
+      "sub": 95,
+      "hex": "0x5f",
+      "jt_va": "0x006bf92f",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005cccbc"
+      ]
+    },
+    "96": {
+      "sub": 96,
+      "hex": "0x60",
+      "jt_va": "0x006bf9d7",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007cbef8"
+      ],
+      "callsites": [
+        "0x007cc45a"
+      ]
+    },
+    "97": {
+      "sub": 97,
+      "hex": "0x61",
+      "jt_va": "0x006bfa7f",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005e8a84"
+      ]
+    },
+    "98": {
+      "sub": 98,
+      "hex": "0x62",
+      "jt_va": "0x006bfb27",
+      "caller_count": 4,
+      "caller_funcs": [
+        "FUN_005e9214",
+        "FUN_005ea17c",
+        "FUN_005ea1d4"
+      ],
+      "callsites": [
+        "0x005e924a",
+        "0x005e928e",
+        "0x005ea24b",
+        "0x005ea1be"
+      ]
+    },
+    "99": {
+      "sub": 99,
+      "hex": "0x63",
+      "jt_va": "0x006bfc0d",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_007da694"
+      ],
+      "callsites": [
+        "0x007daf03"
+      ]
+    },
+    "100": {
+      "sub": 100,
+      "hex": "0x64",
+      "jt_va": "0x006bfc9c",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "103": {
+      "sub": 103,
+      "hex": "0x67",
+      "jt_va": "0x006bfd06",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "104": {
+      "sub": 104,
+      "hex": "0x68",
+      "jt_va": "0x006bfe1d",
+      "caller_count": 15,
+      "caller_funcs": [
+        "(no_func)",
+        "FUN_00573d1c",
+        "FUN_00575f1c"
+      ],
+      "callsites": [
+        "0x00575f43",
+        "0x005745cd",
+        "0x00577da2",
+        "0x00577de1",
+        "0x00577e01",
+        "0x00579080",
+        "0x00576781",
+        "0x007b48ba"
+      ]
+    },
+    "105": {
+      "sub": 105,
+      "hex": "0x69",
+      "jt_va": "0x006c0ad4",
+      "caller_count": 2,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005d3612",
+        "0x005d451a"
+      ]
+    },
+    "106": {
+      "sub": 106,
+      "hex": "0x6a",
+      "jt_va": "0x006c0d0f",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00739189"
+      ]
+    },
+    "107": {
+      "sub": 107,
+      "hex": "0x6b",
+      "jt_va": "0x006c0df5",
+      "caller_count": 3,
+      "caller_funcs": [
+        "(no_func)",
+        "FUN_00670798",
+        "FUN_007cbef8"
+      ],
+      "callsites": [
+        "0x007ccbae",
+        "0x00671143",
+        "0x007460c1"
+      ]
+    },
+    "108": {
+      "sub": 108,
+      "hex": "0x6c",
+      "jt_va": "0x006c0e92",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00746224"
+      ]
+    },
+    "109": {
+      "sub": 109,
+      "hex": "0x6d",
+      "jt_va": "0x006c0f2f",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005f8d30"
+      ]
+    },
+    "110": {
+      "sub": 110,
+      "hex": "0x6e",
+      "jt_va": "0x006c0fd8",
+      "caller_count": 2,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x0059d5d1",
+        "0x00832ec2"
+      ]
+    },
+    "111": {
+      "sub": 111,
+      "hex": "0x6f",
+      "jt_va": "0x006c1075",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00845893"
+      ]
+    },
+    "112": {
+      "sub": 112,
+      "hex": "0x70",
+      "jt_va": "0x006c1112",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005d2b97"
+      ]
+    },
+    "113": {
+      "sub": 113,
+      "hex": "0x71",
+      "jt_va": "0x006c11c8",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00832f1a"
+      ]
+    },
+    "114": {
+      "sub": 114,
+      "hex": "0x72",
+      "jt_va": "0x006c1265",
+      "caller_count": 5,
+      "caller_funcs": [
+        "(no_func)",
+        "FUN_00572190",
+        "FUN_005721a8",
+        "FUN_00804610"
+      ],
+      "callsites": [
+        "0x005721cc",
+        "0x00804e5c",
+        "0x0057219d",
+        "0x00571bd1",
+        "0x00571be5"
+      ]
+    },
+    "117": {
+      "sub": 117,
+      "hex": "0x75",
+      "jt_va": "0x006c1537",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_0084645c"
+      ],
+      "callsites": [
+        "0x00846512"
+      ]
+    },
+    "118": {
+      "sub": 118,
+      "hex": "0x76",
+      "jt_va": "0x006c164e",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005fbf1c"
+      ],
+      "callsites": [
+        "0x005fc048"
+      ]
+    },
+    "119": {
+      "sub": 119,
+      "hex": "0x77",
+      "jt_va": "0x006c16d1",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00756738"
+      ],
+      "callsites": [
+        "0x00756745"
+      ]
+    },
+    "120": {
+      "sub": 120,
+      "hex": "0x78",
+      "jt_va": "0x006c185d",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00751ab4"
+      ],
+      "callsites": [
+        "0x007529fa"
+      ]
+    },
+    "121": {
+      "sub": 121,
+      "hex": "0x79",
+      "jt_va": "0x006c1905",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005d562e"
+      ]
+    },
+    "123": {
+      "sub": 123,
+      "hex": "0x7b",
+      "jt_va": "0x006c1988",
+      "caller_count": 10,
+      "caller_funcs": [
+        "(no_func)",
+        "FUN_006009f0"
+      ],
+      "callsites": [
+        "0x00600a09",
+        "0x00600a26",
+        "0x00600a3a",
+        "0x006009ba",
+        "0x006009d6",
+        "0x006009ea",
+        "0x005ffcd9",
+        "0x005ffcf0"
+      ]
+    },
+    "124": {
+      "sub": 124,
+      "hex": "0x7c",
+      "jt_va": "0x006c1f34",
+      "caller_count": 2,
+      "caller_funcs": [
+        "(no_func)",
+        "FUN_007cb880"
+      ],
+      "callsites": [
+        "0x007cbd22",
+        "0x007c705c"
+      ]
+    },
+    "125": {
+      "sub": 125,
+      "hex": "0x7d",
+      "jt_va": "0x006c2037",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x00602180"
+      ]
+    },
+    "126": {
+      "sub": 126,
+      "hex": "0x7e",
+      "jt_va": "0x006c211d",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005d88d8"
+      ],
+      "callsites": [
+        "0x005d8b72"
+      ]
+    },
+    "127": {
+      "sub": 127,
+      "hex": "0x7f",
+      "jt_va": "0x006c21a0",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00579fb4"
+      ],
+      "callsites": [
+        "0x0057a37e"
+      ]
+    },
+    "128": {
+      "sub": 128,
+      "hex": "0x80",
+      "jt_va": "0x006c2286",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00751ab4"
+      ],
+      "callsites": [
+        "0x007529b6"
+      ]
+    },
+    "129": {
+      "sub": 129,
+      "hex": "0x81",
+      "jt_va": "0x006c236c",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_0057c62c"
+      ],
+      "callsites": [
+        "0x0057c769"
+      ]
+    },
+    "130": {
+      "sub": 130,
+      "hex": "0x82",
+      "jt_va": "0x006c23ef",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005daa97"
+      ]
+    },
+    "131": {
+      "sub": 131,
+      "hex": "0x83",
+      "jt_va": "0x006c2472",
+      "caller_count": 2,
+      "caller_funcs": [
+        "FUN_0057fc60",
+        "FUN_005801dc"
+      ],
+      "callsites": [
+        "0x0057fe3d",
+        "0x005805bc"
+      ]
+    },
+    "132": {
+      "sub": 132,
+      "hex": "0x84",
+      "jt_va": "0x006c28cb",
+      "caller_count": 3,
+      "caller_funcs": [
+        "(no_func)",
+        "FUN_00581640",
+        "FUN_00581b18"
+      ],
+      "callsites": [
+        "0x005817d9",
+        "0x00581c1a",
+        "0x005818ca"
+      ]
+    },
+    "133": {
+      "sub": 133,
+      "hex": "0x85",
+      "jt_va": "0x006c2d27",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_005e1f8c"
+      ],
+      "callsites": [
+        "0x005e20ed"
+      ]
+    },
+    "134": {
+      "sub": 134,
+      "hex": "0x86",
+      "jt_va": "0x006c2ddd",
+      "caller_count": 2,
+      "caller_funcs": [
+        "FUN_005e3ce0",
+        "FUN_005e3fb8"
+      ],
+      "callsites": [
+        "0x005e4207",
+        "0x005e3f2e"
+      ]
+    },
+    "135": {
+      "sub": 135,
+      "hex": "0x87",
+      "jt_va": "0x006c2e93",
+      "caller_count": 2,
+      "caller_funcs": [
+        "FUN_007cbef8"
+      ],
+      "callsites": [
+        "0x007cc706",
+        "0x007cc8ac"
+      ]
+    },
+    "136": {
+      "sub": 136,
+      "hex": "0x88",
+      "jt_va": "0x006c2ff5",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x0074692c"
+      ]
+    },
+    "137": {
+      "sub": 137,
+      "hex": "0x89",
+      "jt_va": "0x006c30df",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "179": {
+      "sub": 179,
+      "hex": "0xb3",
+      "jt_va": "0x006c31c5",
+      "caller_count": 1,
+      "caller_funcs": [
+        "(no_func)"
+      ],
+      "callsites": [
+        "0x005504d4"
+      ]
+    },
+    "181": {
+      "sub": 181,
+      "hex": "0xb5",
+      "jt_va": "0x006c3248",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_00751ab4"
+      ],
+      "callsites": [
+        "0x00753686"
+      ]
+    },
+    "182": {
+      "sub": 182,
+      "hex": "0xb6",
+      "jt_va": "0x006c32ed",
+      "caller_count": 1,
+      "caller_funcs": [
+        "FUN_006894fc"
+      ],
+      "callsites": [
+        "0x006897b9"
+      ]
+    },
+    "183": {
+      "sub": 183,
+      "hex": "0xb7",
+      "jt_va": "0x006c33d0",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "184": {
+      "sub": 184,
+      "hex": "0xb8",
+      "jt_va": "0x006c343a",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    },
+    "185": {
+      "sub": 185,
+      "hex": "0xb9",
+      "jt_va": "0x006c34a4",
+      "caller_count": 0,
+      "caller_funcs": [],
+      "callsites": []
+    }
+  },
+  "item_classifiers": {
+    "FUN_007e5758": {
+      "va": "0x007e5758",
+      "item_ids": [
+        34160
+      ],
+      "types": [],
+      "special_statuses": [
+        130
+      ],
+      "sample_names": [
+        "造型黏土"
+      ]
+    },
+    "FUN_007e5a74": {
+      "va": "0x007e5a74",
+      "item_ids": [],
+      "types": [
+        92
+      ],
+      "special_statuses": [],
+      "sample_names": []
+    },
+    "FUN_007e5b7c": {
+      "va": "0x007e5b7c",
+      "item_ids": [],
+      "types": [],
+      "special_statuses": [
+        100
+      ],
+      "sample_names": []
+    },
+    "FUN_007e5cc0": {
+      "va": "0x007e5cc0",
+      "item_ids": [],
+      "types": [],
+      "special_statuses": [
+        101
+      ],
+      "sample_names": []
+    },
+    "FUN_007e5d24": {
+      "va": "0x007e5d24",
+      "item_ids": [],
+      "types": [
+        24
+      ],
+      "special_statuses": [],
+      "sample_names": []
+    },
+    "FUN_007e608c": {
+      "va": "0x007e608c",
+      "item_ids": [],
+      "types": [],
+      "special_statuses": [
+        107
+      ],
+      "sample_names": []
+    },
+    "FUN_007e60f4": {
+      "va": "0x007e60f4",
+      "item_ids": [],
+      "types": [],
+      "special_statuses": [
+        105
+      ],
+      "sample_names": []
+    },
+    "FUN_007e6158": {
+      "va": "0x007e6158",
+      "item_ids": [],
+      "types": [],
+      "special_statuses": [
+        154
+      ],
+      "sample_names": []
+    },
+    "FUN_007e6de4": {
+      "va": "0x007e6de4",
+      "item_ids": [
+        34059,
+        34194,
+        34515
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "轉蛋",
+        "包裝盒",
+        "包裝箱"
+      ]
+    },
+    "FUN_007e6e80": {
+      "va": "0x007e6e80",
+      "item_ids": [],
+      "types": [],
+      "special_statuses": [
+        121
+      ],
+      "sample_names": []
+    },
+    "FUN_007e6ee4": {
+      "va": "0x007e6ee4",
+      "item_ids": [],
+      "types": [
+        28
+      ],
+      "special_statuses": [],
+      "sample_names": []
+    },
+    "FUN_007e71c0": {
+      "va": "0x007e71c0",
+      "item_ids": [],
+      "types": [],
+      "special_statuses": [
+        103
+      ],
+      "sample_names": []
+    },
+    "FUN_007e7668": {
+      "va": "0x007e7668",
+      "item_ids": [
+        30045,
+        30046,
+        30047,
+        30048,
+        30049,
+        30050,
+        30051,
+        30052,
+        30064,
+        30065,
+        30066,
+        30067,
+        30596,
+        30607,
+        30710,
+        34075
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "獨木舟兌換卷",
+        "熱氣球兌換卷",
+        "飛行船兌換卷",
+        "人力飛機兌換卷",
+        "蒸汽船兌換卷",
+        "機車兌換卷"
+      ]
+    },
+    "FUN_007e7840": {
+      "va": "0x007e7840",
+      "item_ids": [
+        30045,
+        30046,
+        30047,
+        30048,
+        30049,
+        30050,
+        30051,
+        30052,
+        30064,
+        30065,
+        30066,
+        30067,
+        30596,
+        30607,
+        30710,
+        34075,
+        48001,
+        48002,
+        48003,
+        48004,
+        48006,
+        48007,
+        48008,
+        48009,
+        48010,
+        48011,
+        48012,
+        48013,
+        48037
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "獨木舟兌換卷",
+        "熱氣球兌換卷",
+        "飛行船兌換卷",
+        "人力飛機兌換卷",
+        "蒸汽船兌換卷",
+        "機車兌換卷"
+      ]
+    },
+    "FUN_007e7eec": {
+      "va": "0x007e7eec",
+      "item_ids": [],
+      "types": [
+        20
+      ],
+      "special_statuses": [],
+      "sample_names": []
+    },
+    "FUN_007e81cc": {
+      "va": "0x007e81cc",
+      "item_ids": [],
+      "types": [
+        26
+      ],
+      "special_statuses": [],
+      "sample_names": []
+    },
+    "FUN_007e8234": {
+      "va": "0x007e8234",
+      "item_ids": [
+        34236,
+        34249,
+        34264,
+        34265,
+        34326,
+        34327,
+        34328,
+        34329
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "墨西哥辣椒醬",
+        "嗆辣芥末醬",
+        "強化身體乳液",
+        "抗魔香水",
+        "芥末醬包",
+        "防護乳液"
+      ]
+    },
+    "FUN_007e8318": {
+      "va": "0x007e8318",
+      "item_ids": [
+        34238,
+        34239,
+        34243,
+        34244,
+        34245,
+        34246,
+        34247,
+        34255,
+        34465,
+        34466,
+        34467,
+        34468,
+        34469,
+        34470,
+        34471,
+        34506,
+        34507,
+        34508,
+        34509,
+        34510,
+        34511,
+        34512,
+        34513
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "熾天使鍛造卷",
+        "惡魔鍛造卷軸",
+        "智天使鍛造卷",
+        "座天使鍛造卷",
+        "力天使鍛造卷",
+        "權天使鍛造卷"
+      ]
+    },
+    "FUN_007e8558": {
+      "va": "0x007e8558",
+      "item_ids": [
+        34251,
+        34261,
+        34273,
+        34291,
+        34292,
+        34324,
+        34393
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "水球",
+        "夏日水球",
+        "聖誕雪球",
+        "元宵甩炮",
+        "測試用",
+        "歡樂聖誕雪球"
+      ]
+    },
+    "FUN_007e85ec": {
+      "va": "0x007e85ec",
+      "item_ids": [
+        34076
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "小型無線電"
+      ]
+    },
+    "FUN_007e88d4": {
+      "va": "0x007e88d4",
+      "item_ids": [
+        34298,
+        34299
+      ],
+      "types": [],
+      "special_statuses": [
+        151
+      ],
+      "sample_names": [
+        "補血填充瓶",
+        "補魔填充瓶"
+      ]
+    },
+    "FUN_007e8984": {
+      "va": "0x007e8984",
+      "item_ids": [],
+      "types": [
+        40
+      ],
+      "special_statuses": [],
+      "sample_names": []
+    },
+    "FUN_007e89ec": {
+      "va": "0x007e89ec",
+      "item_ids": [
+        34378
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "圈叉板"
+      ]
+    },
+    "FUN_007e8d98": {
+      "va": "0x007e8d98",
+      "item_ids": [
+        34106
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "超級手提包(未)"
+      ]
+    },
+    "FUN_007e8ee8": {
+      "va": "0x007e8ee8",
+      "item_ids": [],
+      "types": [
+        17,
+        26
+      ],
+      "special_statuses": [],
+      "sample_names": []
+    },
+    "FUN_007e8f88": {
+      "va": "0x007e8f88",
+      "item_ids": [
+        34004
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "航海指南針"
+      ]
+    },
+    "FUN_007e90d8": {
+      "va": "0x007e90d8",
+      "item_ids": [
+        34117
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "溫泉包"
+      ]
+    },
+    "FUN_007e9314": {
+      "va": "0x007e9314",
+      "item_ids": [
+        34089,
+        34122,
+        34137,
+        34138,
+        34139,
+        34514
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "遺忘捲軸",
+        "遺忘之卷",
+        "遺忘寵卷",
+        "1%經驗藥丸",
+        "回點寵卷",
+        "重置寵卷"
+      ]
+    },
+    "FUN_007e9390": {
+      "va": "0x007e9390",
+      "item_ids": [
+        34006,
+        34195,
+        34373
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "衛星定位器",
+        "衛星定位儀",
+        "智慧定位儀"
+      ]
+    },
+    "FUN_007e948c": {
+      "va": "0x007e948c",
+      "item_ids": [
+        34018
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "轉職魔鏡"
+      ]
+    },
+    "FUN_007e9778": {
+      "va": "0x007e9778",
+      "item_ids": [
+        34169,
+        34332
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "竹蜻蜓",
+        "神奇竹蜻蜓"
+      ]
+    },
+    "FUN_007e9abc": {
+      "va": "0x007e9abc",
+      "item_ids": [
+        25208,
+        25214,
+        25535,
+        25536,
+        25539,
+        25540,
+        25625,
+        25641
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "敏捷馬鞍",
+        "舒適馬鞍",
+        "猛擊馬鞍",
+        "睿智馬鞍",
+        "防禦馬鞍",
+        "降敏馬鞍"
+      ]
+    },
+    "FUN_007e9bf8": {
+      "va": "0x007e9bf8",
+      "item_ids": [],
+      "types": [
+        41
+      ],
+      "special_statuses": [],
+      "sample_names": []
+    },
+    "FUN_007e9d34": {
+      "va": "0x007e9d34",
+      "item_ids": [
+        34445,
+        34446,
+        34447,
+        34448,
+        34449,
+        34450
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "ATK提升丸",
+        "DEF提升丸",
+        "MAT提升丸",
+        "MDF提升丸",
+        "SPD提升丸",
+        "能力提升丸"
+      ]
+    },
+    "FUN_007e9da8": {
+      "va": "0x007e9da8",
+      "item_ids": [
+        34517
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "寵物籠"
+      ]
+    },
+    "FUN_007e9dc8": {
+      "va": "0x007e9dc8",
+      "item_ids": [
+        34455,
+        34518,
+        34519,
+        34520,
+        34521,
+        34522,
+        34523,
+        34524,
+        34525,
+        34526,
+        34527,
+        34528,
+        34529,
+        34530,
+        34531,
+        34532,
+        34533,
+        34534,
+        34535,
+        34547
+      ],
+      "types": [],
+      "special_statuses": [],
+      "sample_names": [
+        "海賊忠犬屋",
+        "帳篷造型黏土",
+        "印第安帳篷",
+        "南瓜車",
+        "原木屋",
+        "蛋糕屋"
+      ]
+    }
+  },
+  "item_dispatch_routes": [
+    {
+      "id": "bag_type26_luckybag_ac23_120",
+      "source_func": "FUN_00751ab4",
+      "classifier": "FUN_007e81cc",
+      "match": {
+        "types": [
+          26
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 120
+        }
+      ],
+      "notes": "All Type=26 lucky bags/gift boxes double-clicked in bag send C->S AC 23, 120 (0x78) with bagSlot"
+    },
+    {
+      "id": "bag_type41_luckybag_ac23_128",
+      "source_func": "FUN_00751ab4",
+      "classifier": "FUN_007e9bf8",
+      "match": {
+        "types": [
+          41
+        ],
+        "item_ids": [
+          30340,
+          34274,
+          34288,
+          34293,
+          34296,
+          34297,
+          34308,
+          34310,
+          34322,
+          34333,
+          34334,
+          34341,
+          34343,
+          34346,
+          34349,
+          34355,
+          34357,
+          34363,
+          34365,
+          34366,
+          34367,
+          34369,
+          34379,
+          34380,
+          34381,
+          34382,
+          34383,
+          34384,
+          34385,
+          34386,
+          34387,
+          34388,
+          34400,
+          34401,
+          34406
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 128
+        }
+      ],
+      "notes": "Type=41 lucky bags + hardcoded 2008+ boxes send C->S AC 23, 128 (0x80)"
+    },
+    {
+      "id": "bag_legacy_boxes_ac23_75",
+      "source_func": "FUN_00751ab4",
+      "match": {
+        "item_ids": [
+          30256,
+          30265,
+          34015,
+          34016,
+          34020,
+          34023,
+          34025,
+          34028,
+          34030,
+          34080,
+          34082,
+          34118,
+          34127,
+          34141,
+          34142,
+          34149,
+          34150,
+          34151,
+          34159,
+          34162,
+          34171,
+          34172,
+          34174,
+          34178,
+          34192,
+          34193,
+          34197,
+          34199,
+          34201,
+          34229,
+          34234,
+          34241,
+          34242,
+          34248,
+          34252,
+          34257,
+          34260,
+          34262,
+          34266,
+          34268
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 75
+        }
+      ],
+      "notes": "Legacy hardcoded boxes (34080..34268) + 34028 playground ticket send C->S AC 23, 75 (0x4b)"
+    },
+    {
+      "id": "bag_candy_bag_ac23_74",
+      "source_func": "FUN_00751ab4",
+      "match": {
+        "item_ids": [
+          34078
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 74
+        }
+      ],
+      "notes": "34078 candy bag sends C->S AC 23, 74 (0x4a)"
+    },
+    {
+      "id": "bag_spec105_ac23_76",
+      "source_func": "FUN_00751ab4",
+      "classifier": "FUN_007e60f4",
+      "match": {
+        "special_statuses": [
+          105
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 76
+        }
+      ],
+      "notes": "special_status=105 (0x69) items send C->S AC 23, 76 (0x4c)"
+    },
+    {
+      "id": "bag_type40_choice_card_ac23_133",
+      "source_func": "FUN_00751ab4",
+      "classifier": "FUN_007e8984",
+      "match": {
+        "types": [
+          40
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 133
+        }
+      ],
+      "notes": "Type=40 choice/exchange cards open UI FUN_005e1f8c -> C->S AC 23, 133 (0x85)"
+    },
+    {
+      "id": "bag_spec146_ticket_ac23_96",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "special_statuses": [
+          146
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 96
+        }
+      ],
+      "notes": "special_status=146 (0x92) exchange/pet tickets send C->S AC 23, 96 (0x60)"
+    },
+    {
+      "id": "bag_spec66_transform_riceball_ac23_114",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "special_statuses": [
+          66
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 114
+        }
+      ],
+      "notes": "special_status=66 (0x42) transform riceballs -> FUN_00571e9c -> C->S AC 23, 114 (0x72)"
+    },
+    {
+      "id": "bag_spec130_repair_tool_ac23_84",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "special_statuses": [
+          130
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 84
+        }
+      ],
+      "notes": "special_status=130 (0x82) repair tools (34104/34105) -> FUN_005a5360 -> C->S AC 23, 84 (0x54)"
+    },
+    {
+      "id": "bag_pliers_ac23_86",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "item_ids": [
+          34152,
+          34155
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 86
+        }
+      ],
+      "notes": "34152/34155 pliers -> FUN_005e6d9c -> C->S AC 23, 86 (0x56)"
+    },
+    {
+      "id": "bag_battle_delay_clock_ac23_107",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "item_ids": [
+          34166
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 107
+        }
+      ],
+      "notes": "34166 delay clock in battle -> C->S AC 23, 107 (0x6b)"
+    },
+    {
+      "id": "bag_space_capsule_ac23_125",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "item_ids": [
+          34270
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 125
+        }
+      ],
+      "notes": "34270 vehicle capsule -> FUN_00601c7c -> C->S AC 23, 125 (0x7d)"
+    },
+    {
+      "id": "bag_furniture_capsule_ac23_137",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "item_ids": [
+          34556
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 137
+        }
+      ],
+      "notes": "34556 light furniture capsule -> FUN_006025e8 -> C->S AC 23, 137 (0x89)"
+    },
+    {
+      "id": "bag_potential_pills_ac23_126_130",
+      "source_func": "FUN_00751ab4",
+      "match": {
+        "item_ids": [
+          34269,
+          34289,
+          34350,
+          34351
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 126
+        },
+        {
+          "ac": 23,
+          "sub": 130
+        }
+      ],
+      "notes": "Potential pills (34269/34289/34350 -> 23,126; 34351 return pill -> 23,130)"
+    },
+    {
+      "id": "bag_pet_rebirth_pills_ac23_135",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "special_statuses": [
+          152,
+          173
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 135
+        }
+      ],
+      "notes": "special_status=152/173 (0x98/0xad) companion rebirth pills -> C->S AC 23, 135 (0x87)"
+    },
+    {
+      "id": "equip_saddle_enhance_pill_ac23_136",
+      "source_func": "RE_00746836",
+      "match": {
+        "special_statuses": [
+          153
+        ],
+        "item_ids": [
+          34477
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 136
+        }
+      ],
+      "notes": "34477 (spec=153/0x99) double-clicked in pet equip tab -> C->S AC 23, 136 (0x88)"
+    },
+    {
+      "id": "bag_tent_color_clay_ac23_94_92_93",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "item_ids": [
+          34022,
+          34160,
+          34455
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 94
+        },
+        {
+          "ac": 23,
+          "sub": 92
+        },
+        {
+          "ac": 23,
+          "sub": 93
+        }
+      ],
+      "notes": "34022 palette / 34160 clay / 34455 skin -> FUN_005ed1a0 sends AC 23,94; confirm sends AC 23,92 / 23,93"
+    },
+    {
+      "id": "bag_tent_skins_ac65_12",
+      "source_func": "FUN_007cbef8",
+      "classifier": "FUN_007e9dc8",
+      "match": {
+        "item_ids": [
+          34455,
+          34518,
+          34519,
+          34520,
+          34521,
+          34522,
+          34523,
+          34524,
+          34525,
+          34526,
+          34527,
+          34528,
+          34529,
+          34530,
+          34531,
+          34532,
+          34533,
+          34534,
+          34535,
+          34547
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 65,
+          "sub": 12
+        }
+      ],
+      "notes": "20 tent-skin items classified by FUN_007e9dc8 send C->S AC 65, 12 (0x41, 0x0c)"
+    },
+    {
+      "id": "bag_dog_bone_ac23_91",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "item_ids": [
+          34017
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 91
+        }
+      ],
+      "notes": "34017 dog bone -> FUN_005eabdc / FUN_005ead88 -> C->S AC 23, 91 (0x5b)"
+    },
+    {
+      "id": "bag_fuel_tank_ac23_134",
+      "source_func": "FUN_00751ab4",
+      "match": {
+        "item_ids": [
+          34399
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 134
+        }
+      ],
+      "notes": "34399 fuel storage tank -> FUN_005e3ce0 / FUN_005e3fb8 -> C->S AC 23, 134 (0x86)"
+    },
+    {
+      "id": "bag_gift_box_pack_ac62_34_ac23_112",
+      "source_func": "FUN_00751ab4",
+      "classifier": "FUN_007e6de4",
+      "match": {
+        "item_ids": [
+          34059,
+          34194,
+          34200,
+          34515,
+          34516
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 62,
+          "sub": 34
+        },
+        {
+          "ac": 23,
+          "sub": 112
+        }
+      ],
+      "notes": "34059/34194/34515 -> AC 62,34; 34194/34200/34515/34516 pack box UI FUN_005d2314 -> C->S AC 23,112 (0x70 @ 0x005d2b97)"
+    },
+    {
+      "id": "bag_restore_box_ac23_105",
+      "source_func": "FUN_00751ab4",
+      "match": {
+        "item_ids": [
+          34198,
+          34631
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 105
+        }
+      ],
+      "notes": "34198 restore box (FUN_005d3124 -> 0x005d3612) & 34631 (FUN_005d3c38 -> 0x005d451a) send C->S AC 23, 105 (0x69)"
+    },
+    {
+      "id": "bag_sew_needle_weapon_mold_ui",
+      "source_func": "FUN_00751ab4",
+      "match": {
+        "item_ids": [
+          34167,
+          34170
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 14
+        }
+      ],
+      "notes": "34167 sewing kit & 34170 weapon mold open UI FUN_005d04d4 (verify confirm subcode if non-14)"
+    },
+    {
+      "id": "bag_warp_scroll_34163_ac23_89",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "item_ids": [
+          34163
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 89
+        }
+      ],
+      "notes": "34163 teleport scroll (mode 1 -> FUN_005f7b60 -> C->S AC 23,89 @ 0x005f8210)"
+    },
+    {
+      "id": "bag_bamboo_copter_ac23_109",
+      "source_func": "FUN_007cbef8",
+      "classifier": "FUN_007e9778",
+      "match": {
+        "item_ids": [
+          34169,
+          34332
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 109
+        }
+      ],
+      "notes": "34169/34332 bamboo copter (mode 2 -> FUN_005f7b60 -> C->S AC 23,109 @ 0x005f8d30)"
+    },
+    {
+      "id": "bag_alt_use_ac23_82",
+      "source_func": "FUN_007cbef8",
+      "match": {
+        "special_statuses": []
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 82
+        }
+      ],
+      "notes": "FUN_007cbef8 param_4!=0 alternate/hotkey use path sends C->S AC 23, 82 (0x52) instead of 23, 15"
+    },
+    {
+      "id": "bag_type17_26_misc_ac23_181",
+      "source_func": "FUN_00751ab4",
+      "match": {
+        "item_ids": []
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 181
+        }
+      ],
+      "notes": "FUN_00751ab4 L843 sends C->S AC 23, 181 (0xb5) after FUN_007c6520 check"
+    },
+    {
+      "id": "bag_super_bag_ac62_50",
+      "source_func": "FUN_00751ab4",
+      "classifier": "FUN_007e8d98",
+      "match": {
+        "item_ids": [
+          34106
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 62,
+          "sub": 50
+        }
+      ],
+      "notes": "34106 super handbag -> C->S AC 62, 50 (0x3e, 0x32)"
+    }
+  ]
+}

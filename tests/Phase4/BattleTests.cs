@@ -6097,6 +6097,14 @@ static partial class Phase4Tests
 			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "205e Retrieved BattleSession");
 			object sess = tArgs[1];
 			System.Collections.IList sessMobs = (System.Collections.IList)sess.GetType().GetField("Mobs").GetValue(sess);
+			// StartWildBattle places up to 5 front-row mobs; add a 6th back-row mob so AoE actually hits 6 targets (0.85x)
+			if (sessMobs.Count < 6)
+			{
+				Game.Battle.MobFighter mob6 = new Game.Battle.MobFighter(17001, "AoeDummy5", 10, 50000, 10, 5, 5, 5, 5, 1, (byte)0);
+				mob6.GridX = 0;
+				mob6.GridY = 2;
+				sessMobs.Add(mob6);
+			}
 			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
 
 			MethodInfo buildOffMi = typeof(BattleManager).GetMethod("BuildOffensiveAttackBlock", BindingFlags.NonPublic | BindingFlags.Static);
