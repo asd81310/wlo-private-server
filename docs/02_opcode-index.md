@@ -97,8 +97,25 @@
 - **C→S `sub = 78` / `79` 與 S→C `sub = 79`（自動遙控器系統，`0x006be742` / `0x006be7c5` / `0x006da8b3`，`client_re/ac_handlers/AC62_storage_7_8_9_and_remote_005b.txt`）**：
   - C→S `23, 78` + `[0x008b495c]+0x1a0`（設定字串 payload）— 啟動／上傳遙控器設定；C→S `23, 79`（2B）— 停止／關閉遙控器。
   - S→C `23, 79`（2B，`0x006da8b3` → `FUN_005b1f44`）— 強制客戶端停止遙控器、清空 `Player+0x5630..0x564a` 並關閉遙控器視窗（`34166 延時鐘`／`34168 時光斗篷`／`34180 經驗碼錶` 透過 `23, 15` 搭配遙控器計時狀態）。
-- **C→S `sub = 75` / `128`**（開啟商城福袋／活動禮盒／寵物蛋／琉璃石袋 `type=17/25/26/41`）：`23, 75|128, slot(1), extra(1)` — `AC23.RecvOpenLuckyBag` 轉交 `MallBoxHelper.TryOpenBox(..., allowFallback: false)`，優先走既有 `_fixedBoxes`/`_randomBags`（官網 `mall_p2.asp` 機率），未列名之 `type=17/26/41` 或 `type=25` 禮盒／福袋走 `TryResolveDynamicBoxRewards`（名稱去尾→說明文字頭獎→分類動態獎池）並發送 `23, 9` + `23, 6` + `23, 15`；非禮盒道具仍維持拒絕不誤用（新版福袋如幽冥戰馬／雪女／帝國蘿卡福袋使用 `sub = 128`）。
-- **C→S `sub = 89`**（`神行卷軸 34163` / `竹蜻蜓 34169` 傳送）：`23, 89, slot(1), destId(1), extra(1)` — `AC23.RecvTeleportScroll` 轉交 `MallBoxHelper.TryUseTeleportScroll` 依 `aLogin.exe` `0x008a192c` 目的地索引 `1..19` 扣次並傳送至對應村莊。
+- **C→S `sub = 74` / `75` / `120` / `128`**（開啟商城福袋／活動禮盒／組合包／糖果袋／寵物蛋／琉璃石袋 `type=17/25/26/41`）：
+  - `sub = 75` (`0x4B`, `SEND 0x006be54a`) / `sub = 128` (`0x80`, `SEND 0x006c2286`)：`23, 75|128, slot(1), extra(1)`（舊版硬編碼禮盒 `34080..34268` + `34028` 走 `75`；`Type=41` 及新版福袋走 `128`）。
+  - `sub = 120` (`0x78`, `SEND 0x006c185d`)：`23, 120, slot(1)`（僅 1B `slot`）— `FUN_00751ab4` → `FUN_007e81cc` 對**全部 200 款 `Type=26` 福袋／組合包**（含商城 `35100..35110` 8 款組合包）固定發送此子碼！
+  - `sub = 74` (`0x4A`, `SEND 0x006be4a2`)：`23, 74, slot(1)`（僅 1B `slot`）— `34078 糖果袋` 專用發包。
+  - 以上皆轉交 `MallBoxHelper.TryOpenBox(..., allowFallback: false)`，依序走 `_fixedBoxes`/`_randomBags`/`TryResolveDynamicBoxRewards`，回覆 `23, 9` + `23, 6` + `23, 15`。
+- **C→S `sub = 76` (`0x4C`, `SEND 0x006be630`, `34058 遙控器` / `34128 電子遙控器` `spec=105`)**：`23, 76, bagSlot(1)` — `FUN_00751ab4` → `FUN_007e60f4` 雙擊遙控器時發送；伺服端驗證道具為 `34058`/`34128`（`spec=105`），未啟動時回應遙控器開啟／提示並送 `AC 23, 15` 解鎖（搭配 `AC 23, 78/79` 啟停遙控器）。
+- **C→S `sub = 82` (`0x52`, `SEND 0x006beac5`, `FUN_007cbef8` `param_4 != 0` 快捷／交替使用道具)**：`23, 82, bagSlot(1), qty(1), target(1), extra(1)` — 與 `AC 23, 15` 結構一致，轉交一般使用／功能道具流程並確保發送 `AC 23, 15` 解鎖。
+- **C→S `sub = 89`**（`神行卷軸 34163` 傳送）：`23, 89, slot(1), destId(1), extra(1)` — `AC23.RecvTeleportScroll` 轉交 `MallBoxHelper.TryUseTeleportScroll` 依 `aLogin.exe` `0x008a192c` 目的地索引 `1..19` 扣次並傳送至對應村莊。
+- **C→S `sub = 109` (`0x6D`, `SEND 0x006c0f2f`, `34169 竹蜻蜓` / `34332 神奇竹蜻蜓`)**：`23, 109, payload(...)` — `FUN_007cbef8` → `FUN_007e9778` → `FUN_005f7b60(..., 2)` 確認後於 `0x005f8d30` 送出（附帶輸入框目標玩家名稱或目的地字串）；伺服端依線上角色名稱（或好友／目的地）消耗 1 次傳送並送 `AC 23, 15`（查無線上目標／不可傳送時提示不扣次並送 `AC 23, 15`）。
+- **C→S `sub = 91` (`0x5B`, `SEND 0x006bf6d9`, `34017 狗骨頭`)**：`23, 91`（0B payload，由 `FUN_005eabdc`/`FUN_005ead88` 送出）— 消耗背包 `34017` 觸發效果／聊天提示並送 `AC 23, 15`。
+- **C→S `sub = 94` / `92` / `93` (`0x5E / 0x5C / 0x5D`, `SEND 0x006bf849 / 0x006bf743 / 0x006bf7c6`, `34022 帳篷調色盤` / `34160 造型黏土` / `34455 海賊忠犬屋`)**：
+  - `sub = 94`：`23, 94, bagSlot(1), mode(1)`（`mode=1` `34022`、`mode=2` `34160`、`mode=3` `34455`）— `FUN_007cbef8` → `FUN_005ed1a0` 雙擊道具送出；可與 `AC 23, 92/93`（`23, 92|93, slotIdx(1), param(1), itemId(2 LE)`，`FUN_005eda98` 確認送出）配合更新帳篷外觀／配色、消耗道具並回送 `AC 23, 15` 解鎖。
+- **C→S `sub = 105` (`0x69`, `SEND 0x006c0ad4`, 裝備介面確認送出)**：`23, 105, mode(1), slots...`
+  - `mode = 1`（`0x006c0aed` → `FUN_005d04d4` `34167 針線包` / `34170 武器鑄模`）：接續 3 格 slot（外觀裝、數值裝、工具格），對接既有 `TryHandleSpecialCompoundTriple` 外觀縫合邏輯並送 `AC 23, 15`。
+  - `mode = 2`（`0x006c0ba3` → `FUN_005d3124` `34198 還原寶盒`，`0x005d35c0..0x005d3612`）：`23, 105, 2, slotA(1), slotB(1)`（其一為 `34198`、另一為待還原裝備格；伺服端自動識別兩格位置）— 消耗 `34198` 將目標裝備清除 `Forge`/`SocketID`/`BombID`/`SewID`/`Damage` 還原初始狀態，同步 `23, 9` + `SendSlotRefresh` + `23, 15`。
+  - `mode = 3`（`0x006c0c59` → `FUN_005d3c38` `34631`）：`23, 105, 3, slotA(1), slotB(1)` — 驗證並安全處理／送 `AC 23, 15` 解鎖。
+- **C→S `sub = 112` (`0x70`, `SEND 0x006c1112`, `34194/34200 包裝盒` / `34515/34516 包裝箱`)** 與 **`AC 62, 34` (`0x22`)**：
+  - `23, 112, mode(1), slotA(1), slotB(1)`（`mode=1` `0x005d2b36` 打包、`mode=2` `0x005d2b97` 取消／拆包；`34059/34194/34515` 亦於雙擊發送 `AC 62, 34`）— 需實作安全解鎖 `AC 23, 15` 與道具包裝／拆包或明確提示防卡死。
+- **C→S `sub = 134` (`0x86`, `SEND 0x006c2ddd`, `34399 燃料儲存罐`)**：`23, 134, mode(1), slot(1)[, ...]`（`mode=1` `FUN_005e3fb8` 存入燃料、`mode=3` `FUN_005e3ce0` 取出燃料）— 需處理燃料操作並回送 `AC 23, 15` 防卡死。
 - **C→S `sub = 84` (`0x54`, `SEND 0x006bed74`, `34104 修復扳手` / `34105 萬用接著劑` 修復介面)**：`23, 84, itemId(2 LE), targetSlot(1), toolSlot(1)` — 客戶端 `byte[47]=0x82` 雙擊開修復窗（`FUN_005a5360`）拖入損壞道具按確認送出；`AC23.RecvRepairItemUi` → `MallBoxHelper.TryRepairItemByUi` 消耗 1 個工具並將目標 `Damage` 歸零（載具同步 `AC 15,14`、一般道具 `SendSlotRefresh`）後回送 `AC 23,15`。
 - **C→S `sub = 86` (`0x56`, `SEND 0x006befef`, `34152 拆卸鉗子` / `34155 拆卸小鉗子` 拆卸介面)**：`23, 86, eqSlot(1), plierSlot(1), mode(1)`（`mode=1`: `34152`、`mode=2`: `34155`） — 客戶端雙擊開拆卸窗（`FUN_005e6d9c`）按確認送出；`AC23.RecvUnsocketGemUi` 驗證 `34155` 僅能拆 `Rank <= 25`（+50 以內）寶石，拆除後發放寶石並回送 **S→C `AC 23, 143`（`0x8F`, `FUN_005e7748` + `FUN_007c8600`：`"bbbbbDb", 23, 143, 1, 1, eqSlot, damage, 0`）** 原地清除客戶端 `SocketID` 並跳提示。
 - **C→S `sub = 96`**（使用寵物／道具兌換卷 `type=21` 與活動／懷舊兌換卡 `type=40`）：`23, 96, slot(1)` — `AC23.RecvUseExchangeTicket` 轉交 `MallBoxHelper.TryUseExchangeTicket`，支援 Branch A（`ExclusiveNpcID > 0` 召喚夥伴並由 `PetHelper.TryGetDefaultEquip` 自動配專武）、Branch B（8 種原廠未命中特例含 `34005` 飄幣兌換卷加 `10000` 金幣並同步 `AC 26, 4`，以及去尾 `兌換卷`/`兌換券` 查 `ItemDatLoader.FindByName`）與 Branch C（全部 `type=40` / `兌換卡` 名稱解析與分類獎池，亦相容 `23, 15` 入口）。
