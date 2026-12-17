@@ -3328,8 +3328,9 @@ static partial class Phase4Tests
 			p1.Inv.onItemUsed(FindSlot(p1, 34133), 0, 1);
 			List<byte[]> pkts1 = DrainOutgoingPackets(p1);
 			Assert(p1.Tent.Enlarged && CountItem(p1, 34133) == 1 && HasAC23Unlock15(pkts1) &&
-				pkts1.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 12 && b[6] == 1; }),
-				"144c 34133 enabled Tent.Enlarged, consumed 1, and emitted AC 65,12 + AC 23,15");
+				pkts1.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 0; }) &&
+				pkts1.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 1; }),
+				"144c 34133 enabled Tent.Enlarged, consumed 1, and emitted 4B AC 65,12 (3,0)/(3,1) + AC 23,15");
 
 			// 2. Duplicate 34133 rejected without consuming
 			DrainOutgoingPackets(p1);

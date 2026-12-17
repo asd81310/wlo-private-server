@@ -2874,13 +2874,19 @@ namespace Game.Code
 			return pkt;
 		}
 
-		public SendPacket BuildEnlargedPacket(bool enlarged)
+		public SendPacket BuildEnlargedPacket(byte sizeLevel, byte floor)
 		{
 			SendPacket pkt = new SendPacket(17652);
 			pkt.Pack8(65);
 			pkt.Pack8(12);
-			pkt.Pack8((byte)(enlarged ? 1 : 0));
+			pkt.Pack8(sizeLevel);
+			pkt.Pack8(floor);
 			return pkt;
+		}
+
+		public SendPacket BuildEnlargedPacket(bool enlarged)
+		{
+			return BuildEnlargedPacket((byte)(enlarged ? 3 : 1), (byte)0);
 		}
 
 		public bool HasFloorItems(byte floor)
@@ -2966,10 +2972,13 @@ namespace Game.Code
 				fc2 = _floor2color;
 				wc2 = _wall2color;
 			}
-			Broadcast(BuildEnlargedPacket(enlarged));
+			byte sizeLevel = (byte)(enlarged ? 3 : 1);
+			Broadcast(BuildEnlargedPacket(sizeLevel, 0));
+			Broadcast(BuildEnlargedPacket(sizeLevel, 1));
 			if (_owner != null && _owner.CurMap != this)
 			{
-				_owner.Send(BuildEnlargedPacket(enlarged));
+				_owner.Send(BuildEnlargedPacket(sizeLevel, 0));
+				_owner.Send(BuildEnlargedPacket(sizeLevel, 1));
 			}
 			if (enlarged)
 			{
@@ -3184,7 +3193,8 @@ namespace Game.Code
 			t.Send(TentPackets.WallColor(wc1));
 			if (enlarged)
 			{
-				t.Send(BuildEnlargedPacket(true));
+				t.Send(BuildEnlargedPacket(3, 0));
+				t.Send(BuildEnlargedPacket(3, 1));
 				t.Send(BuildFloor2ColorPacket(fc2));
 				t.Send(BuildWall2ColorPacket(wc2));
 			}

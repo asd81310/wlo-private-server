@@ -149,7 +149,9 @@ namespace Wonderland_Private_Server.ActionCodes
 					Tent targetTent = (r.CurMap as Tent) ?? r.Tent;
 					if (targetTent != null)
 					{
-						r.Send(targetTent.BuildEnlargedPacket(targetTent.Enlarged));
+						byte sizeLevel = (byte)(targetTent.Enlarged ? 3 : 1);
+						r.Send(targetTent.BuildEnlargedPacket(sizeLevel, 0));
+						r.Send(targetTent.BuildEnlargedPacket(sizeLevel, 1));
 						if (targetTent.Enlarged)
 						{
 							r.Send(targetTent.BuildFloor2ColorPacket(targetTent.Floor2Color));
@@ -161,14 +163,84 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 12:
 				{
-					// C->S 65, 12: Enlarge tent (2F expansion) sync: [flag(1)] (default 1 = enlarge)
+					// C->S 65, 12:
+					// - Client appearance/style mode (FUN_005ecfc4 / FUN_007cbef8): styleId(1), bagSlot(1), mode(1) (mode=1..4, bagSlot=1..50)
+					// - Legacy 2F expansion sync: [flag(1)] (0B or 1B, default 1 = enlarge)
 					Tent targetTent = (r.CurMap as Tent) ?? r.Tent;
 					if (targetTent == null || targetTent.Owner != r)
 					{
 						SendUnlock(r);
 						return;
 					}
-					bool enlarge = HasRemaining(p, 1) ? (p.Unpack8() != 0) : true;
+					bool enlarge = true;
+					if (HasRemaining(p, 3))
+					{
+						byte styleId = p.Unpack8();
+						byte rawBagSlot = p.Unpack8();
+						byte mode = p.Unpack8();
+						if (mode >= 1 && mode <= 4 && rawBagSlot >= 1 && rawBagSlot <= 50)
+						{
+							byte bagSlot = rawBagSlot;
+							if (r.Inv != null)
+							{
+								InvItem rawIt = r.Inv[rawBagSlot];
+								if (rawIt != null && rawIt.ItemID == 0 && rawIt.Parent >= 1 && rawIt.Parent <= 50)
+								{
+									bagSlot = rawIt.Parent;
+								}
+							}
+							InvItem cand = (r.Inv != null && bagSlot >= 1 && bagSlot <= 50) ? r.Inv[bagSlot] : null;
+							if (cand != null && cand.Ammt > 0 &&
+								(cand.ItemID == 34022 || cand.ItemID == 34160 || cand.ItemID == 34455))
+							{
+								ushort itemId = cand.ItemID;
+								if (r.Inv.RemoveItem(bagSlot, 1, true) != null)
+								{
+									if (itemId == 34022)
+									{
+										ushort color = (styleId >= 1 && styleId <= 6) ? (ushort)styleId : (ushort)((targetTent.FloorColor % 6) + 1);
+										targetTent.SetFloorColor(color);
+										targetTent.SetWallColor(color);
+										SendNotice(r, string.Format("[小屋] 使用 帳篷調色盤，帳篷配色已變更為樣式 #{0}！", color));
+									}
+									else if (itemId == 34160)
+									{
+										ushort[] tentTypes = new ushort[] { 36002, 36003, 36004, 36005, 36006 };
+										ushort nextType = (styleId >= 1 && styleId <= tentTypes.Length)
+											? tentTypes[styleId - 1]
+											: (ushort)((targetTent.TentType == 36002) ? 36003 : 36002);
+										targetTent.TentType = nextType;
+										SendNotice(r, string.Format("[小屋] 使用 造型黏土，帳篷外觀已變更為 #{0}，下次開啟帳篷時生效！", nextType));
+									}
+									else
+									{
+										targetTent.TentType = 34455;
+										SendNotice(r, "[小屋] 已套用 海賊忠犬屋 帳篷外觀，下次開啟帳篷時生效！");
+									}
+									if (Tent.OnTentDirty != null && r.CharID > 0)
+									{
+										try { Tent.OnTentDirty(r.CharID, targetTent); } catch { }
+									}
+									if (Player.OnPlayerDirty != null && r.CharID > 0)
+									{
+										try { Player.OnPlayerDirty(r.CharID, r); } catch { }
+									}
+								}
+							}
+							else
+							{
+								SendNotice(r, "[小屋] 背包中找不到對應的帳篷外觀道具，未進行變更。");
+							}
+							r.Send(Tools.FromFormat("bb", 23, 15));
+							SendUnlock(r);
+							return;
+						}
+						enlarge = (styleId != 0);
+					}
+					else if (HasRemaining(p, 1))
+					{
+						enlarge = (p.Unpack8() != 0);
+					}
 					bool consumedContract = false;
 					ushort consumedItemId = 0;
 					if (enlarge && !targetTent.Enlarged)

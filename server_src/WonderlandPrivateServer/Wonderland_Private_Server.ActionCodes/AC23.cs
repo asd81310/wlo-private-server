@@ -235,6 +235,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 54:
 				RecvFishingStop(r, p);
 				break;
+			case 71:
+				RecvTentFurnitureRest(r, p);
+				break;
 			case 74:
 			case 75:
 			case 120:
@@ -274,6 +277,9 @@ namespace Wonderland_Private_Server.ActionCodes
 				break;
 			case 96:
 				RecvUseExchangeTicket(r, p);
+				break;
+			case 99:
+				RecvTentPianoSit(r, p);
 				break;
 			case 105:
 				RecvEquipUiConfirm(r, p);
@@ -2264,6 +2270,68 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				SendUnlock15(r);
 				Log(string.Format("[{0}] RecvTentCustomizeApply sub={1} EX: {2}", DateTime.Now.ToString("HH:mm:ss"), sub, ex.Message));
+			}
+		}
+
+		// C->S AC 23, 71 (0x47): Tent rest furniture interaction (bed/bathtub/sofa/chair/hot spring/sleeping bag): furnSlot(2 LE), [seatIdx(1)]
+		private void RecvTentFurnitureRest(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (IsPlayerBusy(r))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				Tent tent = r.CurMap as Tent;
+				if (tent == null || !HasBytes(p, 2))
+				{
+					SendUnlock15(r);
+					return;
+				}
+				ushort furnSlot = p.Unpack16();
+				if (HasBytes(p, 1))
+				{
+					p.Unpack8(); // optional seatIdx
+				}
+				if (furnSlot == 0 || furnSlot > 130)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				TentItem furn = tent.GetFurnitureByIndex((byte)furnSlot);
+				if (furn == null || furn.ItemID == 0)
+				{
+					SendUnlock15(r);
+					return;
+				}
+				AC62.HandleFurnitureInteraction(r, tent, furnSlot);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvTentFurnitureRest EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		// C->S AC 23, 99 (0x63): Tent piano sit: furnSlot(2 LE) — safe consume without lock
+		private void RecvTentPianoSit(Player r, RecievePacket p)
+		{
+			try
+			{
+				if (r == null || p == null) return;
+				if (HasBytes(p, 2))
+				{
+					p.Unpack16();
+				}
+				SendUnlock15(r);
+				r.Send(Tools.FromFormat("bb", 20, 8));
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(r);
+				Log(string.Format("[{0}] RecvTentPianoSit EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
 			}
 		}
 

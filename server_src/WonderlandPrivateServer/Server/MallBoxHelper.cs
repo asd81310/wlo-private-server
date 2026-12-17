@@ -1541,7 +1541,7 @@ namespace Server
 				// Core crafting & equipment processing items (D3-01)
 				case 34167: case 34170: case 34198: case 34179:
 				// Tent expansion & customization items (D1-05)
-				case 34133: case 34022: case 34160:
+				case 34133: case 34148: case 34022: case 34160:
 				// Convenience & travel items
 				case 34181: case 34073: case 34164: case 34006: case 37257:
 				// Battle-only throwables (handled safely outside battle)
@@ -2983,8 +2983,8 @@ namespace Server
 				return true;
 			}
 
-			// 0b2. Tent Expansion & Customization Items (D1-05: 34133 空間契約, 34022 帳篷調色盤, 34160 造型黏土)
-			if (iid == 34133)
+			// 0b2. Tent Expansion & Customization Items (D1-05: 34133/34148 空間契約, 34022 帳篷調色盤, 34160 造型黏土)
+			if (iid == 34133 || iid == 34148)
 			{
 				if (r.Tent == null)
 				{

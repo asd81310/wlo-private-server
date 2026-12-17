@@ -488,7 +488,9 @@ static partial class Phase4Tests
 		}
 		List<byte[]> enPkts = DrainOutgoingPackets(p1);
 		Assert(p1.Tent.Enlarged, "49b AC 65,12 enabled Enlarged");
-		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 12 && b[6] == 1; }), "49b Emitted S->C AC 65,12 (1)");
+		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 0; })
+			&& enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 1; }),
+			"49b Emitted 4B S->C AC 65,12 (3,0) and (3,1)");
 		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 19; }), "49b Emitted S->C AC 62,19 on enlarge");
 		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 20; }), "49b Emitted S->C AC 62,20 on enlarge");
 
@@ -543,7 +545,9 @@ static partial class Phase4Tests
 		MethodInfo smi = typeof(Tent).GetMethod("SendMapInfo", BindingFlags.Instance | BindingFlags.NonPublic);
 		smi.Invoke(p1.Tent, new object[] { p1, false });
 		List<byte[]> smiPkts = DrainOutgoingPackets(p1);
-		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 12 && b[6] == 1; }), "49e SendMapInfo emitted AC 65,12 (1)");
+		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 0; })
+			&& smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 1; }),
+			"49e SendMapInfo emitted 4B AC 65,12 (3,0) and (3,1)");
 		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 19 && BitConverter.ToUInt16(b, 6) == 39120; }), "49e SendMapInfo emitted AC 62,19");
 		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 20 && BitConverter.ToUInt16(b, 6) == 39125; }), "49e SendMapInfo emitted AC 62,20");
 
@@ -2551,6 +2555,216 @@ static partial class Phase4Tests
 			p2.CurMap = prevMap2;
 			DrainOutgoingPackets(p1);
 			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T214_Tent_ExpansionFloorWallAndRestProtocol(Phase4Ctx c)
+	{
+		Console.WriteLine("[T214] Tent Expansion (AC 65,12 4B + 34133/34148), Floor/Wall Drag (AC 62,10/11), Elevator Guard (AC 62,14) & Rest/Props (AC 23,71/99, 62,57/60/64-66)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Game.IMap prevMap = p1.CurMap;
+
+		GenericMap gm12000 = new GenericMap(12000);
+		gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+		p1.Tent.Open();
+		gm12000.onEnterTent(cid1, p1);
+		Assert(p1.CurMap == p1.Tent, "T214 Entered tent via onEnterTent");
+
+		Wonderland_Private_Server.ActionCodes.AC65 ac65 = new Wonderland_Private_Server.ActionCodes.AC65();
+		Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+		Wonderland_Private_Server.ActionCodes.AC23 ac23 = new Wonderland_Private_Server.ActionCodes.AC23();
+
+		try
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 1. 34133 & 34148 Space Contracts both registered, enlarge tent, emit 4B S->C 65,12 (3,0)/(3,1)
+			Assert(MallBoxHelper.IsKnownFunctionalItem(34133) && MallBoxHelper.IsKnownFunctionalItem(34148),
+				"T214a Both 34133 and 34148 registered in IsKnownFunctionalItem");
+
+			p1.Tent.SetEnlarged(false);
+			p1.Inv.AddItem((ushort)34133, 1);
+			byte slot34133 = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34133) { slot34133 = s; break; } }
+			Assert(slot34133 > 0, "T214a Added 34133 to bag");
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(slot34133, 0, 1);
+			List<byte[]> pkts34133 = DrainOutgoingPackets(p1);
+			Assert(p1.Tent.Enlarged && !p1.Inv.ContainsItem(34133), "T214a 34133 enabled Enlarged and consumed 1");
+			Assert(pkts34133.Exists(delegate(byte[] b) { return b.Length == 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 0; })
+				&& pkts34133.Exists(delegate(byte[] b) { return b.Length == 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 1; }),
+				"T214a 34133 emitted 4B S->C 65,12 (3,0) and (3,1)");
+
+			p1.Tent.SetEnlarged(false);
+			p1.Inv.AddItem((ushort)34148, 1);
+			byte slot34148 = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34148) { slot34148 = s; break; } }
+			Assert(slot34148 > 0, "T214b Added 34148 to bag");
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(slot34148, 0, 1);
+			List<byte[]> pkts34148 = DrainOutgoingPackets(p1);
+			Assert(p1.Tent.Enlarged && !p1.Inv.ContainsItem(34148), "T214b 34148 enabled Enlarged and consumed 1");
+			Assert(pkts34148.Exists(delegate(byte[] b) { return b.Length == 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 0; })
+				&& pkts34148.Exists(delegate(byte[] b) { return b.Length == 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 1; }),
+				"T214b 34148 emitted 4B S->C 65,12 (3,0) and (3,1)");
+
+			// SendMapInfo emits 4B 65,12 (3,0) & (3,1) BEFORE BuildFurnitureListPacket (62,4)
+			DrainOutgoingPackets(p1);
+			MethodInfo smi = typeof(Tent).GetMethod("SendMapInfo", BindingFlags.Instance | BindingFlags.NonPublic);
+			smi.Invoke(p1.Tent, new object[] { p1, false });
+			List<byte[]> smiPkts = DrainOutgoingPackets(p1);
+			int idx65_0 = smiPkts.FindIndex(delegate(byte[] b) { return b.Length == 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 0; });
+			int idx65_1 = smiPkts.FindIndex(delegate(byte[] b) { return b.Length == 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 1; });
+			int idx62_4 = smiPkts.FindIndex(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 4; });
+			Assert(idx65_0 >= 0 && idx65_1 >= 0 && idx62_4 >= 0 && idx65_0 < idx62_4 && idx65_1 < idx62_4,
+				"T214c SendMapInfo emitted 4B 65,12 (3,0)/(3,1) before furniture list 62,4");
+
+			// 2. C->S 62,10 (floor tile 39062) & C->S 62,11 (wallpaper 39064) consume 1 and broadcast S->C 62,14 / 62,15
+			p1.Tent.FloorColor = 39001;
+			p1.Tent.WallColor = 39002;
+			p1.Inv.AddItem((ushort)39062, 2);
+			p1.Inv.AddItem((ushort)39064, 2);
+			byte floorBagSlot = 0;
+			byte wallBagSlot = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (floorBagSlot == 0 && p1.Inv[s].ItemID == 39062) floorBagSlot = s;
+				if (wallBagSlot == 0 && p1.Inv[s].ItemID == 39064) wallBagSlot = s;
+			}
+			Assert(floorBagSlot > 0 && wallBagSlot > 0, "T214d Added 39062 and 39064 to bag");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpFloor = new RecievePacket(new byte[] { 244, 68, 3, 0, 62, 10, floorBagSlot });
+				rpFloor.Unpack8();
+				ac62.ProcessPkt(p1, rpFloor);
+			}
+			List<byte[]> floorPkts = DrainOutgoingPackets(p1);
+			int remFloor = 0;
+			for (byte s = 1; s <= 50; s++) if (p1.Inv[s].ItemID == 39062) remFloor += p1.Inv[s].Ammt;
+			Assert(p1.Tent.FloorColor == 39062 && remFloor == 1,
+				"T214d C->S 62,10 consumed 1x 39062 and updated Tent.FloorColor");
+			Assert(floorPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 14 && BitConverter.ToUInt16(b, 6) == 39062; }),
+				"T214d C->S 62,10 broadcast S->C 62,14 (39062)");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpWall = new RecievePacket(new byte[] { 244, 68, 3, 0, 62, 11, wallBagSlot });
+				rpWall.Unpack8();
+				ac62.ProcessPkt(p1, rpWall);
+			}
+			List<byte[]> wallPkts = DrainOutgoingPackets(p1);
+			int remWall = 0;
+			for (byte s = 1; s <= 50; s++) if (p1.Inv[s].ItemID == 39064) remWall += p1.Inv[s].Ammt;
+			Assert(p1.Tent.WallColor == 39064 && remWall == 1,
+				"T214e C->S 62,11 consumed 1x 39064 and updated Tent.WallColor");
+			Assert(wallPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 15 && BitConverter.ToUInt16(b, 6) == 39064; }),
+				"T214e C->S 62,11 broadcast S->C 62,15 (39064)");
+
+			// 3. C->S 62,14 with elevator furniture slot (39014) must NOT overwrite FloorColor
+			TentItem elev;
+			Assert(p1.Tent.AddFurnitureDirect(39014, 33, 30, 1, 0, 0, out elev) && elev != null,
+				"T214f Added elevator 39014 at Y=30");
+			ushort floorBeforeElev = p1.Tent.FloorColor;
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpElev = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 14, (byte)(elev.index & 0xFF), (byte)(elev.index >> 8) });
+				rpElev.Unpack8();
+				ac62.ProcessPkt(p1, rpElev);
+			}
+			List<byte[]> elevPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Tent.FloorColor == floorBeforeElev,
+				"T214f C->S 62,14 with elevator furnSlot did NOT overwrite FloorColor");
+			Assert(elevPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"T214f C->S 62,14 elevator click emitted AC 20,8 unlock");
+
+			// 4. C->S 23,71 clicking tent bed (39022) restores player and active pet HP/SP to full
+			TentItem bed;
+			Assert(p1.Tent.AddFurnitureDirect(39022, 35, 32, 1, 0, 0, out bed) && bed != null,
+				"T214g Added bed 39022");
+			PetData restPet = new PetData
+			{
+				NpcID = 14162,
+				Name = "T214Pet",
+				Level = 10,
+				Str = 20,
+				Con = 20,
+				Int = 20,
+				Wis = 20,
+				Agi = 20,
+				CurHP = 10,
+				CurSP = 5
+			};
+			Assert(p1.AddPet(restPet, false), "T214g Added active pet");
+			p1.SetActivePet(restPet.Slot, false);
+			p1.CurHP = 1;
+			p1.CurSP = 1;
+			restPet.CurHP = 1;
+			restPet.CurSP = 1;
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpRest = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 71, (byte)(bed.index & 0xFF), (byte)(bed.index >> 8), 0 });
+				rpRest.Unpack8();
+				ac23.ProcessPkt(p1, rpRest);
+			}
+			List<byte[]> restPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurHP == p1.FullHP && p1.CurSP == p1.FullSP,
+				"T214g C->S 23,71 restored player HP/SP to full");
+			Assert(restPet.CurHP == restPet.FullHP && restPet.CurSP == restPet.FullSP,
+				"T214g C->S 23,71 restored active pet HP/SP to full");
+			Assert(restPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"T214g C->S 23,71 emitted AC 20,8 unlock");
+
+			// 5. C->S 65,12 (3B appearance mode) & AC 62,57/60/64/65/66 & AC 23,99 all handled safely
+			p1.Tent.TentType = 36002;
+			p1.Inv.AddItem((ushort)34160, 1);
+			byte claySlot = 0;
+			for (byte s = 1; s <= 50; s++) { if (p1.Inv[s].ItemID == 34160) { claySlot = s; break; } }
+			Assert(claySlot > 0, "T214h Added 34160 clay to bag");
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpStyle = new RecievePacket(new byte[] { 244, 68, 5, 0, 65, 12, 3, claySlot, 2 });
+				rpStyle.Unpack8();
+				ac65.ProcessPkt(p1, rpStyle);
+			}
+			List<byte[]> stylePkts = DrainOutgoingPackets(p1);
+			Assert(p1.Tent.TentType == 36004 && !p1.Inv.ContainsItem(34160),
+				"T214h C->S 65,12 (3B appearance mode) applied 34160 TentType without demanding 34133");
+			Assert(stylePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; })
+				&& stylePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"T214h C->S 65,12 (3B appearance mode) emitted AC 23,15 and AC 20,8 unlock");
+
+			byte[] propSubs = new byte[] { 57, 60, 64, 65, 66 };
+			for (int i = 0; i < propSubs.Length; i++)
+			{
+				DrainOutgoingPackets(p1);
+				RecievePacket rpProp = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, propSubs[i], 1, 0 });
+				rpProp.Unpack8();
+				ac62.ProcessPkt(p1, rpProp);
+				List<byte[]> propPkts = DrainOutgoingPackets(p1);
+				Assert(propPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+					"T214i C->S 62," + propSubs[i] + " handled safely and emitted AC 20,8");
+			}
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rpPiano = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 99, 1, 0 });
+				rpPiano.Unpack8();
+				ac23.ProcessPkt(p1, rpPiano);
+			}
+			List<byte[]> pianoPkts = DrainOutgoingPackets(p1);
+			Assert(pianoPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 23 && b[5] == 15; })
+				&& pianoPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"T214j C->S 23,99 piano sit handled safely and emitted AC 23,15 + AC 20,8");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.Close();
+			gm12000.RemovePlayer(p1);
+			p1.CurMap = prevMap;
+			DrainOutgoingPackets(p1);
 		}
 	}
 

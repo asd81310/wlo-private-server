@@ -150,7 +150,52 @@ namespace Wonderland_Private_Server.ActionCodes
 			return false;
 		}
 
-		private static void HandleFurnitureInteraction(Player r, Tent tent, ushort furnSlot)
+		private static bool IsFloorTileItem(ushort itemId)
+		{
+			if (itemId < 39000 || itemId > 39999) return false;
+			if (itemId == 39062) return true;
+			ItemPriceInfo info = ItemDatLoader.Get(itemId);
+			if (info != null && !string.IsNullOrEmpty(info.Name))
+			{
+				return info.Name.IndexOf("地磚", StringComparison.Ordinal) >= 0
+					|| info.Name.IndexOf("地板", StringComparison.Ordinal) >= 0;
+			}
+			return false;
+		}
+
+		private static bool IsWallpaperItem(ushort itemId)
+		{
+			if (itemId < 39000 || itemId > 39999) return false;
+			if (itemId == 39064) return true;
+			ItemPriceInfo info = ItemDatLoader.Get(itemId);
+			if (info != null && !string.IsNullOrEmpty(info.Name))
+			{
+				return info.Name.IndexOf("壁紙", StringComparison.Ordinal) >= 0;
+			}
+			return false;
+		}
+
+		private static bool IsElevatorOrStairsFurniture(ushort itemId)
+		{
+			if (itemId == 39014 || itemId == 39031 || itemId == 39482 || itemId == 39631 || itemId == 39762)
+			{
+				return true;
+			}
+			ItemPriceInfo info = ItemDatLoader.Get(itemId);
+			if (info != null && !string.IsNullOrEmpty(info.Name))
+			{
+				return info.Name.IndexOf("電梯", StringComparison.Ordinal) >= 0
+					|| info.Name.IndexOf("樓梯", StringComparison.Ordinal) >= 0;
+			}
+			return false;
+		}
+
+		private static bool IsScenicDoorFurniture(ushort itemId)
+		{
+			return itemId == 39107 || itemId == 39108 || itemId == 39111;
+		}
+
+		internal static void HandleFurnitureInteraction(Player r, Tent tent, ushort furnSlot)
 		{
 			if (r == null || tent == null || furnSlot == 0 || furnSlot > 130)
 			{
@@ -748,6 +793,78 @@ namespace Wonderland_Private_Server.ActionCodes
 					HandleFurnitureInteraction(r, tent, legacyFurnSlot);
 					break;
 				}
+				case 10:
+				{
+					// C->S 62, 10: Drag floor tile / wooden floor from bag to apply in tent: bagSlot(1)
+					if (tent.Owner != r || r.Inv == null || p.GetPtr() + 1 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					byte bagSlot = ResolveBagSlot(r, p.Unpack8());
+					if (bagSlot < 1 || bagSlot > 50)
+					{
+						SendUnlock(r);
+						return;
+					}
+					InvItem bagItem = r.Inv[bagSlot];
+					if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0 || !IsFloorTileItem(bagItem.ItemID))
+					{
+						SendNotice(r, "[小屋] 請拖曳有效的地磚或地板道具來更換地板樣式");
+						SendUnlock(r);
+						return;
+					}
+					ushort itemId = bagItem.ItemID;
+					InvItem removed = r.Inv.RemoveItem(bagSlot, 1, true);
+					if (removed == null || removed.ItemID == 0)
+					{
+						SendUnlock(r);
+						return;
+					}
+					tent.SetFloorColor(itemId);
+					MarkPlayerDirty(r);
+					ItemPriceInfo tileInfo = ItemDatLoader.Get(itemId);
+					string tileName = (tileInfo != null && !string.IsNullOrEmpty(tileInfo.Name)) ? tileInfo.Name : ("#" + itemId);
+					SendNotice(r, string.Format("[小屋] 已更換地板為「{0}」", tileName));
+					SendUnlock(r);
+					break;
+				}
+				case 11:
+				{
+					// C->S 62, 11: Drag wallpaper from bag to apply in tent: bagSlot(1)
+					if (tent.Owner != r || r.Inv == null || p.GetPtr() + 1 > p.Count)
+					{
+						SendUnlock(r);
+						return;
+					}
+					byte bagSlot = ResolveBagSlot(r, p.Unpack8());
+					if (bagSlot < 1 || bagSlot > 50)
+					{
+						SendUnlock(r);
+						return;
+					}
+					InvItem bagItem = r.Inv[bagSlot];
+					if (bagItem == null || bagItem.ItemID == 0 || bagItem.Ammt == 0 || !IsWallpaperItem(bagItem.ItemID))
+					{
+						SendNotice(r, "[小屋] 請拖曳有效的壁紙道具來更換牆壁樣式");
+						SendUnlock(r);
+						return;
+					}
+					ushort itemId = bagItem.ItemID;
+					InvItem removed = r.Inv.RemoveItem(bagSlot, 1, true);
+					if (removed == null || removed.ItemID == 0)
+					{
+						SendUnlock(r);
+						return;
+					}
+					tent.SetWallColor(itemId);
+					MarkPlayerDirty(r);
+					ItemPriceInfo wallInfo = ItemDatLoader.Get(itemId);
+					string wallName = (wallInfo != null && !string.IsNullOrEmpty(wallInfo.Name)) ? wallInfo.Name : ("#" + itemId);
+					SendNotice(r, string.Format("[小屋] 已更換壁紙為「{0}」", wallName));
+					SendUnlock(r);
+					break;
+				}
 				case 12:
 				{
 					// C->S 62, 12: Open/list independent storage cabinet -> S->C 62, 7
@@ -796,18 +913,57 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 14:
 				{
-					if (tent.Owner != r || p.GetPtr() + 2 > p.Count)
+					// C->S 62, 14: Click elevator/stairs/scenic door furnSlot(2 LE, 1..130); legacy >= 39000 sets FloorColor
+					if (p.GetPtr() + 2 > p.Count)
 					{
 						SendUnlock(r);
 						return;
 					}
-					ushort color = p.Unpack16();
-					if (color == 0)
+					ushort val = p.Unpack16();
+					if (val >= 1 && val <= 130)
 					{
+						if (r.CurMap != tent && tent.Owner != r)
+						{
+							SendUnlock(r);
+							return;
+						}
+						TentItem furn = tent.GetFurnitureByIndex((byte)val);
+						if (furn == null || furn.ItemID == 0)
+						{
+							SendUnlock(r);
+							return;
+						}
+						if (IsElevatorOrStairsFurniture(furn.ItemID))
+						{
+							if (!tent.Enlarged)
+							{
+								SendNotice(r, "[小屋] 尚未擴建二樓，請先使用「空間契約」擴充帳篷空間");
+							}
+							else
+							{
+								SendNotice(r, "[小屋] 已擴建二樓空間，可使用二樓功能區擺設與移動家具");
+							}
+						}
+						else if (IsScenicDoorFurniture(furn.ItemID))
+						{
+							ItemPriceInfo doorInfo = ItemDatLoader.Get(furn.ItemID);
+							string doorName = (doorInfo != null && !string.IsNullOrEmpty(doorInfo.Name)) ? doorInfo.Name : "風景門";
+							SendNotice(r, string.Format("[小屋] 正在欣賞「{0}」的景緻", doorName));
+						}
 						SendUnlock(r);
-						return;
+						break;
 					}
-					tent.SetFloorColor(color);
+					if (val >= 39000)
+					{
+						if (tent.Owner != r)
+						{
+							SendUnlock(r);
+							return;
+						}
+						tent.SetFloorColor(val);
+						break;
+					}
+					SendUnlock(r);
 					break;
 				}
 				case 15:
@@ -1452,6 +1608,19 @@ namespace Wonderland_Private_Server.ActionCodes
 					r.Send(Tools.FromFormat("bbb", 62, 54, 1));
 					break;
 				}
+				case 57:
+				{
+					// C->S 62, 57: Tent piano note event — safe consume without lock
+					SendUnlock(r);
+					break;
+				}
+				case 60:
+				{
+					// C->S 62, 60: 39114 提款機 (ATM)
+					SendNotice(r, "[小屋] 提款機僅供裝飾，請前往城鎮錢莊或倉庫進行金幣存取");
+					SendUnlock(r);
+					break;
+				}
 				case 61:
 				{
 					// C->S 62, 61 (0x3D): Jukebox BGM: trackIdx(4 LE), bgmName(ASCII bytes to end) -> broadcast S->C 62, 59, 1
@@ -1492,6 +1661,27 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 						SendUnlock(r);
 					}
+					break;
+				}
+				case 64:
+				{
+					// C->S 62, 64: 39149 新年爆竹
+					SendNotice(r, "[小屋] 噼里啪啦！新年爆竹響起了熱鬧的慶祝聲！");
+					SendUnlock(r);
+					break;
+				}
+				case 65:
+				{
+					// C->S 62, 65: 39152 咕咕鐘
+					SendNotice(r, "[小屋] 咕咕！咕咕鐘正準時報時中。");
+					SendUnlock(r);
+					break;
+				}
+				case 66:
+				{
+					// C->S 62, 66: 39153/39154 相框
+					SendNotice(r, "[小屋] 相框展示著溫馨的冒險回憶。");
+					SendUnlock(r);
 					break;
 				}
 				default:

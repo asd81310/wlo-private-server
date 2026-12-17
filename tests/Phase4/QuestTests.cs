@@ -2467,8 +2467,9 @@ static partial class Phase4Tests
 			List<byte[]> withContractPkts = DrainOutgoingPackets(p1);
 			Assert(p1.Tent.Enlarged && !p1.Inv.ContainsItem(34148),
 				"178b [F-02] Consumed 1x 34148 and enabled Tent.Enlarged");
-			Assert(withContractPkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 12 && b[6] == 1; }),
-				"178b [F-02] Emitted S->C AC 65,12 (1) after consuming 34148");
+			Assert(withContractPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 0; }) &&
+				withContractPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 1; }),
+				"178b [F-02] Emitted 4B S->C AC 65,12 (3,0)/(3,1) after consuming 34148");
 		}
 		finally
 		{
