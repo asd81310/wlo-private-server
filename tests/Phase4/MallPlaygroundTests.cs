@@ -5693,9 +5693,9 @@ static partial class Phase4Tests
 			Assert(CountItem(p1, 34477) == 2 && pet.EquipForges[5] == 1,
 				"210a AC 23,136 consumed 1 pill (rem=2) and incremented EquipForges[5] 0->1");
 			Assert(out1.Exists(delegate(byte[] b) {
-				return b.Length >= 27 && b[4] == 23 && b[5] == 24 && b[6] == pet.Slot &&
-					(ushort)(b[7] | (b[8] << 8)) == 25535 && b[22] == 1;
-			}), "210a AC 23,136 emitted AC 23,24 EquipLogin with forge byte [22]==1");
+				return b.Length >= 28 && b[4] == 23 && b[5] == 24 && b[6] == pet.Slot &&
+					(ushort)(b[7] | (b[8] << 8)) == 25535 && b[22] == 0 && b[26] == 1;
+			}), "210a AC 23,136 emitted AC 23,24 EquipLogin with saddleEnhance byte [26]==1");
 			Assert(HasAC23Unlock15(out1), "210a AC 23,136 emitted AC 23,15 unlock");
 
 			// 1b. While mounted, send AC 23, 136 again: forge 1->2, FullAtk increases, AC 8,1 emitted
@@ -5716,9 +5716,9 @@ static partial class Phase4Tests
 			Assert(out2.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 1; }),
 				"210b Mounted AC 23,136 emitted AC 8,1 stat sync");
 			Assert(out2.Exists(delegate(byte[] b) {
-				return b.Length >= 27 && b[4] == 23 && b[5] == 24 && b[6] == pet.Slot &&
-					(ushort)(b[7] | (b[8] << 8)) == 25535 && b[22] == 2;
-			}), "210b Mounted AC 23,136 emitted AC 23,24 with forge byte [22]==2");
+				return b.Length >= 28 && b[4] == 23 && b[5] == 24 && b[6] == pet.Slot &&
+					(ushort)(b[7] | (b[8] << 8)) == 25535 && b[22] == 0 && b[26] == 2;
+			}), "210b Mounted AC 23,136 emitted AC 23,24 with saddleEnhance byte [26]==2");
 			Assert(HasAC23Unlock15(out2), "210b Mounted AC 23,136 emitted AC 23,15 unlock");
 			p1.DismountPet(false);
 

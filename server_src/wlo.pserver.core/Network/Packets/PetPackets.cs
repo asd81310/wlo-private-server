@@ -68,10 +68,21 @@ namespace Network.Packets
 			return EquipLogin(petSlot, itemId, damage, 0, 0, 0, 0);
 		}
 
+		private static bool IsEnhanceableSaddleItem(ushort itemId)
+		{
+			return itemId == 25208 || itemId == 25535 || itemId == 25536 ||
+				itemId == 25539 || itemId == 25625 || itemId == 25641;
+		}
+
 		public static SendPacket EquipLogin(byte petSlot, ushort itemId, byte damage, byte forge, byte bombId, ushort socketId, ushort sewId)
 		{
-			// Aligned with EquipManager._23_11Data 17B tail layout (27B total):
-			// [4]=23, [5]=24, [6]=petSlot, [7..8]=itemId, [9]=damage, [10..11]=0, [12..13]=socketId, [14..21]=0(8B), [22]=forge, [23]=bombId, [24..25]=sewId, [26]=0
+			// Verified against aLogin.exe RECV AC 23,24 (0x006d9bda -> FUN_0082b908 -> FUN_0082a388, 28B total):
+			// [4]=23, [5]=24, [6]=petSlot, [7..8]=itemId(+4), [9]=damage(+6), [10..11]=0(+7,+8), [12..13]=socketId(+0xc),
+			// [14..21]=0(8B, +0x10..+0x14), [22]=equipForge(+0x18), [23]=bombId(+0x19), [24..25]=sewId(+0x1a),
+			// [26]=saddleEnhance(+0x1c, 0..80 for 34477), [27]=0(+0x1d)
+			bool isSaddle = IsEnhanceableSaddleItem(itemId);
+			byte equipForge = isSaddle ? (byte)0 : forge;
+			byte saddleEnhance = isSaddle ? forge : (byte)0;
 			SendPacket pkt = new SendPacket(17652);
 			pkt.Pack8(23);
 			pkt.Pack8(24);
@@ -81,9 +92,10 @@ namespace Network.Packets
 			pkt.Pack16(0);
 			pkt.Pack16(socketId);
 			pkt.PackArray(new byte[8]);
-			pkt.Pack8(forge);
+			pkt.Pack8(equipForge);
 			pkt.Pack8(bombId);
 			pkt.Pack16(sewId);
+			pkt.Pack8(saddleEnhance);
 			pkt.Pack8(0);
 			return pkt;
 		}

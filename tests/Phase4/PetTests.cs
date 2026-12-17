@@ -1219,16 +1219,17 @@ static partial class Phase4Tests
 
 		try
 		{
-			// 1. [C-02] PetPackets.EquipLogin 27B layout: [12..13]=SocketID, [22]=Forge, [23]=BombID, [24..25]=SewID
+			// 1. [C-02] PetPackets.EquipLogin 28B layout: [12..13]=SocketID, [22]=Forge, [23]=BombID, [24..25]=SewID, [26]=SaddleEnhance, [27]=0
 			SendPacket eqPkt = Network.Packets.PetPackets.EquipLogin(1, 22166, 5, 10, 3, 61044, 22999);
 			byte[] raw = eqPkt.Buffer;
-			Assert(raw.Length == 27
+			Assert(raw.Length == 28
 				&& raw[4] == 23 && raw[5] == 24 && raw[6] == 1
 				&& BitConverter.ToUInt16(raw, 7) == 22166 && raw[9] == 5
 				&& BitConverter.ToUInt16(raw, 12) == 61044
 				&& raw[22] == 10 && raw[23] == 3
-				&& BitConverter.ToUInt16(raw, 24) == 22999,
-				"T185 [C-02] PetPackets.EquipLogin 27B offsets verified (SocketID@12, Forge@22, BombID@23, SewID@24)");
+				&& BitConverter.ToUInt16(raw, 24) == 22999
+				&& raw[26] == 0 && raw[27] == 0,
+				"T185 [C-02] PetPackets.EquipLogin 28B offsets verified (SocketID@12, Forge@22, BombID@23, SewID@24, SaddleEnhance@26)");
 
 			// 2. [C-03] SendPetAllStats and AdjustPetAmity both emit AC 8,2 statId=34
 			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);

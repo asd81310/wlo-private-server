@@ -598,10 +598,13 @@ namespace Game.Code
 			}
 			extra[10] = (byte)(item.SocketID & 0xFF);
 			extra[11] = (byte)(item.SocketID >> 8);
-			extra[20] = item.Forge;
+			bool isSaddle = (item.ItemID == 25208 || item.ItemID == 25535 || item.ItemID == 25536 ||
+				item.ItemID == 25539 || item.ItemID == 25625 || item.ItemID == 25641);
+			extra[20] = isSaddle ? (byte)0 : item.Forge;
 			extra[21] = item.BombID;
 			extra[22] = (byte)(item.SewID & 0xFF);
 			extra[23] = (byte)(item.SewID >> 8);
+			extra[24] = isSaddle ? item.Forge : (byte)0;
 			sendPacket.PackArray(extra);
 			owner.Send(sendPacket);
 			if (item.ItemID == 34298 || item.ItemID == 34299)
@@ -1137,10 +1140,13 @@ namespace Game.Code
 							}
 							nVal[8] = (byte)(this[b].SocketID & 0xFF);
 							nVal[9] = (byte)(this[b].SocketID >> 8);
-							nVal[18] = this[b].Forge;
+							bool isSaddle = (this[b].ItemID == 25208 || this[b].ItemID == 25535 || this[b].ItemID == 25536 ||
+								this[b].ItemID == 25539 || this[b].ItemID == 25625 || this[b].ItemID == 25641);
+							nVal[18] = isSaddle ? (byte)0 : this[b].Forge;
 							nVal[19] = this[b].BombID;
 							nVal[20] = (byte)(this[b].SewID & 0xFF);
 							nVal[21] = (byte)(this[b].SewID >> 8);
+							nVal[22] = isSaddle ? this[b].Forge : (byte)0;
 							sendPacket.PackArray(nVal);
 						}
 					}

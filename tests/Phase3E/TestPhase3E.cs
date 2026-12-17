@@ -130,7 +130,7 @@ class TestPhase3E
 			"Starter 10063 moved to bag slot 50 & Loka EquipAtk reset to 0");
 
 		byte[] eqLoginPkt = p.BuildPetEquipLoginPacket(1, 21001, 0).Buffer.ToArray();
-		Assert(eqLoginPkt.Length == 27 && eqLoginPkt[4] == 23 && eqLoginPkt[5] == 24 && eqLoginPkt[6] == 1,
+		Assert(eqLoginPkt.Length == 28 && eqLoginPkt[4] == 23 && eqLoginPkt[5] == 24 && eqLoginPkt[6] == 1,
 			"BuildPetEquipLoginPacket len == 28 (AC=23,24 + 22B) got " + eqLoginPkt.Length);
 
 		// Find an equipment item with ATK or DEF bonus in itemDat

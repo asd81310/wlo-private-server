@@ -132,8 +132,9 @@
 - **S→C `sub = 2`**（`0x006d99a0` → `FUN_007ca9d4`）：`"bbWb", 23, 2, clickId(2), 1` — 隱藏／移除地圖上的地上撿取物 `clickId`（注意是 `clickId` 而非 `itemId`）。
 - **S→C `sub = 3`**（`0x006d99b4` → `FUN_007ca6b0`）：`23, 3, clickId(2), x(2), y(2), itemId(4)` — 重生／顯示地圖上的地上撿取物。
 - **S→C `sub = 5` / `6` / `11`（道具延伸欄位）**：
-  - `23, 5`（31B/格，`FUN_007cac78`）：`+5..+6` 保留、`+7..+10`（`nVal[2..5]`）對應 `InvItem+0x20`（一般補血／補魔罐 `34281..34286`/`34330..34331`/`34335..34340` 已使用容量 `maxCharge - remainingCharge`）、`+13..+14`（`nVal[8..9]`）`SocketID(2)`、`+23`（`nVal[18]`）`Forge(1)`、`+24`（`nVal[19]`）`BombID(1)`、`+25..+26`（`nVal[20..21]`）`SewID(2)`。
-  - `23, 6`（29B，`FUN_007ca060`）：`+4 Damage(1)`、`+7..+10`（`extra[4..7]`）`InvItem+0x20`（補血／補魔罐已使用容量）、`+13..+14`（`extra[10..11]`）`SocketID(2)`、`+23`（`extra[20]`）`Forge(1)`、`+24`（`extra[21]`）`BombID(1)`、`+25..+26`（`extra[22..23]`）`SewID(2)`。
+  - `23, 5`（31B/格，`FUN_007cac78`）：`+5..+6` 保留、`+7..+10`（`nVal[2..5]`）對應 `InvItem+0x20`（一般補血／補魔罐 `34281..34286`/`34330..34331`/`34335..34340` 已使用容量 `maxCharge - remainingCharge`）、`+13..+14`（`nVal[8..9]`）`SocketID(2)`、`+23`（`nVal[18]`）`Forge(1)`、`+24`（`nVal[19]`）`BombID(1)`、`+25..+26`（`nVal[20..21]`）`SewID(2)`、`+27`（`nVal[22]`）`SaddleEnhance(1, +0x1c)`。
+  - `23, 6`（29B，`FUN_007ca060`）：`+4 Damage(1)`、`+7..+10`（`extra[4..7]`）`InvItem+0x20`（補血／補魔罐已使用容量）、`+13..+14`（`extra[10..11]`）`SocketID(2)`、`+23`（`extra[20]`）`Forge(1)`、`+24`（`extra[21]`）`BombID(1)`、`+25..+26`（`extra[22..23]`）`SewID(2)`、`+27`（`extra[24]`）`SaddleEnhance(1, +0x1c)`。
+  - `23, 24`（28B，`0x006d9bda` → `FUN_0082b908` → `FUN_0082a388`，寵物裝備同步）：`[6]=petSlot, [7..8]=itemId(+4), [9]=damage(+6), [12..13]=socketId(+0xc), [22]=equipForge(+0x18), [23]=bombId(+0x19), [24..25]=sewId(+0x1a), [26]=saddleEnhance(+0x1c, 0..80), [27]=0(+0x1d)`。
   - `23, 11`（20B/件，`FUN_007f659c`）：`ItemID(2), Damage(1), Forge(1), BombID(1), SocketID(2), ..., SewID(2)`。
 - **S→C `sub = 208`（`0xD0`, `0x006dc6be` → `FUN_008458f8`，補血／補魔罐與填充瓶容量同步）**：
   - `"bbbbd", 23, 208, 1, bagSlot(1..50), deltaUsed(4 LE)`：累加已使用容量至 `BagUI[slot]+0xe0` 與 `InvItem[slot]+0x20` 並播 `wav0152`、清 `Player+0x5638=0`。
