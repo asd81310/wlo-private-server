@@ -269,7 +269,12 @@ namespace DataFiles
 			}
 			if (info.IsAllyTarget || info.EffectType == 4 || info.EffectType == 5 || info.EffectType == 6 ||
 				info.EffectType == 7 || info.EffectType == 8 || info.EffectType == 15 || info.EffectType == 16 ||
-				info.EffectType == 19 || info.IsCureSkill())
+				info.EffectType == 19 || info.IsCureSkill() ||
+				info.SkillID == 15187 || info.SkillID == 15188 || info.SkillID == 15190 ||
+				info.SkillID == 15240 || info.SkillID == 15241 || info.SkillID == 15242 ||
+				info.SkillID == 15243 || info.SkillID == 15244 || info.SkillID == 15245 ||
+				info.SkillID == 15222 || info.SkillID == 15225 || info.SkillID == 25067 || info.SkillID == 15166 ||
+				info.SkillID == 25147)
 			{
 				return;
 			}
@@ -305,7 +310,7 @@ namespace DataFiles
 				st = BattleStatusType.Paralyze;
 			}
 			// 12048 is Thaw (EffectType=5) and 12046 is Dispel Wall (EffectType=16), NOT Seal
-			else if (info.SkillID == 11003 || info.SkillID == 15187 || name.IndexOf("\u5c01\u9b54", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5492\u7e1b", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5875\u5c01", StringComparison.Ordinal) >= 0)
+			else if (info.SkillID == 11003 || name.IndexOf("\u5c01\u9b54", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5492\u7e1b", StringComparison.Ordinal) >= 0)
 			{
 				st = BattleStatusType.Seal;
 			}
@@ -352,7 +357,8 @@ namespace DataFiles
 
 		public static BattleDebuffKind GetDebuffKind(SkillInfo sk)
 		{
-			if (sk == null || IsDispelWallSkill(sk))
+			if (sk == null || IsDispelWallSkill(sk) || sk.SkillID == 15188 || sk.SkillID == 15187 ||
+				sk.SkillID == 15243 || sk.SkillID == 15244)
 			{
 				return BattleDebuffKind.None;
 			}
@@ -483,6 +489,41 @@ namespace DataFiles
 				}
 			}
 			return false;
+		}
+
+		public static bool IsDragonSoulSkill(ushort skillId)
+		{
+			return skillId == 15222 || skillId == 15225 || skillId == 25067 || skillId == 15166;
+		}
+
+		public static bool IsFatalStrikeSkill(ushort skillId)
+		{
+			return skillId == 25147;
+		}
+
+		public static bool IsDustSealBlockedSkill(ushort skillId, SkillInfo sk)
+		{
+			if (IsDragonSoulSkill(skillId))
+			{
+				return true;
+			}
+			if (skillId == 15240 || skillId == 15242 || skillId == 15243 || skillId == 15244 || skillId == 15245 ||
+				skillId == 15239 || skillId == 15187 || skillId == 15188 || skillId == 15189 || skillId == 15190 ||
+				skillId == 17018 || skillId == 17013 || skillId == 15226)
+			{
+				return true;
+			}
+			if (sk == null || IsBasicAttackSkill(skillId) || skillId == 15241 || skillId == 17011 || skillId == 17019 || skillId == 25147)
+			{
+				return false;
+			}
+			if (sk.IsAllyTarget || sk.IsReviveSkill() || sk.IsCureSkill() || IsDispelWallSkill(sk))
+			{
+				return true;
+			}
+			return sk.EffectType == 4 || sk.EffectType == 5 || sk.EffectType == 6 || sk.EffectType == 7 ||
+				sk.EffectType == 8 || sk.EffectType == 12 || sk.EffectType == 13 || sk.EffectType == 15 ||
+				sk.EffectType == 16 || sk.EffectType == 19;
 		}
 
 		public static ICollection<SkillInfo> GetAll()
@@ -737,7 +778,7 @@ namespace DataFiles
 			}
 
 			string[] nameKeywords = GetRebornJobNameKeywords(job);
-			if (nameKeywords.Length > 0 && result.Count < 2)
+			if (nameKeywords.Length > 0 && result.Count == 0)
 			{
 				List<SkillInfo> sorted = GetSortedSkills(skills);
 				for (int i = 0; i < sorted.Count && result.Count < 2; i++)
@@ -772,6 +813,75 @@ namespace DataFiles
 			return result.ToArray();
 		}
 
+		private static ushort[] GetVerifiedGoddessSkillIds(Affinity element)
+		{
+			switch (element)
+			{
+				case Affinity.Earth:
+					return new ushort[] { 15187, 17018 }; // 塵封術, 蓋亞的守護
+				case Affinity.Water:
+					return new ushort[] { 15188, 17011 }; // 縮水術, 納亞茲的回憶
+				case Affinity.Fire:
+					return new ushort[] { 15189, 17019 }; // 熱火咒, 薩薇爾的振翅
+				case Affinity.Wind:
+					return new ushort[] { 15190, 17013 }; // 隱形術, 齊菲兒的呢喃
+				default:
+					return new ushort[] { 15187, 17018 };
+			}
+		}
+
+		/// <summary>
+		/// Returns both Tier-1 and Tier-2 elemental Goddess Skills ([tier1, tier2]) for Earth/Water/Fire/Wind.
+		/// </summary>
+		public static ushort[] GetGoddessSkills(Affinity element)
+		{
+			Dictionary<ushort, SkillInfo> skills = _skills;
+			if (skills == null || skills.Count == 0)
+			{
+				return new ushort[0];
+			}
+			Affinity resolvedElem = (element == Affinity.Earth || element == Affinity.Water || element == Affinity.Fire || element == Affinity.Wind)
+				? element
+				: Affinity.Earth;
+			ushort[] verified = GetVerifiedGoddessSkillIds(resolvedElem);
+			List<ushort> result = new List<ushort>(verified.Length);
+			for (int i = 0; i < verified.Length; i++)
+			{
+				if (verified[i] != 0 && Get(verified[i]) != null)
+				{
+					result.Add(verified[i]);
+				}
+			}
+			if (result.Count == 0)
+			{
+				ushort fallback = GetGoddessSkill(resolvedElem);
+				if (fallback != 0) result.Add(fallback);
+			}
+			return result.ToArray();
+		}
+
+		/// <summary>
+		/// Returns the verified Dragon Soul Skill ID for the given element (Earth=15222, Water=15225, Fire=25067, Wind=15166).
+		/// </summary>
+		public static ushort GetDragonSoulSkill(Affinity element)
+		{
+			Dictionary<ushort, SkillInfo> skills = _skills;
+			if (skills == null || skills.Count == 0)
+			{
+				return 0;
+			}
+			ushort sid;
+			switch (element)
+			{
+				case Affinity.Earth: sid = 15222; break; // 崩
+				case Affinity.Water: sid = 15225; break; // 凝
+				case Affinity.Fire:  sid = 25067; break; // 熾
+				case Affinity.Wind:  sid = 15166; break; // 極
+				default:             sid = 15222; break;
+			}
+			return (Get(sid) != null) ? sid : (ushort)0;
+		}
+
 		/// <summary>
 		/// Returns the valid Skill.dat ID for the elemental Goddess Skill (Earth/Water/Fire/Wind),
 		/// or 0 if no matching skill exists in SkillDatLoader.
@@ -786,6 +896,15 @@ namespace DataFiles
 			Affinity resolvedElem = (element == Affinity.Earth || element == Affinity.Water || element == Affinity.Fire || element == Affinity.Wind)
 				? element
 				: Affinity.Earth;
+
+			ushort[] verified = GetVerifiedGoddessSkillIds(resolvedElem);
+			for (int i = 0; i < verified.Length; i++)
+			{
+				if (verified[i] != 0 && Get(verified[i]) != null)
+				{
+					return verified[i];
+				}
+			}
 
 			string[] keywords = GetGoddessSkillNameKeywords(resolvedElem);
 			List<SkillInfo> sorted = GetSortedSkills(skills);
@@ -851,18 +970,18 @@ namespace DataFiles
 		{
 			switch (job)
 			{
+				case RebornJob.Killer:
+					return new ushort[] { 15241 }; // 暗殺
+				case RebornJob.Warrior:
+					return new ushort[] { 15240 }; // 聖殿之盾
 				case RebornJob.Knight:
-					return new ushort[] { 15240, 15242 }; // 聖殿之盾, 騎士精神
+					return new ushort[] { 15242 }; // 騎士精神
 				case RebornJob.Wit:
-					return new ushort[] { 15239 }; // 六體回魔
+					return new ushort[] { 15243, 15239 }; // 詛咒, 六體回魔
 				case RebornJob.Priest:
 					return new ushort[] { 15244, 11053 }; // 安息, 復活術
-				case RebornJob.Killer:
-					return new ushort[] { 15114, 15044 }; // 高階物理單體技候補
-				case RebornJob.Warrior:
-					return new ushort[] { 15102, 15095 }; // 高階物理戰技候補
 				case RebornJob.Seer:
-					return new ushort[] { 11080, 11051 }; // 水鏡之盾/輔助控場候補
+					return new ushort[] { 15245 }; // 預言
 				default:
 					return new ushort[0];
 			}

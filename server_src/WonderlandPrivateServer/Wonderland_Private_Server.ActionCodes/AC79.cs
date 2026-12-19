@@ -404,8 +404,32 @@ namespace Wonderland_Private_Server.ActionCodes
 					}
 				}
 			}
-			ushort goddessSkill = SkillDatLoader.GetGoddessSkill(p.Element);
-			if (goddessSkill != 0 && SkillDatLoader.Get(goddessSkill) != null && p.AddSkill(goddessSkill, 1, false))
+			ushort[] goddessSkills = SkillDatLoader.GetGoddessSkills(p.Element);
+			if (goddessSkills != null && goddessSkills.Length > 0)
+			{
+				for (int i = 0; i < goddessSkills.Length; i++)
+				{
+					ushort gid = goddessSkills[i];
+					if (gid != 0 && SkillDatLoader.Get(gid) != null && p.AddSkill(gid, 1, false))
+					{
+						added++;
+					}
+				}
+			}
+			else
+			{
+				ushort goddessSkill = SkillDatLoader.GetGoddessSkill(p.Element);
+				if (goddessSkill != 0 && SkillDatLoader.Get(goddessSkill) != null && p.AddSkill(goddessSkill, 1, false))
+				{
+					added++;
+				}
+			}
+			ushort dragonSoulSkill = SkillDatLoader.GetDragonSoulSkill(p.Element);
+			if (dragonSoulSkill != 0 && SkillDatLoader.Get(dragonSoulSkill) != null && p.AddSkill(dragonSoulSkill, 1, false))
+			{
+				added++;
+			}
+			if (SkillDatLoader.Get(25147) != null && p.AddSkill(25147, 1, false))
 			{
 				added++;
 			}

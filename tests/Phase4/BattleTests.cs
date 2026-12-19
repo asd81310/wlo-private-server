@@ -6884,4 +6884,471 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+	public static void T216_Battle_RebornJobGoddessAndDragonSoulSkills(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 216] Reborn Job Exclusive Skills, Tier1+2 Goddess Skills, 4 Dragon Soul Skills & Fatal Strike");
+
+		ushort prevStr = p1.Str;
+		ushort prevInt = p1.Int;
+		ushort prevAgi = p1.Agi;
+		ushort prevCon = p1.Con;
+		ushort prevWis = p1.Wis;
+		RebornJob prevJob = p1.Job;
+		Affinity prevElem = p1.Element;
+		Equip[] savedEquips = new Equip[7];
+		for (byte s = 1; s <= 6; s++)
+		{
+			savedEquips[s] = new Equip();
+			if (p1[s].ItemID != 0) savedEquips[s].CopyFrom(p1[s]);
+		}
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+
+			// 216a. SkillDatLoader exact mappings + AC79 idempotent grant
+			ushort[] killerSk = SkillDatLoader.GetRebornJobSkills(RebornJob.Killer);
+			ushort[] warriorSk = SkillDatLoader.GetRebornJobSkills(RebornJob.Warrior);
+			ushort[] knightSk = SkillDatLoader.GetRebornJobSkills(RebornJob.Knight);
+			ushort[] witSk = SkillDatLoader.GetRebornJobSkills(RebornJob.Wit);
+			ushort[] priestSk = SkillDatLoader.GetRebornJobSkills(RebornJob.Priest);
+			ushort[] seerSk = SkillDatLoader.GetRebornJobSkills(RebornJob.Seer);
+
+			Assert(killerSk.Length >= 1 && killerSk[0] == 15241, "216a: Killer primary reborn skill == 15241");
+			Assert(warriorSk.Length >= 1 && warriorSk[0] == 15240, "216a: Warrior primary reborn skill == 15240");
+			Assert(knightSk.Length >= 1 && knightSk[0] == 15242, "216a: Knight primary reborn skill == 15242");
+			Assert(witSk.Length >= 2 && Array.IndexOf(witSk, (ushort)15243) >= 0 && Array.IndexOf(witSk, (ushort)15239) >= 0,
+				"216a: Wit reborn skills contain 15243 and 15239");
+			Assert(priestSk.Length >= 2 && Array.IndexOf(priestSk, (ushort)15244) >= 0 && Array.IndexOf(priestSk, (ushort)11053) >= 0,
+				"216a: Priest reborn skills contain 15244 and 11053");
+			Assert(seerSk.Length >= 1 && seerSk[0] == 15245, "216a: Seer primary reborn skill == 15245");
+
+			ushort[] gEarth = SkillDatLoader.GetGoddessSkills(Affinity.Earth);
+			ushort[] gWater = SkillDatLoader.GetGoddessSkills(Affinity.Water);
+			ushort[] gFire = SkillDatLoader.GetGoddessSkills(Affinity.Fire);
+			ushort[] gWind = SkillDatLoader.GetGoddessSkills(Affinity.Wind);
+			Assert(gEarth.Length == 2 && gEarth[0] == 15187 && gEarth[1] == 17018, "216a: Earth Goddess == {15187, 17018}");
+			Assert(gWater.Length == 2 && gWater[0] == 15188 && gWater[1] == 17011, "216a: Water Goddess == {15188, 17011}");
+			Assert(gFire.Length == 2 && gFire[0] == 15189 && gFire[1] == 17019, "216a: Fire Goddess == {15189, 17019}");
+			Assert(gWind.Length == 2 && gWind[0] == 15190 && gWind[1] == 17013, "216a: Wind Goddess == {15190, 17013}");
+
+			Assert(SkillDatLoader.GetDragonSoulSkill(Affinity.Earth) == 15222, "216a: Earth DragonSoul == 15222");
+			Assert(SkillDatLoader.GetDragonSoulSkill(Affinity.Water) == 15225, "216a: Water DragonSoul == 15225");
+			Assert(SkillDatLoader.GetDragonSoulSkill(Affinity.Fire) == 25067, "216a: Fire DragonSoul == 25067");
+			Assert(SkillDatLoader.GetDragonSoulSkill(Affinity.Wind) == 15166, "216a: Wind DragonSoul == 15166");
+
+			Player grantP = CreateTestPlayer(99216u, "T216Grant", c.ItemDat);
+			grantP.Element = Affinity.Fire;
+			int granted1 = Wonderland_Private_Server.ActionCodes.AC79.GrantRebornJobSkillsAndGoddess(grantP, RebornJob.Wit, false);
+			int granted2 = Wonderland_Private_Server.ActionCodes.AC79.GrantRebornJobSkillsAndGoddess(grantP, RebornJob.Wit, false);
+			Assert(granted1 >= 6 && granted2 == 0, "216a: AC79 grant idempotent (first=" + granted1 + ", second=" + granted2 + ")");
+			Assert(grantP.HasSkill(15243) && grantP.HasSkill(15239) && grantP.HasSkill(15189) &&
+				grantP.HasSkill(17019) && grantP.HasSkill(25067) && grantP.HasSkill(25147),
+				"216a: AC79 granted Wit + Fire Tier1/2 Goddess + Fire DragonSoul + 25147");
+
+			// Prepare player stats and skills for isolated combat tests
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			p1.SetBaseStat((byte)28, (ushort)220); // STR
+			p1.SetBaseStat((byte)27, (ushort)220); // INT
+			p1.SetBaseStat((byte)30, (ushort)120); // AGI
+			p1.SetBaseStat((byte)29, (ushort)200); // CON
+			p1.SetBaseStat((byte)33, (ushort)180); // WIS
+			p1.Job = RebornJob.Wit;
+			p1.Element = Affinity.Fire;
+			p1.FillHP();
+			p1.FillSP();
+
+			ushort[] allTestSkills = new ushort[]
+			{
+				15240, 15241, 15242, 15243, 15244, 15245, 15239, 11053,
+				15187, 15188, 15189, 15190, 17011, 17013, 17018, 17019, 15226,
+				15222, 15225, 25067, 15166, 25147, 10001, 10004
+			};
+			for (int i = 0; i < allTestSkills.Length; i++)
+			{
+				p1.SetSkill(allTestSkills[i], 10, false);
+			}
+
+			// Create 2 high-HP dummy mobs
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			for (int i = 0; i < 2; i++)
+			{
+				NpcInfo npc = new NpcInfo();
+				npc.NpcID = (ushort)(49200 + i);
+				npc.Name = "T216Dummy" + i;
+				npc.Level = 100;
+				npc.HP = 50000;
+				npc.SP = 5000;
+				npc.STR = 120;
+				npc.CON = 120;
+				npc.INT = 160;
+				npc.WIS = 100;
+				npc.AGI = 50;
+				npc.Element = (byte)Affinity.Normal;
+				mobs.Add(npc);
+			}
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "216b: Started wild battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "216b: Got BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList partsList = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = partsList[0];
+			object pStatus = part0.GetType().GetField("PlayerStatus").GetValue(part0);
+			Type stType = pStatus.GetType();
+			List<Game.Battle.MobFighter> mobList = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = mobList[0];
+			Game.Battle.MobFighter mob1 = mobList[1];
+
+			MethodInfo getMobStatusMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execSkillMi = typeof(BattleManager).GetMethod("ExecuteParticipantSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execMobMi = typeof(BattleManager).GetMethod("ExecuteMobTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo procRoundMi = typeof(BattleManager).GetMethod("ProcessRoundStartStatuses", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo resolveDeadMi = typeof(BattleManager).GetMethod("ResolveDeadAllyTarget", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo getActorSpdMi = typeof(BattleManager).GetMethod("GetActorSpeed", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo getAtkBuffMi = typeof(BattleManager).GetMethod("GetParticipantAtkBuffMultiplierCore", BindingFlags.NonPublic | BindingFlags.Static);
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			object mob0Status = getMobStatusMi.Invoke(null, new object[] { sess, mob0 });
+
+			Action<ushort, byte, byte> castPlayerSkill = delegate(ushort skId, byte dx, byte dy)
+			{
+				p1.CurSP = p1.FullSP;
+				object pt = Activator.CreateInstance(pendingTurnType);
+				pendingTurnType.GetField("ActorIndex").SetValue(pt, 0);
+				pendingTurnType.GetField("ParticipantIndex").SetValue(pt, 0);
+				pendingTurnType.GetField("DstX").SetValue(pt, dx);
+				pendingTurnType.GetField("DstY").SetValue(pt, dy);
+				pendingTurnType.GetField("SkillId").SetValue(pt, skId);
+				execSkillMi.Invoke(null, new object[] { sess, part0, pt });
+				DrainOutgoingPackets(p1);
+			};
+
+			// Deterministic non-crit damage sampler (min over 6 rolls removes random crit variance)
+			Func<ushort, int> sampleMinMobDmg = delegate(ushort skId)
+			{
+				int best = int.MaxValue;
+				for (int sIdx = 0; sIdx < 6; sIdx++)
+				{
+					mob0.CurHP = mob0.MaxHP;
+					int before = mob0.CurHP;
+					castPlayerSkill(skId, mob0.GridX, mob0.GridY);
+					int d = before - mob0.CurHP;
+					if (d < best) best = d;
+				}
+				return best;
+			};
+
+			// 216b-1: 15241 暗殺 (uncontrolled vs controlled + 10170 殺手鋒刃 +30% undamaged vs damaged)
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			int dmgNormal = sampleMinMobDmg(15241);
+
+			stType.GetMethod("Apply").Invoke(mob0Status, new object[] { BattleStatusType.Freeze, 2 });
+			int dmgControlled = sampleMinMobDmg(15241);
+			Assert(dmgNormal > 0 && dmgControlled > (int)(dmgNormal * 1.4),
+				"216b-1: 15241 controlled dmg (" + dmgControlled + ") >> normal dmg (" + dmgNormal + ")");
+
+			// Equip 10170 undamaged vs damaged
+			p1[3].Clear();
+			p1[3].CopyFrom(new PhxItemInfo { ItemID = 10170 });
+			p1[3].Damage = 0;
+			stType.GetMethod("Apply").Invoke(mob0Status, new object[] { BattleStatusType.Freeze, 2 });
+			int dmgKillerBlade = sampleMinMobDmg(15241);
+
+			p1[3].Damage = 100;
+			int dmgKillerBladeBroken = sampleMinMobDmg(15241);
+			p1[3].Clear();
+			Assert(dmgKillerBlade > (int)(dmgKillerBladeBroken * 1.15),
+				"216b-1: 10170 undamaged (" + dmgKillerBlade + ") > damaged (" + dmgKillerBladeBroken + ")");
+
+			// 216b-2: 15240 聖殿之盾 (3T MagicReflectTurns; reflects enemy single-target magic attack)
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+			castPlayerSkill(15240, 4, 2);
+			Assert((int)stType.GetField("MagicReflectTurns").GetValue(pStatus) == 3, "216b-2: 15240 set MagicReflectTurns == 3");
+			mob0.SkillIDs = new ushort[] { 10004 };
+			bool reflectedMagic = false;
+			int pHpAfterRef = 0, mHpAfterRef = 0;
+			for (int attempt = 0; attempt < 40; attempt++)
+			{
+				p1.CurHP = p1.FullHP;
+				mob0.CurHP = mob0.MaxHP;
+				int pHpBeforeRef = p1.CurHP;
+				int mHpBeforeRef = mob0.CurHP;
+				ushort usedMobSkill = (ushort)execMobMi.Invoke(null, new object[] { sess, mob0 });
+				DrainOutgoingPackets(p1);
+				if (usedMobSkill == 10004)
+				{
+					pHpAfterRef = p1.CurHP;
+					mHpAfterRef = mob0.CurHP;
+					reflectedMagic = (p1.CurHP == pHpBeforeRef && mob0.CurHP < mHpBeforeRef);
+					break;
+				}
+			}
+			Assert(reflectedMagic,
+				"216b-2: 15240 reflected magic attack (playerHP=" + pHpAfterRef + "/" + p1.FullHP + ", mobHP=" + mHpAfterRef + "/" + mob0.MaxHP + ")");
+			mob0.SkillIDs = new ushort[0];
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+
+			// 216b-3: 15242 騎士精神 (2T StatusImmuneTurns; blocks all negative statuses)
+			castPlayerSkill(15242, 4, 2);
+			Assert((int)stType.GetField("StatusImmuneTurns").GetValue(pStatus) == 2, "216b-3: 15242 set StatusImmuneTurns == 2");
+			stType.GetMethod("Apply").Invoke(pStatus, new object[] { BattleStatusType.Freeze, 2 });
+			Assert(!(bool)stType.GetMethod("Has").Invoke(pStatus, new object[] { BattleStatusType.Freeze }), "216b-3: StatusImmune blocked Freeze");
+			Assert(!(bool)stType.GetMethod("ApplyCurse").Invoke(pStatus, new object[] { 3 }), "216b-3: StatusImmune blocked Curse");
+			Assert(!(bool)stType.GetMethod("ApplyShrink").Invoke(pStatus, new object[] { 3 }), "216b-3: StatusImmune blocked Shrink");
+			Assert(!(bool)stType.GetMethod("ApplyDustSeal").Invoke(pStatus, new object[] { 3 }), "216b-3: StatusImmune blocked DustSeal");
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+
+			// 216b-4: 15243 詛咒 (+50% dmg; 14274 咒言法杖 +150% dmg & no crit) + 15239 六體回魔
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			p1.Job = RebornJob.Wit;
+			int dmgBaseMagic = sampleMinMobDmg(10004);
+
+			castPlayerSkill(15243, mob0.GridX, mob0.GridY);
+			Assert((int)stType.GetField("CurseTurns").GetValue(mob0Status) == 3, "216b-4: 15243 set CurseTurns == 3");
+			int dmgCursed = sampleMinMobDmg(10004);
+			Assert(dmgCursed > (int)(dmgBaseMagic * 1.25), "216b-4: Curse amplified damage (" + dmgCursed + " vs " + dmgBaseMagic + ")");
+
+			p1[3].Clear();
+			p1[3].CopyFrom(new PhxItemInfo { ItemID = 14274 });
+			p1[3].Damage = 0;
+			int dmgCurseStaff = sampleMinMobDmg(10004);
+			p1[3].Clear();
+			Assert(dmgCurseStaff > (int)(dmgCursed * 1.35), "216b-4: 14274 amplified Curse damage to 2.5x (" + dmgCurseStaff + " vs " + dmgCursed + ")");
+
+			p1.CurSP = 100;
+			object spTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(spTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(spTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(spTurn, (byte)4);
+			pendingTurnType.GetField("DstY").SetValue(spTurn, (byte)2);
+			pendingTurnType.GetField("SkillId").SetValue(spTurn, (ushort)15239);
+			execSkillMi.Invoke(null, new object[] { sess, part0, spTurn });
+			DrainOutgoingPackets(p1);
+			Assert(p1.CurSP > 100, "216b-4: 15239 restored player SP (" + p1.CurSP + ")");
+
+			// 216b-5: 15244 安息 (NoReviveTurns == 3; blocks 11053 and ResolveDeadAllyTarget)
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			mob0.CurHP = mob0.MaxHP;
+			int hpBefore = mob0.CurHP;
+			castPlayerSkill(15244, mob0.GridX, mob0.GridY);
+			Assert((int)stType.GetField("NoReviveTurns").GetValue(mob0Status) == 3 && mob0.CurHP < hpBefore,
+				"216b-5: 15244 set NoReviveTurns == 3 and dealt light holy dmg on living mob");
+
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+			stType.GetMethod("ApplyNoRevive").Invoke(pStatus, new object[] { 3 });
+			p1.CurHP = 0;
+			object[] deadArgs = new object[] { sess, (byte)4, (byte)2, null, false };
+			bool canReviveItem = (bool)resolveDeadMi.Invoke(null, deadArgs);
+			Assert(!canReviveItem, "216b-5: NoRevive blocked ResolveDeadAllyTarget (revive item path)");
+			p1.CurHP = p1.FullHP;
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+
+			// 216b-6: 15245 預言 (ProphecyTurns == 3; auto-cleanses negative statuses on round tick)
+			castPlayerSkill(15245, 4, 2);
+			Assert((int)stType.GetField("ProphecyTurns").GetValue(pStatus) == 3, "216b-6: 15245 set ProphecyTurns == 3");
+			stType.GetMethod("Apply").Invoke(pStatus, new object[] { BattleStatusType.Freeze, 2 });
+			stType.GetMethod("ApplyCurse").Invoke(pStatus, new object[] { 3 });
+			stType.GetMethod("ApplyDustSeal").Invoke(pStatus, new object[] { 3 });
+			procRoundMi.Invoke(null, new object[] { sess });
+			DrainOutgoingPackets(p1);
+			Assert(!(bool)stType.GetMethod("Has").Invoke(pStatus, new object[] { BattleStatusType.Freeze }) &&
+				(int)stType.GetField("CurseTurns").GetValue(pStatus) == 0 &&
+				(int)stType.GetField("DustSealTurns").GetValue(pStatus) == 0 &&
+				(int)stType.GetField("ProphecyTurns").GetValue(pStatus) == 2,
+				"216b-6: 15245 Prophecy auto-cleansed negative statuses and ticked 3 -> 2");
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+
+			// 216c-1: 15187 塵封術 (DustSealTurns == 3; blocks assist & Dragon Soul skills)
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			castPlayerSkill(15187, mob0.GridX, mob0.GridY);
+			Assert((int)stType.GetField("DustSealTurns").GetValue(mob0Status) == 3, "216c-1: 15187 set DustSealTurns == 3 on mob");
+			stType.GetMethod("ApplyDustSeal").Invoke(pStatus, new object[] { 3 });
+			p1.CurSP = 500;
+			int spBeforeDust = p1.CurSP;
+			object dsBlockedTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(dsBlockedTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(dsBlockedTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(dsBlockedTurn, mob0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(dsBlockedTurn, mob0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(dsBlockedTurn, (ushort)15222);
+			execSkillMi.Invoke(null, new object[] { sess, part0, dsBlockedTurn });
+			DrainOutgoingPackets(p1);
+			Assert(p1.CurSP == spBeforeDust, "216c-1: DustSeal downgraded 15222 DragonSoul to basic attack (SP unchanged)");
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+
+			// 216c-2: 15188 縮水術 (ShrinkTurns == 3; +30% incoming dmg)
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			int dmgPreShrink = sampleMinMobDmg(10001);
+			castPlayerSkill(15188, mob0.GridX, mob0.GridY);
+			Assert((int)stType.GetField("ShrinkTurns").GetValue(mob0Status) == 3, "216c-2: 15188 set ShrinkTurns == 3");
+			int dmgPostShrink = sampleMinMobDmg(10001);
+			Assert(dmgPostShrink > (int)(dmgPreShrink * 1.15), "216c-2: Shrink increased incoming dmg (" + dmgPostShrink + " vs " + dmgPreShrink + ")");
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+
+			// 216c-3: 15190 隱形術 (StealthTurns == 3; dodges normal mob attack; cleared on attack)
+			castPlayerSkill(15190, 4, 2);
+			Assert((int)stType.GetField("StealthTurns").GetValue(pStatus) == 3 && (bool)stType.GetMethod("IsInvisible").Invoke(pStatus, null),
+				"216c-3: 15190 set StealthTurns == 3 & IsInvisible");
+			p1.CurHP = p1.FullHP;
+			int hpBeforeStealth = p1.CurHP;
+			execMobMi.Invoke(null, new object[] { sess, mob0 });
+			DrainOutgoingPackets(p1);
+			Assert(p1.CurHP == hpBeforeStealth, "216c-3: Mob normal attack missed stealthed player");
+			castPlayerSkill(10001, mob0.GridX, mob0.GridY);
+			Assert((int)stType.GetField("StealthTurns").GetValue(pStatus) == 0, "216c-3: Attacking cleared StealthTurns");
+
+			// 216c-4: 17018 蓋亞的守護 (GaiaGuardTurns == 3, PlayerShieldTurns == 3, -50% dmg)
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+			p1.CurHP = p1.FullHP;
+			hpBefore = p1.CurHP;
+			execMobMi.Invoke(null, new object[] { sess, mob0 });
+			DrainOutgoingPackets(p1);
+			int mobDmgNoGaia = hpBefore - p1.CurHP;
+
+			castPlayerSkill(17018, 4, 2);
+			Assert((int)stType.GetField("GaiaGuardTurns").GetValue(pStatus) == 3 &&
+				(int)sessType.GetField("PlayerShieldTurns").GetValue(sess) == 3,
+				"216c-4: 17018 set GaiaGuardTurns == 3 and PlayerShieldTurns == 3");
+			p1.CurHP = p1.FullHP;
+			hpBefore = p1.CurHP;
+			execMobMi.Invoke(null, new object[] { sess, mob0 });
+			DrainOutgoingPackets(p1);
+			int mobDmgWithGaia = hpBefore - p1.CurHP;
+			Assert(mobDmgWithGaia < (int)(mobDmgNoGaia * 0.70),
+				"216c-4: GaiaGuard reduced mob damage by ~50% (" + mobDmgWithGaia + " vs " + mobDmgNoGaia + ")");
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+			part0.GetType().GetField("ShieldTurns").SetValue(part0, 0);
+			sessType.GetField("PlayerShieldTurns").SetValue(sess, 0);
+
+			// 216c-5: 17011 納亞茲的回憶 (AoE Water dmg + party HP heal) & 17019 薩薇爾的振翅 (AoE Fire dmg)
+			mob0.CurHP = mob0.MaxHP;
+			mob1.CurHP = mob1.MaxHP;
+			p1.CurHP = Math.Max(1, p1.FullHP / 2);
+			int pHpBefore17011 = p1.CurHP;
+			castPlayerSkill(17011, mob0.GridX, mob0.GridY);
+			Assert(mob0.CurHP < mob0.MaxHP && mob1.CurHP < mob1.MaxHP && p1.CurHP > pHpBefore17011,
+				"216c-5: 17011 hit all mobs and healed player HP (" + pHpBefore17011 + " -> " + p1.CurHP + ")");
+
+			mob0.CurHP = mob0.MaxHP;
+			mob1.CurHP = mob1.MaxHP;
+			castPlayerSkill(17019, mob0.GridX, mob0.GridY);
+			Assert(mob0.CurHP < mob0.MaxHP && mob1.CurHP < mob1.MaxHP,
+				"216c-5: 17019 hit all mobs with AoE Fire magic");
+
+			// 216c-6: 17013 齊菲兒的呢喃 (cleanse + ZephyrTurns == 3, SPD +30%, dmg +20%) & 15226 聖癒之光
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+			int spdBeforeZephyr = (int)getActorSpdMi.Invoke(null, new object[] { sess, p1, 0 });
+			double buffBeforeZephyr = (double)getAtkBuffMi.Invoke(null, new object[] { part0, false, SkillDatLoader.Get(10001), (ushort)10001, (ushort)0 });
+			stType.GetMethod("Apply").Invoke(pStatus, new object[] { BattleStatusType.Poison, 2 });
+			stType.GetMethod("ApplyCurse").Invoke(pStatus, new object[] { 3 });
+			castPlayerSkill(17013, 4, 2);
+			int spdAfterZephyr = (int)getActorSpdMi.Invoke(null, new object[] { sess, p1, 0 });
+			double buffAfterZephyr = (double)getAtkBuffMi.Invoke(null, new object[] { part0, false, SkillDatLoader.Get(10001), (ushort)10001, (ushort)0 });
+			Assert((int)stType.GetField("ZephyrTurns").GetValue(pStatus) == 3 &&
+				!(bool)stType.GetMethod("Has").Invoke(pStatus, new object[] { BattleStatusType.Poison }) &&
+				(int)stType.GetField("CurseTurns").GetValue(pStatus) == 0 &&
+				spdAfterZephyr > (int)(spdBeforeZephyr * 1.20) &&
+				buffAfterZephyr >= buffBeforeZephyr * 1.19,
+				"216c-6: 17013 cleansed debuffs and applied Zephyr (+30% SPD, +20% dmg)");
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+
+			p1.CurHP = Math.Max(1, p1.FullHP / 3);
+			int pHpBefore15226 = p1.CurHP;
+			castPlayerSkill(15226, 4, 2);
+			Assert(p1.CurHP > pHpBefore15226, "216c-6: 15226 聖癒之光 healed player HP (" + pHpBefore15226 + " -> " + p1.CurHP + ")");
+
+			// 216d: 4 Dragon Soul skills (15222/15225/25067/15166) & 25147 致命一擊
+			// 25067 熾 ignores 15190 Stealth
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			stType.GetMethod("ApplyStealth").Invoke(mob0Status, new object[] { 3 });
+			mob0.CurHP = mob0.MaxHP;
+			castPlayerSkill(10001, mob0.GridX, mob0.GridY);
+			Assert(mob0.CurHP == mob0.MaxHP, "216d: Normal attack missed stealthed mob");
+			castPlayerSkill(25067, mob0.GridX, mob0.GridY);
+			Assert(mob0.CurHP < mob0.MaxHP, "216d: 25067 熾 ignored Stealth and dealt damage");
+
+			// 15166 極 ignores GaiaGuard shield
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			mob0.CurHP = mob0.MaxHP;
+			hpBefore = mob0.CurHP;
+			castPlayerSkill(15166, mob0.GridX, mob0.GridY);
+			int windDsNoShield = hpBefore - mob0.CurHP;
+			stType.GetField("GaiaGuardTurns").SetValue(mob0Status, 3);
+			mob0.CurHP = mob0.MaxHP;
+			hpBefore = mob0.CurHP;
+			castPlayerSkill(15166, mob0.GridX, mob0.GridY);
+			int windDsVsGaia = hpBefore - mob0.CurHP;
+			Assert(windDsNoShield > 0 && windDsVsGaia > (int)(windDsNoShield * 0.75),
+				"216d: 15166 極 ignored GaiaGuard (" + windDsVsGaia + " vs " + windDsNoShield + ")");
+
+			// 15222 崩, 15225 凝, 25147 致命一擊
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			mob0.CurHP = mob0.MaxHP;
+			castPlayerSkill(15222, mob0.GridX, mob0.GridY);
+			Assert(mob0.CurHP < mob0.MaxHP, "216d: 15222 崩 dealt high Earth damage");
+
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			mob0.CurHP = mob0.MaxHP;
+			castPlayerSkill(15225, mob0.GridX, mob0.GridY);
+			Assert(mob0.CurHP < mob0.MaxHP, "216d: 15225 凝 dealt high Water damage");
+
+			stType.GetMethod("ClearAll").Invoke(mob0Status, null);
+			mob0.CurHP = mob0.MaxHP;
+			hpBefore = mob0.CurHP;
+			castPlayerSkill(25147, mob0.GridX, mob0.GridY);
+			int fatalDmg = hpBefore - mob0.CurHP;
+			Assert(fatalDmg > 0, "216d: 25147 致命一擊 dealt burst damage (" + fatalDmg + ")");
+
+			// 216e: All 10 new status fields tick on TickRound and zero on ClearAll()
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+			string[] newFields = new string[]
+			{
+				"MagicReflectTurns", "StatusImmuneTurns", "CurseTurns", "NoReviveTurns", "ProphecyTurns",
+				"DustSealTurns", "ShrinkTurns", "StealthTurns", "GaiaGuardTurns", "ZephyrTurns"
+			};
+			for (int i = 0; i < newFields.Length; i++)
+			{
+				stType.GetField(newFields[i]).SetValue(pStatus, 2);
+			}
+			stType.GetMethod("TickRound").Invoke(pStatus, null);
+			Assert((int)stType.GetField("MagicReflectTurns").GetValue(pStatus) == 1 &&
+				(int)stType.GetField("StatusImmuneTurns").GetValue(pStatus) == 1 &&
+				(int)stType.GetField("NoReviveTurns").GetValue(pStatus) == 1 &&
+				(int)stType.GetField("ProphecyTurns").GetValue(pStatus) == 1 &&
+				(int)stType.GetField("StealthTurns").GetValue(pStatus) == 1 &&
+				(int)stType.GetField("GaiaGuardTurns").GetValue(pStatus) == 1 &&
+				(int)stType.GetField("ZephyrTurns").GetValue(pStatus) == 1,
+				"216e: TickRound decremented active status turns (2 -> 1)");
+			stType.GetMethod("ClearAll").Invoke(pStatus, null);
+			for (int i = 0; i < newFields.Length; i++)
+			{
+				Assert((int)stType.GetField(newFields[i]).GetValue(pStatus) == 0,
+					"216e: ClearAll zeroed " + newFields[i]);
+			}
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			for (byte s = 1; s <= 6; s++)
+			{
+				p1[s].Clear();
+				if (savedEquips[s].ItemID != 0) p1[s].CopyFrom(savedEquips[s]);
+			}
+			p1.SetBaseStat((byte)28, prevStr);
+			p1.SetBaseStat((byte)29, prevInt);
+			p1.SetBaseStat((byte)30, prevAgi);
+			p1.SetBaseStat((byte)27, prevCon);
+			p1.SetBaseStat((byte)31, prevWis);
+			p1.Job = prevJob;
+			p1.Element = prevElem;
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }
