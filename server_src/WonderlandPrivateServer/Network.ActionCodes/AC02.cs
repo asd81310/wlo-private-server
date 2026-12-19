@@ -864,13 +864,8 @@ namespace Network.ActionCodes
 								SendLocalNotice(p, "[系統] 用法: :pet del <slot 1..4>");
 								break;
 							}
-							int countBefore = p.PetCount;
 							if (p.RemovePet(slot, true))
 							{
-								if (slot < countBefore)
-								{
-									Wonderland_Private_Server.ActionCodes.AC31.ResyncCompactedPartyPets(p, slot, countBefore);
-								}
 								SendLocalNotice(p, "[系統] 已放生夥伴欄位=" + slot);
 							}
 							else

@@ -2267,19 +2267,14 @@ namespace Server
 					}
 					else if ((ss.d1 == 2 || ss.d1 == 4) && ss.d2 > 0)
 					{
-						int countBefore = p.PetCount;
 						PetData leavingPet = p.GetPetByNpcId(ss.d2);
 						byte leavingSlot = (leavingPet != null) ? leavingPet.Slot : (byte)0;
 						bool removed = p.RemovePetByNpcId(ss.d2, true);
 						if (removed)
 						{
-							if (leavingSlot >= 1 && leavingSlot < countBefore)
-							{
-								Wonderland_Private_Server.ActionCodes.AC31.ResyncCompactedPartyPets(p, leavingSlot, countBefore);
-							}
 							session.MutatedState = true;
 						}
-						Log(string.Format("CompanionLeave map={0} d1={1} npc={2} slot={3}/{4} ok={5}", session.MapId, ss.d1, ss.d2, leavingSlot, countBefore, removed));
+						Log(string.Format("CompanionLeave map={0} d1={1} npc={2} slot={3} ok={4}", session.MapId, ss.d1, ss.d2, leavingSlot, removed));
 					}
 					else if (ss.d1 == 5 && ss.d2 > 0)
 					{

@@ -1,6 +1,7 @@
 #pragma warning disable 168
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text;
 using DataBase;
 using DataFiles;
@@ -442,8 +443,8 @@ static partial class Phase4Tests
 			ac31.ProcessPkt(p1, BuildAc31ClientPacket(3, 1));
 			List<byte[]> depPkts = DrainOutgoingPackets(p1);
 			Assert(p1.MountedPetSlot == 0 && p1.ActivePetSlot == 0, "Deposit safely dismounted and rested petA");
-			Assert(p1.PetCount == 1 && p1.GetPet(1) != null && p1.GetPet(1).NpcID == 12178,
-				"Party now holds only petB in slot 1");
+			Assert(p1.PetCount == 1 && p1.GetPet(1) == null && p1.GetPet(2) != null && p1.GetPet(2).NpcID == 12178,
+				"Party slot 1 is now empty and petB remained in slot 2");
 			PetData[] snapAfterDep = AC31.GetStorageSnapshot(c.Cid1);
 			Assert(snapAfterDep[0] != null && snapAfterDep[0].NpcID == 14162 && snapAfterDep[0].Slot == 1,
 				"petA stored in storage slot 1");
@@ -457,16 +458,16 @@ static partial class Phase4Tests
 			});
 			Assert(hasDepAck && hasPetRemove && HasAc31UnlockTriplet(depPkts),
 				"Deposit emitted 31,3(1,1) + 15,2(slot 1) + 31,8/9/12 unlock");
-			int idxDepRemoveSlot2 = depPkts.FindIndex(delegate(byte[] b)
+			bool hasDepRemoveSlot2 = depPkts.Exists(delegate(byte[] b)
 			{
 				return b != null && b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 2;
 			});
-			int idxDepReAddPetB = depPkts.FindIndex(delegate(byte[] b)
+			bool hasDepReAddAny = depPkts.Exists(delegate(byte[] b)
 			{
-				return b != null && b.Length >= 14 && b[4] == 15 && b[5] == 1 && BitConverter.ToUInt32(b, 10) == 12178u;
+				return b != null && b.Length >= 6 && b[4] == 15 && b[5] == 1;
 			});
-			Assert(idxDepRemoveSlot2 >= 0 && idxDepReAddPetB >= 0 && idxDepRemoveSlot2 < idxDepReAddPetB,
-				"Non-last-slot deposit resynced compacted party: 15,2(slot 2) followed by 15,1(petB -> slot 1)");
+			Assert(!hasDepRemoveSlot2 && !hasDepReAddAny,
+				"Sparse-slot deposit did NOT remove slot 2 or re-add petB");
 
 			// 3. Open & Query (SendPetStorageOpen + C->S 31,1): emits S->C 31,6 batch load before 31,7
 			DrainOutgoingPackets(p1);
@@ -507,60 +508,60 @@ static partial class Phase4Tests
 				&& dbPet.EquipIds[1] == 22002 && dbPet.EquipDamages[1] == 5,
 				"charpetstorage DB round-trip preserved all pet fields (stats/reborn/job/skills/equips)");
 
-			// 5. Swap (C->S 31,4: [partyCount=1, petSlot=1, storageCount=1, storageSlot=1])
+			// 5. Swap (C->S 31,4: [partyCount=1, petSlot=2, storageCount=1, storageSlot=1]) in-place without compacting slot 1
 			DrainOutgoingPackets(p1);
-			ac31.ProcessPkt(p1, BuildAc31ClientPacket(4, 1, 1, 1, 1));
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(4, 1, 2, 1, 1));
 			List<byte[]> swapPkts = DrainOutgoingPackets(p1);
-			Assert(p1.PetCount == 1 && p1.GetPet(1) != null && p1.GetPet(1).NpcID == 14162,
-				"Swap moved petA back to party slot 1");
+			Assert(p1.PetCount == 1 && p1.GetPet(1) == null && p1.GetPet(2) != null && p1.GetPet(2).NpcID == 14162,
+				"Swap moved petA in-place to party slot 2 while leaving slot 1 empty");
 			PetData[] snapAfterSwap = AC31.GetStorageSnapshot(c.Cid1);
 			Assert(snapAfterSwap[0] != null && snapAfterSwap[0].NpcID == 12178,
 				"Swap moved petB into storage slot 1");
 			bool hasSwapAck = swapPkts.Exists(delegate(byte[] b)
 			{
-				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 15 && b[6] == 1 && b[7] == 1;
+				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 15 && b[6] == 2 && b[7] == 1;
 			});
 			Assert(hasSwapAck && HasAc31UnlockTriplet(swapPkts),
-				"Swap emitted 31,15(petSlot=1, storageSlot=1) + 31,8/9/12 unlock");
+				"Swap emitted 31,15(petSlot=2, storageSlot=1) + 31,8/9/12 unlock");
 			bool hasSwapEquip = swapPkts.Exists(delegate(byte[] b)
 			{
-				return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 24 && b[6] == 1 && BitConverter.ToUInt16(b, 7) == 21001;
+				return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 24 && b[6] == 2 && BitConverter.ToUInt16(b, 7) == 21001;
 			});
 			bool hasSwapSkill = swapPkts.Exists(delegate(byte[] b)
 			{
-				return b != null && b.Length >= 19 && b[4] == 8 && b[5] == 2 && BitConverter.ToUInt16(b, 7) == 1 && b[9] == 110 && BitConverter.ToUInt32(b, 15) == 11016u;
+				return b != null && b.Length >= 19 && b[4] == 8 && b[5] == 2 && BitConverter.ToUInt16(b, 7) == 2 && b[9] == 110 && BitConverter.ToUInt32(b, 15) == 11016u;
 			});
 			Assert(hasSwapEquip && hasSwapSkill,
-				"Swap emitted pet equip (23,24) and skill (8,2 stat 110) sync packets for petA");
+				"Swap emitted pet equip (23,24) and skill (8,2 stat 110) sync packets for petA in slot 2");
 			PetData[] dbAfterSwap = cdb.LoadPetStorage(c.Cid1);
 			Assert(dbAfterSwap[0] != null && dbAfterSwap[0].NpcID == 12178,
 				"charpetstorage persisted swapped petB in slot 1");
 
-			// 6. Withdraw (C->S 31,2: storageSlot=1) -> moves petB to party slot 2
+			// 6. Withdraw (C->S 31,2: storageSlot=1) -> fills first empty party slot (slot 1)
 			DrainOutgoingPackets(p1);
 			ac31.ProcessPkt(p1, BuildAc31ClientPacket(2, 1));
 			List<byte[]> wdPkts = DrainOutgoingPackets(p1);
-			Assert(p1.PetCount == 2 && p1.GetPet(1).NpcID == 14162 && p1.GetPet(2) != null && p1.GetPet(2).NpcID == 12178,
-				"Withdraw restored petB to party slot 2 alongside petA in slot 1");
+			Assert(p1.PetCount == 2 && p1.GetPet(1) != null && p1.GetPet(1).NpcID == 12178 && p1.GetPet(2) != null && p1.GetPet(2).NpcID == 14162,
+				"Withdraw restored petB to first empty party slot 1 alongside petA in slot 2");
 			Assert(AC31.GetStorageSnapshot(c.Cid1)[0] == null, "Storage slot 1 cleared in cache");
 			Assert(cdb.LoadPetStorage(c.Cid1)[0] == null, "Storage slot 1 cleared in charpetstorage DB");
 			bool hasWdAck = wdPkts.Exists(delegate(byte[] b)
 			{
-				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 5 && b[6] == 1 && b[7] == 2;
+				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 5 && b[6] == 1 && b[7] == 1;
 			});
 			bool hasClearAck = wdPkts.Exists(delegate(byte[] b)
 			{
 				return b != null && b.Length >= 7 && b[4] == 31 && b[5] == 4 && b[6] == 1;
 			});
 			Assert(hasWdAck && hasClearAck && HasAc31UnlockTriplet(wdPkts),
-				"Withdraw emitted 31,5(1,2) + 31,4(1) + 31,8/9/12 unlock");
+				"Withdraw emitted 31,5(1,1) + 31,4(1) + 31,8/9/12 unlock");
 			int idxWdAdd = wdPkts.FindIndex(delegate(byte[] b)
 			{
 				return b != null && b.Length >= 14 && b[4] == 15 && b[5] == 1 && BitConverter.ToUInt32(b, 10) == 12178u;
 			});
 			int idxWdAck = wdPkts.FindIndex(delegate(byte[] b)
 			{
-				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 5 && b[6] == 1 && b[7] == 2;
+				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 5 && b[6] == 1 && b[7] == 1;
 			});
 			int idxWdUnlock12 = wdPkts.FindIndex(delegate(byte[] b)
 			{
@@ -568,12 +569,12 @@ static partial class Phase4Tests
 			});
 			bool hasWdEquip = wdPkts.Exists(delegate(byte[] b)
 			{
-				return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 24 && b[6] == 2 && BitConverter.ToUInt16(b, 7) == 21001;
+				return b != null && b.Length >= 9 && b[4] == 23 && b[5] == 24 && b[6] == 1 && BitConverter.ToUInt16(b, 7) == 21001;
 			});
 			Assert(idxWdAdd >= 0 && idxWdAck >= 0 && idxWdUnlock12 >= 0 && idxWdAdd < idxWdAck && idxWdAdd < idxWdUnlock12,
-				"Withdraw emitted 15,1 (SendPetAdd) before 31,5(1,2) and 31,12 unlock");
+				"Withdraw emitted 15,1 (SendPetAdd) before 31,5(1,1) and 31,12 unlock");
 			Assert(hasWdEquip,
-				"Withdraw emitted pet equip sync (23,24) for petB in slot 2");
+				"Withdraw emitted pet equip sync (23,24) for petB in slot 1");
 
 			// 7. Boundary checks: out-of-range slots safely ignored with 31,8/9/12 unlock
 			DrainOutgoingPackets(p1);
@@ -759,8 +760,8 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 			ac15.ProcessPkt(p1, BuildRawClientPacket(15, 2, 1));
 			List<byte[]> relPkts = DrainOutgoingPackets(p1);
-			Assert(p1.MountedPetSlot == 0 && p1.ActivePetSlot == 0 && p1.PetCount == 1 && p1.GetPet(1).NpcID == 12178,
-				"AC15 sub=2 safely dismounted, rested, and removed mounted+active pet1");
+			Assert(p1.MountedPetSlot == 0 && p1.ActivePetSlot == 0 && p1.PetCount == 1 && p1.GetPet(1) == null && p1.GetPet(2) != null && p1.GetPet(2).NpcID == 12178,
+				"AC15 sub=2 safely dismounted, rested, and removed mounted+active pet1 while keeping pet2 in slot 2");
 			int idxDismount = relPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 15 && b[5] == 17; });
 			int idxRest = relPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 19 && b[5] == 2; });
 			int idxRemove = relPkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 1; });
@@ -1700,7 +1701,7 @@ static partial class Phase4Tests
 			Assert(hydratedHpPet != null && hydratedHpPet.FullHP == rawHpBefore + 180 && hydratedHpPet.CurHP == rawHpBefore + 180,
 				"215e LoadPets + HydrateLoadedPets preserved equipped CurHP (" + (hydratedHpPet != null ? hydratedHpPet.CurHP : -1) + "/" + (rawHpBefore + 180) + ")");
 
-			// 215f. Dismissing non-last pet via AC 15,2 must resync compacted party slots on client
+			// 215f. Dismissing non-last pet via AC 15,2 clears only target slot (sparse-slot model, no resync)
 			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
 			ushort[] fourNpcs = new ushort[] { 14162, 23001, 17162, 14081 };
 			for (int k = 0; k < fourNpcs.Length; k++)
@@ -1721,9 +1722,10 @@ static partial class Phase4Tests
 			List<byte[]> dismissOut = DrainOutgoingPackets(p1);
 			bool removedSlot3 = dismissOut.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 3; });
 			bool removedSlot4 = dismissOut.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 4; });
-			bool readdedNiss = dismissOut.Exists(delegate(byte[] b) { return b.Length >= 14 && b[4] == 15 && b[5] == 1 && BitConverter.ToUInt32(b, 10) == 14081u; });
-			Assert(removedSlot3 && removedSlot4 && readdedNiss,
-				"215f AC 15,2 dismiss slot 3 emitted 15,2(3)+15,2(4)+15,1(14081) compaction resync");
+			bool readdedAny = dismissOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 15 && b[5] == 1; });
+			Assert(removedSlot3 && !removedSlot4 && !readdedAny
+				&& p1.PetCount == 3 && p1.GetPet(3) == null && p1.GetPet(4) != null && p1.GetPet(4).NpcID == 14081,
+				"215f AC 15,2 dismiss slot 3 emitted single 15,2(3) and kept slot 4 (14081) untouched");
 		}
 		finally
 		{
@@ -1734,6 +1736,197 @@ static partial class Phase4Tests
 			p2.Inv.RemoveAll(true);
 			DrainOutgoingPackets(p1);
 			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T220_Pet_SparseSlotModelAndLoginCompaction(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		CharacterDataBase cdb = c.Cdb;
+		Console.WriteLine("[T220] Fixed 4-Slot Sparse Pet Model (AC31 Deposit / CompanionLeave / Withdraw First-Free / Login Compaction)");
+
+		AC31.CleanupPlayer(c.Cid1);
+		cdb.SavePetStorage(c.Cid1, new PetData[10]);
+		QuestEventEngine.ClearPlayerState(c.Cid1);
+		for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+
+		try
+		{
+			// 1. Seed 4 pets: [1=Loka(14162), 2=Warhorse(17287, mounted), 3=Nise(14081), 4=Snow(31148, active)]
+			PetData pLoka = PetHelper.CreateByNpcId(14162);
+			PetData pHorse = PetHelper.CreateByNpcId(17287);
+			PetData pNise = PetHelper.CreateByNpcId(14081);
+			PetData pSnow = PetHelper.CreateByNpcId(31148);
+			Assert(pLoka != null && pHorse != null && pNise != null && pSnow != null, "220a Created 4 party pets");
+			Assert(p1.AddPet(pLoka, false) && p1.AddPet(pHorse, false) && p1.AddPet(pNise, false) && p1.AddPet(pSnow, false),
+				"220a Added 4 pets into slots 1..4");
+			Assert(p1.MountPet(2, false) && p1.MountedPetSlot == 2, "220a Mounted Warhorse in slot 2");
+			Assert(p1.SetActivePet(4, false) && p1.ActivePetSlot == 4, "220a Activated Snow in slot 4");
+
+			// 1a. Deposit slot 1 (Loka) via AC31 -> emits single AC 15,2(1); does NOT dismount slot 2, rest slot 4, or re-add
+			AC31 ac31 = new AC31();
+			DrainOutgoingPackets(p1);
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(3, 1));
+			List<byte[]> depOut = DrainOutgoingPackets(p1);
+			int depRemCount = 0;
+			bool depRemSlot1 = false;
+			bool depDismount = false;
+			bool depRest = false;
+			bool depReAdd = false;
+			for (int i = 0; i < depOut.Count; i++)
+			{
+				byte[] b = depOut[i];
+				if (b == null || b.Length < 6) continue;
+				if (b[4] == 15 && b[5] == 2 && b.Length >= 11)
+				{
+					depRemCount++;
+					if (b[10] == 1) depRemSlot1 = true;
+				}
+				if (b[4] == 15 && b[5] == 17) depDismount = true;
+				if (b[4] == 19 && b[5] == 2) depRest = true;
+				if (b[4] == 15 && b[5] == 1) depReAdd = true;
+			}
+			Assert(depRemCount == 1 && depRemSlot1 && !depDismount && !depRest && !depReAdd,
+				"220b AC31 deposit slot 1 emitted only AC 15,2(1) with no dismount/rest/re-add");
+			Assert(p1.MountedPetSlot == 2 && p1.ActivePetSlot == 4
+				&& p1.GetPet(1) == null
+				&& p1.GetPet(2) != null && p1.GetPet(2).NpcID == 17287
+				&& p1.GetPet(3) != null && p1.GetPet(3).NpcID == 14081
+				&& p1.GetPet(4) != null && p1.GetPet(4).NpcID == 31148,
+				"220b After AC31 deposit slot 1: MountedPetSlot=2, ActivePetSlot=4, slot 1=null, slots 2..4 unchanged");
+
+			// 1b. Remove slot 3 (Nise) via QuestEventEngine CompanionLeave (dp=3, d1=2, d2=14081)
+			EvMap leaveMap = new EvMap();
+			EvEvent leaveEv = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub leaveSub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, 256 } };
+			leaveSub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 3, d1 = 2, d2 = 14081 });
+			leaveEv.subs.Add(leaveSub);
+			leaveMap.events[1] = leaveEv;
+			mapsDict[65496] = leaveMap;
+			try
+			{
+				EvNpc leaveNpc = new EvNpc { clickId = 1, npcId = 14081 };
+				leaveNpc.ev.Add(1);
+				DrainOutgoingPackets(p1);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 65496, 1, leaveNpc), "220c CompanionLeave event ran");
+				List<byte[]> leaveOut = DrainOutgoingPackets(p1);
+				int lvRemCount = 0;
+				bool lvRemSlot3 = false;
+				bool lvDismount = false;
+				bool lvRest = false;
+				bool lvReAdd = false;
+				for (int i = 0; i < leaveOut.Count; i++)
+				{
+					byte[] b = leaveOut[i];
+					if (b == null || b.Length < 6) continue;
+					if (b[4] == 15 && b[5] == 2 && b.Length >= 11)
+					{
+						lvRemCount++;
+						if (b[10] == 3) lvRemSlot3 = true;
+					}
+					if (b[4] == 15 && b[5] == 17) lvDismount = true;
+					if (b[4] == 19 && b[5] == 2) lvRest = true;
+					if (b[4] == 15 && b[5] == 1) lvReAdd = true;
+				}
+				Assert(lvRemCount == 1 && lvRemSlot3 && !lvDismount && !lvRest && !lvReAdd,
+					"220c CompanionLeave slot 3 emitted only AC 15,2(3) with no dismount/rest/re-add");
+				Assert(p1.MountedPetSlot == 2 && p1.ActivePetSlot == 4
+					&& p1.GetPet(1) == null
+					&& p1.GetPet(2) != null && p1.GetPet(2).NpcID == 17287
+					&& p1.GetPet(3) == null
+					&& p1.GetPet(4) != null && p1.GetPet(4).NpcID == 31148,
+					"220c After CompanionLeave slot 3: MountedPetSlot=2, ActivePetSlot=4, slots 1 & 3=null, slots 2 & 4 unchanged");
+			}
+			finally
+			{
+				mapsDict.Remove(65496);
+			}
+
+			// 2. Withdraw Loka from storage slot 1 -> must fill first empty slot (slot 1), matching client RE_00815228
+			DrainOutgoingPackets(p1);
+			ac31.ProcessPkt(p1, BuildAc31ClientPacket(2, 1));
+			List<byte[]> wdOut = DrainOutgoingPackets(p1);
+			int idxAdd14162 = wdOut.FindIndex(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 14 && b[4] == 15 && b[5] == 1 && BitConverter.ToUInt32(b, 10) == 14162u;
+			});
+			int idxAck31_5 = wdOut.FindIndex(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 8 && b[4] == 31 && b[5] == 5 && b[6] == 1 && b[7] == 1;
+			});
+			Assert(idxAdd14162 >= 0 && idxAck31_5 >= 0 && idxAdd14162 < idxAck31_5,
+				"220d AC31 withdraw emitted AC 15,1 before AC 31,5(storageSlot=1, petSlot=1)");
+			Assert(p1.GetPet(1) != null && p1.GetPet(1).NpcID == 14162 && p1.GetPet(1).Slot == 1
+				&& p1.GetPet(2) != null && p1.GetPet(2).NpcID == 17287
+				&& p1.GetPet(3) == null
+				&& p1.GetPet(4) != null && p1.GetPet(4).NpcID == 31148
+				&& p1.MountedPetSlot == 2 && p1.ActivePetSlot == 4,
+				"220d Withdraw filled first empty slot 1 without disturbing mounted slot 2 or active slot 4");
+
+			// Next AddPet fills the next first empty slot (slot 3)
+			PetData pGryphon = PetHelper.CreateByNpcId(30105);
+			Assert(pGryphon != null && p1.AddPet(pGryphon, false) && pGryphon.Slot == 3 && p1.GetPet(3) == pGryphon,
+				"220d Subsequent AddPet filled next first empty slot 3");
+
+			// 3. Offline sparse DB round-trip (slots 2 and 4) -> login LoadPets + SendAllPetsOnLogin compacts to 1..2
+			Assert(p1.RemovePet(1, false) && p1.RemovePet(3, false), "220e Cleared slots 1 and 3 to create sparse DB state (slots 2 & 4)");
+			Assert(cdb.SavePets(c.Cid1, p1.GetPetsSnapshot()), "220e SavePets persisted sparse slots 2 and 4 to DB");
+			List<PetData> rawDbPets = cdb.LoadPets(c.Cid1);
+			Assert(rawDbPets != null && rawDbPets.Count == 2
+				&& rawDbPets[0].Slot == 2 && rawDbPets[0].NpcID == 17287
+				&& rawDbPets[1].Slot == 4 && rawDbPets[1].NpcID == 31148 && rawDbPets[1].IsActive,
+				"220e DB LoadPets preserved sparse slots 2 (Warhorse) and 4 (Snow, active)");
+
+			// Simulate fresh login into a new Player instance (client memory starts empty)
+			Player relogin = CreateTestPlayer(c.Cid1, "T220Relogin", c.ItemDat);
+			relogin.LoadPets(rawDbPets);
+			PetHelper.HydrateLoadedPets(relogin);
+			DrainOutgoingPackets(relogin);
+			relogin.SendAllPetsOnLogin();
+			List<byte[]> loginOut = DrainOutgoingPackets(relogin);
+
+			Assert(relogin.PetCount == 2
+				&& relogin.GetPet(1) != null && relogin.GetPet(1).NpcID == 17287 && relogin.GetPet(1).Slot == 1
+				&& relogin.GetPet(2) != null && relogin.GetPet(2).NpcID == 31148 && relogin.GetPet(2).Slot == 2
+				&& relogin.GetPet(3) == null && relogin.GetPet(4) == null
+				&& relogin.ActivePetSlot == 2 && relogin.MountedPetSlot == 0,
+				"220f Login LoadPets compacted sparse DB slots (2,4) -> (1,2) and remapped ActivePetSlot=2");
+
+			List<PetData> compactedDbPets = cdb.LoadPets(c.Cid1);
+			Assert(compactedDbPets != null && compactedDbPets.Count == 2
+				&& compactedDbPets[0].Slot == 1 && compactedDbPets[0].NpcID == 17287
+				&& compactedDbPets[1].Slot == 2 && compactedDbPets[1].NpcID == 31148 && compactedDbPets[1].IsActive,
+				"220f Login compaction saved compacted slots (1,2) back to charpets DB");
+
+			List<uint> addedNpcsOnLogin = new List<uint>();
+			bool sentActiveSnow = false;
+			for (int i = 0; i < loginOut.Count; i++)
+			{
+				byte[] b = loginOut[i];
+				if (b == null || b.Length < 6) continue;
+				if (b[4] == 15 && b[5] == 1 && b.Length >= 14)
+				{
+					addedNpcsOnLogin.Add(BitConverter.ToUInt32(b, 10));
+				}
+				if (b[4] == 19 && b[5] == 1 && b.Length >= 10 && BitConverter.ToUInt32(b, 6) == 31148u)
+				{
+					sentActiveSnow = true;
+				}
+			}
+			Assert(addedNpcsOnLogin.Count == 2 && addedNpcsOnLogin[0] == 17287u && addedNpcsOnLogin[1] == 31148u && sentActiveSnow,
+				"220f SendAllPetsOnLogin emitted AC 15,1 in compacted order (17287 -> slot 1, 31148 -> slot 2) + AC 19,1 active");
+		}
+		finally
+		{
+			p1.DismountPet(false);
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			AC31.CleanupPlayer(c.Cid1);
+			cdb.SavePetStorage(c.Cid1, new PetData[10]);
+			QuestEventEngine.ClearPlayerState(c.Cid1);
+			DrainOutgoingPackets(p1);
 		}
 	}
 }

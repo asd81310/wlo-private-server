@@ -3770,7 +3770,7 @@ static partial class Phase4Tests
 			Assert(!openedWarehouse, "219b: dp=10,d1=1 did NOT mistakenly open warehouse (AC 29,6)");
 			Assert(sentCutscene, "219b: dp=10,d1=1 continued to [2] dp=8 story cutscene packet");
 
-			// 3. CompanionLeave (dp=3,d1=2) removing non-last slot must resync compacted party pets (no ghost pet on client)
+			// 3. CompanionLeave (dp=3,d1=2) removing slot 1 clears only slot 1 (sparse-slot model: no resync/shift on slot 2)
 			QuestEventEngine.ClearPlayerState(cid1);
 			p1.RemovePetByNpcId(14081, false);
 			p1.RemovePetByNpcId(31148, false);
@@ -3794,11 +3794,25 @@ static partial class Phase4Tests
 				DrainOutgoingPackets(p1);
 				Assert(QuestEventEngine.StartNpcInteraction(p1, 65497, 1, leaveNpc), "219c: CompanionLeave event ran");
 				List<byte[]> leavePkts = DrainOutgoingPackets(p1);
-				bool removedSlot1 = leavePkts.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 1; });
-				bool removedSlot2 = leavePkts.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 2; });
-				bool reAddedSnow = leavePkts.Exists(delegate(byte[] b) { return b.Length >= 14 && b[4] == 15 && b[5] == 1 && (b[10] | (b[11] << 8)) == 31148; });
-				Assert(removedSlot1 && removedSlot2 && reAddedSnow && p1.PetCount == 1 && p1.GetPet(1).NpcID == 31148,
-					"219c: CompanionLeave resynced client slots (AC 15,2 slot 1 & 2 + AC 15,1 Snow 31148)");
+				int ac15_2Count = 0;
+				bool removedSlot1 = false;
+				bool removedSlot2 = false;
+				bool anyAc15_1 = false;
+				for (int li = 0; li < leavePkts.Count; li++)
+				{
+					byte[] b = leavePkts[li];
+					if (b == null || b.Length < 6) continue;
+					if (b[4] == 15 && b[5] == 2 && b.Length >= 11)
+					{
+						ac15_2Count++;
+						if (b[10] == 1) removedSlot1 = true;
+						if (b[10] == 2) removedSlot2 = true;
+					}
+					if (b[4] == 15 && b[5] == 1) anyAc15_1 = true;
+				}
+				Assert(ac15_2Count == 1 && removedSlot1 && !removedSlot2 && !anyAc15_1
+					&& p1.PetCount == 1 && p1.GetPet(1) == null && p1.GetPet(2) != null && p1.GetPet(2).NpcID == 31148,
+					"219c: CompanionLeave emitted single AC 15,2(slot 1) and left Snow(31148) untouched in slot 2");
 			}
 			finally
 			{

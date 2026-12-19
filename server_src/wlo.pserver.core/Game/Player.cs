@@ -1240,6 +1240,7 @@ namespace Game
 
 		public void LoadPets(IEnumerable<PetData> pets)
 		{
+			bool slotChanged = false;
 			lock (_petLock)
 			{
 				for (int i = 0; i < _pets.Length; i++)
@@ -1249,12 +1250,40 @@ namespace Game
 				_activePetSlot = 0;
 				_mountedPetSlot = 0;
 				if (pets == null) return;
-				byte nextSlot = 1;
+
+				// Collect valid pets and stably sort by original Slot ascending (1..4 first, 0/out-of-range last)
+				// so login compaction into 1..N matches client RECV AC 15,1 (RE_00815228) insertion order.
+				List<PetData> ordered = new List<PetData>(4);
 				foreach (PetData pet in pets)
 				{
 					if (pet == null || pet.NpcID == 0) continue;
+					ordered.Add(pet);
+				}
+				for (int i = 1; i < ordered.Count; i++)
+				{
+					PetData key = ordered[i];
+					int keyRank = (key.Slot >= 1 && key.Slot <= 4) ? (int)key.Slot : 255;
+					int j = i - 1;
+					while (j >= 0)
+					{
+						int jRank = (ordered[j].Slot >= 1 && ordered[j].Slot <= 4) ? (int)ordered[j].Slot : 255;
+						if (jRank <= keyRank) break;
+						ordered[j + 1] = ordered[j];
+						j--;
+					}
+					ordered[j + 1] = key;
+				}
+
+				byte nextSlot = 1;
+				for (int i = 0; i < ordered.Count; i++)
+				{
+					PetData pet = ordered[i];
 					if (nextSlot > 4) break;
 					byte s = nextSlot++;
+					if (pet.Slot != s)
+					{
+						slotChanged = true;
+					}
 					pet.Slot = s;
 					pet.EnsureArrays();
 					if (pet.Level == 0) pet.Level = 1;
@@ -1277,6 +1306,89 @@ namespace Game
 					}
 				}
 			}
+			if (slotChanged)
+			{
+				SavePetsNow();
+			}
+		}
+
+		public bool CompactPetSlotsForLogin()
+		{
+			bool changed = false;
+			lock (_petLock)
+			{
+				PetData[] compacted = new PetData[4];
+				byte nextSlot = 1;
+				byte newActive = 0;
+				byte newMounted = 0;
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					PetData pet = _pets[i];
+					if (pet == null || pet.NpcID == 0) continue;
+					byte oldSlot = (byte)(i + 1);
+					byte newSlot = nextSlot++;
+					if (oldSlot != newSlot || pet.Slot != newSlot)
+					{
+						changed = true;
+					}
+					pet.Slot = newSlot;
+					compacted[newSlot - 1] = pet;
+					if (_activePetSlot == oldSlot)
+					{
+						newActive = newSlot;
+					}
+					if (_mountedPetSlot == oldSlot)
+					{
+						newMounted = newSlot;
+					}
+				}
+				if (changed)
+				{
+					for (int i = 0; i < _pets.Length; i++)
+					{
+						_pets[i] = compacted[i];
+					}
+					_activePetSlot = newActive;
+					_mountedPetSlot = newMounted;
+				}
+			}
+			if (changed)
+			{
+				SavePetsNow();
+			}
+			return changed;
+		}
+
+		public bool ReplacePetInSlot(byte slot, PetData newPet)
+		{
+			if (slot < 1 || slot > 4 || newPet == null || newPet.NpcID == 0) return false;
+			lock (_petLock)
+			{
+				PetData oldPet = _pets[slot - 1];
+				if (oldPet == null) return false;
+				for (int i = 0; i < _pets.Length; i++)
+				{
+					if (i != slot - 1 && object.ReferenceEquals(_pets[i], newPet)) return false;
+				}
+				oldPet.Slot = 0;
+				oldPet.IsActive = false;
+				newPet.Slot = slot;
+				newPet.IsActive = false;
+				newPet.EnsureArrays();
+				if (newPet.Level == 0) newPet.Level = 1;
+				if (newPet.Level > PetData.MaxLevel) newPet.Level = PetData.MaxLevel;
+				newPet.ClampAmity();
+				if (newPet.TotalExp < 0L) newPet.TotalExp = 0L;
+				if (newPet.CurHP < 0) newPet.CurHP = 0;
+				if (newPet.CurHP > newPet.FullHP) newPet.CurHP = newPet.FullHP;
+				if (newPet.CurSP < 0) newPet.CurSP = 0;
+				if (newPet.CurSP > newPet.FullSP) newPet.CurSP = newPet.FullSP;
+				_pets[slot - 1] = newPet;
+				if (_activePetSlot == slot) _activePetSlot = 0;
+				if (_mountedPetSlot == slot) _mountedPetSlot = 0;
+			}
+			SavePetsNow();
+			return true;
 		}
 
 		public bool AddPet(PetData pet, bool notifyClient = false)
@@ -1329,32 +1441,18 @@ namespace Game
 				if (removed == null) return false;
 				removed.Slot = 0;
 				removed.IsActive = false;
-				for (int i = slot - 1; i < _pets.Length - 1; i++)
-				{
-					_pets[i] = _pets[i + 1];
-					if (_pets[i] != null)
-					{
-						_pets[i].Slot = (byte)(i + 1);
-					}
-				}
-				_pets[_pets.Length - 1] = null;
+				// Fixed 4-slot sparse model (1:1 with aLogin.exe RECV AC 15,2 / FUN_008158f4):
+				// clear only the target slot without left-shifting higher slots or active/mounted indices.
+				_pets[slot - 1] = null;
 				if (_activePetSlot == slot)
 				{
 					_activePetSlot = 0;
 					wasActive = true;
 				}
-				else if (_activePetSlot > slot)
-				{
-					_activePetSlot--;
-				}
 				if (_mountedPetSlot == slot)
 				{
 					_mountedPetSlot = 0;
 					wasMounted = true;
-				}
-				else if (_mountedPetSlot > slot)
-				{
-					_mountedPetSlot--;
 				}
 			}
 			SavePetsNow();
@@ -1750,15 +1848,42 @@ namespace Game
 				SetActivePet(0, true);
 			}
 			SendPetRemove(slot);
+			// Client RECV AC 15,1 (RE_00815228) writes into the first empty slot 1..4 (+0xb0 == 0).
+			// If an earlier slot (< slot) is empty under the sparse-slot model, move pet there so
+			// server slot, stats sync, and active/mount restoration stay 1:1 aligned with client.
+			byte targetSlot = slot;
+			bool movedSlot = false;
+			lock (_petLock)
+			{
+				if (object.ReferenceEquals(_pets[slot - 1], pet))
+				{
+					for (int i = 0; i < slot - 1; i++)
+					{
+						if (_pets[i] == null)
+						{
+							_pets[slot - 1] = null;
+							_pets[i] = pet;
+							targetSlot = (byte)(i + 1);
+							pet.Slot = targetSlot;
+							movedSlot = true;
+							break;
+						}
+					}
+				}
+			}
+			if (movedSlot)
+			{
+				SavePetsNow();
+			}
 			SendPetAdd(pet);
 			SendPetAllStats(pet);
 			if (wasActive)
 			{
-				SetActivePet(slot, true);
+				SetActivePet(targetSlot, true);
 			}
 			if (wasMounted)
 			{
-				MountPet(slot, true);
+				MountPet(targetSlot, true);
 			}
 		}
 
@@ -1998,6 +2123,7 @@ namespace Game
 
 		public void SendAllPetsOnLogin()
 		{
+			CompactPetSlotsForLogin();
 			List<PetData> snap = GetPetsSnapshot();
 			for (int i = 0; i < snap.Count; i++)
 			{

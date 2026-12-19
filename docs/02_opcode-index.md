@@ -60,7 +60,9 @@
 
 ## 2. 已逆向驗證的關鍵 Subcode Wire Format
 
-### `AC = 15` 載具系統（Client SEND `0x006b943a` / RECV `0x006d6d90`）
+### `AC = 15` 寵物欄（固定 4 格 Sparse Slot）與載具系統（Client SEND `0x006b943a` / RECV `0x006d6d90`）
+> **寵物欄稀疏槽位模型（已逆向驗證與伺服端 1:1 同構）**：客戶端 `player+0x21e8[1..4]` 為固定 4 格稀疏陣列。`RECV AC 15, 2`（`FUN_008158f4`）僅清空目標 `slot`（`+0xb0 = 0`）且**不**左移後方槽位；`RECV AC 15, 1`（`RE_00815228`）由 `1..4` 尋找第一個空位（`+0xb0 == 0`）寫入。伺服端 `Player.RemovePet` 對應僅清空 `_pets[slot - 1]` 而不左移其他槽位與 `ActivePetSlot`/`MountedPetSlot`（已全面移除舊版 `AC31.ResyncCompactedPartyPets`）；僅於登入 `Player.LoadPets` / `SendAllPetsOnLogin` 發送登入 `AC 15, 1` 前一次性將 DB 稀疏槽位依原 `slot` 升冪壓縮對齊至 `1..N` 並回寫 `charpets`。
+
 | 方向 | Sub | Client 位址 / 函式 | Wire Format | 行為 |
 | :-: | :-: | :--- | :--- | :--- |
 | C→S | `9` | `0x006b98e9` | `15, 9, invSlot(1), itemId(2)` | 從背包點擊使用/乘坐載具（如木筏 `48016`） |

@@ -2377,8 +2377,12 @@ static partial class Phase4Tests
 				&& withFullPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
 				"197h Withdraw rejected with AC 20,8 when player party is full (4/4)");
 
-			// Remove slot 2 (Player.RemovePet compacts remaining pets down to slots 1..3, freeing slot 4) and withdraw richPet via C->S AC 62, 44
+			// Remove slot 2 (sparse-slot model leaves slot 2 empty without shifting slots 3/4) and withdraw richPet via C->S AC 62, 44
+			PetData slot3Before = p1.GetPet(3);
+			PetData slot4Before = p1.GetPet(4);
 			p1.RemovePet(2, false);
+			Assert(p1.GetPet(2) == null && p1.GetPet(3) == slot3Before && p1.GetPet(4) == slot4Before,
+				"197i RemovePet(2) left slot 2 empty and kept slots 3 and 4 unchanged");
 			DrainOutgoingPackets(p1);
 			{
 				RecievePacket rpWith = new RecievePacket(new byte[] { 244, 68, 5, 0, 62, 44, petFurn1.index, 0, 1 });
@@ -2393,20 +2397,20 @@ static partial class Phase4Tests
 			int idxWith62_44 = withPkts.FindIndex(delegate(byte[] b)
 			{
 				return b != null && b.Length == 11 && b[4] == 62 && b[5] == 44
-					&& BitConverter.ToUInt16(b, 6) == petFurn1.index && b[8] == 1 && b[9] == assignedGlobalIdx && b[10] == 4;
+					&& BitConverter.ToUInt16(b, 6) == petFurn1.index && b[8] == 1 && b[9] == assignedGlobalIdx && b[10] == 2;
 			});
 			Assert(idxWithAdd >= 0 && idxWith62_44 >= 0 && idxWithAdd < idxWith62_44,
-				"197i C->S 62,44 emitted S->C 15,1 (SendPetAdd) before S->C 62,44 with dstPetSlot=4");
+				"197i C->S 62,44 emitted S->C 15,1 (SendPetAdd) before S->C 62,44 with dstPetSlot=2");
 			Assert(withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 8 && b[5] == 2; })
 				&& withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 23 && b[5] == 24; })
-				&& withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 19 && b[4] == 8 && b[5] == 2 && BitConverter.ToUInt16(b, 7) == 4 && b[9] == 110 && BitConverter.ToUInt32(b, 15) == 11001u; }),
+				&& withPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 19 && b[4] == 8 && b[5] == 2 && BitConverter.ToUInt16(b, 7) == 2 && b[9] == 110 && BitConverter.ToUInt32(b, 15) == 11001u; }),
 				"197i Withdraw emitted follow-up pet stat (AC 8,2), equip (AC 23,24) and skill (AC 8,2 stat 110) sync packets");
-			PetData restored = p1.GetPet(4);
+			PetData restored = p1.GetPet(2);
 			Assert(restored != null && restored.NpcID == 23001 && restored.Name == "RocaTest"
 				&& restored.Amity == 93 && restored.Reborn && restored.Potential == 7
 				&& restored.EquipIds[2] == 22156 && restored.EquipForges[2] == 7 && restored.EquipSockets[2] == 34012 && restored.EquipSewIds[2] == 21601
 				&& !p1.Tent.HasPetFurniturePets(petFurn1.index),
-				"197i Withdrawn pet restored full stats, equips & skills to party slot 4");
+				"197i Withdrawn pet restored full stats, equips & skills to party slot 2");
 		}
 		finally
 		{

@@ -1223,7 +1223,6 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendUnlock(r);
 						return;
 					}
-					int countBefore = r.PetCount;
 					if (r.MountedPetSlot == petSlot)
 					{
 						r.DismountPet(true);
@@ -1242,10 +1241,6 @@ namespace Wonderland_Private_Server.ActionCodes
 					if (tent.DepositPetToFurniture((byte)furnSlot, pet, out actualSub, out globalIdx))
 					{
 						r.Send(tent.BuildPetFurnitureAddPacket(furnSlot, actualSub, globalIdx, pet));
-						if (petSlot < countBefore && r.PetCount > 0)
-						{
-							AC31.ResyncCompactedPartyPets(r, petSlot, countBefore);
-						}
 						MarkPlayerDirty(r);
 					}
 					else

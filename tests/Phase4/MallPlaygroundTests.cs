@@ -912,14 +912,14 @@ static partial class Phase4Tests
 		p1.SetActivePet(2, false);
 		p1.MountPet(4, false);
 
-		// Remove slot 1 -> remaining pets compact to 1..3, active=1, mounted=3
+		// Remove slot 1 -> sparse-slot model: only slot 1 cleared; slots 2..4, active=2, mounted=4 stay in place
 		Assert(p1.RemovePet(1, false), "Removed pet in slot 1");
-		Assert(p1.GetPet(1) == pLoka && pLoka.Slot == 1, "Loka shifted to slot 1");
-		Assert(p1.GetPet(2) == pGryphon && pGryphon.Slot == 2, "Gryphon shifted to slot 2");
-		Assert(p1.GetPet(3) == pWarhorse && pWarhorse.Slot == 3, "Warhorse shifted to slot 3");
-		Assert(p1.GetPet(4) == null, "Slot 4 is now null");
-		Assert(p1.ActivePetSlot == 1 && p1.MountedPetSlot == 3,
-			"ActivePetSlot shifted 2->1 and MountedPetSlot shifted 4->3");
+		Assert(p1.GetPet(1) == null, "Slot 1 is now null (no left-compaction)");
+		Assert(p1.GetPet(2) == pLoka && pLoka.Slot == 2, "Loka remained in slot 2");
+		Assert(p1.GetPet(3) == pGryphon && pGryphon.Slot == 3, "Gryphon remained in slot 3");
+		Assert(p1.GetPet(4) == pWarhorse && pWarhorse.Slot == 4, "Warhorse remained in slot 4");
+		Assert(p1.ActivePetSlot == 2 && p1.MountedPetSlot == 4,
+			"ActivePetSlot remained 2 and MountedPetSlot remained 4");
 
 		// LoadPets with sparse DB slots (2, 3, 4) -> compacted to (1, 2, 3)
 		PetData s2 = PetHelper.CreateByNpcId(14162); s2.Slot = 2; s2.IsActive = true;
