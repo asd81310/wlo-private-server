@@ -29,11 +29,12 @@ static partial class Phase4Tests
 			Assert(QuestEventEngine.EvaluateCondition(p1, flagCond), "Quest cond (flag, w1=5) == 2 passed");
 
 			PetData loka = PetHelper.CreateByNpcId(14162);
-			p1.AddPet(loka, false);
-			p1.SetActivePet(loka.Slot, false);
 			EvSub compCond = new EvSub();
 			compCond.words = new ushort[6] { 2, 9, 14162, 0, 0, 0 };
-			Assert(QuestEventEngine.EvaluateCondition(p1, compCond), "Quest cond (2,9,14162) companion check passed");
+			Assert(QuestEventEngine.EvaluateCondition(p1, compCond), "Quest cond (2,9,14162) true when companion not in party");
+			p1.AddPet(loka, false);
+			p1.SetActivePet(loka.Slot, false);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, compCond), "Quest cond (2,9,14162) false when companion already in party");
 
 			// Synthetic EveEventLoader map + StartNpcInteraction action test (dp=11 skill, dp=1 d1=11 item, dp=1 d1=4 heal)
 			FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
@@ -464,15 +465,15 @@ static partial class Phase4Tests
 			Assert(!QuestEventEngine.EvaluateCondition(p1, cHasLokaEq0), "[2,1,14162,op=5/t=0] false with Loka");
 			Assert(QuestEventEngine.EvaluateCondition(p1, cPetCountGe1), "[2,1,0,op=4/t=1] true when PetCount>=1");
 
-			// 2. w0==2, w1==9 (Specific companion active/owned: e.g. 11016 ev=3 [2,9,12178])
+			// 2. w0==2, w1==9 (Companion NOT currently in party: e.g. 11016 ev=3 [2,9,12178], 12052 ev=9 [2,9,14081])
 			EvSub cComp12178 = new EvSub { words = new ushort[6] { 2, 9, 12178, 0, 0, 256 } };
 			EvSub cComp12178Eq0 = new EvSub { words = new ushort[6] { 2, 9, 12178, (ushort)((0 << 8) | 5), 0, 256 } };
-			Assert(!QuestEventEngine.EvaluateCondition(p1, cComp12178), "[2,9,12178,0] false before adding pet 12178");
-			Assert(QuestEventEngine.EvaluateCondition(p1, cComp12178Eq0), "[2,9,12178,op=5/t=0] true before adding pet 12178");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cComp12178), "[2,9,12178,0] true before adding pet 12178");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cComp12178Eq0), "[2,9,12178,op=5/t=0] false before adding pet 12178");
 			PetData robinson = new PetData { NpcID = 12178, Name = "Robinson", Level = 1, Amity = 60 };
 			p1.AddPet(robinson, false);
-			Assert(QuestEventEngine.EvaluateCondition(p1, cComp12178), "[2,9,12178,0] true when pet 12178 is owned");
-			Assert(!QuestEventEngine.EvaluateCondition(p1, cComp12178Eq0), "[2,9,12178,op=5/t=0] false when pet 12178 is owned");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, cComp12178), "[2,9,12178,0] false when pet 12178 is owned");
+			Assert(QuestEventEngine.EvaluateCondition(p1, cComp12178Eq0), "[2,9,12178,op=5/t=0] true when pet 12178 is owned");
 
 			// 3. w0==2, w1==6 (Active pet NpcID: [2,6,0,20998,55] -> active != 14162, [2,6,0,20997,55] -> active == 14162) & w0==2, w1==7 (Companion Amity)
 			EvSub cActiveNeqLoka = new EvSub { words = new ushort[6] { 2, 6, 0, 20998, 55, 256 } }; // (82<<8)|6, (55<<8)|82 = 14162
@@ -3721,6 +3722,60 @@ static partial class Phase4Tests
 			p1.SetQuestFlag(11007, 0);
 			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
 			miClear.Invoke(null, new object[] { cid1 });
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T219_Quest_NiseInn2F_W29AndDp10(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 219] Nise Inn 2F (map 12052): (2,9,NpcID) Companion Rejoin & dp=10,d1=1 Cutscene Continuation");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.SetQuestFlag(13076, 0);
+			p1.SetQuestFlag(13077, 1);
+			p1.SetQuestFlag(13173, 0);
+			p1.RemovePetByNpcId(14081, false);
+
+			// 1. Map 12052 click=4 (Nise 14081, ev=9): when 13076=0, 13077=1, 14081 NOT in party and free slot > 0, matches SUB#5 and rejoins 14081
+			EvMap map12052 = EveEventLoader.GetMap(12052);
+			Assert(map12052 != null, "219a: Loaded map 12052 from eve.Emg");
+			EvNpc niseNpc = null;
+			map12052.npcs.TryGetValue(4, out niseNpc);
+			Assert(niseNpc != null && niseNpc.npcId == 14081, "219a: Located Nise click=4 (14081) on map 12052");
+
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12052, 4, niseNpc), "219a: Nise click=4 interaction matched branch after leaving party");
+			Assert(p1.HasPet(14081), "219a: Nise (14081) successfully rejoined player's party");
+
+			// When 14081 is already in party, ev=9 should NOT match (2,9,14081) or duplicate pet
+			int countAfterRejoin = p1.PetCount;
+			QuestEventEngine.ClearPlayerState(cid1);
+			QuestEventEngine.StartNpcInteraction(p1, 12052, 4, niseNpc);
+			Assert(p1.PetCount == countAfterRejoin, "219a: Nise click=4 does not duplicate 14081 while already in party");
+
+			// 2. Map 12052 door click=2 (ev=6 SUB#12): dp=10,d1=1 must NOT open warehouse (AC 29,6) and must continue to dp=8 cutscene
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.SetQuestFlag(13076, 1);
+			p1.SetQuestFlag(13077, 0);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartDoorInteraction(p1, 12052, 2), "219b: Map 12052 door click=2 (ev=6 SUB#12) started cleanly");
+			List<byte[]> doorPkts = DrainOutgoingPackets(p1);
+			bool openedWarehouse = doorPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 6; });
+			bool sentCutscene = doorPkts.Exists(delegate(byte[] b) { return b.Length >= 12 && b[4] == 20 && b[10] == 5; });
+			Assert(!openedWarehouse, "219b: dp=10,d1=1 did NOT mistakenly open warehouse (AC 29,6)");
+			Assert(sentCutscene, "219b: dp=10,d1=1 continued to [2] dp=8 story cutscene packet");
+		}
+		finally
+		{
+			p1.SetQuestFlag(13076, 0);
+			p1.SetQuestFlag(13077, 0);
+			p1.SetQuestFlag(13173, 0);
+			p1.RemovePetByNpcId(14081, false);
 			QuestEventEngine.ClearPlayerState(cid1);
 			DrainOutgoingPackets(p1);
 		}

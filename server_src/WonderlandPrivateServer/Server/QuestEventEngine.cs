@@ -676,10 +676,11 @@ namespace Server
 					{
 						if (w2 >= 10000)
 						{
-							PetData act = p.GetActivePet();
-							bool hasComp = (act != null && act.NpcID == w2) || p.HasPet(w2);
-							if (op == 0) return hasComp;
-							return CompareOp(hasComp ? 1 : 0, op, target);
+							// Verified across 147 eve.Emg entries (e.g. 12052 ev=9 Nise 14081, 11016 ev=3 Robinson 12178):
+							// (2, 9, NpcID) checks that the companion is NOT currently in the party (can recruit/rejoin)
+							bool notHasComp = !p.HasPet(w2);
+							if (op == 0) return notHasComp;
+							return CompareOp(notHasComp ? 1 : 0, op, target);
 						}
 						if (op == 0) return true;
 						int hasActive = (p.GetActivePet() != null) ? 1 : 0;
@@ -2288,11 +2289,11 @@ namespace Server
 				{
 					if (ss.d1 == 1)
 					{
-						session.ShowedInteraction = true;
-						ClearSession(p.CharID);
-						AC30.SendStorageOpen(p);
-						AC32._lastDialog[p.CharID] = DateTime.Now;
-						return;
+						// Verified across all 67 eve.Emg occurrences (100% followed by cutscene/flag/warp actions, e.g. 12052 ev=6 SUB#12):
+						// cutscene/event transition cue (NOT warehouse open; warehouse uses OpenShop d1=9). Continue to following actions.
+						Log(string.Format("CutsceneCue dp=10 d1=1 char={0} map={1} click={2} d2={3}",
+							p.CharID, session.MapId, session.ClickId, ss.d2));
+						continue;
 					}
 					if (ss.d1 == 6)
 					{
