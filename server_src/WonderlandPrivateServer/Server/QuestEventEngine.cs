@@ -1880,9 +1880,10 @@ namespace Server
 						if (exp > 0)
 						{
 							byte beforeLv = p.Level;
-							if (p.GainExp((long)exp))
+							long beforeExp = p.TotalExp;
+							p.GainExpAndSync((long)exp);
+							if (p.Level > beforeLv || p.TotalExp > beforeExp)
 							{
-								p.Send8_1(p.Level > beforeLv);
 								session.MutatedState = true;
 								RecordUnlockIfNeeded(p, session);
 								SendQuestChatNotice(p, string.Format("[任務] 獲得經驗值 {0}！", exp));

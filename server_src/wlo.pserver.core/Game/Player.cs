@@ -244,6 +244,13 @@ namespace Game
 			return (Level > beforeLv) || (TotalExp > beforeExp);
 		}
 
+		public void GainExpAndSync(long exp)
+		{
+			if (exp <= 0L) return;
+			GainExp(exp);
+			Send8_1(true);
+		}
+
 		public double ExpBoostMultiplier { get; set; }
 		public DateTime ExpBoostUntil { get; set; }
 

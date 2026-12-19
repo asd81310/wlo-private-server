@@ -75,3 +75,5 @@ description: Gemini Task (cloud agent) vs Antigravity (local agent) division of 
 30. **`BattleSession.TurnQueue` 元素型別為 `TurnGroup`**：透過反射對 `TurnQueue.Enqueue` 推入測試回合時，必須先建立 `TurnGroup` 並將 `PendingTurn` 加入 `TurnGroup.Turns`，不可直接傳入 `PendingTurn`。
 
 31. **寵物槽位為 Sparse 4 格模型（已刪 `AC31.ResyncCompactedPartyPets`）**：`Player._pets` 與客戶端 `aLogin.exe` 一致為 4 格稀疏陣列，`RemovePet(slot, notify)` 只清空該格、不再往前緊縮（取代 #21 的緊縮說明與 #25 的 Resync 要求）；領出用 `AddPet` 填第一個空格，交換用 `ReplacePetInSlot`，轉生用 `RefreshRebornPetClient`；登入時 `CompactPetSlotsForLogin` 才會整理成 `1..N`。dev.ps1 全量 Phase4 偶發 T190 失敗／T191 卡住（單獨重跑皆通過、重跑全量 240/240 PASS），疑為首次執行與建置並行的時序問題。
+
+32. **`PhxItemInfo.StatusUp` 為 `+100` 偏移量**：`Item.GetConsumeBonus(25/26)`（`RestoreHP` / `RestoreSP`）只採計 `StatusUp[i] > 100` 並減去 `100`；測試中自建補品 `PhxItemInfo` 時須寫 `StatusUp = new int[] { 180, 140 }`（代表 +80 HP、+40 SP），寫 `80/40` 會被判成回 0 而拒用。

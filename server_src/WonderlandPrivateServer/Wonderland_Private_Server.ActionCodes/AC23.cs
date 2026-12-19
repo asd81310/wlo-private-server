@@ -347,19 +347,28 @@ namespace Wonderland_Private_Server.ActionCodes
 		private void GuardUseItem(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
-			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 3))
+			try
 			{
-				SuppressDownstream(p);
-				SendUnlock15(r);
-				return;
+				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 3))
+				{
+					SuppressDownstream(p);
+					SendUnlock15(r);
+					return;
+				}
+				byte rawSlot = p.Unpack8();
+				byte slot = ResolveAnchorSlot(r.Inv, rawSlot);
+				if (slot < 1 || slot > 50 || r.Inv[slot] == null || r.Inv[slot].ItemID == 0 || r.Inv[slot].Ammt == 0)
+				{
+					SuppressDownstream(p);
+					SendUnlock15(r);
+					return;
+				}
 			}
-			byte rawSlot = p.Unpack8();
-			byte slot = ResolveAnchorSlot(r.Inv, rawSlot);
-			if (slot < 1 || slot > 50 || r.Inv[slot] == null || r.Inv[slot].ItemID == 0 || r.Inv[slot].Ammt == 0)
+			catch (Exception ex)
 			{
 				SuppressDownstream(p);
 				SendUnlock15(r);
-				return;
+				Log(string.Format("[{0}] GuardUseItem EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
 			}
 		}
 
@@ -2411,12 +2420,14 @@ namespace Wonderland_Private_Server.ActionCodes
 		// C->S AC 23, 82 (0x52): FUN_007cbef8 alternate/hotkey item use
 		private void RecvAltUseItem(Player r, RecievePacket p)
 		{
+			bool unlockHandled = false;
 			try
 			{
 				if (r == null || p == null) return;
 				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 3))
 				{
 					SendUnlock15(r);
+					unlockHandled = true;
 					return;
 				}
 				byte bagSlot = ResolveAnchorSlot(r.Inv, p.Unpack8());
@@ -2430,17 +2441,24 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (bagSlot < 1 || bagSlot > 50 || r.Inv[bagSlot] == null || r.Inv[bagSlot].ItemID == 0 || r.Inv[bagSlot].Ammt == 0)
 				{
 					SendUnlock15(r);
+					unlockHandled = true;
 					return;
 				}
 				if (MallBoxHelper.TryOpenBoxWithTarget(r, bagSlot, target, 0))
 				{
+					unlockHandled = true;
 					return;
 				}
+				// onItemUsed guarantees single AC 23,15 unlock in its own finally block
+				unlockHandled = true;
 				r.Inv.onItemUsed(bagSlot, target, qty);
 			}
 			catch (Exception ex)
 			{
-				SendUnlock15(r);
+				if (!unlockHandled)
+				{
+					SendUnlock15(r);
+				}
 				Log(string.Format("[{0}] RecvAltUseItem EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
 			}
 		}

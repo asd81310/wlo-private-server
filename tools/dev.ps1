@@ -9,7 +9,7 @@
    tools\dev.ps1 -SkipBuild -TestFilter Tent      # Phase4 tests whose method name contains 'Tent'
    tools\dev.ps1 -SkipBuild -TestFilter T05,World_7
    tools\dev.ps1 -KeepServer              # do not stop the running server (skips build+deploy, tests only)
-   tools\dev.ps1 -SkipAudit               # skip Layer-3 item/AC23 protocol coverage audit
+   tools\dev.ps1 -SkipAudit               # skip Layer-3 audits (AuditAC23 & AuditArch)
 #>
 param(
     [switch]$BuildOnly,
@@ -110,6 +110,20 @@ if (-not $SkipAudit) {
         $results += [pscustomobject]@{ Suite = 'AuditAC23'; Result = $(if ($acode -eq 0) { 'PASS' } else { "FAIL(exit=$acode)" }); Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
     } elseif (-not $pyCmd) {
         Write-Host '[dev] Warning: python not found on PATH; skipping AuditAC23.'
+    }
+
+    $archScript   = Join-Path $root 'tools\audit_arch.py'
+    $archBaseline = Join-Path $root 'tools\audit_arch.baseline.json'
+    if ((Test-Path $archScript) -and $pyCmd) {
+        Write-Host '[dev] Running AuditArch (cross-module static architecture audit) ...'
+        $archLog = Join-Path $outDir 'logs\AuditArch.log'
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        & $pyCmd.Source $archScript --baseline $archBaseline 2>&1 | Tee-Object -FilePath $archLog | ForEach-Object { $_ }
+        $archCode = $LASTEXITCODE
+        $sw.Stop()
+        $results += [pscustomobject]@{ Suite = 'AuditArch'; Result = $(if ($archCode -eq 0) { 'PASS' } else { "FAIL(exit=$archCode)" }); Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
+    } elseif (-not $pyCmd) {
+        Write-Host '[dev] Warning: python not found on PATH; skipping AuditArch.'
     }
 }
 

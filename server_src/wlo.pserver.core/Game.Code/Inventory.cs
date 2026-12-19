@@ -1564,191 +1564,186 @@ namespace Game.Code
 			{
 				return;
 			}
-			if (slot < 1 || slot > 50)
+			bool shouldSendUnlock = true;
+			try
 			{
-				owner.Send(Tools.FromFormat("bb", 23, 15));
-				return;
-			}
-			if (ammt == 0) ammt = 1;
-			InvItem src;
-			ushort specialCandidateId = 0;
-			bool toggleTent = false;
-			lock (mylock)
-			{
-				if (this[slot].ItemID == 0 && this[slot].Parent >= 1 && this[slot].Parent <= 50)
+				if (slot < 1 || slot > 50)
 				{
-					slot = this[slot].Parent;
-				}
-				src = this[slot];
-				if (src == null || src.ItemID == 0 || src.Ammt == 0)
-				{
-					owner.Send(Tools.FromFormat("bb", 23, 15));
 					return;
 				}
-				if (src.Type == eItemType.Tent)
+				if (ammt == 0) ammt = 1;
+				InvItem src;
+				ushort specialCandidateId = 0;
+				bool toggleTent = false;
+				lock (mylock)
 				{
-					toggleTent = true;
-				}
-				if (!toggleTent)
-				{
-					if (src.Type == eItemType.Vehicle || Player.OnVehicleItemUsed != null)
+					if (this[slot].ItemID == 0 && this[slot].Parent >= 1 && this[slot].Parent <= 50)
 					{
-						if (src.Type == eItemType.Vehicle)
+						slot = this[slot].Parent;
+					}
+					src = this[slot];
+					if (src == null || src.ItemID == 0 || src.Ammt == 0)
+					{
+						return;
+					}
+					if (src.Type == eItemType.Tent)
+					{
+						toggleTent = true;
+					}
+					if (!toggleTent)
+					{
+						if (src.Type == eItemType.Vehicle || Player.OnVehicleItemUsed != null)
 						{
-							if (Player.OnVehicleItemUsed != null)
+							if (src.Type == eItemType.Vehicle)
+							{
+								if (Player.OnVehicleItemUsed != null)
+								{
+									Player.OnVehicleItemUsed(owner, slot, src.ItemID);
+								}
+								else
+								{
+									owner.MountVehicle(src.ItemID, true);
+								}
+								return;
+							}
+							if (src.ItemID >= 48000 && src.ItemID < 49000 && Player.OnVehicleItemUsed != null)
 							{
 								Player.OnVehicleItemUsed(owner, slot, src.ItemID);
+								return;
 							}
-							else
-							{
-								owner.MountVehicle(src.ItemID, true);
-							}
-							owner.Send(Tools.FromFormat("bb", 23, 15));
-							return;
 						}
-						if (src.ItemID >= 48000 && src.ItemID < 49000 && Player.OnVehicleItemUsed != null)
+						specialCandidateId = src.ItemID;
+					}
+				}
+				if (toggleTent)
+				{
+					if (owner.Tent != null)
+					{
+						if (owner.Tent.IsClosed)
+							owner.Tent.Open();
+						else
+							owner.Tent.Close();
+						// Tent Open/Close uses its own protocol flow; suppress AC 23,15 when Tent is present
+						shouldSendUnlock = false;
+					}
+					return;
+				}
+				if (specialCandidateId != 0)
+				{
+					if (Player.OnSpecialItemUsedWithTarget != null)
+					{
+						if (Player.OnSpecialItemUsedWithTarget(owner, slot, tgrt, specialCandidateId))
 						{
-							Player.OnVehicleItemUsed(owner, slot, src.ItemID);
-							owner.Send(Tools.FromFormat("bb", 23, 15));
+							// Handled by external delegate (includes unlock policy)
+							shouldSendUnlock = false;
 							return;
 						}
 					}
-					specialCandidateId = src.ItemID;
+					else if (Player.OnSpecialItemUsed != null)
+					{
+						if (Player.OnSpecialItemUsed(owner, slot, specialCandidateId))
+						{
+							// Handled by external delegate (includes unlock policy)
+							shouldSendUnlock = false;
+							return;
+						}
+					}
 				}
-			}
-			if (toggleTent)
-			{
-				if (owner.Tent != null)
+				lock (mylock)
 				{
-					if (owner.Tent.IsClosed)
-						owner.Tent.Open();
-					else
-						owner.Tent.Close();
-				}
-				else
-				{
-					owner.Send(Tools.FromFormat("bb", 23, 15));
-				}
-				return;
-			}
-			if (specialCandidateId != 0)
-			{
-				if (Player.OnSpecialItemUsedWithTarget != null)
-				{
-					if (Player.OnSpecialItemUsedWithTarget(owner, slot, tgrt, specialCandidateId))
+					src = this[slot];
+					if (src == null || src.ItemID == 0 || src.Ammt == 0)
 					{
 						return;
 					}
-				}
-				else if (Player.OnSpecialItemUsed != null)
-				{
-					if (Player.OnSpecialItemUsed(owner, slot, specialCandidateId))
+					int hpPer = src.RestoreHP;
+					int spPer = src.RestoreSP;
+					bool isConsumable = (hpPer > 0 || spPer > 0) &&
+						(src.Type == eItemType.Prepared_Food ||
+						 src.Type == eItemType.Dropped_Food ||
+						 src.Type == eItemType.Battle_Item ||
+						 src.Type == eItemType.Item ||
+						 src.Type == eItemType.Pet_Fruit);
+					if (!isConsumable)
 					{
 						return;
 					}
-				}
-			}
-			lock (mylock)
-			{
-				src = this[slot];
-				if (src == null || src.ItemID == 0 || src.Ammt == 0)
-				{
-					owner.Send(Tools.FromFormat("bb", 23, 15));
-					return;
-				}
-				int hpPer = src.RestoreHP;
-				int spPer = src.RestoreSP;
-				bool isConsumable = (hpPer > 0 || spPer > 0) &&
-					(src.Type == eItemType.Prepared_Food ||
-					 src.Type == eItemType.Dropped_Food ||
-					 src.Type == eItemType.Battle_Item ||
-					 src.Type == eItemType.Item ||
-					 src.Type == eItemType.Pet_Fruit);
-				if (!isConsumable)
-				{
-					owner.Send(Tools.FromFormat("bb", 23, 15));
-					return;
-				}
-				if (tgrt >= 1 && tgrt <= 4)
-				{
-					PetData pet = owner.GetPet(tgrt);
-					if (pet == null)
+					if (tgrt >= 1 && tgrt <= 4)
 					{
-						owner.Send(Tools.FromFormat("bb", 23, 15));
+						PetData pet = owner.GetPet(tgrt);
+						if (pet == null)
+						{
+							return;
+						}
+						if (pet.CurHP >= pet.FullHP && hpPer > 0 && spPer == 0)
+						{
+							return;
+						}
+						if (pet.CurSP >= pet.FullSP && spPer > 0 && hpPer == 0)
+						{
+							return;
+						}
+						if (pet.CurHP >= pet.FullHP && pet.CurSP >= pet.FullSP)
+						{
+							return;
+						}
+						InvItem usedPet = RemoveItem(slot, ammt, true);
+						if (usedPet == null || usedPet.Ammt == 0)
+						{
+							return;
+						}
+						if (hpPer > 0)
+						{
+							pet.CurHP = Math.Min(pet.FullHP, pet.CurHP + hpPer * usedPet.Ammt);
+						}
+						if (spPer > 0)
+						{
+							pet.CurSP = Math.Min(pet.FullSP, pet.CurSP + spPer * usedPet.Ammt);
+						}
+						owner.SendPetStat(pet.Slot, 25, pet.CurHP, 0);
+						owner.SendPetStat(pet.Slot, 26, pet.CurSP, 0);
+						owner.SavePetsNow();
 						return;
 					}
-					if (pet.CurHP >= pet.FullHP && hpPer > 0 && spPer == 0)
+					if (tgrt != 0)
 					{
-						owner.Send(Tools.FromFormat("bb", 23, 15));
 						return;
 					}
-					if (pet.CurSP >= pet.FullSP && spPer > 0 && hpPer == 0)
+					if (owner.CurHP >= owner.FullHP && hpPer > 0 && spPer == 0)
 					{
-						owner.Send(Tools.FromFormat("bb", 23, 15));
 						return;
 					}
-					if (pet.CurHP >= pet.FullHP && pet.CurSP >= pet.FullSP)
+					if (owner.CurSP >= owner.FullSP && spPer > 0 && hpPer == 0)
 					{
-						owner.Send(Tools.FromFormat("bb", 23, 15));
 						return;
 					}
-					InvItem usedPet = RemoveItem(slot, ammt, true);
-					if (usedPet == null || usedPet.Ammt == 0)
+					if (owner.CurHP >= owner.FullHP && owner.CurSP >= owner.FullSP)
 					{
-						owner.Send(Tools.FromFormat("bb", 23, 15));
+						return;
+					}
+					InvItem used = RemoveItem(slot, ammt, true);
+					if (used == null || used.Ammt == 0)
+					{
 						return;
 					}
 					if (hpPer > 0)
 					{
-						pet.CurHP = Math.Min(pet.FullHP, pet.CurHP + hpPer * usedPet.Ammt);
+						owner.CurHP = Math.Min(owner.FullHP, owner.CurHP + hpPer * used.Ammt);
 					}
 					if (spPer > 0)
 					{
-						pet.CurSP = Math.Min(pet.FullSP, pet.CurSP + spPer * usedPet.Ammt);
+						owner.CurSP = Math.Min(owner.FullSP, owner.CurSP + spPer * used.Ammt);
 					}
-					owner.SendPetStat(pet.Slot, 25, pet.CurHP, 0);
-					owner.SendPetStat(pet.Slot, 26, pet.CurSP, 0);
-					owner.SavePetsNow();
-					owner.Send(Tools.FromFormat("bb", 23, 15));
-					return;
 				}
-				if (tgrt != 0)
+				owner.Send8_1(false);
+			}
+			finally
+			{
+				if (shouldSendUnlock && owner != null)
 				{
 					owner.Send(Tools.FromFormat("bb", 23, 15));
-					return;
-				}
-				if (owner.CurHP >= owner.FullHP && hpPer > 0 && spPer == 0)
-				{
-					owner.Send(Tools.FromFormat("bb", 23, 15));
-					return;
-				}
-				if (owner.CurSP >= owner.FullSP && spPer > 0 && hpPer == 0)
-				{
-					owner.Send(Tools.FromFormat("bb", 23, 15));
-					return;
-				}
-				if (owner.CurHP >= owner.FullHP && owner.CurSP >= owner.FullSP)
-				{
-					owner.Send(Tools.FromFormat("bb", 23, 15));
-					return;
-				}
-				InvItem used = RemoveItem(slot, ammt, true);
-				if (used == null || used.Ammt == 0)
-				{
-					owner.Send(Tools.FromFormat("bb", 23, 15));
-					return;
-				}
-				if (hpPer > 0)
-				{
-					owner.CurHP = Math.Min(owner.FullHP, owner.CurHP + hpPer * used.Ammt);
-				}
-				if (spPer > 0)
-				{
-					owner.CurSP = Math.Min(owner.FullSP, owner.CurSP + spPer * used.Ammt);
 				}
 			}
-			owner.Send8_1(false);
-			owner.Send(Tools.FromFormat("bb", 23, 15));
 		}
 
 		public void onItemCanceled(byte slot)
