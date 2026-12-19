@@ -40,3 +40,11 @@ Before searching broadly across `server_src/` or running Ghidra / reverse-engine
   1. **Why wasn't this bug caught by earlier audits / regression tests?** (e.g., data-table vs. hardcoded `switch` drift, player/pet formula asymmetry, packet send-order or hardcoded placeholder fields, multi-entry opcode divergence, missing client unlock packets, persistence/sync gaps).
   2. **Does this reveal an unchecked audit dimension or sibling blind spot?** Check if other modules could harbor the exact same class of bug.
   3. **Feed back into audit coverage**: Record the blind-spot pattern and, whenever a genuinely new unchecked dimension is exposed, proactively offer/produce a focused **Gemini Task re-scan Prompt** targeting that specific blind-spot class across the whole codebase.
+
+## 7. Pre-Patch Architecture Check（修 bug 前先檢視架構，禁止無腦 patch）
+- 修任何 bug、**動手 patch 之前**，除了第 6 節的全域盲區掃描外，必須先評估「當前功能的架構／資料模型是否本身不合理」：
+  1. **是否為同類 bug 的第 N 次？**（例如寵物槽位緊縮／客戶端不同步、馬鞍強化、封包漏接線）若同一功能反覆出 bug，視為架構訊號，不可再疊一層 patch。
+  2. **伺服器模型是否與客戶端（`aLogin.exe`）實際模型一致？**（槽位語意、封包是否覆寫或新增、狀態機生命週期）模型不一致時，優先調整模型，而非在各呼叫端補同步。
+  3. **修補是否需要散落多處補同一段邏輯（如多個呼叫端都要補 Resync／Send）？** 若是，應收斂成單一入口／Helper，而不是逐點補。
+  4. **是否能用測試／稽核腳本讓同類問題自動被抓到？**
+- 評估結論須在回覆中**簡短說明**：(a) 小 patch 即可（並說明為何架構沒問題），或 (b) 建議重構（說明範圍與風險；中大型重構依 Gemini-Task-First 規則出 Prompt，緊急止血 patch 須明確標註為暫時性並同時提出重構方案）。
