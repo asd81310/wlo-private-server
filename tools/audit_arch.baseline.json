@@ -2,13 +2,9 @@
   "version": 1,
   "description": "Baseline for tools/audit_arch.py. Only NEW violations outside this baseline fail the check.",
   "rules": {
-    "session-cleanup": [
-      "server_src/WonderlandPrivateServer/Wonderland_Private_Server.ActionCodes/AC71.cs:_flipSessions"
-    ],
+    "session-cleanup": [],
     "missing-client-sync": [],
-    "swallow-exception-critical": [
-      "server_src/WonderlandPrivateServer/Wonderland_Private_Server.ActionCodes/AC15.cs:ProcessPkt:catch(SavePetsNow)"
-    ],
+    "swallow-exception-critical": [],
     "duplicate-ac-sub": []
   }
 }

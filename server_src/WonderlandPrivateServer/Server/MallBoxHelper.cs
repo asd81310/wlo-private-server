@@ -3229,8 +3229,7 @@ namespace Server
 				{
 					gain = fixedExp;
 				}
-				r.GainExp(gain);
-				r.Send8_1(false);
+				r.GainExpAndSync(gain);
 				SendChatNotice(r, string.Format("[道具] 使用 {0}，獲得 {1} 經驗值！", ResolveItemName(iid), gain));
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;

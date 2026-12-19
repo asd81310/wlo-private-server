@@ -302,8 +302,9 @@ namespace Wonderland_Private_Server.ActionCodes
 					PacketTrace.Unhandled(p, r, "AC15 unhandled sub=" + sub);
 				}
 			}
-			catch
+			catch (Exception ex)
 			{
+				PacketTrace.Unhandled(p, r, "AC15 ProcessPkt EX: " + ex.Message);
 			}
 		}
 	}
