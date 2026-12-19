@@ -315,7 +315,10 @@ static partial class Phase4Tests
 			Console.WriteLine("[Test 24] Supplemental Star (30025) Rewards & No-Duplicate Guard");
 			Assert(QuestEventEngine.GetSupplementalStarReward(13033) == 1, "GetSupplementalStarReward(13033) == 1");
 			Assert(QuestEventEngine.GetSupplementalStarReward(10023) == 1, "GetSupplementalStarReward(10023) == 1");
+			Assert(QuestEventEngine.GetSupplementalStarReward(13021) == 1, "GetSupplementalStarReward(13021) == 1 (Boar Dream)");
 			Assert(QuestEventEngine.GetSupplementalStarReward(50021) == 1, "GetSupplementalStarReward(50021) == 1");
+			Assert(QuestEventEngine.GetSupplementalStarReward(13037) == 1, "GetSupplementalStarReward(13037) == 1 (Maya Dodgeball)");
+			Assert(QuestEventEngine.GetSupplementalStarReward(14003) == 1, "GetSupplementalStarReward(14003) == 1 (Hawaii Dodgeball)");
 			Assert(QuestEventEngine.GetSupplementalStarReward(13007) == 2, "GetSupplementalStarReward(13007) == 2");
 			Assert(QuestEventEngine.GetSupplementalStarReward(13025) == 2, "GetSupplementalStarReward(13025) == 2");
 			Assert(QuestEventEngine.GetSupplementalStarReward(12021) == 0, "GetSupplementalStarReward(12021) == 0 (non-Star quest)");
@@ -3642,6 +3645,12 @@ static partial class Phase4Tests
 			advanceDialogs(10);
 			Assert(p1.GetQuestFlag(13021) == 1,
 				"T209 Pig win set flag 13021=1 (actual=" + p1.GetQuestFlag(13021) + ")");
+			int pigStars = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s] != null && p1.Inv[s].ItemID == 30025) pigStars += p1.Inv[s].Ammt;
+			}
+			Assert(pigStars >= 1, "T209 Pig win granted 30025 Star x1 (actual=" + pigStars + ")");
 
 			// =========================================================================
 			// 3b. ChainBranch after MiniGame win (Map 60002 EV#6, click=12 -> SUB#11)
