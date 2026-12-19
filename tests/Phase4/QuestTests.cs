@@ -3890,4 +3890,172 @@ static partial class Phase4Tests
 		QuestEventEngine.ClearPlayerState(cid1);
 		DrainOutgoingPackets(p1);
 	}
+
+	public static void T226_Quest_MatcherEdgeCases(Phase4Ctx c)
+	{
+		Console.WriteLine("[T226] Quest Matcher Edge Cases (Flag </<=, Pure State Setup, Choice/Battle Specificity, Non-Head Choice, Reflection)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// (a) Quest flag '<' (op=1) and '<=' (op=3) with target > 0:
+			//     curVal == 0 (inactive flag) MUST return false; curVal == 1 MUST return true.
+			EvSub flagLtCond = new EvSub { subIndex = 1, words = new ushort[6] { 59901, 1, 0, (ushort)((2 << 8) | 1), 0, 256 } };
+			EvSub flagLeCond = new EvSub { subIndex = 2, words = new ushort[6] { 59901, 1, 0, (ushort)((2 << 8) | 3), 0, 256 } };
+
+			p1.SetQuestFlag(59901, 0);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, flagLtCond), "226a: flag < 2 returns false when curVal==0");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, flagLeCond), "226a: flag <= 2 returns false when curVal==0");
+
+			p1.SetQuestFlag(59901, 1);
+			Assert(QuestEventEngine.EvaluateCondition(p1, flagLtCond), "226a: flag < 2 returns true when curVal==1");
+			Assert(QuestEventEngine.EvaluateCondition(p1, flagLeCond), "226a: flag <= 2 returns true when curVal==1");
+
+			p1.SetQuestFlag(59901, 2);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, flagLtCond), "226a: flag < 2 returns false when curVal==2");
+			Assert(QuestEventEngine.EvaluateCondition(p1, flagLeCond), "226a: flag <= 2 returns true when curVal==2");
+
+			// (b) Pure state-setup prefix branch (only dp=5 flag write, no dialog/menu/battle/warp)
+			//     listed BEFORE a more-specific interactive branch must still win top-to-bottom.
+			EvEvent evSetup = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub setupSub = new EvSub { subIndex = 1, words = new ushort[6] { 59902, 1, 0, (ushort)((1 << 8) | 5), 0, 256 } };
+			setupSub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 5, d1 = 59903, d2 = 0, d3 = 1 });
+			EvSub interHead = new EvSub { subIndex = 2, words = new ushort[6] { 59902, 1, 0, (ushort)((1 << 8) | 5), 0, 512 } };
+			interHead.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 10001 });
+			EvSub interCond2 = new EvSub { subIndex = 3, words = new ushort[6] { 59903, 2, 0, 0, 0, 0 } };
+			evSetup.subs.Add(setupSub);
+			evSetup.subs.Add(interHead);
+			evSetup.subs.Add(interCond2);
+			List<QuestEventEngine.EvBranch> setupBranches = QuestEventEngine.ParseBranches(evSetup);
+
+			p1.SetQuestFlag(59902, 1);
+			p1.SetQuestFlag(59903, 0);
+			QuestEventEngine.EvBranch setupMatch = QuestEventEngine.FindMatchingClickBranch(p1, setupBranches);
+			Assert(setupMatch != null && setupMatch.Head != null && setupMatch.Head.subIndex == 1,
+				"226b: Pure dp=5 state-setup prefix SUB#1 wins over 2-condition interactive SUB#2");
+
+			// (c1) FindMatchingChoiceBranch: same choice & menuGroupId -> more specific branch beats less specific
+			EvEvent evChoice = new EvEvent { clickID = 2, ubyte1 = 1 };
+			EvSub choiceGeneric = new EvSub { subIndex = 1, words = new ushort[6] { 4, 30, 0, 0, 0, 256 } };
+			choiceGeneric.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 10010 });
+			EvSub choiceSpecHead = new EvSub { subIndex = 2, words = new ushort[6] { 4, 30, 0, 0, 0, 768 } };
+			choiceSpecHead.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 10011 });
+			EvSub choiceSpecC1 = new EvSub { subIndex = 3, words = new ushort[6] { 59904, 1, 0, (ushort)((1 << 8) | 5), 0, 0 } };
+			EvSub choiceSpecC2 = new EvSub { subIndex = 4, words = new ushort[6] { 59905, 1, 0, (ushort)((1 << 8) | 5), 0, 0 } };
+			evChoice.subs.Add(choiceGeneric);
+			evChoice.subs.Add(choiceSpecHead);
+			evChoice.subs.Add(choiceSpecC1);
+			evChoice.subs.Add(choiceSpecC2);
+			List<QuestEventEngine.EvBranch> choiceBranches = QuestEventEngine.ParseBranches(evChoice);
+
+			p1.SetQuestFlag(59904, 1);
+			p1.SetQuestFlag(59905, 1);
+			QuestEventEngine.EvBranch choiceSpecMatch = QuestEventEngine.FindMatchingChoiceBranch(p1, choiceBranches, 4, 30);
+			Assert(choiceSpecMatch != null && choiceSpecMatch.Head != null && choiceSpecMatch.Head.subIndex == 2,
+				"226c: FindMatchingChoiceBranch picks more-specific SUB#2 over generic SUB#1");
+
+			p1.SetQuestFlag(59904, 0);
+			QuestEventEngine.EvBranch choiceFallbackMatch = QuestEventEngine.FindMatchingChoiceBranch(p1, choiceBranches, 4, 30);
+			Assert(choiceFallbackMatch != null && choiceFallbackMatch.Head != null && choiceFallbackMatch.Head.subIndex == 1,
+				"226c: FindMatchingChoiceBranch falls back to SUB#1 when extra flags not met");
+
+			// (c2) FindMatchingBattleResultBranch: same win/lose outcome -> more specific branch beats less specific
+			EvEvent evBattle = new EvEvent { clickID = 3, ubyte1 = 1 };
+			EvSub battleGeneric = new EvSub { subIndex = 1, words = new ushort[6] { 1, 1, 0, 0, 0, 256 } };
+			battleGeneric.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 10020 });
+			EvSub battleSpecHead = new EvSub { subIndex = 2, words = new ushort[6] { 1, 1, 0, 0, 0, 512 } };
+			battleSpecHead.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 10021 });
+			EvSub battleSpecC1 = new EvSub { subIndex = 3, words = new ushort[6] { 59904, 1, 0, (ushort)((1 << 8) | 5), 0, 0 } };
+			evBattle.subs.Add(battleGeneric);
+			evBattle.subs.Add(battleSpecHead);
+			evBattle.subs.Add(battleSpecC1);
+			List<QuestEventEngine.EvBranch> battleBranches = QuestEventEngine.ParseBranches(evBattle);
+
+			p1.SetQuestFlag(59904, 1);
+			QuestEventEngine.EvBranch battleSpecMatch = QuestEventEngine.FindMatchingBattleResultBranch(p1, battleBranches, true);
+			Assert(battleSpecMatch != null && battleSpecMatch.Head != null && battleSpecMatch.Head.subIndex == 2,
+				"226c: FindMatchingBattleResultBranch picks more-specific win SUB#2 over generic SUB#1");
+
+			p1.SetQuestFlag(59904, 0);
+			QuestEventEngine.EvBranch battleFallbackMatch = QuestEventEngine.FindMatchingBattleResultBranch(p1, battleBranches, true);
+			Assert(battleFallbackMatch != null && battleFallbackMatch.Head != null && battleFallbackMatch.Head.subIndex == 1,
+				"226c: FindMatchingBattleResultBranch falls back to win SUB#1 when extra flag not met");
+
+			// (d) Choice condition placed in Conditions[1..N] (non-Head, e.g. map=10068 ev=6 SUB#7: [50356==1, item 49003<1, choice (4,30)])
+			EvEvent evNonHead = new EvEvent { clickID = 6, ubyte1 = 1 };
+			EvSub nhHead = new EvSub { subIndex = 7, words = new ushort[6] { 50356, 1, 0, (ushort)((1 << 8) | 5), 0, 768 } };
+			nhHead.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 10030 });
+			EvSub nhItem = new EvSub { subIndex = 8, words = new ushort[6] { 1, 1, 49003, (ushort)((1 << 8) | 1), 0, 0 } };
+			EvSub nhChoice = new EvSub { subIndex = 9, words = new ushort[6] { 4, 30, 0, 0, 0, 0 } };
+			EvSub nhClickFallback = new EvSub { subIndex = 10, words = new ushort[6] { 0, 0, 0, 0, 0, 256 } };
+			nhClickFallback.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 10031 });
+			evNonHead.subs.Add(nhHead);
+			evNonHead.subs.Add(nhItem);
+			evNonHead.subs.Add(nhChoice);
+			evNonHead.subs.Add(nhClickFallback);
+			List<QuestEventEngine.EvBranch> nhBranches = QuestEventEngine.ParseBranches(evNonHead);
+
+			Assert(nhBranches.Count == 2, "226d: Parsed 2 branches for non-Head choice test");
+			QuestEventEngine.EvBranch nhChoiceBranch = nhBranches[0];
+			Assert(nhChoiceBranch.IsChoiceBranch, "226d: Branch with choice in Conditions[2] has IsChoiceBranch==true");
+			Assert(nhChoiceBranch.ChoiceGroupId == 4 && nhChoiceBranch.ChoiceByte == 30,
+				"226d: Branch with choice in Conditions[2] exposes ChoiceGroupId=4, ChoiceByte=30");
+
+			p1.SetQuestFlag(50356, 1);
+			QuestEventEngine.EvBranch nhClickMatch = QuestEventEngine.FindMatchingClickBranch(p1, nhBranches);
+			Assert(nhClickMatch != null && nhClickMatch.Head != null && nhClickMatch.Head.subIndex == 10,
+				"226d: FindMatchingClickBranch skips non-Head choice SUB#7 and selects click fallback SUB#10");
+
+			QuestEventEngine.EvBranch nhSelected = QuestEventEngine.FindMatchingChoiceBranch(p1, nhBranches, 4, 30);
+			Assert(nhSelected != null && nhSelected.Head != null && nhSelected.Head.subIndex == 7,
+				"226d: FindMatchingChoiceBranch matches non-Head choice SUB#7 for (group=4, choice=30)");
+
+			// Verify real eve.Emg map=10068 ev=6 SUB#7 when loaded
+			EvEvent realEv10068 = EveEventLoader.GetEvent(10068, 6);
+			if (realEv10068 != null)
+			{
+				List<QuestEventEngine.EvBranch> realBranches = QuestEventEngine.ParseBranches(realEv10068);
+				QuestEventEngine.EvBranch realSub7 = null;
+				for (int bi = 0; bi < realBranches.Count; bi++)
+				{
+					if (realBranches[bi] != null && realBranches[bi].Head != null && realBranches[bi].Head.subIndex == 7)
+					{
+						realSub7 = realBranches[bi];
+						break;
+					}
+				}
+				Assert(realSub7 != null && realSub7.IsChoiceBranch && realSub7.ChoiceGroupId == 4 && realSub7.ChoiceByte == 30,
+					"226d: Real eve.Emg map=10068 ev=6 SUB#7 detected as choice (4, 30)");
+			}
+
+			// (e) Reflection compatibility for QuestEventEngine._sessions and QuestEventEngine._propStates
+			FieldInfo fiSessions = typeof(QuestEventEngine).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(fiSessions != null, "226e: Reflection found QuestEventEngine._sessions");
+			object sessionsVal = fiSessions.GetValue(null);
+			Assert(sessionsVal is global::System.Collections.Concurrent.ConcurrentDictionary<uint, QuestEventEngine.EventSession>,
+				"226e: QuestEventEngine._sessions is ConcurrentDictionary<uint, EventSession>");
+
+			FieldInfo fiProps = typeof(QuestEventEngine).GetField("_propStates", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(fiProps != null, "226e: Reflection found QuestEventEngine._propStates");
+			object propsVal = fiProps.GetValue(null);
+			Assert(propsVal is global::System.Collections.Concurrent.ConcurrentDictionary<string, byte>,
+				"226e: QuestEventEngine._propStates is ConcurrentDictionary<string, byte>");
+		}
+		finally
+		{
+			p1.SetQuestFlag(59901, 0);
+			p1.SetQuestFlag(59902, 0);
+			p1.SetQuestFlag(59903, 0);
+			p1.SetQuestFlag(59904, 0);
+			p1.SetQuestFlag(59905, 0);
+			p1.SetQuestFlag(50356, 0);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

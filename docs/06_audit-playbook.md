@@ -51,3 +51,32 @@ private static readonly ConcurrentDictionary<uint, DateTime> _cooldowns = new Co
 1. 正常開發若觸發 `AUDIT FAILED`，優先**修復程式碼**而非直接更新基線。
 2. 當你修復了基線中既有的違規項，執行稽核時會顯示 `[FIXED]` 提示；此時再執行 `python tools/audit_arch.py --update-baseline` 縮減基線並隨 PR 提交。
 3. 基線鍵值不含行號（例如 `file:field`、`file:method:catch(...)`），一般重排空行或註解不會造成基線漂移。
+---
+
+## 5. `eve.Emg` 靜態覆蓋與可達性稽核（`AuditEve` / `tools/audit_eve_coverage.py`）
+
+> 目的：掃描 `server/Data/eve.Emg` 全部 1,107 張地圖的 `sec[4]` 事件與 `sec[9]` 前置事件，核對 `QuestEventEngine.cs` 現行條件／動作碼白名單與分支選取規則，搭配基線檔 `tools/audit_eve_coverage.baseline.json` 確保新增異常立即攔截；若環境無 `eve.Emg`（如雲端 CI）則預設安全略過（`exit 0`，可加 `--require-data` 強制失敗）。
+
+### 快速指令
+
+```powershell
+# 首次建立或更新基線（需本機具備 server/Data/eve.Emg）
+python tools/audit_eve_coverage.py --update-baseline
+
+# 預設稽核（對照基線，僅基線外新增項目回傳 exit 1；基線不存在時輸出完整報告並回傳 exit 0）
+python tools/audit_eve_coverage.py --baseline tools/audit_eve_coverage.baseline.json
+
+# 精簡摘要模式（tools/dev.ps1 在 AuditArch 之後自動執行）
+python tools/audit_eve_coverage.py --baseline tools/audit_eve_coverage.baseline.json --summary-only
+
+# 無資料檔環境自我驗證（以記憶體合成 EvEvent 驗證三條規則）
+python tools/audit_eve_coverage.py --self-test
+```
+
+### 三條稽核規則
+
+| 規則 ID | 掃描範圍 | 檢查內容 | 修正／處置方式 |
+| :--- | :--- | :--- | :--- |
+| `unknown-condition` | 全圖 `sec[4]`、`sec[9]` 所有分支條件 `words[0..4]` | 比對 `QuestEventEngine.EvaluateCondition`（`w0==0`、`w0<1000 && 30<=w1<=45`、`w0<1000 && w1==3`、`w0>=1000`、`mapId>=30000` 副本變數、`w0==1`／`w0==2` 白名單、`w0=3..999` 副本計數器）及戰鬥結果／小遊戲結果條件，彙總未命中之 `(w0, w1, op)` 與範例位置。 | 補齊 `QuestEventEngine.EvaluateCondition` 對應分支後同步更新本腳本白名單，或確認為原廠廢棄資料後以 `--update-baseline` 納管。 |
+| `unknown-action` | 全圖 `sec[4]`、`sec[9]` 所有 `EvSubSub` 動作碼 | 核對 `QuestEventEngine.AdvanceSession` 已處理的 `dp in {1..18} \ {6}` 與關鍵子碼（如 `dp==1` 之 `d1`/`d2`、`dp==3/9/10/12/17` 子碼），標出 `dp==0`、`dp==6`、`dp>18` 或未知子碼。 | 於 `QuestEventEngine.AdvanceSession` 實作或安全記錄 no-op，並同步更新本腳本白名單。 |
+| `shadowed-branch` | 全圖 `sec[4]` 非選項（掃描整組 `Conditions`）、非戰鬥結果、非小遊戲結果之點擊分支 | 內建非負整數區間可滿足性（Interval-SAT）互斥判定器，排除互斥分支後，依 `GetBranchSpecificity`、同分由上而下與 `IsPureStateSetupBranch` 串接規則，抓出被前序分支完全遮蔽的確定不可達分支（`map=<id>:ev=<id>:SUB#<a>->SUB#<b>`）；非 `--summary-only` 模式另附「由 specificity 解救之重疊分支」資訊摘要（不計入 FAIL）。 | 檢查前序條件是否過寬或旗標 `<`/`<=` 語義誤判，調整引擎規則或於基線追蹤原廠死分支。 |

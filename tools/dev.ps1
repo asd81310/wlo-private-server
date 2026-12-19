@@ -9,7 +9,7 @@
    tools\dev.ps1 -SkipBuild -TestFilter Tent      # Phase4 tests whose method name contains 'Tent'
    tools\dev.ps1 -SkipBuild -TestFilter T05,World_7
    tools\dev.ps1 -KeepServer              # do not stop the running server (skips build+deploy, tests only)
-   tools\dev.ps1 -SkipAudit               # skip Layer-3 audits (AuditAC23 & AuditArch)
+   tools\dev.ps1 -SkipAudit               # skip Layer-3 audits (AuditAC23, AuditArch & AuditEve)
 #>
 param(
     [switch]$BuildOnly,
@@ -124,6 +124,25 @@ if (-not $SkipAudit) {
         $results += [pscustomobject]@{ Suite = 'AuditArch'; Result = $(if ($archCode -eq 0) { 'PASS' } else { "FAIL(exit=$archCode)" }); Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
     } elseif (-not $pyCmd) {
         Write-Host '[dev] Warning: python not found on PATH; skipping AuditArch.'
+    }
+
+    $eveScript   = Join-Path $root 'tools\audit_eve_coverage.py'
+    $eveBaseline = Join-Path $root 'tools\audit_eve_coverage.baseline.json'
+    $eveData     = Join-Path $root 'server\Data\eve.Emg'
+    if ((Test-Path $eveScript) -and $pyCmd) {
+        if (Test-Path $eveData) {
+            Write-Host '[dev] Running AuditEve (eve.Emg static coverage & reachability audit) ...'
+            $eveLog = Join-Path $outDir 'logs\AuditEve.log'
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            & $pyCmd.Source $eveScript --baseline $eveBaseline --summary-only 2>&1 | Tee-Object -FilePath $eveLog | ForEach-Object { $_ }
+            $eveCode = $LASTEXITCODE
+            $sw.Stop()
+            $results += [pscustomobject]@{ Suite = 'AuditEve'; Result = $(if ($eveCode -eq 0) { 'PASS' } else { "FAIL(exit=$eveCode)" }); Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
+        } else {
+            Write-Host '[dev] Info: server\Data\eve.Emg not found; skipping AuditEve.'
+        }
+    } elseif (-not $pyCmd) {
+        Write-Host '[dev] Warning: python not found on PATH; skipping AuditEve.'
     }
 }
 

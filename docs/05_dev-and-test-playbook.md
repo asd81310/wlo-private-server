@@ -30,7 +30,7 @@
 - `TestPhase3E.exe` — `Compound.dat` 鍊金、寵物裝備與倉庫存檔
 - `TestPhase3F.exe` — `Compound2.dat` 工作台製造、小屋帳篷與家具持久化
 - `TestPhase4.exe` — 組隊共戰、原子交易、好友、轉職、任務傳送、合擊 `AC 50,1`、自動註冊、可破壞物件 `AC 22,1 & w1==3`
-- `AuditAC23` ＋ `AuditArch`（`tools/dev.ps1` 預設自動執行，可用 `-SkipAudit` 略過）— `tools/audit_item_protocol.py`（商城/AC23 協定覆蓋）與 `tools/audit_arch.py --baseline tools/audit_arch.baseline.json`（跨模組靜態架構稽核；規則與基線維護詳見 `docs/06_audit-playbook.md`）
+- `AuditAC23` ＋ `AuditArch` ＋ `AuditEve`（`tools/dev.ps1` 預設自動執行，可用 `-SkipAudit` 略過）— `tools/audit_item_protocol.py`（商城/AC23 協定覆蓋）、`tools/audit_arch.py --baseline tools/audit_arch.baseline.json`（跨模組靜態架構稽核）與 `tools/audit_eve_coverage.py --baseline tools/audit_eve_coverage.baseline.json --summary-only`（全 1,107 張地圖 `eve.Emg` 條件／動作碼覆蓋與分支可達性稽核，無 `server\Data\eve.Emg` 時自動略過；規則與基線維護詳見 `docs/06_audit-playbook.md`）
 
 ### 常見測試地雷
 1. **切勿把 `wlo.pserver.core.dll` / `PhoenixData.dll` / `Wonderland Private Server.exe` / `RCLibrary.dll` / `MySql.Data.dll` 複製到 `scratch\`**：否則測試會載入舊版 DLL 而非 `D:\Game\WLO\server\` 最新部署版。統一用 `AppDomain.CurrentDomain.AssemblyResolve`（加 `[ThreadStatic] _inResolve` 防遞迴）從 `D:\Game\WLO\server\` 載入。
