@@ -3769,6 +3769,42 @@ static partial class Phase4Tests
 			bool sentCutscene = doorPkts.Exists(delegate(byte[] b) { return b.Length >= 12 && b[4] == 20 && b[10] == 5; });
 			Assert(!openedWarehouse, "219b: dp=10,d1=1 did NOT mistakenly open warehouse (AC 29,6)");
 			Assert(sentCutscene, "219b: dp=10,d1=1 continued to [2] dp=8 story cutscene packet");
+
+			// 3. CompanionLeave (dp=3,d1=2) removing non-last slot must resync compacted party pets (no ghost pet on client)
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.RemovePetByNpcId(14081, false);
+			p1.RemovePetByNpcId(31148, false);
+			PetData niseSlot1 = PetHelper.CreateByNpcId(14081);
+			PetData snowSlot2 = PetHelper.CreateByNpcId(31148);
+			Assert(niseSlot1 != null && snowSlot2 != null && p1.AddPet(niseSlot1, false) && p1.AddPet(snowSlot2, false),
+				"219c: Seeded slot 1=Nise(14081) and slot 2=Snow(31148)");
+			FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+			Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+			EvMap leaveMap = new EvMap();
+			EvEvent leaveEv = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub leaveSub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, 256 } };
+			leaveSub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 3, d1 = 2, d2 = 14081 });
+			leaveEv.subs.Add(leaveSub);
+			leaveMap.events[1] = leaveEv;
+			mapsDict[65497] = leaveMap;
+			try
+			{
+				EvNpc leaveNpc = new EvNpc { clickId = 1, npcId = 14081 };
+				leaveNpc.ev.Add(1);
+				DrainOutgoingPackets(p1);
+				Assert(QuestEventEngine.StartNpcInteraction(p1, 65497, 1, leaveNpc), "219c: CompanionLeave event ran");
+				List<byte[]> leavePkts = DrainOutgoingPackets(p1);
+				bool removedSlot1 = leavePkts.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 1; });
+				bool removedSlot2 = leavePkts.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 2; });
+				bool reAddedSnow = leavePkts.Exists(delegate(byte[] b) { return b.Length >= 14 && b[4] == 15 && b[5] == 1 && (b[10] | (b[11] << 8)) == 31148; });
+				Assert(removedSlot1 && removedSlot2 && reAddedSnow && p1.PetCount == 1 && p1.GetPet(1).NpcID == 31148,
+					"219c: CompanionLeave resynced client slots (AC 15,2 slot 1 & 2 + AC 15,1 Snow 31148)");
+			}
+			finally
+			{
+				mapsDict.Remove(65497);
+				p1.RemovePetByNpcId(31148, false);
+			}
 		}
 		finally
 		{
