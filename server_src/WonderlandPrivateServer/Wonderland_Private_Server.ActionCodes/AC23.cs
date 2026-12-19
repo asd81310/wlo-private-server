@@ -1423,9 +1423,23 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private static string GetSaddleStatLabel(ushort saddleId)
+		{
+			switch (saddleId)
+			{
+				case 25535: return "ATK";
+				case 25536: return "MATK";
+				case 25208: return "SPD";
+				case 25641: return "MaxHP";
+				case 25539: return "DEF";
+				case 25625: return "MDEF";
+				default: return "";
+			}
+		}
+
 		public static bool ProcessEnhancePetSaddle(Player p, byte bagSlot, byte petSlot)
 		{
-			const byte MaxSaddleForge = 80;
+			const byte MaxSaddleForge = 200;
 			if (p == null || p.Inv == null) return false;
 			if (IsPlayerBusy(p))
 			{
@@ -1472,7 +1486,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			if (pet.EquipForges[5] >= MaxSaddleForge)
 			{
-				SendChatNotice(p, "[馬鞍強化] 此馬鞍已達強化上限 (+80)！");
+				SendChatNotice(p, "[馬鞍強化] 此馬鞍已達強化上限 (+200)！");
 				SendUnlock15(p);
 				return false;
 			}
@@ -1490,13 +1504,23 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			p.SavePetsNow();
 			p.SendPetEquipList(pet);
-			if (p.MountedPetSlot == pet.Slot)
+			bool isMounted = (p.MountedPetSlot == pet.Slot);
+			if (isMounted)
 			{
 				p.RecalcMountedSaddleBonuses(true);
 			}
 			PersistPlayer(p);
 			string saddleName = GetSaddleDisplayName(saddleId);
-			SendChatNotice(p, string.Format("[馬鞍強化] {0} 強化成功（目前 +{1} / 上限 +{2}）！", saddleName, newForge, MaxSaddleForge));
+			string statLabel = GetSaddleStatLabel(saddleId);
+			int bonusVal = Player.ComputeSaddleBonusValue(pet, saddleId, newForge);
+			if (isMounted)
+			{
+				SendChatNotice(p, string.Format("[馬鞍強化] {0} 強化成功（+{1} / +{2}，騎乘加成 {3} +{4}）！", saddleName, newForge, MaxSaddleForge, statLabel, bonusVal));
+			}
+			else
+			{
+				SendChatNotice(p, string.Format("[馬鞍強化] {0} 強化成功（+{1} / +{2}，騎乘該寵物時主角 {3} +{4}）！", saddleName, newForge, MaxSaddleForge, statLabel, bonusVal));
+			}
 			SendUnlock15(p);
 			Log(string.Format("[{0}] EnhancePetSaddle char={1} petSlot={2} saddle={3} forge={4} bagSlot={5}",
 				DateTime.Now.ToString("HH:mm:ss"), p.CharID, petSlot, saddleId, newForge, bagSlot));

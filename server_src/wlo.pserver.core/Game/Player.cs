@@ -1437,8 +1437,10 @@ namespace Game
 		public bool AdjustPetAmity(ushort npcId, int delta)
 		{
 			if (npcId == 0) return false;
+			byte prevAmity = 0;
 			byte updatedAmity = 0;
 			byte petSlot = 0;
+			PetData targetPet = null;
 			bool found = false;
 			lock (_petLock)
 			{
@@ -1446,8 +1448,10 @@ namespace Game
 				{
 					if (_pets[i] != null && _pets[i].NpcID == npcId)
 					{
+						prevAmity = _pets[i].ClampAmity();
 						updatedAmity = _pets[i].AdjustAmity(delta);
 						petSlot = _pets[i].Slot;
+						targetPet = _pets[i];
 						found = true;
 						break;
 					}
@@ -1458,6 +1462,11 @@ namespace Game
 			if (m_socket != null && petSlot >= 1 && petSlot <= 4)
 			{
 				SendPetStat(petSlot, 34, updatedAmity, 0);
+				bool crossedBroochThreshold = (prevAmity < 100 && updatedAmity >= 100) || (prevAmity >= 100 && updatedAmity < 100);
+				if (crossedBroochThreshold && targetPet != null)
+				{
+					SendPetAllStats(targetPet);
+				}
 			}
 			return true;
 		}
@@ -1710,11 +1719,11 @@ namespace Game
 			SendPetStat(pet.Slot, 208, pet.EquipMaxSP, 0);
 			SendPetStat(pet.Slot, 206, pet.FullSP, 0);
 			SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
-			SendPetStat(pet.Slot, 210, pet.EquipAtk, 0);
+			SendPetStat(pet.Slot, 210, pet.FullAtk - pet.RawAtk, 0);
 			SendPetStat(pet.Slot, 41, pet.FullAtk, 0);
 			SendPetStat(pet.Slot, 211, pet.EquipDef, 0);
 			SendPetStat(pet.Slot, 42, pet.FullDef, 0);
-			SendPetStat(pet.Slot, 215, pet.EquipMatk, 0);
+			SendPetStat(pet.Slot, 215, pet.FullMatk - pet.RawMatk, 0);
 			SendPetStat(pet.Slot, 43, pet.FullMatk, 0);
 			SendPetStat(pet.Slot, 216, pet.EquipMdef, 0);
 			SendPetStat(pet.Slot, 44, pet.FullMdef, 0);
@@ -1869,11 +1878,46 @@ namespace Game
 			}
 		}
 
-		private static int ApplySaddleForgeScale(int baseBonus, int forge)
+		public const int MaxSaddleForge = 200;
+
+		public static int ComputeSaddleBonusValue(PetData pet, ushort saddleId, int saddleForge)
 		{
-			if (baseBonus == 0 || forge <= 0) return baseBonus;
-			int delta = Math.Max(1, (int)Math.Round((double)Math.Abs(baseBonus) * (double)forge / 100.0));
-			return (baseBonus > 0) ? (baseBonus + delta) : (baseBonus - delta);
+			if (pet == null || saddleId == 0) return 0;
+			int clampedForge = saddleForge;
+			if (clampedForge < 0) clampedForge = 0;
+			if (clampedForge > MaxSaddleForge) clampedForge = MaxSaddleForge;
+
+			switch (saddleId)
+			{
+				case 25535: // 猛擊馬鞍 (1/3 + forge * 0.5% ATK)
+					return (clampedForge == 0)
+						? (pet.RawAtk / 3)
+						: (int)Math.Round((double)pet.RawAtk * (1.0 / 3.0 + (double)clampedForge * 0.005));
+				case 25536: // 睿智馬鞍 (1/3 + forge * 0.5% MATK)
+					return (clampedForge == 0)
+						? (pet.RawMatk / 3)
+						: (int)Math.Round((double)pet.RawMatk * (1.0 / 3.0 + (double)clampedForge * 0.005));
+				case 25208: // 敏捷馬鞍 (1/3 + forge * 0.5% SPD)
+					return (clampedForge == 0)
+						? (pet.RawSpd / 3)
+						: (int)Math.Round((double)pet.RawSpd * (1.0 / 3.0 + (double)clampedForge * 0.005));
+				case 25641: // 體力馬鞍 (1/3 + forge * 0.5% MaxHP)
+					return (clampedForge == 0)
+						? (pet.RawHP / 3)
+						: (int)Math.Round((double)pet.RawHP * (1.0 / 3.0 + (double)clampedForge * 0.005));
+				case 25539: // 防禦馬鞍 (1/5 + forge * 0.5% DEF)
+					return (clampedForge == 0)
+						? (pet.RawDef / 5)
+						: (int)Math.Round((double)pet.RawDef * (1.0 / 5.0 + (double)clampedForge * 0.005));
+				case 25625: // 魔防馬鞍 (1/5 + forge * 0.5% MDEF)
+					return (clampedForge == 0)
+						? (pet.RawMdef / 5)
+						: (int)Math.Round((double)pet.RawMdef * (1.0 / 5.0 + (double)clampedForge * 0.005));
+				case 25540: // 降敏馬鞍 (-1/3 SPD，不可強化)
+					return -(pet.RawSpd / 3);
+				default:
+					return 0;
+			}
 		}
 
 		public void RecalcMountedSaddleBonuses(bool sendStats = true)
@@ -1886,26 +1930,18 @@ namespace Game
 			byte saddleDmg = (pet != null && pet.EquipDamages != null && pet.EquipDamages.Length >= 6) ? pet.EquipDamages[5] : (byte)0;
 			if (pet != null && saddleId > 0 && saddleDmg < 100)
 			{
+				int saddleForge = (pet.EquipForges != null && pet.EquipForges.Length >= 6) ? Math.Min(MaxSaddleForge, (int)pet.EquipForges[5]) : 0;
+				int bonus = ComputeSaddleBonusValue(pet, saddleId, saddleForge);
 				switch (saddleId)
 				{
-					case 25535: atk = pet.RawAtk / 3; break;    // 猛擊馬鞍 (+33.3% ATK)
-					case 25536: matk = pet.RawMatk / 3; break;  // 睿智馬鞍 (+33.3% MATK)
-					case 25208: spd = pet.RawSpd / 3; break;    // 敏捷馬鞍 (+33.3% SPD)
-					case 25641: hp = pet.RawHP / 3; break;      // 體力馬鞍 (+33.3% MaxHP)
-					case 25539: def = pet.RawDef / 5; break;    // 防禦馬鞍 (+20% DEF)
-					case 25625: mdef = pet.RawMdef / 5; break;  // 魔防馬鞍 (+20% MDEF)
-					case 25540: spd = -(pet.RawSpd / 3); break; // 降敏馬鞍 (-33.3% SPD)
-					case 25214: comfort = true; break;          // 舒適馬鞍
-				}
-				int saddleForge = (pet.EquipForges != null && pet.EquipForges.Length >= 6) ? Math.Min(200, (int)pet.EquipForges[5]) : 0;
-				if (saddleForge > 0)
-				{
-					hp = ApplySaddleForgeScale(hp, saddleForge);
-					atk = ApplySaddleForgeScale(atk, saddleForge);
-					def = ApplySaddleForgeScale(def, saddleForge);
-					matk = ApplySaddleForgeScale(matk, saddleForge);
-					mdef = ApplySaddleForgeScale(mdef, saddleForge);
-					spd = ApplySaddleForgeScale(spd, saddleForge);
+					case 25535: atk = bonus; break;    // 猛擊馬鞍
+					case 25536: matk = bonus; break;   // 睿智馬鞍
+					case 25208: spd = bonus; break;    // 敏捷馬鞍
+					case 25641: hp = bonus; break;     // 體力馬鞍
+					case 25539: def = bonus; break;    // 防禦馬鞍
+					case 25625: mdef = bonus; break;   // 魔防馬鞍
+					case 25540: spd = bonus; break;    // 降敏馬鞍
+					case 25214: comfort = true; break; // 舒適馬鞍
 				}
 			}
 			SetSaddleBonuses(hp, atk, def, matk, mdef, spd, comfort);

@@ -478,7 +478,7 @@ static partial class Phase4Tests
 		Assert(!p1.Tent.HasItem(38007) && p1.Inv[sawSlot].ItemID == 38007, "49a 2F placement blocked before enlargement");
 		Assert(blockedPl2f.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; }), "49a Blocked 2F placement emitted AC 20,8");
 
-		// 49b. Enlarge via AC 65,12 (1) with space contract 34133 -> broadcasts 65,12 + 62,19 + 62,20
+		// 49b. Enlarge via AC 65,12 (1) with space contract 34133 -> broadcasts 65,12 (must NOT emit dead S->C 62,19 / 62,20)
 		p1.Inv.AddItem((ushort)34133, 1);
 		DrainOutgoingPackets(p1);
 		{
@@ -491,10 +491,10 @@ static partial class Phase4Tests
 		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 0; })
 			&& enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 1; }),
 			"49b Emitted 4B S->C AC 65,12 (3,0) and (3,1)");
-		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 19; }), "49b Emitted S->C AC 62,19 on enlarge");
-		Assert(enPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 20; }), "49b Emitted S->C AC 62,20 on enlarge");
+		Assert(!enPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 19; }), "49b Did NOT emit dead S->C AC 62,19 on enlarge");
+		Assert(!enPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 20; }), "49b Did NOT emit dead S->C AC 62,20 on enlarge");
 
-		// 49c. Independently switch 1F & 2F floor/wall colors
+		// 49c. Independently switch 1F & 2F floor/wall colors (2F persists in state without emitting dead S->C 62,19 / 62,20)
 		DrainOutgoingPackets(p1);
 		{
 			RecievePacket rp14 = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 14, (byte)(39101 & 0xFF), (byte)(39101 >> 8) }); rp14.Unpack8(); ac62.ProcessPkt(p1, rp14);
@@ -505,10 +505,10 @@ static partial class Phase4Tests
 		List<byte[]> colPkts = DrainOutgoingPackets(p1);
 		Assert(p1.Tent.FloorColor == 39101 && p1.Tent.WallColor == 39102 && p1.Tent.Floor2Color == 39120 && p1.Tent.Wall2Color == 39125,
 			"49c 1F and 2F floor/wall colors updated independently");
-		Assert(colPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 19 && BitConverter.ToUInt16(b, 6) == 39120; }),
-			"49c Broadcasted S->C 62,19 (39120)");
-		Assert(colPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 20 && BitConverter.ToUInt16(b, 6) == 39125; }),
-			"49c Broadcasted S->C 62,20 (39125)");
+		Assert(!colPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 19; }),
+			"49c Did NOT emit dead S->C 62,19");
+		Assert(!colPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 20; }),
+			"49c Did NOT emit dead S->C 62,20");
 
 		// Zero color rejected
 		DrainOutgoingPackets(p1);
@@ -548,8 +548,8 @@ static partial class Phase4Tests
 		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 0; })
 			&& smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 65 && b[5] == 12 && b[6] == 3 && b[7] == 1; }),
 			"49e SendMapInfo emitted 4B AC 65,12 (3,0) and (3,1)");
-		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 19 && BitConverter.ToUInt16(b, 6) == 39120; }), "49e SendMapInfo emitted AC 62,19");
-		Assert(smiPkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 20 && BitConverter.ToUInt16(b, 6) == 39125; }), "49e SendMapInfo emitted AC 62,20");
+		Assert(!smiPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 19; }), "49e SendMapInfo did NOT emit dead AC 62,19");
+		Assert(!smiPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 20; }), "49e SendMapInfo did NOT emit dead AC 62,20");
 
 		p1.Tent.Close();
 		gm12000.RemovePlayer(p1);

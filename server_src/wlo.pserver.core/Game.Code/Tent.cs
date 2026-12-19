@@ -2856,24 +2856,6 @@ namespace Game.Code
 			}
 		}
 
-		public SendPacket BuildFloor2ColorPacket(ushort color)
-		{
-			SendPacket pkt = new SendPacket(17652);
-			pkt.Pack8(62);
-			pkt.Pack8(19);
-			pkt.Pack16(color);
-			return pkt;
-		}
-
-		public SendPacket BuildWall2ColorPacket(ushort color)
-		{
-			SendPacket pkt = new SendPacket(17652);
-			pkt.Pack8(62);
-			pkt.Pack8(20);
-			pkt.Pack16(color);
-			return pkt;
-		}
-
 		public SendPacket BuildEnlargedPacket(byte sizeLevel, byte floor)
 		{
 			SendPacket pkt = new SendPacket(17652);
@@ -2934,7 +2916,6 @@ namespace Game.Code
 				if (!_enlarged) return false;
 				_floor2color = color;
 			}
-			Broadcast(BuildFloor2ColorPacket(color));
 			MarkDirty();
 			return true;
 		}
@@ -2947,15 +2928,12 @@ namespace Game.Code
 				if (!_enlarged) return false;
 				_wall2color = color;
 			}
-			Broadcast(BuildWall2ColorPacket(color));
 			MarkDirty();
 			return true;
 		}
 
 		public bool SetEnlarged(bool enlarged)
 		{
-			ushort fc2;
-			ushort wc2;
 			lock (_tentLock)
 			{
 				if (!enlarged)
@@ -2969,8 +2947,6 @@ namespace Game.Code
 					}
 				}
 				_enlarged = enlarged;
-				fc2 = _floor2color;
-				wc2 = _wall2color;
 			}
 			byte sizeLevel = (byte)(enlarged ? 3 : 1);
 			Broadcast(BuildEnlargedPacket(sizeLevel, 0));
@@ -2979,16 +2955,6 @@ namespace Game.Code
 			{
 				_owner.Send(BuildEnlargedPacket(sizeLevel, 0));
 				_owner.Send(BuildEnlargedPacket(sizeLevel, 1));
-			}
-			if (enlarged)
-			{
-				Broadcast(BuildFloor2ColorPacket(fc2));
-				Broadcast(BuildWall2ColorPacket(wc2));
-				if (_owner != null && _owner.CurMap != this)
-				{
-					_owner.Send(BuildFloor2ColorPacket(fc2));
-					_owner.Send(BuildWall2ColorPacket(wc2));
-				}
 			}
 			MarkDirty();
 			return true;
@@ -3178,15 +3144,11 @@ namespace Game.Code
 			}
 			ushort fc1;
 			ushort wc1;
-			ushort fc2;
-			ushort wc2;
 			bool enlarged;
 			lock (_tentLock)
 			{
 				fc1 = _floorcolor;
 				wc1 = _wallcolor;
-				fc2 = _floor2color;
-				wc2 = _wall2color;
 				enlarged = _enlarged;
 			}
 			t.Send(TentPackets.FloorColor(fc1));
@@ -3195,8 +3157,6 @@ namespace Game.Code
 			{
 				t.Send(BuildEnlargedPacket(3, 0));
 				t.Send(BuildEnlargedPacket(3, 1));
-				t.Send(BuildFloor2ColorPacket(fc2));
-				t.Send(BuildWall2ColorPacket(wc2));
 			}
 
 			t.Send(BuildFurnitureListPacket());

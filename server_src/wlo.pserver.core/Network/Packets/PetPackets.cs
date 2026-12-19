@@ -79,7 +79,7 @@ namespace Network.Packets
 			// Verified against aLogin.exe RECV AC 23,24 (0x006d9bda -> FUN_0082b908 -> FUN_0082a388, 28B total):
 			// [4]=23, [5]=24, [6]=petSlot, [7..8]=itemId(+4), [9]=damage(+6), [10..11]=0(+7,+8), [12..13]=socketId(+0xc),
 			// [14..21]=0(8B, +0x10..+0x14), [22]=equipForge(+0x18), [23]=bombId(+0x19), [24..25]=sewId(+0x1a),
-			// [26]=saddleEnhance(+0x1c, 0..80 for 34477), [27]=0(+0x1d)
+			// [26]=saddleEnhance(+0x1c, 0..200 for 34477), [27]=0(+0x1d)
 			bool isSaddle = IsEnhanceableSaddleItem(itemId);
 			byte equipForge = isSaddle ? (byte)0 : forge;
 			byte saddleEnhance = isSaddle ? forge : (byte)0;

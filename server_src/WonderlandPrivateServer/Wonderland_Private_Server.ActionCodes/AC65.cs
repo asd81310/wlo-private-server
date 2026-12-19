@@ -152,11 +152,6 @@ namespace Wonderland_Private_Server.ActionCodes
 						byte sizeLevel = (byte)(targetTent.Enlarged ? 3 : 1);
 						r.Send(targetTent.BuildEnlargedPacket(sizeLevel, 0));
 						r.Send(targetTent.BuildEnlargedPacket(sizeLevel, 1));
-						if (targetTent.Enlarged)
-						{
-							r.Send(targetTent.BuildFloor2ColorPacket(targetTent.Floor2Color));
-							r.Send(targetTent.BuildWall2ColorPacket(targetTent.Wall2Color));
-						}
 					}
 					SendUnlock(r);
 					break;

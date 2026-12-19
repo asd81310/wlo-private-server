@@ -3003,45 +3003,50 @@ static partial class Phase4Tests
 
 			// Amity 99: NOT active
 			pet.Amity = 99;
+			int baseFullAtk = pet.FullAtk;
+			int baseFullMatk = pet.FullMatk;
 			Assert(!EquipmentPassiveHelper.IsFriendshipBroochActive(pet),
 				"115b: Amity 99 does not activate Friendship Brooch");
-			Assert(BattleManager.GetEffectivePetAttackStat(pet, false) == pet.FullAtk &&
-				BattleManager.GetEffectivePetAttackStat(pet, true) == pet.FullMatk,
+			Assert(BattleManager.GetEffectivePetAttackStat(pet, false) == baseFullAtk &&
+				BattleManager.GetEffectivePetAttackStat(pet, true) == baseFullMatk,
 				"115b: Amity 99 keeps base FullAtk/FullMatk");
 
-			// Amity 100: active -> 2x ATK and 2x MATK for 25207 (友達胸針)
+			// Amity 100: active -> FullAtk/FullMatk reflect 2x directly, and BattleManager does NOT double-multiply
 			pet.Amity = 100;
 			Assert(EquipmentPassiveHelper.IsFriendshipBroochActive(pet) &&
 				EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 100,
 				"115c: Amity 100 activates 25207 Friendship Brooch (+100%)");
-			Assert(BattleManager.GetEffectivePetAttackStat(pet, false) == pet.FullAtk * 2 &&
-				BattleManager.GetEffectivePetAttackStat(pet, true) == pet.FullMatk * 2,
-				"115c: Amity 100 doubles both FullAtk and FullMatk");
+			Assert(pet.FullAtk == baseFullAtk * 2 && pet.FullMatk == baseFullMatk * 2,
+				"115c: Amity 100 doubles PetData.FullAtk and FullMatk directly on panel");
+			Assert(BattleManager.GetEffectivePetAttackStat(pet, false) == pet.FullAtk &&
+				BattleManager.GetEffectivePetAttackStat(pet, true) == pet.FullMatk,
+				"115c: BattleManager.GetEffectivePetAttackStat does not double-multiply brooch");
 
 			// Tiered brooches: 25799 (+10%), 25810 (+20%), 25821 (+30%), 25635 (+100% upgraded)
 			pet.SetEquip(6, 25799, 0);
 			pet.RecalcEquipBonuses(itemDat);
-			int atk10 = (int)(((long)pet.FullAtk * 110L + 50L) / 100L);
+			int atk10 = (int)(((long)(pet.RawAtk + pet.EquipAtk) * 110L + 50L) / 100L);
 			Assert(EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 10 &&
-				BattleManager.GetEffectivePetAttackStat(pet, false) == atk10,
-				"115c2: 25799 Cute Brooch grants +10% (not 2x)");
+				pet.FullAtk == atk10 && BattleManager.GetEffectivePetAttackStat(pet, false) == atk10,
+				"115c2: 25799 Cute Brooch grants +10% (not 2x, no double-multiply)");
 			pet.SetEquip(6, 25810, 0);
 			pet.RecalcEquipBonuses(itemDat);
-			int atk20 = (int)(((long)pet.FullAtk * 120L + 50L) / 100L);
+			int atk20 = (int)(((long)(pet.RawAtk + pet.EquipAtk) * 120L + 50L) / 100L);
 			Assert(EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 20 &&
-				BattleManager.GetEffectivePetAttackStat(pet, false) == atk20,
-				"115c3: 25810 Naughty Brooch grants +20% (not 2x)");
+				pet.FullAtk == atk20 && BattleManager.GetEffectivePetAttackStat(pet, false) == atk20,
+				"115c3: 25810 Naughty Brooch grants +20% (not 2x, no double-multiply)");
 			pet.SetEquip(6, 25821, 0);
 			pet.RecalcEquipBonuses(itemDat);
-			int atk30 = (int)(((long)pet.FullAtk * 130L + 50L) / 100L);
+			int atk30 = (int)(((long)(pet.RawAtk + pet.EquipAtk) * 130L + 50L) / 100L);
 			Assert(EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 30 &&
-				BattleManager.GetEffectivePetAttackStat(pet, false) == atk30,
-				"115c4: 25821 Kind Brooch grants +30% (not 2x)");
+				pet.FullAtk == atk30 && BattleManager.GetEffectivePetAttackStat(pet, false) == atk30,
+				"115c4: 25821 Kind Brooch grants +30% (not 2x, no double-multiply)");
 			pet.SetEquip(6, 25635, 0);
 			pet.RecalcEquipBonuses(itemDat);
+			int atk100 = (pet.RawAtk + pet.EquipAtk) * 2;
 			Assert(EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet) == 100 &&
-				BattleManager.GetEffectivePetAttackStat(pet, false) == pet.FullAtk * 2,
-				"115c5: 25635 Friendship Brooch+10 grants +100% (2x)");
+				pet.FullAtk == atk100 && BattleManager.GetEffectivePetAttackStat(pet, false) == atk100,
+				"115c5: 25635 Friendship Brooch+10 grants +100% (2x, no double-multiply)");
 			// Restore 25207 for battle damage measurement below
 			pet.SetEquip(6, 25207, 0);
 			pet.RecalcEquipBonuses(itemDat);

@@ -1497,5 +1497,198 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
-}
+	public static void T215_ProtocolSaddleAndBroochRegressions(Phase4Ctx c)
+	{
+		Console.WriteLine("[T215] S->C Protocol Fixes (Trade 25,20/23 & Tent 62,19/20), Saddle Linear Formula (+200 cap) & Brooch Panel/Forge (+30 HP/lv)");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		PhxItemDat itemDat = c.ItemDat;
 
+		for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+		p1.DismountPet(false);
+		p1.Inv.RemoveAll(true);
+		p2.Inv.RemoveAll(true);
+
+		try
+		{
+			// 215a. Saddle linear formula (+0, +20, +100, +200) & MaxSaddleForge == 200
+			Assert(Player.MaxSaddleForge == 200,
+				"215a MaxSaddleForge unified to 200 in Player");
+
+			PetData saddlePet = new PetData();
+			saddlePet.NpcID = 23001;
+			saddlePet.Name = "SaddleTestPet";
+			saddlePet.Level = 50;
+			saddlePet.Str = 100;
+			saddlePet.Con = 80;
+			saddlePet.Int = 90;
+			saddlePet.Wis = 70;
+			saddlePet.Agi = 60;
+			saddlePet.Amity = 60;
+			saddlePet.EnsureArrays();
+			saddlePet.FullRestore();
+
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25535, 0) == saddlePet.RawAtk / 3,
+				"215a 25535 +0 matches exact integer RawAtk/3");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25535, 20) == (int)Math.Round((double)saddlePet.RawAtk * (1.0 / 3.0 + 20.0 * 0.005)),
+				"215a 25535 +20 matches linear 1/3 + 10% formula");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25535, 100) == (int)Math.Round((double)saddlePet.RawAtk * (1.0 / 3.0 + 100.0 * 0.005)),
+				"215a 25535 +100 matches linear 1/3 + 50% formula");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25535, 200) == (int)Math.Round((double)saddlePet.RawAtk * (1.0 / 3.0 + 200.0 * 0.005)),
+				"215a 25535 +200 matches linear 1/3 + 100% formula");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25535, 250) == Player.ComputeSaddleBonusValue(saddlePet, 25535, 200),
+				"215a 25535 >200 clamps to 200");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25536, 20) == (int)Math.Round((double)saddlePet.RawMatk * (1.0 / 3.0 + 20.0 * 0.005)),
+				"215a 25536 +20 MATK formula");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25208, 20) == (int)Math.Round((double)saddlePet.RawSpd * (1.0 / 3.0 + 20.0 * 0.005)),
+				"215a 25208 +20 SPD formula");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25641, 20) == (int)Math.Round((double)saddlePet.RawHP * (1.0 / 3.0 + 20.0 * 0.005)),
+				"215a 25641 +20 HP formula");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25539, 20) == (int)Math.Round((double)saddlePet.RawDef * (1.0 / 5.0 + 20.0 * 0.005)),
+				"215a 25539 +20 DEF (1/5 + 10%) formula");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25625, 20) == (int)Math.Round((double)saddlePet.RawMdef * (1.0 / 5.0 + 20.0 * 0.005)),
+				"215a 25625 +20 MDEF (1/5 + 10%) formula");
+			Assert(Player.ComputeSaddleBonusValue(saddlePet, 25540, 20) == -(saddlePet.RawSpd / 3),
+				"215a 25540 remains fixed -(RawSpd / 3)");
+
+			int basePlayerAtk = p1.FullAtk;
+			saddlePet.EquipIds[5] = 25535;
+			saddlePet.EquipForges[5] = 20;
+			Assert(p1.AddPet(saddlePet, false), "215a Added saddle pet");
+			Assert(p1.MountPet(saddlePet.Slot, false), "215a Mounted saddle pet");
+			int expAtk20 = Player.ComputeSaddleBonusValue(saddlePet, 25535, 20);
+			Assert(p1.FullAtk == basePlayerAtk + expAtk20,
+				"215a Mounted player FullAtk synced to +20 saddle bonus (" + expAtk20 + ")");
+			saddlePet.EquipForges[5] = 100;
+			p1.RecalcMountedSaddleBonuses(false);
+			int expAtk100 = Player.ComputeSaddleBonusValue(saddlePet, 25535, 100);
+			Assert(p1.FullAtk == basePlayerAtk + expAtk100,
+				"215a Mounted player FullAtk synced to +100 saddle bonus (" + expAtk100 + ")");
+			p1.DismountPet(false);
+
+			// 215b. Brooches (25207/25799/25810/25821): Amity <100 vs 100, SendPetAllStats 41/43/210/215,
+			// AdjustPetAmity crossing 100 refresh, no combat double-multiply, +6 forge => FullHP +180
+			PetData broochPet = new PetData();
+			broochPet.NpcID = 14001;
+			broochPet.Name = "BroochTestPet";
+			broochPet.Level = 40;
+			broochPet.Str = 80;
+			broochPet.Con = 60;
+			broochPet.Int = 75;
+			broochPet.Wis = 50;
+			broochPet.Agi = 50;
+			broochPet.Amity = 99;
+			broochPet.EnsureArrays();
+			broochPet.RecalcEquipBonuses(itemDat);
+			broochPet.FullRestore();
+			int baseHp = broochPet.FullHP;
+			int baseAtk = broochPet.FullAtk;
+			int baseMatk = broochPet.FullMatk;
+
+			broochPet.SetEquip(6, 25207, 0);
+			broochPet.EquipForges[5] = 6;
+			broochPet.RecalcEquipBonuses(itemDat);
+			Assert(broochPet.FullHP == baseHp + 180,
+				"215b 25207 +6 forge increased FullHP by +180 (" + baseHp + " -> " + broochPet.FullHP + ")");
+			Assert(broochPet.FullAtk == baseAtk && broochPet.FullMatk == baseMatk,
+				"215b Amity 99 does not apply 25207 ATK/MATK multiplier");
+
+			// Damaged brooch (Damage=100) disables both +180 HP forge and ATK/MATK multiplier
+			broochPet.Amity = 100;
+			broochPet.EquipDamages[5] = 100;
+			broochPet.RecalcEquipBonuses(itemDat);
+			Assert(broochPet.FullHP == baseHp && broochPet.FullAtk == baseAtk && broochPet.FullMatk == baseMatk,
+				"215b Damaged brooch (Damage=100) grants zero HP forge and zero ATK/MATK multiplier");
+
+			// Intact brooch at Amity 100: panel stats & SendPetAllStats & no combat double-multiply
+			broochPet.EquipDamages[5] = 0;
+			broochPet.RecalcEquipBonuses(itemDat);
+			Assert(broochPet.FullHP == baseHp + 180,
+				"215b Restored intact 25207 +6 gives FullHP +180");
+			Assert(broochPet.FullAtk == baseAtk * 2 && broochPet.FullMatk == baseMatk * 2,
+				"215b Intact 25207 at Amity 100 doubles FullAtk and FullMatk");
+			Assert(BattleManager.GetEffectivePetAttackStat(broochPet, false) == broochPet.FullAtk &&
+				BattleManager.GetEffectivePetAttackStat(broochPet, true) == broochPet.FullMatk,
+				"215b BattleManager.GetEffectivePetAttackStat matches FullAtk/FullMatk without double-multiply");
+
+			// Tiered brooches (25799 +10%, 25810 +20%, 25821 +30%) +6 forge HP check
+			ushort[] tierIds = new ushort[] { 25799, 25810, 25821 };
+			int[] tierPcts = new int[] { 10, 20, 30 };
+			for (int ti = 0; ti < tierIds.Length; ti++)
+			{
+				broochPet.SetEquip(6, tierIds[ti], 0);
+				broochPet.EquipForges[5] = 6;
+				broochPet.RecalcEquipBonuses(itemDat);
+				int expAtk = (int)(((long)(broochPet.RawAtk + broochPet.EquipAtk) * (100L + (long)tierPcts[ti]) + 50L) / 100L);
+				int expMatk = (int)(((long)(broochPet.RawMatk + broochPet.EquipMatk) * (100L + (long)tierPcts[ti]) + 50L) / 100L);
+				Assert(broochPet.FullHP == baseHp + 180 && broochPet.FullAtk == expAtk && broochPet.FullMatk == expMatk,
+					"215b Brooch " + tierIds[ti] + " +6 at Amity 100 grants HP+180 and +" + tierPcts[ti] + "% ATK/MATK");
+				Assert(BattleManager.GetEffectivePetAttackStat(broochPet, false) == expAtk &&
+					BattleManager.GetEffectivePetAttackStat(broochPet, true) == expMatk,
+					"215b Brooch " + tierIds[ti] + " does not double-multiply in BattleManager");
+			}
+
+			// SendPetAllStats & AdjustPetAmity crossing 100 threshold refresh
+			broochPet.SetEquip(6, 25207, 0);
+			broochPet.EquipForges[5] = 0;
+			broochPet.Amity = 99;
+			broochPet.RecalcEquipBonuses(itemDat);
+			Assert(p1.AddPet(broochPet, false), "215b Added brooch pet to player");
+			DrainOutgoingPackets(p1);
+			Assert(p1.AdjustPetAmity(broochPet.NpcID, 1), "215b AdjustPetAmity 99->100 succeeded");
+			List<byte[]> upPkts = DrainOutgoingPackets(p1);
+			Assert(HasPetStatPacket(upPkts, broochPet.Slot, 41, (uint)broochPet.FullAtk, 0) &&
+				HasPetStatPacket(upPkts, broochPet.Slot, 210, (uint)(broochPet.FullAtk - broochPet.RawAtk), 0) &&
+				HasPetStatPacket(upPkts, broochPet.Slot, 43, (uint)broochPet.FullMatk, 0) &&
+				HasPetStatPacket(upPkts, broochPet.Slot, 215, (uint)(broochPet.FullMatk - broochPet.RawMatk), 0),
+				"215b AdjustPetAmity 99->100 refreshed statId 41/210/43/215 with brooch bonus");
+
+			Assert(p1.AdjustPetAmity(broochPet.NpcID, -1), "215b AdjustPetAmity 100->99 succeeded");
+			List<byte[]> dnPkts = DrainOutgoingPackets(p1);
+			Assert(HasPetStatPacket(dnPkts, broochPet.Slot, 41, (uint)broochPet.FullAtk, 0) &&
+				HasPetStatPacket(dnPkts, broochPet.Slot, 210, (uint)(broochPet.FullAtk - broochPet.RawAtk), 0),
+				"215b AdjustPetAmity 100->99 refreshed statId 41/210 back to base");
+
+			// 215c. TradeManager.SetOfferItem & SetOfferGold must NOT emit mis-sent AC 25,23 / AC 25,20
+			p1.SetGold(500);
+			p2.SetGold(100);
+			p1.Inv.AddItem(41001, 2);
+			byte offerSlot = 0;
+			Assert(p1.Inv.ContainsItem(41001, out offerSlot), "215c p1 has 41001");
+			string trMsg;
+			Assert(TradeManager.RequestTrade(p1, p2, out trMsg), "215c RequestTrade");
+			Assert(TradeManager.AcceptTrade(p2, p1.CharID, out trMsg), "215c AcceptTrade");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			Assert(TradeManager.SetOfferItem(p1, offerSlot, 1, out trMsg), "215c SetOfferItem");
+			Assert(TradeManager.SetOfferGold(p1, 100, out trMsg), "215c SetOfferGold");
+			List<byte[]> trP1 = DrainOutgoingPackets(p1);
+			List<byte[]> trP2 = DrainOutgoingPackets(p2);
+			Assert(!trP1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 25 && (b[5] == 20 || b[5] == 23); }) &&
+				!trP2.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 25 && (b[5] == 20 || b[5] == 23); }),
+				"215c SetOfferItem/SetOfferGold emitted zero mis-sent AC 25,20 or AC 25,23 packets");
+			TradeManager.CancelTrade(p1);
+
+			// 215d. Tent SetFloor2Color / SetWall2Color must NOT emit dead AC 62,19 / AC 62,20
+			p1.Tent.SetEnlarged(true);
+			DrainOutgoingPackets(p1);
+			p1.Tent.SetFloor2Color(39120);
+			p1.Tent.SetWall2Color(39125);
+			List<byte[]> tentPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Tent.Floor2Color == 39120 && p1.Tent.Wall2Color == 39125,
+				"215d Tent 2F color fields still updated");
+			Assert(!tentPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && (b[5] == 19 || b[5] == 20); }),
+				"215d Tent emitted zero dead AC 62,19 or AC 62,20 packets");
+		}
+		finally
+		{
+			TradeManager.CancelTrade(p1);
+			p1.DismountPet(false);
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			p1.Inv.RemoveAll(true);
+			p2.Inv.RemoveAll(true);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+}

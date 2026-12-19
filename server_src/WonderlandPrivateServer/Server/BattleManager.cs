@@ -2837,13 +2837,6 @@ namespace Server
 			public double SpDrainWeaponRatio;
 		}
 
-		private static int ApplyBroochBonusSafe(int val, int bonusPct)
-		{
-			if (val <= 0 || bonusPct <= 0) return val;
-			long scaled = ((long)val * (100L + (long)bonusPct) + 50L) / 100L;
-			return (scaled > (long)int.MaxValue) ? int.MaxValue : (int)scaled;
-		}
-
 		public static bool IsControlStatus(BattleStatusType st)
 		{
 			return st == BattleStatusType.Freeze ||
@@ -2857,9 +2850,9 @@ namespace Server
 		public static int GetEffectivePetAttackStat(PetData pet, bool isMagic)
 		{
 			if (pet == null) return 0;
-			int baseStat = isMagic ? pet.FullMatk : pet.FullAtk;
-			int bonusPct = EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet);
-			return (bonusPct > 0) ? ApplyBroochBonusSafe(baseStat, bonusPct) : baseStat;
+			// PetData.FullAtk / FullMatk already include the active Friendship Brooch multiplier (Amity >= 100);
+			// do NOT multiply a second time here.
+			return isMagic ? pet.FullMatk : pet.FullAtk;
 		}
 
 		private static AttackEquipPassives ResolvePlayerAttackPassives(Player p)
@@ -3279,8 +3272,9 @@ namespace Server
 				ushort animSkill = (skillId == 0) ? ResolvePetBasicAttackSkill(pet) : skillId;
 				int petSkillLv = GetPetSkillLevel(pet, skillId);
 				AttackEquipPassives petEp = ResolvePetAttackPassives(pet);
-				int effPetAtk = (petEp.FriendshipBroochBonusPct > 0) ? ApplyBroochBonusSafe(pet.FullAtk, petEp.FriendshipBroochBonusPct) : pet.FullAtk;
-				int effPetMatk = (petEp.FriendshipBroochBonusPct > 0) ? ApplyBroochBonusSafe(pet.FullMatk, petEp.FriendshipBroochBonusPct) : pet.FullMatk;
+				// PetData.FullAtk / FullMatk already include Friendship Brooch bonus; avoid double-multiplying.
+				int effPetAtk = pet.FullAtk;
+				int effPetMatk = pet.FullMatk;
 				string petLogTag = (petEp.FriendshipBroochBonusPct > 0) ? ("Pet " + pet.NpcID + "[Brooch+" + petEp.FriendshipBroochBonusPct + "%]") : ("Pet " + pet.NpcID);
 				part.PetStatus.ClearInvisible();
 				ushort petWeaponId = GetPetWeaponItemId(pet);
@@ -6730,8 +6724,9 @@ namespace Server
 			}
 			part.PetStatus.ClearInvisible();
 			AttackEquipPassives petEp = ResolvePetAttackPassives(pet);
-			int effPetAtk = (petEp.FriendshipBroochBonusPct > 0) ? ApplyBroochBonusSafe(pet.FullAtk, petEp.FriendshipBroochBonusPct) : pet.FullAtk;
-			int effPetMatk = (petEp.FriendshipBroochBonusPct > 0) ? ApplyBroochBonusSafe(pet.FullMatk, petEp.FriendshipBroochBonusPct) : pet.FullMatk;
+			// PetData.FullAtk / FullMatk already include Friendship Brooch bonus; avoid double-multiplying.
+			int effPetAtk = pet.FullAtk;
+			int effPetMatk = pet.FullMatk;
 			string petLogTag = (petEp.FriendshipBroochBonusPct > 0) ? ("Pet " + pet.NpcID + "[Brooch+" + petEp.FriendshipBroochBonusPct + "%]") : ("Pet " + pet.NpcID);
 			ushort petWeaponId = GetPetWeaponItemId(pet);
 			double petAtkMult = GetParticipantAtkBuffMultiplierCore(part, true, sk, animSkill, petWeaponId) * (1.0 + petEp.WeaponTypeBonus) * (1.0 + petEp.SetDamageBonus);

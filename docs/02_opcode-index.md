@@ -87,6 +87,8 @@
 | S→C | `1` | `0x006dcea1` → `FUN_007ba790` | `"bbD", 25, 1, partnerCharId` | 開啟交易視窗（顯示對方名稱，雙方皆須收到） |
 | S→C | `2` | `0x006dceb5` → `FUN_007ba848` | `"bbb", 25, 2, statusCode` | 關閉交易視窗並顯示結果（`3`=取消交易、`4`=雙方交易完成、`6`=金錢不足、`7`=物品過多、`8`=戰鬥中） |
 | S→C | `3` | `0x006dcec9` → `FUN_007bacc4` | `25, 3, gold(4), [30B item block]...` | 同步對方鎖定內容（每筆道具 30B：`itemId(2), qty(1), damage(1), 26B zeros`；`FUN_007bacc4` 以 `(len-5)/29` 計數但每輪呼叫 `FUN_00504f14` 讀 30B） |
+| S→C | `20` | `0x006dd052` → `RE_007447dc` | `25, 20, ...`（6B 固定） | **寵物狀態通知（非交易預覽封包）** — `TradeManager.SetOfferGold` 嚴禁誤發 |
+| S→C | `23` | `0x006dd08e` → `RE_00744a70` | `25, 23, ...`（9B 固定） | **贈物聊天通知（非交易預覽封包）** — `TradeManager.SetOfferItem` 嚴禁誤發 |
 
 ### `AC = 23` 丟棄、地上撿取與煉金／鑲嵌／鍛造（Client SEND `0x006bc093` / RECV `0x006d960e`）
 - **C→S `sub = 3`**（`0x006bc497`）：`23, 3, slot(1), qty(1), flag(1)` — 拖出背包丟棄物品（多格道具需先透過 `Inv[slot].Parent` 還原主格）。
@@ -126,7 +128,7 @@
 - **C→S `sub = 125` (`0x7D`, `SEND 0x006c2037` / `RE_006020f8`, `34270 空間膠囊` 收納交通工具)**：`23, 125, capsuleSlot(1), vehicleSlot(1)` — 客戶端雙擊 `34270` 開窗（`FUN_00601c7c`，不發封包）並拖入非膠囊載具（`FUN_00601d44` 檢 `Item.dat` `Type==39` 且 `offset 425 != 0`）後按確認發送；`AC23.RecvCapsuleVehicle` 轉交 `MallBoxHelper.TryCapsuleVehicle`，依 `TrafficDatLoader.GetCapsuleForVehicle`（彙整 `Item.dat` offset `425`、17 種經典載具膠囊 `48019..48042` 與 `TrafficSetting.txt`）將多格載具（如 `48007 機車`）濃縮為對應 1×1 載具膠囊（如 `48025 機車膠囊`）並保留耐久 `Damage`（S→C 走標準 `23,9`／`23,6`／`23,15`，`RECV AC23[125]` 為 no-op）。
 - **C→S `sub = 126` / `130`**（潛能藥丸 `34269/34289/34350/34351`，其中 `34351 潛能還原丸` 介面確認送 `sub = 130`）：`23, 126|130, slot(1), target(1)` — `AC23.RecvUsePotentialPill` 轉交 `MallBoxHelper.TryUsePotentialPill`，依 `aLogin.exe` `0x008a2834` 潛能累加表（`0,1,2,3,4,6,9,13,18,24,31,39,48`）直接加減主角或夥伴五維基礎屬性（`Str/Con/Int/Wis/Agi`），並回覆 `AC 8, 1`（或夥伴 `SendPetAllStats`）+ **`AC 23, 213`（`23, 213, 1, target, newPotential`）** + `AC 23, 15`。
 - **C→S `sub = 135` (`0x87`, `SEND 0x006c2e93`, 21 種夥伴轉生丹 `byte[47]=0x98/0xad`)**：`23, 135, bagSlot(1), qty(1), petSlot(1), extra(1)` — `FUN_007cbef8` 鎖定格位 `0x1f` 後送出；`AC23.RecvCompanionRebirthPill` 轉交 `MallBoxHelper.TryUseFunctionalItem` 並一律回送 **S→C `AC 23, 211, 10`（`0xD3, 0x0A`, `FUN_00601734`）** 解除客戶端背包格位鎖。
-- **C→S `sub = 136` (`0x88`, `SEND 0x006c2ff5`, `34477 馬鞍強化丸` `special_status=153 / 0x99`)**：`23, 136, bagSlot(1), petSlot(1)` — 玩家開啟寵物裝備分頁（`[0x008b4f10]+0x210 != 0`）並雙擊背包內 `34477` 時由 `0x00746836..0x0074692c` 送出（無格位鎖）；客戶端先以 `FUN_007e9abc` 驗證寵物 `equips[6]`（`pet+0x7c`）為可強化馬鞍（允許 `25208` 敏捷、`25535` 猛擊、`25536` 睿智、`25539` 防禦、`25625` 魔防、`25641` 體力；拒絕 `25214` 舒適與 `25540` 降敏）且 `[saddle+0x1c] < 0x50 (80)`。伺服端扣 1 顆 `34477`（`23, 9`）、遞增 `pet.EquipForges[5]`（上限 `80`）、存檔 `SavePetsNow()`、回送 `SendPetEquipList(pet)`（`AC 23, 24` 即時更新客戶端 `saddle+0x1c` 強化值）、若騎乘中重算 `RecalcMountedSaddleBonuses(true)`、並送 `AC 23, 15` 播音解鎖。
+- **C→S `sub = 136` (`0x88`, `SEND 0x006c2ff5`, `34477 馬鞍強化丸` `special_status=153 / 0x99`)**：`23, 136, bagSlot(1), petSlot(1)` — 玩家開啟寵物裝備分頁（`[0x008b4f10]+0x210 != 0`）並雙擊背包內 `34477` 時由 `0x00746836..0x0074692c` 送出（無格位鎖）；客戶端先以 `FUN_007e9abc` 驗證寵物 `equips[6]`（`pet+0x7c`）為可強化馬鞍（允許 `25208` 敏捷、`25535` 猛擊、`25536` 睿智、`25539` 防禦、`25625` 魔防、`25641` 體力；拒絕 `25214` 舒適與 `25540` 降敏）（客戶端內建檢查 `[saddle+0x1c] < 0x50 (80)`，道具說明與伺服端上限統一為 `200`）。伺服端扣 1 顆 `34477`（`23, 9`）、遞增 `pet.EquipForges[5]`（上限 `200`）、存檔 `SavePetsNow()`、回送 `SendPetEquipList(pet)`（`AC 23, 24` 即時更新客戶端 `saddle+0x1c` 強化值）、若騎乘中重算 `RecalcMountedSaddleBonuses(true)`、並送 `AC 23, 15` 播音解鎖。
 - **C→S `sub = 137` (`0x89`, `SEND 0x006c30df`, `34556 輕便膠囊`)**：`23, 137, capsuleSlot(1), furnSlot(1)` — `AC23.RecvCapsuleFurniture` → `MallBoxHelper.TryCapsuleFurniture`（依 `Item.dat` offset `425` 收納或安全解鎖 `AC 23,15`）。
 - **S→C `sub = 213`**（`0x006dc80e` → `FUN_005d8c04`）：`"bbbbb", 23, 213, 1, target(0=主角/1..4=寵物格), newPotential(0..12)` — 立即更新客戶端 `actor + 0x1f9a` 潛能等級、刷新潛能視窗（`FUN_005dad04`）並播放成功（`sound\SEB0300.wav`）或失敗（`sound\wav0152.wav`）音效。
 - **S→C `sub = 2`**（`0x006d99a0` → `FUN_007ca9d4`）：`"bbWb", 23, 2, clickId(2), 1` — 隱藏／移除地圖上的地上撿取物 `clickId`（注意是 `clickId` 而非 `itemId`）。
@@ -257,7 +259,7 @@
   - **`eve.Emg` 勝負分支條件**：同事件內具 `dp=9, d1=M`（`M ∈ 1..5`）時，`(w0 == M, w1 == 0, w2 == 0, w3 = op | (target << 8))` 為小遊戲結果條件（`M == 1` 須限縮於分支 `Head` 即 `Conditions[0]`，避免誤傷 `Conditions[1..]` 之背包空格檢查 `[1,0,0,5]`/`[1,0,0,2]`；`M ∈ 2..5` 可出現於 `Head` 或後續條件如 `60005 ev=37 SUB#16+17`、`11175 ev=3 SUB#13+15`）；一般點擊／未完成小遊戲前必須跳過這些結果分支，僅於 `OnMiniGameResult`（含其觸發之 `ChainBranch`）以 `CompareOp(result, op, target)`（`op == 0` 視為 `result == 0`）求值。
 - **遊樂場機台（Map `11094` / 商城遊戲屋，`dp=9, d1=6..22`）**：Server 發 `S→C 57, 1, type(1), param(2), flag(1)`（`FUN_007b07b0`）；關閉時 Client 發 `C→S 57, 1, 0`（或 `57, 2`）→ Server 回 `S→C 57, 2` 與 `S→C 20, 8`。
 - **通用防呆與餘額同步**：發放任何獎品前均驗證 `ItemDatLoader.Get(itemId)`（不存在則安全回退至 `32162` 披薩），並先檢查 `CanAddBatch` 滿包防呆、戰鬥中／交易中攔截；`payMode=0` 正規化為 `1`，`payMode=1` 扣點後同步發送 `AC 75, 3` 與 `AC 75, 9`，`payMode=2` 支援扣 `34007 遊樂代幣`／`34008 歡樂代幣`／`34157 遊樂場代幣` 並同步發送 `AC 23, 9`。
-- **`AC 71` 完整跳表對照（RECV `0x006e1af2` / SEND `0x006cdc4d`，`idx = sub - 6` 對應 `sub = 6..22`）**：
+- **`AC 71` 完整跳表對照（RECV `0x006e1af2` / SEND `0x006cdc4d`，`idx = sub - 6` 即 `-0x6` 偏移，對應 `sub = 6..22`；無 `sub = 0..5`）**：
 
 | `sub` | `idx` | `AC57` 視窗指標 / 機台 | Client RECV (`S→C`) | Client SEND (`C→S`) | Wire Format 與伺服端狀態 |
 | :-: | :-: | :--- | :---: | :---: | :--- |

@@ -5738,9 +5738,22 @@ static partial class Phase4Tests
 					"210c Non-enhanceable saddle " + nonEnhanceable[i] + " rejected without consuming 34477 and emitted AC 23,15");
 			}
 
-			// 3. Cap +80 guard: blocked without consuming pill, stays at 80, emits AC 23,15
+			// 3. Cap +200 guard: +80->+81 now succeeds, while +200 is blocked without consuming pill and emits AC 23,15
 			pet.EquipIds[5] = 25535;
 			pet.EquipForges[5] = 80;
+			p1.Inv.AddItem((ushort)34477, 1); // keep 1 pill remaining after +80->+81 for downstream steps
+			pillSlot = FindSlot(p1, 34477);
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp81 = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 136, pillSlot, pet.Slot });
+				rp81.Unpack8();
+				ac23.ProcessPkt(p1, rp81);
+			}
+			List<byte[]> out81 = DrainOutgoingPackets(p1);
+			Assert(CountItem(p1, 34477) == 1 && pet.EquipForges[5] == 81 && HasAC23Unlock15(out81),
+				"210d Saddle enhanced cleanly past old +80 cap (80->81) and emitted AC 23,15");
+
+			pet.EquipForges[5] = 200;
 			pillSlot = FindSlot(p1, 34477);
 			DrainOutgoingPackets(p1);
 			{
@@ -5749,8 +5762,8 @@ static partial class Phase4Tests
 				ac23.ProcessPkt(p1, rpCap);
 			}
 			List<byte[]> outCap = DrainOutgoingPackets(p1);
-			Assert(CountItem(p1, 34477) == 1 && pet.EquipForges[5] == 80 && HasAC23Unlock15(outCap),
-				"210d Saddle at cap +80 blocked without consuming 34477 and emitted AC 23,15");
+			Assert(CountItem(p1, 34477) == 1 && pet.EquipForges[5] == 200 && HasAC23Unlock15(outCap),
+				"210d Saddle at cap +200 blocked without consuming 34477 and emitted AC 23,15");
 
 			// 4. In-battle guard: blocked without consuming pill, emits AC 23,15
 			pet.EquipForges[5] = 5;

@@ -311,13 +311,18 @@ namespace Game
 						}
 					}
 
-					// Forge passive bonuses (182: MaxHP +2/forge cap 200; 172: SPD +1/2forge cap 50; 184: non-zero native stats +1/2forge cap 50)
+					// Forge passive bonuses (136: Friendship/Cute/Naughty/Kind Brooch MaxHP +30/forge when undamaged;
+					// 182: MaxHP +2/forge cap 200; 172: SPD +1/2forge cap 50; 184: non-zero native stats +1/2forge cap 50)
 					if (forge > 0)
 					{
 						byte spStatus = itemDat.GetSpecialStatus(iid);
 						if (spStatus == 0 && Game.Code.Item.SpecialStatusResolver != null)
 						{
 							spStatus = Game.Code.Item.SpecialStatusResolver(iid);
+						}
+						if (GetEquipDamage(i) < 100 && GetFriendshipBroochItemBonusPct(iid, spStatus) > 0)
+						{
+							hp += (long)forge * 30L;
 						}
 						if (spStatus == 182)
 						{
@@ -510,9 +515,47 @@ namespace Game
 			get { return ClampStatInt((long)RawSP + (long)EquipMaxSP, 10); }
 		}
 
+		public static int GetFriendshipBroochItemBonusPct(ushort itemId, byte specialStatus)
+		{
+			if (itemId == 0) return 0;
+			if (itemId >= 25821 && itemId <= 25831) return 30;
+			if (itemId >= 25810 && itemId <= 25820) return 20;
+			if (itemId >= 25799 && itemId <= 25809) return 10;
+			if (itemId == 25207 || itemId == 25635) return 100;
+			if (specialStatus == 136) return 100;
+			return 0;
+		}
+
+		public int GetFriendshipBroochBonusPct()
+		{
+			if (Amity < 100 || EquipIds == null) return 0;
+			int bestPct = 0;
+			int len = Math.Min(EquipSlotCount, EquipIds.Length);
+			for (int i = 0; i < len; i++)
+			{
+				ushort iid = EquipIds[i];
+				if (iid == 0 || GetEquipDamage(i) >= 100) continue;
+				byte spStatus = (Game.Code.Item.SpecialStatusResolver != null)
+					? Game.Code.Item.SpecialStatusResolver(iid)
+					: (byte)0;
+				int pct = GetFriendshipBroochItemBonusPct(iid, spStatus);
+				if (pct > bestPct) bestPct = pct;
+			}
+			return bestPct;
+		}
+
 		public int FullAtk
 		{
-			get { return ClampStatInt((long)RawAtk + (long)EquipAtk, 5); }
+			get
+			{
+				int baseFull = ClampStatInt((long)RawAtk + (long)EquipAtk, 5);
+				int broochPct = GetFriendshipBroochBonusPct();
+				if (broochPct > 0)
+				{
+					return ClampStatInt(((long)baseFull * (100L + (long)broochPct) + 50L) / 100L, 5);
+				}
+				return baseFull;
+			}
 		}
 
 		public int FullDef
@@ -522,7 +565,16 @@ namespace Game
 
 		public int FullMatk
 		{
-			get { return ClampStatInt((long)RawMatk + (long)EquipMatk, 5); }
+			get
+			{
+				int baseFull = ClampStatInt((long)RawMatk + (long)EquipMatk, 5);
+				int broochPct = GetFriendshipBroochBonusPct();
+				if (broochPct > 0)
+				{
+					return ClampStatInt(((long)baseFull * (100L + (long)broochPct) + 50L) / 100L, 5);
+				}
+				return baseFull;
+			}
 		}
 
 		public int FullMdef

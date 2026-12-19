@@ -433,8 +433,6 @@ namespace Server
 				msg = "道具參數無效";
 				return false;
 			}
-			ushort offeredItemId = 0;
-			Player otherPlayer = null;
 			lock (_sync)
 			{
 				TradeSession sess;
@@ -488,18 +486,6 @@ namespace Server
 				entry.ItemID = inv.ItemID;
 				entry.Qty = qty;
 				mine.Items.Add(entry);
-				offeredItemId = inv.ItemID;
-				otherPlayer = other.Player;
-			}
-
-			if (otherPlayer != null && !otherPlayer.isDisconnected())
-			{
-				SendPacket sync = new SendPacket(17652);
-				sync.Pack8(25);
-				sync.Pack8(23);
-				sync.Pack16(offeredItemId);
-				sync.Pack8(qty);
-				otherPlayer.Send(sync);
 			}
 			msg = "已放入交易物品";
 			return true;
@@ -568,7 +554,6 @@ namespace Server
 				msg = "玩家無效";
 				return false;
 			}
-			Player otherPlayer = null;
 			lock (_sync)
 			{
 				TradeSession sess;
@@ -599,15 +584,6 @@ namespace Server
 					return false;
 				}
 				mine.Gold = gold;
-				otherPlayer = other.Player;
-			}
-			if (otherPlayer != null && !otherPlayer.isDisconnected())
-			{
-				SendPacket sync = new SendPacket(17652);
-				sync.Pack8(25);
-				sync.Pack8(20);
-				sync.Pack32(gold);
-				otherPlayer.Send(sync);
 			}
 			msg = "已設定交易金幣: " + gold;
 			return true;

@@ -982,7 +982,18 @@ namespace DataFiles
 		public static int GetPetFriendshipBroochBonusPct(PetData pet)
 		{
 			if (pet == null || pet.Amity < 100) return 0;
-			return GetFriendshipBroochBonusPct(CollectPetEquipIds(pet));
+			int bestPct = pet.GetFriendshipBroochBonusPct();
+			for (int i = 0; i < 6; i++)
+			{
+				ushort iid = pet.GetEquipId(i);
+				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
+				ParsedPassive p = GetParsed(iid);
+				if (p != null && p.IsFriendshipBrooch && p.FriendshipBroochBonusPct > bestPct)
+				{
+					bestPct = p.FriendshipBroochBonusPct;
+				}
+			}
+			return bestPct;
 		}
 
 		public static bool HasFriendshipBrooch(ushort[] equipIds)
