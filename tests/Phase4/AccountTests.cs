@@ -51,6 +51,10 @@ static partial class Phase4Tests
 				uint badUid = 0u;
 				string[] badData = null;
 				Assert(!udb.GetUserData(testAcc, "wrongpw1", out badUid, out badData), "Existing account rejected wrong password");
+				Assert(!udb.GetUserData(testAcc.ToUpperInvariant(), "wrongpw2", out badUid, out badData), "Uppercase duplicate rejected wrong password");
+				DataTable dupCheck = udb.GetDataTable("SELECT COUNT(*) AS cnt FROM user WHERE LOWER(username) = '" + testAcc + "';");
+				Assert(dupCheck != null && dupCheck.Rows.Count == 1 && Convert.ToInt32(dupCheck.Rows[0]["cnt"]) == 1,
+					"Duplicate account creation blocked (exactly 1 row in user)");
 				uint reUid = 0u;
 				string[] reData = null;
 				Assert(udb.GetUserData(testAcc, "pass1234", out reUid, out reData) && reUid == regUid,

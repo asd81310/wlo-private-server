@@ -48,6 +48,10 @@ namespace Server
 				pet.EquipIds[defSlot - 1] = defEquipId;
 				pet.EquipDamages[defSlot - 1] = 0;
 				RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
+				if (pet.CurHP <= 0) pet.CurHP = Math.Max(1, pet.FullHP / 4);
+				if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
+				if (pet.CurSP < 0) pet.CurSP = 0;
+				if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
 			}
 
 			pet.CurHP = pet.FullHP;
@@ -327,6 +331,10 @@ namespace Server
 					}
 				}
 				RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
+				if (pet.CurHP <= 0) pet.CurHP = Math.Max(1, pet.FullHP / 4);
+				if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
+				if (pet.CurSP < 0) pet.CurSP = 0;
+				if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
 			}
 		}
 

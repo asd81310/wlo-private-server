@@ -1261,10 +1261,11 @@ namespace Game
 					if (pet.Level > PetData.MaxLevel) pet.Level = PetData.MaxLevel;
 					pet.ClampAmity();
 					if (pet.TotalExp < 0L) pet.TotalExp = 0L;
+					// Do not upper-clamp CurHP/CurSP here: LoadPets runs before PetHelper.HydrateLoadedPets
+					// recalculates EquipMaxHP/EquipMaxSP, so clamping against unequipped RawHP/RawSP would
+					// chop equipped pets' HP/SP on every login. HydrateLoadedPets clamps after RecalcEquipBonuses.
 					if (pet.CurHP <= 0) pet.CurHP = Math.Max(1, pet.FullHP / 4);
-					if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
 					if (pet.CurSP < 0) pet.CurSP = 0;
-					if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
 					_pets[s - 1] = pet;
 					if (pet.IsActive && _activePetSlot == 0)
 					{

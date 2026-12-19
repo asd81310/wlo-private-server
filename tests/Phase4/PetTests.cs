@@ -1679,6 +1679,26 @@ static partial class Phase4Tests
 				"215d Tent 2F color fields still updated");
 			Assert(!tentPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && (b[5] == 19 || b[5] == 20); }),
 				"215d Tent emitted zero dead AC 62,19 or AC 62,20 packets");
+
+			// 215e. Pet login LoadPets + HydrateLoadedPets must preserve equipped CurHP (not chop to RawHP)
+			PetData hpPet = new PetData();
+			hpPet.NpcID = 14162;
+			hpPet.Name = "LoginHpPet";
+			hpPet.Level = 30;
+			hpPet.Str = 60;
+			hpPet.Con = 60;
+			hpPet.Int = 50;
+			hpPet.Wis = 50;
+			hpPet.Agi = 50;
+			hpPet.EnsureArrays();
+			hpPet.SetEquip(6, 25207, 0, 6, 0, 0, 0); // +6 brooch => +180 MaxHP
+			int rawHpBefore = hpPet.RawHP;
+			hpPet.CurHP = rawHpBefore + 180;
+			p1.LoadPets(new PetData[] { hpPet });
+			PetHelper.HydrateLoadedPets(p1);
+			PetData hydratedHpPet = p1.GetPet(1);
+			Assert(hydratedHpPet != null && hydratedHpPet.FullHP == rawHpBefore + 180 && hydratedHpPet.CurHP == rawHpBefore + 180,
+				"215e LoadPets + HydrateLoadedPets preserved equipped CurHP (" + (hydratedHpPet != null ? hydratedHpPet.CurHP : -1) + "/" + (rawHpBefore + 180) + ")");
 		}
 		finally
 		{

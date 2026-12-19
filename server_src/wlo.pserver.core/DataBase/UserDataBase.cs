@@ -92,7 +92,12 @@ namespace DataBase
 		{
 			userID = 0u;
 			userData = null;
-			if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
+			if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(pass))
+			{
+				return false;
+			}
+			string normUser = user.Trim().ToLowerInvariant();
+			if (normUser.Length == 0)
 			{
 				return false;
 			}
@@ -100,7 +105,7 @@ namespace DataBase
 			DataTable dataTable;
 			lock (mylock)
 			{
-				dataTable = GetDataTable("SELECT * FROM " + TableName + " WHERE " + Username_Ref + " = @id", new DbParam("@id", user));
+				dataTable = GetDataTable("SELECT * FROM " + TableName + " WHERE LOWER(" + Username_Ref + ") = @id", new DbParam("@id", normUser));
 				if ((dataTable == null || dataTable.Rows.Count == 0) && PassVerification == VerifyPassType.None)
 				{
 					try
@@ -109,11 +114,11 @@ namespace DataBase
 							"INSERT INTO {0} ({1}, {2}, {3}, {4}, {5}, {6}) VALUES (@u, @p, '0', @del, 0, 0);",
 							TableName, Username_Ref, Password_Ref, IM_Ref, Char_Delete_Code_Ref, CharacterID1_Ref, CharacterID2_Ref);
 						ExecuteNonQuery(sqlIns,
-							new DbParam("@u", user),
+							new DbParam("@u", normUser),
 							new DbParam("@p", pass),
 							new DbParam("@del", pass));
-						dataTable = GetDataTable("SELECT * FROM " + TableName + " WHERE " + Username_Ref + " = @id", new DbParam("@id", user));
-						DebugSystem.Write(DebugItemType.Info_Heavy, "Auto-registered new account '{0}'", DebugItemType.Info_Heavy, user);
+						dataTable = GetDataTable("SELECT * FROM " + TableName + " WHERE LOWER(" + Username_Ref + ") = @id", new DbParam("@id", normUser));
+						DebugSystem.Write(DebugItemType.Info_Heavy, "Auto-registered new account '{0}'", DebugItemType.Info_Heavy, normUser);
 					}
 					catch (Exception ex)
 					{
