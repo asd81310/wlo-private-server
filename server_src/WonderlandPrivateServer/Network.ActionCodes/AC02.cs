@@ -367,6 +367,53 @@ namespace Network.ActionCodes
 					}
 					break;
 				}
+				case ":sort":
+				case ":整理":
+				{
+					if (p.Inv == null)
+					{
+						SendLocalNotice(p, "[整理] 背包尚未就緒");
+						break;
+					}
+					if (p.IsInActiveBattle() || (p.CharID > 0 && Server.BattleManager.IsInBattle(p.CharID)))
+					{
+						SendLocalNotice(p, "[整理] 戰鬥中無法整理道具欄");
+						break;
+					}
+					if (p.IsInActiveTrade() || (p.CharID > 0 && Server.TradeManager.IsInTrade(p.CharID)))
+					{
+						SendLocalNotice(p, "[整理] 交易中無法整理道具欄");
+						break;
+					}
+					if (p.ActiveVehicleId != 0)
+					{
+						SendLocalNotice(p, "[整理] 騎乘載具中無法整理道具欄，請先下載具再試");
+						break;
+					}
+					int mergedStacks;
+					int totalItems;
+					string failReason;
+					if (p.Inv.SortAndSync(out mergedStacks, out totalItems, out failReason))
+					{
+						if (totalItems > 0 && cGlobal.gCharacterDataBase != null && p.CharID > 0)
+						{
+							try { cGlobal.gCharacterDataBase.WritePlayer(p.CharID, p); } catch { }
+						}
+						if (totalItems == 0)
+						{
+							SendLocalNotice(p, "[整理] 道具欄目前為空，無需整理");
+						}
+						else
+						{
+							SendLocalNotice(p, string.Format("[整理] 道具欄整理完成（共 {0} 項，合併 {1} 組堆疊）", totalItems, mergedStacks));
+						}
+					}
+					else
+					{
+						SendLocalNotice(p, "[整理] " + failReason);
+					}
+					break;
+				}
 				case ":warp":
 					try
 					{

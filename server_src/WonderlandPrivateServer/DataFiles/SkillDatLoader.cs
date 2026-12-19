@@ -44,6 +44,7 @@ namespace DataFiles
 		public bool IsAllyTarget;
 		public byte MaxLevel;
 		public byte TargetCount;
+		public byte StatusCodeRaw;
 		public BattleStatusType StatusType;
 		public byte StatusTurns;
 		public byte StatusChance;
@@ -206,6 +207,7 @@ namespace DataFiles
 					info.PrereqSkillId = DecodeWord(data, off + 54);
 					info.LearnedSlotIdx = DecodeWord(data, off + 97);
 					info.IsAllyTarget = DecodeByte(data[off + 99]) != 0;
+					info.StatusCodeRaw = DecodeByte(data[off + 102]);
 					info.MaxLevel = DecodeByte(data[off + 105]);
 					byte tc = DecodeByte(data[off + 109]);
 					info.TargetCount = (tc == 0) ? (byte)1 : tc;
@@ -268,9 +270,10 @@ namespace DataFiles
 				return;
 			}
 			if (info.IsAllyTarget || info.EffectType == 4 || info.EffectType == 5 || info.EffectType == 6 ||
-				info.EffectType == 7 || info.EffectType == 8 || info.EffectType == 15 || info.EffectType == 16 ||
-				info.EffectType == 19 || info.IsCureSkill() ||
+				info.EffectType == 7 || info.EffectType == 8 || info.EffectType == 16 || info.EffectType == 19 ||
+				info.IsCureSkill() ||
 				info.SkillID == 15187 || info.SkillID == 15188 || info.SkillID == 15190 ||
+				info.SkillID == 11056 || info.SkillID == 11073 ||
 				info.SkillID == 15240 || info.SkillID == 15241 || info.SkillID == 15242 ||
 				info.SkillID == 15243 || info.SkillID == 15244 || info.SkillID == 15245 ||
 				info.SkillID == 15222 || info.SkillID == 15225 || info.SkillID == 25067 || info.SkillID == 15166 ||
@@ -278,53 +281,107 @@ namespace DataFiles
 			{
 				return;
 			}
-			string name = info.Name ?? string.Empty;
+
 			BattleStatusType st = BattleStatusType.None;
-			// 11051 = Ice Freeze (Water control); 15100 is Antidote (EffectType=5), excluded above
-			if (info.SkillID == 11051 || name.IndexOf("\u51b0\u51cd", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51cd\u7d50", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51b0\u5c01", StringComparison.Ordinal) >= 0)
+			if (info.EffectType == 15)
 			{
-				st = BattleStatusType.Freeze;
-			}
-			// 15035 = Petrify; 12043 is Awaken (EffectType=5), excluded above
-			else if (info.SkillID == 15035 || name.IndexOf("\u77f3\u5316", StringComparison.Ordinal) >= 0)
-			{
-				st = BattleStatusType.Stone;
-			}
-			// 15036 = Confuse; 11056 is Slow/AGI debuff (EffectType=15), NOT Confuse
-			else if (info.SkillID == 15036 || (name.IndexOf("\u6df7\u4e82", StringComparison.Ordinal) >= 0 && name.IndexOf("\u89e3\u9664", StringComparison.Ordinal) < 0))
-			{
-				st = BattleStatusType.Confuse;
-			}
-			// 12041 = Dream/Sleep, 15032 = Hypnosis; 11002 is Poison, NOT Sleep
-			else if (info.SkillID == 12041 || info.SkillID == 15032 || name.IndexOf("\u50ac\u7720", StringComparison.Ordinal) >= 0 || name.IndexOf("\u660f\u7761", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5165\u5922", StringComparison.Ordinal) >= 0)
-			{
-				st = BattleStatusType.Sleep;
-			}
-			// 11002 = Poison
-			else if (info.SkillID == 11002 || (name.IndexOf("\u6bd2", StringComparison.Ordinal) >= 0 && name.IndexOf("\u89e3\u6bd2", StringComparison.Ordinal) < 0))
-			{
-				st = BattleStatusType.Poison;
-			}
-			else if (info.SkillID == 11073 || name.IndexOf("\u9ebb\u75fa", StringComparison.Ordinal) >= 0 || name.IndexOf("\u9ebb\u75f9", StringComparison.Ordinal) >= 0 || name.IndexOf("\u9ebb\u9189", StringComparison.Ordinal) >= 0)
-			{
-				st = BattleStatusType.Paralyze;
-			}
-			// 12048 is Thaw (EffectType=5) and 12046 is Dispel Wall (EffectType=16), NOT Seal
-			else if (info.SkillID == 11003 || name.IndexOf("\u5c01\u9b54", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5492\u7e1b", StringComparison.Ordinal) >= 0)
-			{
-				st = BattleStatusType.Seal;
-			}
-			else if (info.EffectType == 3 || info.EffectType == 13)
-			{
-				switch (info.ElementRaw)
+				// EffectType == 15 only permits Confuse (210/170) and Poison (214, plus 15209 毒花粉)
+				if (info.StatusCodeRaw == 210 || info.StatusCodeRaw == 170)
 				{
-					case 1: st = BattleStatusType.Stone; break;
-					case 2: st = BattleStatusType.Freeze; break;
-					case 3: st = BattleStatusType.Confuse; break;
-					case 4: st = BattleStatusType.Paralyze; break;
-					default: st = BattleStatusType.Seal; break;
+					st = BattleStatusType.Confuse;
+				}
+				else if (info.StatusCodeRaw == 214 || info.SkillID == 15209)
+				{
+					st = BattleStatusType.Poison;
+				}
+				else
+				{
+					return;
 				}
 			}
+			else
+			{
+				// Official Skill.dat record offset +102 (DecodeByte) status code
+				switch (info.StatusCodeRaw)
+				{
+					case 58:
+					case 88: // 15033 冰球術
+						st = BattleStatusType.Freeze;
+						break;
+					case 115:
+						st = BattleStatusType.Stone;
+						break;
+					case 55:
+						st = BattleStatusType.Sleep;
+						break;
+					case 77:
+						st = BattleStatusType.Seal;
+						break;
+					case 254:
+					case 50: // 丟香蕉
+					case 67: // 藤之纏繞
+						st = BattleStatusType.Paralyze;
+						break;
+					case 210:
+					case 170: // 25348 魅惑
+						st = BattleStatusType.Confuse;
+						break;
+					case 214:
+						st = BattleStatusType.Poison;
+						break;
+				}
+
+				if (st == BattleStatusType.None && info.SkillID == 15209)
+				{
+					st = BattleStatusType.Poison;
+				}
+
+				if (st == BattleStatusType.None && info.StatusCodeRaw == 0)
+				{
+					// Fallback when StatusCodeRaw is absent (e.g. synthetic SkillInfo in tests)
+					string name = info.Name ?? string.Empty;
+					if (info.SkillID == 11051 || name.IndexOf("\u51b0\u51cd", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51cd\u7d50", StringComparison.Ordinal) >= 0 || name.IndexOf("\u51b0\u5c01", StringComparison.Ordinal) >= 0)
+					{
+						st = BattleStatusType.Freeze;
+					}
+					else if (info.SkillID == 15035 || name.IndexOf("\u77f3\u5316", StringComparison.Ordinal) >= 0)
+					{
+						st = BattleStatusType.Stone;
+					}
+					else if (info.SkillID == 11003 || info.SkillID == 15036 || (name.IndexOf("\u6df7\u4e82", StringComparison.Ordinal) >= 0 && name.IndexOf("\u89e3\u9664", StringComparison.Ordinal) < 0))
+					{
+						st = BattleStatusType.Confuse;
+					}
+					else if (info.SkillID == 12041 || name.IndexOf("\u50ac\u7720", StringComparison.Ordinal) >= 0 || name.IndexOf("\u660f\u7761", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5165\u5922", StringComparison.Ordinal) >= 0 || name.IndexOf("\u7761\u7720", StringComparison.Ordinal) >= 0)
+					{
+						st = BattleStatusType.Sleep;
+					}
+					else if (info.SkillID == 11002 || (name.IndexOf("\u6bd2", StringComparison.Ordinal) >= 0 && name.IndexOf("\u89e3\u6bd2", StringComparison.Ordinal) < 0))
+					{
+						st = BattleStatusType.Poison;
+					}
+					else if (info.SkillID == 11026 || name.IndexOf("\u9ebb\u75fa", StringComparison.Ordinal) >= 0 || name.IndexOf("\u9ebb\u75f9", StringComparison.Ordinal) >= 0 || name.IndexOf("\u9ebb\u9189", StringComparison.Ordinal) >= 0)
+					{
+						st = BattleStatusType.Paralyze;
+					}
+					else if (info.SkillID == 15032 || name.IndexOf("\u5c01\u9b54", StringComparison.Ordinal) >= 0 || name.IndexOf("\u5492\u7e1b", StringComparison.Ordinal) >= 0)
+					{
+						st = BattleStatusType.Seal;
+					}
+					else if (info.EffectType == 3 || info.EffectType == 13)
+					{
+						switch (info.ElementRaw)
+						{
+							case 1: st = BattleStatusType.Stone; break;
+							case 2: st = BattleStatusType.Freeze; break;
+							case 3: st = BattleStatusType.Confuse; break;
+							case 4: st = BattleStatusType.Paralyze; break;
+							default: st = BattleStatusType.Seal; break;
+						}
+					}
+				}
+			}
+
 			if (st != BattleStatusType.None)
 			{
 				info.StatusType = st;
@@ -334,7 +391,7 @@ namespace DataFiles
 				}
 				if (info.StatusChance == 0)
 				{
-					bool isPureStatus = (info.EffectType == 3 || info.EffectType == 5 || info.EffectType == 13 || info.Power <= 1.0);
+					bool isPureStatus = (info.EffectType == 3 || info.EffectType == 5 || info.EffectType == 13 || info.EffectType == 15 || info.Power <= 1.0);
 					info.StatusChance = isPureStatus ? (byte)75 : (byte)35;
 				}
 			}
@@ -357,8 +414,8 @@ namespace DataFiles
 
 		public static BattleDebuffKind GetDebuffKind(SkillInfo sk)
 		{
-			if (sk == null || IsDispelWallSkill(sk) || sk.SkillID == 15188 || sk.SkillID == 15187 ||
-				sk.SkillID == 15243 || sk.SkillID == 15244)
+			if (sk == null || sk.StatusType != BattleStatusType.None || IsDispelWallSkill(sk) ||
+				sk.SkillID == 15188 || sk.SkillID == 15187 || sk.SkillID == 15243 || sk.SkillID == 15244)
 			{
 				return BattleDebuffKind.None;
 			}

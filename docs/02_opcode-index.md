@@ -39,6 +39,7 @@
 | **35** | `0x23` | C↔S | 創角/選角/登入流程控制（`2`登入完成確認） | `0x006de498` | `0x006c54c1` | `Network.ActionCodes/AC35.cs` |
 | **40** | `0x28` | C↔S | **快捷鍵列 F1～F8（道具／技能綁定與登入還原）**（C→S `40, 1, kind(1), id(2 LE), page(1), slot(1)`：`kind=1`道具/`2`技能；S→C `40, 1, [kind(1), id(2 LE), page(1), slot(1)]*N` → `RE_00673f5c`） | `0x006e0494` | `0x006c6f52` | `ActionCodes/AC40.cs`、`WorldServer.cs` |
 | **50** | `0x32` | C↔S | **戰鬥指令與演出**（C→S：玩家/寵物出招；S→C：`1`單人或合擊多區塊行動封包 `BuildComboActionPacket`、`6`回合切換） | `0x006e0b68` | `0x006c7b8d` | `ActionCodes/AC50.cs`、`BattleManager.cs` |
+| **53** | `0x35` | S→C | **戰鬥異常狀態特效同步**（`sub 1`：`53, 1, gridX(1), gridY(1), slotType(1), skillId(2 LE)` → `FUN_00787250`；`skillId!=0` 掛上冰塊／石化／睡眠／混亂／中毒／麻痺／封魔特效、`0` 移除） | `FUN_00787250` | - | `BattleManager.cs` (`BroadcastBattleStatusVisual`) |
 | **57** | `0x39` | C↔S | **遊樂場小遊戲開關**（S→C `1`開啟小遊戲視窗 `57,1,type,param(2),flag`、`2`關閉；C→S `1,0` / `2`關閉小遊戲並發送 `20,8`） | `0x006e0ebe` | `0x006c8316` | `ActionCodes/AC57.cs`、`QuestEventEngine.cs` |
 | **62** | `0x3e` | C↔S | 帳篷家具擺設/移動/收納/地磚壁紙拖曳(`10, 11`)/電梯樓梯風景門(`14`)/置物櫃/寵物家具/車庫與展示台/點唱機 BGM/互動小物(`57, 60, 64..66`)（`sub 1..12, 14, 15, 19, 20, 41..44, 47..49, 51, 52, 55, 57, 60, 61, 64..66`；S→C `50, 54, 55, 57, 59`） | `0x006e1323` | `0x006c982b` | `ActionCodes/AC62.cs`、`Tent.cs` |
 | **63** | `0x3f` | C↔S | 帳號登入驗證、伺服器列表、選角進遊戲（`sub 0..4`） | `0x006e1337` | `0x006cc882` | `Network.ActionCodes/AC63.cs`、`UserDataBase.cs` |
@@ -175,6 +176,16 @@
   - `206`：麻痺（Paralyze，`value` 為剩餘回合數；跳過回合，Server 約定碼）
   - `207`：封魔（Seal，`value` 為剩餘回合數；禁止法術／耗魔技能並回退裝備武器普攻，空手 `10001`，Server 約定碼）
 - **C→S `AC 50, sub = 2`（戰鬥中使用道具，`BattleManager.ExecuteParticipantItemTurn`）**：除既有補血／補魔道具（`skillId=10024, atkType=4`）外，支援 `34164` 逃生按鈕（一般野戰必逃 `skillId=18001, hit=1, atkType=17`；任務戰阻擋不扣物 `hit=0`）、`33052` 制式手榴彈（敵方固定傷害最高 9999，`skillId=10024, hit=1, atkType=0, DmgType=25, Sign=1`）、`33055` 強力保齡球（敵方固定傷害最高 3000）、`33053` 韓國辣年糕（敵方傷害 500 並附加混亂 `203` 2 回合；對己方回血 500）、`33054` 好孩子棒棒糖（敵方附加催眠 `204` 2 回合，`atkType=4`），擊殺末怪時自動觸發勝利結算。
+
+### `RECV AC = 53, sub = 1`（戰鬥異常狀態視覺特效同步，Client `FUN_00787250`）
+- **Wire Format（7 bytes）**：`Pack8(53)`, `Pack8(1)`, `Pack8(gridX)`, `Pack8(gridY)`, `Pack8(slotType)`, `Pack16(skillId)`（LE）。
+- **`slotType` 槽位對應**（客戶端範圍 `1..8`：`1`→`+0x2550`、`2`→`+0x254c`、`3`→`+0x2554`、`4`→`+0x255c`、`8`→`+0x2558`；伺服端 `BattleManager.GetStatusVisualSlotType` 配置避免不同異常互蓋）：
+  - `slotType = 1`：硬控／行動封鎖類（`Freeze`、`Stone`、`Sleep`、`Paralyze`、`Seal`）
+  - `slotType = 2`：混亂類（`Confuse`）
+  - `slotType = 3`：持續傷害類（`Poison`）
+- **行為**：
+  - `skillId != 0`：客戶端查 `Skill.dat[skillId]` 並呼叫 `FUN_007974e4(fighter, skillId, 0)` 掛上對應狀態特效（如冰塊、石化、睡眠、混亂、中毒）。若來源為道具或無對應技能時，伺服端使用 `GetDefaultStatusVisualSkillId` 預設技能 ID（`Freeze→11051`、`Stone→15035`、`Confuse→11003`、`Sleep→12041`、`Poison→11002`、`Paralyze→11026`、`Seal→15032`）。
+  - `skillId == 0`：客戶端呼叫 `FUN_0079755c(fighter, oldSkillId, 0)` 移除該 `slotType` 之狀態特效（伺服端於回合狀態到期、受傷害驚醒催眠、解狀態技能／道具／女神淨化、或目標陣亡時廣播；若同一 `slotType` 仍有其他未到期狀態，改刷殘留狀態之 `skillId` 而不誤清）。
 
 ### `AC = 62` 帳篷家具系統（Client SEND `0x006c982b` / RECV `0x006e1323` → `0x007d1a50`）
 - **C→S `62, 1`**：擺放地上家具 `invSlot(1), X(4), Y(4), Z(4), rot(1)`。

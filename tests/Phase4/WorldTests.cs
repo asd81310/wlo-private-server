@@ -3378,4 +3378,251 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T218_World_InventorySortAndSyncCommand(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 217] Inventory :sort / :整理 Auto-Merge, 5x10 Layout, AC 23,9->23,5 Sync & State Guards");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		System.Text.Encoding big5 = System.Text.Encoding.GetEncoding(950);
+		Network.ActionCodes.AC02 ac02 = new Network.ActionCodes.AC02();
+
+		Action<Player, string> sendChatCmd = delegate(Player pl, string cmdText)
+		{
+			byte[] payload = big5.GetBytes(cmdText);
+			int bodyLen = 2 + payload.Length;
+			byte[] buf = new byte[4 + bodyLen];
+			buf[0] = 244;
+			buf[1] = 68;
+			buf[2] = (byte)(bodyLen & 0xFF);
+			buf[3] = (byte)((bodyLen >> 8) & 0xFF);
+			buf[4] = 2;
+			buf[5] = 2;
+			Buffer.BlockCopy(payload, 0, buf, 6, payload.Length);
+			RecievePacket rp = new RecievePacket(buf);
+			rp.Unpack8();
+			ac02.ProcessPkt(pl, rp);
+		};
+
+		Func<ushort, DataFiles.eItemType, byte, byte, byte, ushort, byte, PhxItemInfo> makeInfo =
+			delegate(ushort id, DataFiles.eItemType type, byte w, byte h, byte equipPos, ushort lv, byte rank)
+			{
+				PhxItemInfo info = new PhxItemInfo();
+				info.ItemID = id;
+				info.ItemType = (byte)type;
+				info.cellwidth = w;
+				info.cellheight = h;
+				info.Equippos = equipPos;
+				info.level = lv;
+				info.rank = rank;
+				return info;
+			};
+
+		Func<List<byte[]>, string> collectNotices = delegate(List<byte[]> pkts)
+		{
+			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				if (b != null && b.Length > 10 && b[4] == 2 && b[5] == 2)
+				{
+					sb.Append(big5.GetString(b, 10, b.Length - 10));
+					sb.Append("|");
+				}
+			}
+			return sb.ToString();
+		};
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			TradeManager.CancelTrade(p1);
+			p1.DismountVehicle(false);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 1. Populate scrambled inventory covering all 5 categories, stackable merges, and stateful non-mergeable items
+			PhxItemInfo potA = makeInfo(59001, DataFiles.eItemType.Prepared_Food, 1, 1, 0, 1, 1);
+			PhxItemInfo potB = makeInfo(59002, DataFiles.eItemType.Prepared_Food, 1, 1, 0, 1, 1);
+			PhxItemInfo potStateful = makeInfo(59003, DataFiles.eItemType.Prepared_Food, 1, 1, 0, 1, 1);
+			PhxItemInfo canisterInfo = makeInfo(34337, DataFiles.eItemType.Item, 1, 1, 0, 1, 1);
+			PhxItemInfo eqHead = makeInfo(59019, DataFiles.eItemType.Head_Item, 1, 1, 1, 60, 12);
+			PhxItemInfo eqBody = makeInfo(59020, DataFiles.eItemType.Body_Item, 1, 1, 2, 50, 10);
+			PhxItemInfo mallBox = makeInfo(59040, DataFiles.eItemType.Boxed_Item, 1, 1, 0, 1, 1);
+			PhxItemInfo matWood = makeInfo(59050, DataFiles.eItemType.Wood, 1, 1, 0, 1, 1);
+			PhxItemInfo bigVeh = makeInfo(59090, DataFiles.eItemType.Vehicle, 2, 2, 0, 1, 1);
+
+			p1.Inv[10].CopyFrom(potA); p1.Inv[10].Ammt = 30;
+			p1.Inv[22].CopyFrom(potA); p1.Inv[22].Ammt = 30;
+			p1.Inv[11].CopyFrom(potB); p1.Inv[11].Ammt = 15;
+			p1.Inv[23].CopyFrom(potB); p1.Inv[23].Ammt = 10;
+
+			p1.Inv[12].CopyFrom(potStateful); p1.Inv[12].Ammt = 1; p1.Inv[12].Damage = 5;
+			p1.Inv[24].CopyFrom(potStateful); p1.Inv[24].Ammt = 1; p1.Inv[24].Forge = 3; p1.Inv[24].SocketID = 52001; p1.Inv[24].BombID = 2; p1.Inv[24].SewID = 12345;
+
+			p1.Inv[13].CopyFrom(canisterInfo); p1.Inv[13].Ammt = 1; p1.Inv[13].Charge = 0;
+			p1.Inv[25].CopyFrom(canisterInfo); p1.Inv[25].Ammt = 1; p1.Inv[25].Charge = 19500;
+
+			p1.Inv[26].CopyFrom(matWood); p1.Inv[26].Ammt = 5;
+			p1.Inv[27].CopyFrom(mallBox); p1.Inv[27].Ammt = 3;
+			p1.Inv[28].CopyFrom(eqBody); p1.Inv[28].Ammt = 1; p1.Inv[28].Forge = 4; p1.Inv[28].SocketID = 52002; p1.Inv[28].BombID = 1; p1.Inv[28].SewID = 22222;
+			p1.Inv[29].CopyFrom(eqHead); p1.Inv[29].Ammt = 1; p1.Inv[29].Damage = 2;
+			p1.Inv[31].CopyFrom(bigVeh); p1.Inv[31].Ammt = 1;
+			p1.Inv.RebuildOccupancy();
+
+			byte[] expectedClearedSlots = new byte[] { 10, 11, 12, 13, 22, 23, 24, 25, 26, 27, 28, 29, 31 };
+			DrainOutgoingPackets(p1);
+
+			// Trigger :sort via AC02 (works with GMlvl == 0)
+			sendChatCmd(p1, ":sort");
+			List<byte[]> sortPkts = DrainOutgoingPackets(p1);
+
+			// 2. Verify category order, stack merging, attribute preservation, and multi-cell occupancy
+			Assert(p1.Inv[1].ItemID == 59090 && p1.Inv[1].Parent == 0 && p1.Inv[1].Ammt == 1,
+				"217a Multi-cell 2x2 item placed first at slot 1");
+			Assert(p1.Inv[2].ItemID == 0 && p1.Inv[2].Parent == 1 &&
+				p1.Inv[6].ItemID == 0 && p1.Inv[6].Parent == 1 &&
+				p1.Inv[7].ItemID == 0 && p1.Inv[7].Parent == 1,
+				"217a Multi-cell 2x2 occupancy Parent=1 set on slots 2, 6, 7");
+
+			Assert(p1.Inv[3].ItemID == 59019 && p1.Inv[3].Damage == 2,
+				"217b Equipment head (Wear_At=1) sorted at slot 3 with Damage=2 preserved");
+			Assert(p1.Inv[4].ItemID == 59020 && p1.Inv[4].Forge == 4 && p1.Inv[4].SocketID == 52002 &&
+				p1.Inv[4].BombID == 1 && p1.Inv[4].SewID == 22222,
+				"217b Equipment body (Wear_At=2) sorted at slot 4 with Forge/Socket/Bomb/Sew preserved");
+
+			Assert(p1.Inv[5].ItemID == 59001 && p1.Inv[5].Ammt == 50,
+				"217b Two 30-stacks of 59001 merged into 50 at slot 5");
+			Assert(p1.Inv[8].ItemID == 59001 && p1.Inv[8].Ammt == 10,
+				"217b Remainder 10 of 59001 placed at slot 8 (skipping 2x2 occupied 6,7)");
+			Assert(p1.Inv[9].ItemID == 59002 && p1.Inv[9].Ammt == 25,
+				"217b 15+10 stacks of 59002 merged into single 25-stack at slot 9");
+
+			Assert(p1.Inv[10].ItemID == 59003 && p1.Inv[10].Ammt == 1 && p1.Inv[10].Damage == 5,
+				"217b Damaged 59003 not merged and Damage=5 preserved at slot 10");
+			Assert(p1.Inv[11].ItemID == 59003 && p1.Inv[11].Ammt == 1 && p1.Inv[11].Forge == 3 &&
+				p1.Inv[11].SocketID == 52001 && p1.Inv[11].BombID == 2 && p1.Inv[11].SewID == 12345,
+				"217b Forged/Socketed 59003 not merged and attributes preserved at slot 11");
+
+			Assert(p1.Inv[12].ItemID == 34337 && p1.Inv[12].Ammt == 1 && p1.Inv[12].Charge == 19500,
+				"217b Opened canister 34337 not merged and Charge=19500 preserved at slot 12");
+			Assert(p1.Inv[13].ItemID == 34337 && p1.Inv[13].Ammt == 1 && p1.Inv[13].Charge == 0,
+				"217b Unopened canister 34337 not merged and preserved at slot 13");
+
+			Assert(p1.Inv[14].ItemID == 59040 && p1.Inv[14].Ammt == 3,
+				"217b Boxed item (cat 4) placed at slot 14");
+			Assert(p1.Inv[15].ItemID == 59050 && p1.Inv[15].Ammt == 5,
+				"217b Material wood (cat 5) placed at slot 15");
+
+			// 3. Verify sync packet order: all old primary slots cleared via AC 23,9 BEFORE AC 23,5
+			int lastClearIdx = -1;
+			int ac23_5Idx = -1;
+			HashSet<byte> clearedSet = new HashSet<byte>();
+			for (int i = 0; i < sortPkts.Count; i++)
+			{
+				byte[] b = sortPkts[i];
+				if (b == null || b.Length < 6) continue;
+				if (b[4] == 23 && b[5] == 9 && b.Length >= 8)
+				{
+					clearedSet.Add(b[6]);
+					lastClearIdx = i;
+				}
+				else if (b[4] == 23 && b[5] == 5 && ac23_5Idx < 0)
+				{
+					ac23_5Idx = i;
+				}
+			}
+			for (int i = 0; i < expectedClearedSlots.Length; i++)
+			{
+				Assert(clearedSet.Contains(expectedClearedSlots[i]),
+					"217c Emitted AC 23,9 clear for old slot " + expectedClearedSlots[i]);
+			}
+			Assert(lastClearIdx >= 0 && ac23_5Idx > lastClearIdx,
+				"217c AC 23,5 emitted strictly after all AC 23,9 clear packets");
+			string sortNotice = collectNotices(sortPkts);
+			Assert(sortNotice.IndexOf("整理完成") >= 0 && sortNotice.IndexOf("合併 1 組") >= 0,
+				"217c Notice reported completion and 1 merged stack: " + sortNotice);
+
+			// Idempotency: running :整理 on already-sorted bag skips AC 23,9 and AC 23,5
+			DrainOutgoingPackets(p1);
+			sendChatCmd(p1, ":整理");
+			List<byte[]> noopPkts = DrainOutgoingPackets(p1);
+			bool noopSentInvSync = noopPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 6 && b[4] == 23 && (b[5] == 9 || b[5] == 5);
+			});
+			Assert(!noopSentInvSync, "217c :整理 on already-sorted bag skipped redundant AC 23,9/23,5 packets");
+
+			// 4. State guards: mounted vehicle, in battle, and in trade reject :sort without mutating bag
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			PhxItemInfo vehMount = makeInfo(48007, DataFiles.eItemType.Vehicle, 1, 1, 0, 1, 1);
+			p1.Inv[10].CopyFrom(matWood); p1.Inv[10].Ammt = 2;
+			p1.Inv[20].CopyFrom(eqHead); p1.Inv[20].Ammt = 1;
+			p1.Inv[30].CopyFrom(vehMount); p1.Inv[30].Ammt = 1;
+
+			// 4a. Mounted vehicle guard
+			Assert(p1.MountVehicle(48007, false, 30) && p1.ActiveVehicleId == 48007,
+				"217d Mounted vehicle 48007 at slot 30 for sort guard");
+			DrainOutgoingPackets(p1);
+			sendChatCmd(p1, ":sort");
+			List<byte[]> vehGuardPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[10].ItemID == 59050 && p1.Inv[20].ItemID == 59019 && p1.Inv[30].ItemID == 48007 && p1.Inv[1].ItemID == 0,
+				"217d Mounted vehicle guard left inventory untouched");
+			Assert(collectNotices(vehGuardPkts).IndexOf("騎乘載具") >= 0,
+				"217d Mounted vehicle guard sent clear rejection notice");
+			p1.DismountVehicle(false);
+
+			// 4b. In-battle guard
+			NpcInfo guardMob = new NpcInfo { NpcID = 17001, Name = "SortGuardMob", Level = 1, HP = 500, SP = 10, STR = 1, CON = 1, AGI = 1 };
+			List<NpcInfo> mobList = new List<NpcInfo>();
+			mobList.Add(guardMob);
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "217d Started wild battle for sort guard");
+			DrainOutgoingPackets(p1);
+			sendChatCmd(p1, ":sort");
+			List<byte[]> batGuardPkts = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[10].ItemID == 59050 && p1.Inv[20].ItemID == 59019 && p1.Inv[1].ItemID == 0,
+				"217d In-battle guard left inventory untouched");
+			Assert(collectNotices(batGuardPkts).IndexOf("戰鬥中") >= 0,
+				"217d In-battle guard sent clear rejection notice");
+			BattleManager.ForceClear(cid1);
+
+			// 4c. In-trade guard
+			p1.CurMap = c.Map;
+			p2.CurMap = c.Map;
+			string tradeMsg;
+			if (TradeManager.RequestTrade(p1, p2, out tradeMsg) && TradeManager.AcceptTrade(p2, cid1, out tradeMsg))
+			{
+				DrainOutgoingPackets(p1);
+				sendChatCmd(p1, ":sort");
+				List<byte[]> tradeGuardPkts = DrainOutgoingPackets(p1);
+				Assert(p1.Inv[10].ItemID == 59050 && p1.Inv[20].ItemID == 59019 && p1.Inv[1].ItemID == 0,
+					"217d In-trade guard left inventory untouched");
+				Assert(collectNotices(tradeGuardPkts).IndexOf("交易中") >= 0,
+					"217d In-trade guard sent clear rejection notice");
+				TradeManager.CancelTrade(p1);
+			}
+
+			// 5. Placement failure atomic rollback: oversized item cannot fit in 5x10 grid -> snapshot restored, 0 packets
+			PhxItemInfo impossibleItem = makeInfo(59099, DataFiles.eItemType.Vehicle, 6, 1, 0, 1, 1);
+			p1.Inv[15].CopyFrom(impossibleItem); p1.Inv[15].Ammt = 1;
+			DrainOutgoingPackets(p1);
+			int failMerged, failTotal;
+			string failReason;
+			bool sortOk = p1.Inv.SortAndSync(out failMerged, out failTotal, out failReason);
+			Assert(!sortOk && !string.IsNullOrEmpty(failReason),
+				"217e Unplaceable item triggered failure with non-empty failReason");
+			Assert(p1.Inv[10].ItemID == 59050 && p1.Inv[15].ItemID == 59099 && p1.Inv[20].ItemID == 59019,
+				"217e Snapshot restored identically on placement failure");
+			Assert(DrainOutgoingPackets(p1).Count == 0,
+				"217e Zero packets emitted on placement failure");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			TradeManager.CancelTrade(p1);
+			p1.DismountVehicle(false);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

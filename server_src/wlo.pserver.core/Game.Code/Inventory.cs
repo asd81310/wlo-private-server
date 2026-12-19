@@ -1178,6 +1178,386 @@ namespace Game.Code
 			}
 		}
 
+		private sealed class SortEntry
+		{
+			public InvItem Item;
+			public int OriginalOrder;
+			public int Category;
+		}
+
+		private static bool IsEquipmentWearSlot(DataFiles.eWearSlot wearSlot)
+		{
+			byte w = (byte)wearSlot;
+			return w >= 1 && w <= 6;
+		}
+
+		private static bool IsSafeToMergeForSort(InvItem item)
+		{
+			if (item == null || item.ItemID == 0 || item.Ammt == 0)
+			{
+				return false;
+			}
+			if (!item.Stackable)
+			{
+				return false;
+			}
+			if (item.Width > 1 || item.Height > 1)
+			{
+				return false;
+			}
+			if (IsEquipmentWearSlot(item.Wear_At))
+			{
+				return false;
+			}
+			int maxCanisterCharge;
+			if (TryGetCanisterMaxCharge(item.ItemID, out maxCanisterCharge) || item.Charge != 0)
+			{
+				return false;
+			}
+			if (item.Type == DataFiles.eItemType.Vehicle)
+			{
+				return false;
+			}
+			if (item.Damage != 0 || item.Forge != 0 || item.SocketID != 0 || item.BombID != 0 || item.SewID != 0)
+			{
+				return false;
+			}
+			return true;
+		}
+
+		private static int GetSortCategory(InvItem item)
+		{
+			if (item == null || item.ItemID == 0)
+			{
+				return 99;
+			}
+			// 1. Multi-cell large items first to prevent 5x10 fragmentation
+			if (item.Width > 1 || item.Height > 1)
+			{
+				return 1;
+			}
+			// 2. Equipment / Weapons / Saddles / Brooches
+			if (IsEquipmentWearSlot(item.Wear_At))
+			{
+				return 2;
+			}
+			// 3. Consumables / Potions / HP-SP Canisters / Food
+			int maxCanisterCharge;
+			if (TryGetCanisterMaxCharge(item.ItemID, out maxCanisterCharge) ||
+				item.Type == DataFiles.eItemType.Prepared_Food ||
+				item.Type == DataFiles.eItemType.Dropped_Food ||
+				item.Type == DataFiles.eItemType.Battle_Item ||
+				item.Type == DataFiles.eItemType.Pet_Fruit ||
+				item.RestoreHP > 0 || item.RestoreSP > 0)
+			{
+				return 3;
+			}
+			// 5 (early check): 1x1 Vehicle capsules (48000..48999) or Vehicle type
+			if (item.Type == DataFiles.eItemType.Vehicle || (item.ItemID >= 48000 && item.ItemID < 49000))
+			{
+				return 5;
+			}
+			// 4. Mall boxes / Gift packs / Forge scrolls / Gems / Functional items
+			if (item.Type == DataFiles.eItemType.Boxed_Item ||
+				item.Type == DataFiles.eItemType.Pack_Set ||
+				item.Type == DataFiles.eItemType.Card ||
+				item.Type == DataFiles.eItemType.Event_Pack ||
+				item.Type == DataFiles.eItemType.Diamond_Spar ||
+				item.Type == DataFiles.eItemType.Bomb_Diamond ||
+				item.Type == DataFiles.eItemType.Special_Item ||
+				item.Type == DataFiles.eItemType.Item ||
+				item.Type == DataFiles.eItemType.Trojan_War_Item)
+			{
+				return 4;
+			}
+			// 5. Materials / Furniture / Quest & Other misc
+			return 5;
+		}
+
+		private static int CompareSortEntries(SortEntry a, SortEntry b)
+		{
+			if (a == null && b == null) return 0;
+			if (a == null) return 1;
+			if (b == null) return -1;
+
+			int cmp = a.Category.CompareTo(b.Category);
+			if (cmp != 0) return cmp;
+
+			InvItem ia = a.Item;
+			InvItem ib = b.Item;
+			if (a.Category == 1)
+			{
+				int wA = Math.Max(1, ia.Width);
+				int hA = Math.Max(1, ia.Height);
+				int wB = Math.Max(1, ib.Width);
+				int hB = Math.Max(1, ib.Height);
+				cmp = (wB * hB).CompareTo(wA * hA);
+				if (cmp != 0) return cmp;
+				cmp = hB.CompareTo(hA);
+				if (cmp != 0) return cmp;
+				cmp = wB.CompareTo(wA);
+				if (cmp != 0) return cmp;
+				cmp = ((byte)ia.Type).CompareTo((byte)ib.Type);
+				if (cmp != 0) return cmp;
+				cmp = ia.ItemID.CompareTo(ib.ItemID);
+				if (cmp != 0) return cmp;
+			}
+			else if (a.Category == 2)
+			{
+				cmp = ((byte)ia.Wear_At).CompareTo((byte)ib.Wear_At);
+				if (cmp != 0) return cmp;
+				cmp = ib.Level.CompareTo(ia.Level);
+				if (cmp != 0) return cmp;
+				cmp = ib.Rank.CompareTo(ia.Rank);
+				if (cmp != 0) return cmp;
+				cmp = ib.Forge.CompareTo(ia.Forge);
+				if (cmp != 0) return cmp;
+				cmp = ia.ItemID.CompareTo(ib.ItemID);
+				if (cmp != 0) return cmp;
+			}
+			else
+			{
+				cmp = ((byte)ia.Type).CompareTo((byte)ib.Type);
+				if (cmp != 0) return cmp;
+				cmp = ia.ItemID.CompareTo(ib.ItemID);
+				if (cmp != 0) return cmp;
+			}
+
+			cmp = ib.Ammt.CompareTo(ia.Ammt);
+			if (cmp != 0) return cmp;
+			cmp = ib.Charge.CompareTo(ia.Charge);
+			if (cmp != 0) return cmp;
+			return a.OriginalOrder.CompareTo(b.OriginalOrder);
+		}
+
+		private bool CanPlaceInGrid(InvItem[] grid, byte cell, InvItem item)
+		{
+			if (grid == null || cell < 1 || cell > 50 || item == null || item.ItemID == 0)
+			{
+				return false;
+			}
+			int h = Math.Max(1, item.Height);
+			int w = Math.Max(1, item.Width);
+			byte[] rc = NumbertoMatrix(cell);
+			int startRow = rc[0];
+			int startCol = rc[1];
+			if (startRow < 1 || startRow + h - 1 > 10 || startCol < 1 || startCol + w - 1 > 5)
+			{
+				return false;
+			}
+			for (int rr = 0; rr < h; rr++)
+			{
+				for (int cc = 0; cc < w; cc++)
+				{
+					byte key = (byte)MatrixtoNumber(startRow + rr, startCol + cc);
+					if (grid[key - 1].ItemID != 0 || grid[key - 1].Parent != 0)
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		public bool SortAndSync(out int mergedStacks, out int totalItems, out string failReason)
+		{
+			mergedStacks = 0;
+			totalItems = 0;
+			failReason = "";
+
+			lock (mylock)
+			{
+				// Step A: Collect existing primary items and full 50-slot snapshot
+				InvItem[] snapshot = new InvItem[50];
+				List<KeyValuePair<byte, byte>> oldPrimarySlots = new List<KeyValuePair<byte, byte>>();
+				List<InvItem> collected = new List<InvItem>();
+				for (byte s = 1; s <= 50; s++)
+				{
+					InvItem cur = m_Items[s - 1];
+					InvItem snap = new InvItem();
+					snap.CopyFrom(cur);
+					snapshot[s - 1] = snap;
+
+					if (cur != null && cur.ItemID != 0 && cur.Parent == 0 && cur.Ammt > 0)
+					{
+						oldPrimarySlots.Add(new KeyValuePair<byte, byte>(s, cur.Ammt));
+						InvItem copy = new InvItem();
+						copy.CopyFrom(cur);
+						copy.Parent = 0;
+						collected.Add(copy);
+					}
+				}
+
+				if (collected.Count == 0)
+				{
+					return true;
+				}
+
+				// Step B: Safely merge stackable items without independent state (max 50 per stack)
+				int countBeforeMerge = collected.Count;
+				Dictionary<ushort, int> mergeTotals = new Dictionary<ushort, int>();
+				Dictionary<ushort, InvItem> mergeTemplates = new Dictionary<ushort, InvItem>();
+				List<ushort> mergeOrder = new List<ushort>();
+				List<InvItem> mergedList = new List<InvItem>();
+
+				for (int i = 0; i < collected.Count; i++)
+				{
+					InvItem it = collected[i];
+					if (IsSafeToMergeForSort(it))
+					{
+						if (!mergeTotals.ContainsKey(it.ItemID))
+						{
+							mergeTotals[it.ItemID] = it.Ammt;
+							mergeTemplates[it.ItemID] = it;
+							mergeOrder.Add(it.ItemID);
+						}
+						else
+						{
+							mergeTotals[it.ItemID] += it.Ammt;
+						}
+					}
+					else
+					{
+						mergedList.Add(it);
+					}
+				}
+
+				for (int i = 0; i < mergeOrder.Count; i++)
+				{
+					ushort itemId = mergeOrder[i];
+					int rem = mergeTotals[itemId];
+					InvItem tpl = mergeTemplates[itemId];
+					while (rem > 0)
+					{
+						byte stackAmt = (byte)(rem > 50 ? 50 : rem);
+						InvItem stack = new InvItem();
+						stack.CopyFrom(tpl);
+						stack.Ammt = stackAmt;
+						stack.Parent = 0;
+						mergedList.Add(stack);
+						rem -= stackAmt;
+					}
+				}
+
+				int mergedDelta = countBeforeMerge - mergedList.Count;
+				if (mergedDelta < 0) mergedDelta = 0;
+
+				// Step C: Categorized stable sort
+				List<SortEntry> entries = new List<SortEntry>(mergedList.Count);
+				for (int i = 0; i < mergedList.Count; i++)
+				{
+					SortEntry entry = new SortEntry();
+					entry.Item = mergedList[i];
+					entry.OriginalOrder = i;
+					entry.Category = GetSortCategory(mergedList[i]);
+					entries.Add(entry);
+				}
+				entries.Sort(CompareSortEntries);
+
+				// Step D: Safe 5x10 placement into temporary grid with atomic rollback on failure
+				InvItem[] newGrid = new InvItem[50];
+				for (int i = 0; i < 50; i++)
+				{
+					newGrid[i] = new InvItem();
+				}
+
+				for (int i = 0; i < entries.Count; i++)
+				{
+					InvItem it = entries[i].Item;
+					byte placedCell = 0;
+					for (byte cell = 1; cell <= 50; cell++)
+					{
+						if (CanPlaceInGrid(newGrid, cell, it))
+						{
+							placedCell = cell;
+							break;
+						}
+					}
+					if (placedCell == 0)
+					{
+						for (int rIdx = 0; rIdx < 50; rIdx++)
+						{
+							m_Items[rIdx].CopyFrom(snapshot[rIdx]);
+						}
+						RebuildOccupancy();
+						failReason = "背包內大型物品空間不足，無法自動重排，請先空出幾格再試";
+						return false;
+					}
+
+					newGrid[placedCell - 1].CopyFrom(it);
+					newGrid[placedCell - 1].Parent = 0;
+					int h = Math.Max(1, it.Height);
+					int w = Math.Max(1, it.Width);
+					if (h > 1 || w > 1)
+					{
+						byte[] rc = NumbertoMatrix(placedCell);
+						for (int rr = 0; rr < h; rr++)
+						{
+							for (int cc = 0; cc < w; cc++)
+							{
+								if (rr == 0 && cc == 0) continue;
+								byte occKey = (byte)MatrixtoNumber(rc[0] + rr, rc[1] + cc);
+								newGrid[occKey - 1].Clear();
+								newGrid[occKey - 1].Parent = placedCell;
+							}
+						}
+					}
+				}
+
+				// Check if any slot actually changed
+				bool changed = false;
+				for (int i = 0; i < 50; i++)
+				{
+					InvItem oldIt = snapshot[i];
+					InvItem newIt = newGrid[i];
+					if (oldIt.ItemID != newIt.ItemID ||
+						oldIt.Ammt != newIt.Ammt ||
+						oldIt.Parent != newIt.Parent ||
+						oldIt.Damage != newIt.Damage ||
+						oldIt.SocketID != newIt.SocketID ||
+						oldIt.BombID != newIt.BombID ||
+						oldIt.SewID != newIt.SewID ||
+						oldIt.Forge != newIt.Forge ||
+						oldIt.Charge != newIt.Charge)
+					{
+						changed = true;
+						break;
+					}
+				}
+
+				// Apply sorted layout and rebuild occupancy
+				for (int i = 0; i < 50; i++)
+				{
+					m_Items[i].CopyFrom(newGrid[i]);
+				}
+				RebuildOccupancy();
+
+				mergedStacks = mergedDelta;
+				totalItems = entries.Count;
+
+				// Step E: Instant client sync (clear old primary slots via AC 23,9 then push full AC 23,5)
+				if (changed && owner != null)
+				{
+					for (int i = 0; i < oldPrimarySlots.Count; i++)
+					{
+						SendPacket clearPkt = new SendPacket(17652);
+						clearPkt.Pack8(23);
+						clearPkt.Pack8(9);
+						clearPkt.Pack8(oldPrimarySlots[i].Key);
+						clearPkt.Pack8(oldPrimarySlots[i].Value);
+						owner.Send(clearPkt);
+					}
+					byte[] ac23_5 = GetAC23_5();
+					if (ac23_5 != null)
+					{
+						owner.Send(new SendPacket(ac23_5));
+					}
+				}
+
+				return true;
+			}
+		}
+
 		public void onItemUsed(byte slot, byte tgrt, byte ammt)
 		{
 			if (owner == null)

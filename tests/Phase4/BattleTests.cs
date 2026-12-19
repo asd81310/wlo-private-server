@@ -7351,4 +7351,260 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T217_Battle_StatusOffset102ClassificationAndAC53VisualSync(Phase4Ctx c)
+	{
+		Player p1 = c.P1; uint cid1 = c.Cid1; GameMap sharedMap = c.Map;
+		Console.WriteLine("[Test 217] Skill.dat +102 Status Classification & S->C AC 53,1 Visual Sync");
+
+		// 217a. Verify SkillDatLoader offset +102 classification and EffectType == 15 exclusions
+		SkillInfo sk25267 = SkillDatLoader.Get(25267);
+		Assert(sk25267 != null && sk25267.StatusType == BattleStatusType.Freeze,
+			"217a: 25267 (寒冰吹雪) classified as Freeze (actual=" + (sk25267 != null ? sk25267.StatusType.ToString() : "null") + ")");
+
+		SkillInfo sk11051 = SkillDatLoader.Get(11051);
+		Assert(sk11051 != null && sk11051.StatusType == BattleStatusType.Freeze,
+			"217a: 11051 (冰凍術) classified as Freeze (actual=" + (sk11051 != null ? sk11051.StatusType.ToString() : "null") + ")");
+
+		SkillInfo sk15035 = SkillDatLoader.Get(15035);
+		Assert(sk15035 != null && sk15035.StatusType == BattleStatusType.Stone,
+			"217a: 15035 (石化術) classified as Stone (actual=" + (sk15035 != null ? sk15035.StatusType.ToString() : "null") + ")");
+
+		SkillInfo sk15032 = SkillDatLoader.Get(15032);
+		Assert(sk15032 != null && sk15032.StatusType == BattleStatusType.Seal,
+			"217a: 15032 (咒縛術) classified as Seal (actual=" + (sk15032 != null ? sk15032.StatusType.ToString() : "null") + ")");
+
+		SkillInfo sk25285 = SkillDatLoader.Get(25285);
+		Assert(sk25285 != null && sk25285.StatusType == BattleStatusType.Sleep,
+			"217a: 25285 (哈比睡眠) classified as Sleep (actual=" + (sk25285 != null ? sk25285.StatusType.ToString() : "null") + ")");
+
+		SkillInfo sk11003 = SkillDatLoader.Get(11003);
+		Assert(sk11003 != null && sk11003.StatusType == BattleStatusType.Confuse && SkillDatLoader.GetDebuffKind(sk11003) == BattleDebuffKind.None,
+			"217a: 11003 (混亂術) classified as Confuse & not stat debuff (actual=" + (sk11003 != null ? sk11003.StatusType.ToString() : "null") + ")");
+
+		SkillInfo sk11002 = SkillDatLoader.Get(11002);
+		Assert(sk11002 != null && sk11002.StatusType == BattleStatusType.Poison && SkillDatLoader.GetDebuffKind(sk11002) == BattleDebuffKind.None,
+			"217a: 11002 (中毒術) classified as Poison & not stat debuff (actual=" + (sk11002 != null ? sk11002.StatusType.ToString() : "null") + ")");
+
+		SkillInfo sk15187 = SkillDatLoader.Get(15187);
+		Assert(sk15187 != null && sk15187.StatusType == BattleStatusType.None,
+			"217a: 15187 (塵封術) remains StatusType.None (actual=" + (sk15187 != null ? sk15187.StatusType.ToString() : "null") + ")");
+
+		SkillInfo sk11056 = SkillDatLoader.Get(11056);
+		Assert(sk11056 != null && sk11056.StatusType == BattleStatusType.None && SkillDatLoader.GetDebuffKind(sk11056) == BattleDebuffKind.Spd,
+			"217a: 11056 (降敏術) remains StatusType.None and Spd debuff");
+
+		SkillInfo sk11073 = SkillDatLoader.Get(11073);
+		Assert(sk11073 != null && sk11073.StatusType == BattleStatusType.None,
+			"217a: 11073 (碎盾術) remains StatusType.None");
+
+		ushort prevWis = p1.Wis;
+		byte prevActivePet = p1.ActivePetSlot;
+		PetData snowPet = null;
+
+		Func<List<byte[]>, byte, byte, byte, ushort, bool> hasAc53 = delegate(List<byte[]> pkts, byte gx, byte gy, byte slotType, ushort skillId)
+		{
+			if (pkts == null) return false;
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				if (b != null && b.Length >= 11 && b[4] == 53 && b[5] == 1 &&
+					b[6] == gx && b[7] == gy && b[8] == slotType && BitConverter.ToUInt16(b, 9) == skillId)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = sharedMap;
+			p1.SetBaseStat((byte)33, (ushort)250);
+			p1.FillHP();
+			p1.FillSP();
+
+			// Add a pet with 25267 (寒冰吹雪) and high WIS to simulate Snow Maiden
+			snowPet = PetHelper.CreateByNpcId(14162);
+			Assert(snowPet != null, "217b: Created test pet");
+			snowPet.Wis = 250;
+			snowPet.SkillIDs[0] = 25267;
+			snowPet.SkillLvs[0] = 10;
+			snowPet.CurHP = snowPet.FullHP;
+			snowPet.CurSP = snowPet.FullSP;
+			Assert(p1.AddPet(snowPet, false), "217b: Added test pet");
+			p1.SetActivePet(snowPet.Slot, false);
+
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(new NpcInfo { NpcID = 17002, Name = "StatusDummy", Level = 10, HP = 5000, SP = 50, STR = 30, CON = 20, INT = 5, WIS = 5, AGI = 10 });
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "217b: Started wild battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "217b: Retrieved BattleSession");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList partsList = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = partsList[0];
+			List<Game.Battle.MobFighter> mobList = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = mobList[0];
+
+			MethodInfo getMobStatusMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execSkillMi = typeof(BattleManager).GetMethod("ExecuteParticipantSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execPetMi = typeof(BattleManager).GetMethod("ExecuteParticipantPetTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo procRoundMi = typeof(BattleManager).GetMethod("ProcessRoundStartStatuses", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo dispatchNextMi = typeof(BattleManager).GetMethod("DispatchNextTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			object turnQueueObj = sessType.GetField("TurnQueue").GetValue(sess);
+			MethodInfo tqClearMi = turnQueueObj.GetType().GetMethod("Clear");
+			MethodInfo tqEnqueueMi = turnQueueObj.GetType().GetMethod("Enqueue");
+
+			object mob0Status = getMobStatusMi.Invoke(null, new object[] { sess, mob0 });
+			Type stType = mob0Status.GetType();
+			MethodInfo stHas = stType.GetMethod("Has");
+			MethodInfo stClearAll = stType.GetMethod("ClearAll");
+			MethodInfo stApply = stType.GetMethod("Apply");
+			MethodInfo stSetVisual = stType.GetMethod("SetVisualSkill");
+
+			// 217b. Pet casts 25267 (寒冰吹雪) -> Freeze applied, AC 53,1(slot=1, skill=25267) sent, mob skips turn
+			bool freezeApplied = false;
+			List<byte[]> freezePkts = null;
+			for (int attempt = 0; attempt < 25 && !freezeApplied; attempt++)
+			{
+				snowPet.CurSP = snowPet.FullSP;
+				DrainOutgoingPackets(p1);
+				object petTurn = Activator.CreateInstance(pendingTurnType);
+				pendingTurnType.GetField("ActorIndex").SetValue(petTurn, -1);
+				pendingTurnType.GetField("ParticipantIndex").SetValue(petTurn, 0);
+				pendingTurnType.GetField("DstX").SetValue(petTurn, mob0.GridX);
+				pendingTurnType.GetField("DstY").SetValue(petTurn, mob0.GridY);
+				pendingTurnType.GetField("SkillId").SetValue(petTurn, (ushort)25267);
+				execPetMi.Invoke(null, new object[] { sess, part0, snowPet, petTurn });
+				freezePkts = DrainOutgoingPackets(p1);
+				freezeApplied = (bool)stHas.Invoke(mob0Status, new object[] { BattleStatusType.Freeze });
+			}
+			Assert(freezeApplied, "217b: Pet skill 25267 applied Freeze to mob");
+			Assert(hasAc53(freezePkts, mob0.GridX, mob0.GridY, 1, 25267),
+				"217b: AC 53,1 sent with grid=(" + mob0.GridX + "," + mob0.GridY + ") slot=1 skill=25267");
+
+			// Frozen mob skips its next turn without attacking player or pet
+			int p1HpBefore = p1.CurHP;
+			int petHpBefore = snowPet.CurHP;
+			object mobTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(mobTurn, 1);
+			pendingTurnType.GetField("DstX").SetValue(mobTurn, (byte)4);
+			pendingTurnType.GetField("DstY").SetValue(mobTurn, (byte)2);
+			pendingTurnType.GetField("SkillId").SetValue(mobTurn, (ushort)10001);
+			Type turnGroupType = typeof(BattleManager).GetNestedType("TurnGroup", BindingFlags.NonPublic);
+			object mobGroup = Activator.CreateInstance(turnGroupType);
+			object mobGroupTurns = turnGroupType.GetField("Turns").GetValue(mobGroup);
+			mobGroupTurns.GetType().GetMethod("Add").Invoke(mobGroupTurns, new object[] { mobTurn });
+			tqClearMi.Invoke(turnQueueObj, null);
+			tqEnqueueMi.Invoke(turnQueueObj, new object[] { mobGroup });
+			dispatchNextMi.Invoke(null, new object[] { sess });
+			List<byte[]> skipPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurHP == p1HpBefore && snowPet.CurHP == petHpBefore,
+				"217b: Frozen mob skipped turn without dealing damage");
+			Assert(HasAC50EffectCode(skipPkts, BattleManager.EffectCodeFreeze),
+				"217b: Frozen mob skip emitted AC 50,1 EffectCodeFreeze (201)");
+
+			// Expire Freeze via ProcessRoundStartStatuses -> AC 53,1(slot=1, skill=0) clears visual
+			bool clearedOnExpire = false;
+			for (int r = 0; r < 5 && !clearedOnExpire; r++)
+			{
+				DrainOutgoingPackets(p1);
+				procRoundMi.Invoke(null, new object[] { sess });
+				List<byte[]> expPkts = DrainOutgoingPackets(p1);
+				if (hasAc53(expPkts, mob0.GridX, mob0.GridY, 1, 0))
+				{
+					clearedOnExpire = true;
+				}
+			}
+			Assert(clearedOnExpire && !(bool)stHas.Invoke(mob0Status, new object[] { BattleStatusType.Freeze }),
+				"217b: AC 53,1(slot=1, skill=0) cleared Freeze visual on expiration");
+
+			// 217c. Player casts 11003 (混亂術) & 11002 (中毒術) -> status applied & AC 53,1 sent
+			stClearAll.Invoke(mob0Status, null);
+			bool confuseApplied = false;
+			List<byte[]> confusePkts = null;
+			for (int attempt = 0; attempt < 25 && !confuseApplied; attempt++)
+			{
+				p1.CurSP = p1.FullSP;
+				DrainOutgoingPackets(p1);
+				object pt = Activator.CreateInstance(pendingTurnType);
+				pendingTurnType.GetField("ActorIndex").SetValue(pt, 0);
+				pendingTurnType.GetField("ParticipantIndex").SetValue(pt, 0);
+				pendingTurnType.GetField("DstX").SetValue(pt, mob0.GridX);
+				pendingTurnType.GetField("DstY").SetValue(pt, mob0.GridY);
+				pendingTurnType.GetField("SkillId").SetValue(pt, (ushort)11003);
+				execSkillMi.Invoke(null, new object[] { sess, part0, pt });
+				confusePkts = DrainOutgoingPackets(p1);
+				confuseApplied = (bool)stHas.Invoke(mob0Status, new object[] { BattleStatusType.Confuse });
+			}
+			Assert(confuseApplied, "217c: 11003 (混亂術) applied Confuse to mob");
+			Assert(hasAc53(confusePkts, mob0.GridX, mob0.GridY, 2, 11003),
+				"217c: AC 53,1 sent with slot=2 skill=11003 for Confuse");
+
+			bool poisonApplied = false;
+			List<byte[]> poisonPkts = null;
+			for (int attempt = 0; attempt < 25 && !poisonApplied; attempt++)
+			{
+				p1.CurSP = p1.FullSP;
+				DrainOutgoingPackets(p1);
+				object pt = Activator.CreateInstance(pendingTurnType);
+				pendingTurnType.GetField("ActorIndex").SetValue(pt, 0);
+				pendingTurnType.GetField("ParticipantIndex").SetValue(pt, 0);
+				pendingTurnType.GetField("DstX").SetValue(pt, mob0.GridX);
+				pendingTurnType.GetField("DstY").SetValue(pt, mob0.GridY);
+				pendingTurnType.GetField("SkillId").SetValue(pt, (ushort)11002);
+				execSkillMi.Invoke(null, new object[] { sess, part0, pt });
+				poisonPkts = DrainOutgoingPackets(p1);
+				poisonApplied = (bool)stHas.Invoke(mob0Status, new object[] { BattleStatusType.Poison });
+			}
+			Assert(poisonApplied, "217c: 11002 (中毒術) applied Poison to mob");
+			Assert(hasAc53(poisonPkts, mob0.GridX, mob0.GridY, 3, 11002),
+				"217c: AC 53,1 sent with slot=3 skill=11002 for Poison");
+
+			// 217d. Shared slotType=1 protection on partial expire + clear on mob death
+			stClearAll.Invoke(mob0Status, null);
+			stApply.Invoke(mob0Status, new object[] { BattleStatusType.Freeze, 2 });
+			stSetVisual.Invoke(mob0Status, new object[] { BattleStatusType.Freeze, (ushort)25267 });
+			stApply.Invoke(mob0Status, new object[] { BattleStatusType.Seal, 1 });
+			stSetVisual.Invoke(mob0Status, new object[] { BattleStatusType.Seal, (ushort)15032 });
+			DrainOutgoingPackets(p1);
+			procRoundMi.Invoke(null, new object[] { sess });
+			List<byte[]> partialExpPkts = DrainOutgoingPackets(p1);
+			Assert(hasAc53(partialExpPkts, mob0.GridX, mob0.GridY, 1, 25267) && !hasAc53(partialExpPkts, mob0.GridX, mob0.GridY, 1, 0),
+				"217d: Expiring Seal while Freeze remains refreshes slot=1 with 25267 instead of clearing");
+
+			// Killing frozen mob emits AC 53,1(slot=1, skill=0)
+			mob0.CurHP = 1;
+			DrainOutgoingPackets(p1);
+			object killTurn = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(killTurn, 0);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(killTurn, 0);
+			pendingTurnType.GetField("DstX").SetValue(killTurn, mob0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(killTurn, mob0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(killTurn, (ushort)10001);
+			execSkillMi.Invoke(null, new object[] { sess, part0, killTurn });
+			List<byte[]> deathPkts = DrainOutgoingPackets(p1);
+			Assert(mob0.CurHP <= 0 && hasAc53(deathPkts, mob0.GridX, mob0.GridY, 1, 0),
+				"217d: Mob death emitted AC 53,1(slot=1, skill=0) to clear Freeze visual");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (snowPet != null)
+			{
+				p1.RemovePet(snowPet.Slot, false);
+			}
+			p1.SetActivePet(prevActivePet, false);
+			p1.SetBaseStat((byte)33, prevWis);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

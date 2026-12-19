@@ -61,9 +61,44 @@ namespace Server
 			}
 		}
 
+		public static byte GetStatusVisualSlotType(BattleStatusType status)
+		{
+			switch (status)
+			{
+				case BattleStatusType.Freeze:
+				case BattleStatusType.Stone:
+				case BattleStatusType.Sleep:
+				case BattleStatusType.Paralyze:
+				case BattleStatusType.Seal:
+					return 1;
+				case BattleStatusType.Confuse:
+					return 2;
+				case BattleStatusType.Poison:
+					return 3;
+				default:
+					return 0;
+			}
+		}
+
+		public static ushort GetDefaultStatusVisualSkillId(BattleStatusType status)
+		{
+			switch (status)
+			{
+				case BattleStatusType.Freeze: return 11051;
+				case BattleStatusType.Stone: return 15035;
+				case BattleStatusType.Confuse: return 11003;
+				case BattleStatusType.Sleep: return 12041;
+				case BattleStatusType.Poison: return 11002;
+				case BattleStatusType.Paralyze: return 11026;
+				case BattleStatusType.Seal: return 15032;
+				default: return 0;
+			}
+		}
+
 		private sealed class BattleStatusState
 		{
 			private readonly Dictionary<BattleStatusType, int> _turns = new Dictionary<BattleStatusType, int>();
+			private readonly Dictionary<BattleStatusType, ushort> _visualSkills = new Dictionary<BattleStatusType, ushort>();
 			public int AtkDebuffTurns;
 			public int DefDebuffTurns;
 			public int SpdDebuffTurns;
@@ -150,6 +185,7 @@ namespace Server
 			public void ClearNegativeStatuses()
 			{
 				_turns.Clear();
+				_visualSkills.Clear();
 				ClearDebuffs();
 				CurseTurns = 0;
 				DustSealTurns = 0;
@@ -168,6 +204,7 @@ namespace Server
 			public void ClearAll()
 			{
 				_turns.Clear();
+				_visualSkills.Clear();
 				ClearDebuffs();
 				InvisibleTurns = 0;
 				CounterTurns = 0;
@@ -212,12 +249,60 @@ namespace Server
 
 			public bool Remove(BattleStatusType status)
 			{
+				_visualSkills.Remove(status);
 				return _turns.Remove(status);
 			}
 
 			public void Clear()
 			{
 				_turns.Clear();
+				_visualSkills.Clear();
+			}
+
+			public void SetVisualSkill(BattleStatusType status, ushort skillId)
+			{
+				if (status == BattleStatusType.None) return;
+				if (skillId != 0) _visualSkills[status] = skillId;
+				else _visualSkills.Remove(status);
+			}
+
+			public ushort GetVisualSkill(BattleStatusType status)
+			{
+				ushort sid;
+				if (_visualSkills.TryGetValue(status, out sid) && sid != 0) return sid;
+				return GetDefaultStatusVisualSkillId(status);
+			}
+
+			public List<BattleStatusType> GetActiveStatuses()
+			{
+				List<BattleStatusType> active = new List<BattleStatusType>();
+				foreach (KeyValuePair<BattleStatusType, int> kv in _turns)
+				{
+					if (kv.Value > 0) active.Add(kv.Key);
+				}
+				return active;
+			}
+
+			public BattleStatusType FindActiveStatusInSlot(byte slotType)
+			{
+				if (slotType == 1)
+				{
+					if (Has(BattleStatusType.Freeze)) return BattleStatusType.Freeze;
+					if (Has(BattleStatusType.Stone)) return BattleStatusType.Stone;
+					if (Has(BattleStatusType.Sleep)) return BattleStatusType.Sleep;
+					if (Has(BattleStatusType.Paralyze)) return BattleStatusType.Paralyze;
+					if (Has(BattleStatusType.Seal)) return BattleStatusType.Seal;
+					return BattleStatusType.None;
+				}
+				if (slotType == 2)
+				{
+					return Has(BattleStatusType.Confuse) ? BattleStatusType.Confuse : BattleStatusType.None;
+				}
+				if (slotType == 3)
+				{
+					return Has(BattleStatusType.Poison) ? BattleStatusType.Poison : BattleStatusType.None;
+				}
+				return BattleStatusType.None;
 			}
 
 			public bool HasAny()
@@ -265,8 +350,13 @@ namespace Server
 
 			public List<BattleStatusType> DecrementAll()
 			{
+				List<BattleStatusType> expired = new List<BattleStatusType>();
 				if (ProphecyTurns > 0)
 				{
+					foreach (KeyValuePair<BattleStatusType, int> kv in _turns)
+					{
+						if (kv.Value > 0) expired.Add(kv.Key);
+					}
 					ClearNegativeStatuses();
 					ProphecyTurns--;
 				}
@@ -289,7 +379,6 @@ namespace Server
 				if (StealthTurns > 0) StealthTurns--;
 				if (GaiaGuardTurns > 0) GaiaGuardTurns--;
 				if (ZephyrTurns > 0) ZephyrTurns--;
-				List<BattleStatusType> expired = new List<BattleStatusType>();
 				if (_turns.Count == 0) return expired;
 				List<BattleStatusType> keys = new List<BattleStatusType>(_turns.Keys);
 				for (int i = 0; i < keys.Count; i++)
@@ -299,6 +388,7 @@ namespace Server
 					if (next <= 0)
 					{
 						_turns.Remove(k);
+						_visualSkills.Remove(k);
 						expired.Add(k);
 					}
 					else
@@ -938,7 +1028,7 @@ namespace Server
 		private static void HandlePetDeathInBattle(BattleSession session, BattleParticipant part, bool wasAlive)
 		{
 			if (part == null || part.Pet == null) return;
-			part.PetStatus.ClearAllPreserveNoRevive();
+			ClearStatusesAndSyncVisual(session, part.PetStatus, part.PetGridX, part.PetGridY, true, false);
 			part.PetDefending = false;
 			part.PetGuarding = false;
 			part.PetGuardTargetGridX = 0;
@@ -1004,16 +1094,17 @@ namespace Server
 						int rem = part.PlayerStatus.GetTurns(BattleStatusType.Poison);
 						int dmg = Math.Max(1, (int)Math.Round(Math.Max(1, part.Player.FullHP) * 0.08));
 						part.Player.CurHP = Math.Max(0, part.Player.CurHP - dmg);
-						if (dmg > 0) part.PlayerStatus.Remove(BattleStatusType.Sleep);
+						if (dmg > 0) RemoveStatusAndSyncVisual(session, part.PlayerStatus, part.GridX, part.GridY, BattleStatusType.Sleep);
 						BroadcastPoisonTick(session, part.GridX, part.GridY, dmg, rem);
 						BroadcastBattleStat(session, part.GridX, part.GridY, EffectCodeHp, Math.Max(0, part.Player.CurHP));
 						Log(string.Format("PoisonTick player={0} dmg={1} hp={2}/{3}", part.Player.CharID, dmg, part.Player.CurHP, part.Player.FullHP));
 						if (part.Player.CurHP <= 0)
 						{
-							part.PlayerStatus.ClearAllPreserveNoRevive();
+							ClearStatusesAndSyncVisual(session, part.PlayerStatus, part.GridX, part.GridY, true, false);
 						}
 					}
-					part.PlayerStatus.DecrementAll();
+					List<BattleStatusType> pExpired = part.PlayerStatus.DecrementAll();
+					if (pExpired.Count > 0) SyncRemovedStatusesVisual(session, part.PlayerStatus, part.GridX, part.GridY, pExpired);
 
 					if (part.Pet != null)
 					{
@@ -1023,7 +1114,7 @@ namespace Server
 							int dmg = Math.Max(1, (int)Math.Round(Math.Max(1, part.Pet.FullHP) * 0.08));
 							bool petWasAlive = part.Pet.CurHP > 0;
 							part.Pet.CurHP = Math.Max(0, part.Pet.CurHP - dmg);
-							if (dmg > 0) part.PetStatus.Remove(BattleStatusType.Sleep);
+							if (dmg > 0) RemoveStatusAndSyncVisual(session, part.PetStatus, part.PetGridX, part.PetGridY, BattleStatusType.Sleep);
 							BroadcastPoisonTick(session, part.PetGridX, part.PetGridY, dmg, rem);
 							BroadcastBattleStat(session, part.PetGridX, part.PetGridY, EffectCodeHp, Math.Max(0, part.Pet.CurHP));
 							Log(string.Format("PoisonTick pet={0} dmg={1} hp={2}/{3}", part.Pet.NpcID, dmg, part.Pet.CurHP, part.Pet.FullHP));
@@ -1036,7 +1127,8 @@ namespace Server
 								part.Player.SendPetStat(part.Pet.Slot, EffectCodeHp, Math.Max(0, part.Pet.CurHP), 0);
 							}
 						}
-						part.PetStatus.DecrementAll();
+						List<BattleStatusType> petExpired = part.PetStatus.DecrementAll();
+						if (petExpired.Count > 0) SyncRemovedStatusesVisual(session, part.PetStatus, part.PetGridX, part.PetGridY, petExpired);
 					}
 				}
 			}
@@ -1052,16 +1144,17 @@ namespace Server
 						int rem = ms.GetTurns(BattleStatusType.Poison);
 						int dmg = Math.Max(1, (int)Math.Round(Math.Max(1, mob.MaxHP) * 0.08));
 						mob.CurHP = Math.Max(0, mob.CurHP - dmg);
-						if (dmg > 0) ms.Remove(BattleStatusType.Sleep);
+						if (dmg > 0) RemoveStatusAndSyncVisual(session, ms, mob.GridX, mob.GridY, BattleStatusType.Sleep);
 						BroadcastPoisonTick(session, mob.GridX, mob.GridY, dmg, rem);
 						BroadcastBattleStat(session, mob.GridX, mob.GridY, EffectCodeHp, Math.Max(0, mob.CurHP));
 						Log(string.Format("PoisonTick mob={0} dmg={1} hp={2}/{3}", mob.ID, dmg, mob.CurHP, mob.MaxHP));
 						if (mob.CurHP <= 0)
 						{
-							ms.ClearAllPreserveNoRevive();
+							ClearStatusesAndSyncVisual(session, ms, mob.GridX, mob.GridY, true, false);
 						}
 					}
-					ms.DecrementAll();
+					List<BattleStatusType> mExpired = ms.DecrementAll();
+					if (mExpired.Count > 0) SyncRemovedStatusesVisual(session, ms, mob.GridX, mob.GridY, mExpired);
 				}
 			}
 		}
@@ -1615,6 +1708,102 @@ namespace Server
 			pkt.Pack32((uint)Math.Max(0, val));
 			pkt.Pack32(0);
 			BroadcastSession(session, pkt);
+		}
+
+		private static void BroadcastBattleStatusVisualSlot(BattleSession session, byte gx, byte gy, byte slotType, ushort skillId)
+		{
+			if (session == null || slotType == 0) return;
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(53);
+			pkt.Pack8(1);
+			pkt.Pack8(gx);
+			pkt.Pack8(gy);
+			pkt.Pack8(slotType);
+			pkt.Pack16(skillId);
+			BroadcastSession(session, pkt);
+		}
+
+		private static void BroadcastBattleStatusVisual(BattleSession session, byte gx, byte gy, BattleStatusType status, ushort skillId)
+		{
+			if (session == null) return;
+			byte slotType = GetStatusVisualSlotType(status);
+			if (slotType == 0) return;
+			BroadcastBattleStatusVisualSlot(session, gx, gy, slotType, skillId);
+		}
+
+		private static void ApplyStatusAndBroadcastVisual(BattleSession session, BattleStatusState st, byte gx, byte gy, BattleStatusType status, int turns, ushort skillId)
+		{
+			if (st == null || status == BattleStatusType.None || turns <= 0) return;
+			if (st.IsStatusImmune()) return;
+			st.Apply(status, turns);
+			if (st.Has(status))
+			{
+				ushort visualSkill = (skillId != 0) ? skillId : GetDefaultStatusVisualSkillId(status);
+				st.SetVisualSkill(status, visualSkill);
+				BroadcastBattleStatusVisual(session, gx, gy, status, visualSkill);
+			}
+		}
+
+		private static void SyncRemovedStatusesVisual(BattleSession session, BattleStatusState st, byte gx, byte gy, List<BattleStatusType> removedStatuses)
+		{
+			if (session == null || removedStatuses == null || removedStatuses.Count == 0) return;
+			bool[] handledSlot = new bool[4];
+			for (int i = 0; i < removedStatuses.Count; i++)
+			{
+				byte slotType = GetStatusVisualSlotType(removedStatuses[i]);
+				if (slotType == 0 || slotType >= handledSlot.Length || handledSlot[slotType]) continue;
+				handledSlot[slotType] = true;
+				BattleStatusType remaining = (st != null) ? st.FindActiveStatusInSlot(slotType) : BattleStatusType.None;
+				if (remaining != BattleStatusType.None)
+				{
+					BroadcastBattleStatusVisual(session, gx, gy, remaining, st.GetVisualSkill(remaining));
+				}
+				else
+				{
+					BroadcastBattleStatusVisualSlot(session, gx, gy, slotType, 0);
+				}
+			}
+		}
+
+		private static void RemoveStatusAndSyncVisual(BattleSession session, BattleStatusState st, byte gx, byte gy, BattleStatusType status)
+		{
+			if (st == null || status == BattleStatusType.None) return;
+			if (!st.Remove(status)) return;
+			byte slotType = GetStatusVisualSlotType(status);
+			if (slotType == 0) return;
+			BattleStatusType remaining = st.FindActiveStatusInSlot(slotType);
+			if (remaining != BattleStatusType.None)
+			{
+				BroadcastBattleStatusVisual(session, gx, gy, remaining, st.GetVisualSkill(remaining));
+			}
+			else
+			{
+				BroadcastBattleStatusVisualSlot(session, gx, gy, slotType, 0);
+			}
+		}
+
+		private static void ClearStatusesAndSyncVisual(BattleSession session, BattleStatusState st, byte gx, byte gy, bool preserveNoRevive, bool negativeOnly)
+		{
+			if (st == null) return;
+			List<BattleStatusType> active = st.GetActiveStatuses();
+			if (negativeOnly) st.ClearNegativeStatuses();
+			else if (preserveNoRevive) st.ClearAllPreserveNoRevive();
+			else st.ClearAll();
+			if (active.Count > 0)
+			{
+				SyncRemovedStatusesVisual(session, st, gx, gy, active);
+			}
+		}
+
+		private static void ClearTurnStatusesAndSyncVisual(BattleSession session, BattleStatusState st, byte gx, byte gy)
+		{
+			if (st == null) return;
+			List<BattleStatusType> active = st.GetActiveStatuses();
+			st.Clear();
+			if (active.Count > 0)
+			{
+				SyncRemovedStatusesVisual(session, st, gx, gy, active);
+			}
 		}
 
 		public static void TestRoundMode(Player p, int mode)
@@ -2835,8 +3024,8 @@ namespace Server
 					BattleStatusState tMs = GetMobStatus(session, targetMob);
 					int dmg = CalcOfficialDamageInternal(qa.FullAtk, targetMob.FullDef, targetMob.FullMdef, true, qa.Element, targetMob.Element, false, 0.0, 1.0, 1, 10001, HasMobShield(session, targetMob), RebornJob.none, RebornJob.none, false, 0.0, 1.0, 0.0, 0.0, false, tMs.HasDefDebuff(), 0, out qaCrit);
 					targetMob.CurHP = Math.Max(0, targetMob.CurHP - dmg);
-					if (dmg > 0) tMs.Remove(BattleStatusType.Sleep);
-					if (targetMob.CurHP <= 0) tMs.ClearAll();
+					if (dmg > 0) RemoveStatusAndSyncVisual(session, tMs, targetMob.GridX, targetMob.GridY, BattleStatusType.Sleep);
+					if (targetMob.CurHP <= 0) ClearStatusesAndSyncVisual(session, tMs, targetMob.GridX, targetMob.GridY, false, false);
 					BroadcastSingleAction(session, qa.GridX, qa.GridY, targetMob.GridX, targetMob.GridY, 10001, 1, 0, EffectCodeHp, (uint)dmg, 1);
 					BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
 					Log(string.Format("QuestAlly {0} hit mob {1} dmg={2} mobHP={3}/{4}", qa.ID, targetMob.ID, dmg, targetMob.CurHP, targetMob.MaxHP));
@@ -3360,7 +3549,7 @@ namespace Server
 				target.CurHP = Math.Max(0, target.CurHP - dmg);
 				if (dmg > 0)
 				{
-					targetStatus.Remove(BattleStatusType.Sleep);
+					RemoveStatusAndSyncVisual(session, targetStatus, target.GridX, target.GridY, BattleStatusType.Sleep);
 				}
 				BattleTargetResult tr = new BattleTargetResult();
 				tr.DstX = target.GridX;
@@ -3374,7 +3563,7 @@ namespace Server
 				}
 				if (target.CurHP <= 0)
 				{
-					targetStatus.ClearAllPreserveNoRevive();
+					ClearStatusesAndSyncVisual(session, targetStatus, target.GridX, target.GridY, true, false);
 				}
 				else if (SkillDatLoader.IsDragonSoulSkill(effectiveSkillId))
 				{
@@ -3388,7 +3577,7 @@ namespace Server
 						int dsChance = Math.Min(95, 65 + skillLv * 2 + GetJobStatusInflictBonus(casterJob));
 						if (NextRand(0, 100) < dsChance)
 						{
-							targetStatus.Apply(dsStatus, 2);
+							ApplyStatusAndBroadcastVisual(session, targetStatus, target.GridX, target.GridY, dsStatus, 2, effectiveSkillId);
 							tr.Effects.Add(new BattleEffect(GetStatusEffectCode(dsStatus), 2, 0));
 						}
 					}
@@ -3396,7 +3585,7 @@ namespace Server
 				else if (sk != null && sk.StatusType != BattleStatusType.None && !targetStatus.IsStatusImmune() && RollStatusSuccess(sk, casterWis, ResolveMobWis(session, target), casterJob, RebornJob.none, IsBossMob(target)))
 				{
 					int stTurns = (sk.StatusTurns > 0) ? (int)sk.StatusTurns : 2;
-					targetStatus.Apply(sk.StatusType, stTurns);
+					ApplyStatusAndBroadcastVisual(session, targetStatus, target.GridX, target.GridY, sk.StatusType, stTurns, animSkill);
 					tr.Effects.Add(new BattleEffect(GetStatusEffectCode(sk.StatusType), (uint)stTurns, 0));
 				}
 				block.Targets.Add(tr);
@@ -4568,20 +4757,24 @@ namespace Server
 				BattleParticipant tgtPart = cureTargets[0].Participant;
 				bool tgtIsPet = cureTargets[0].IsPet;
 				BattleStatusState st = tgtIsPet ? tgtPart.PetStatus : tgtPart.PlayerStatus;
+				byte cureTgtX = tgtIsPet ? tgtPart.PetGridX : tgtPart.GridX;
+				byte cureTgtY = tgtIsPet ? tgtPart.PetGridY : tgtPart.GridY;
 				if (turn.ItemId == 33018)
 				{
-					st.Remove(BattleStatusType.Poison);
+					RemoveStatusAndSyncVisual(session, st, cureTgtX, cureTgtY, BattleStatusType.Poison);
 				}
 				else if (turn.ItemId == 33004)
 				{
-					st.Remove(BattleStatusType.Confuse);
-					st.Remove(BattleStatusType.Sleep);
-					st.Remove(BattleStatusType.Paralyze);
-					st.Remove(BattleStatusType.Seal);
+					List<BattleStatusType> removed33004 = new List<BattleStatusType>();
+					if (st.Remove(BattleStatusType.Confuse)) removed33004.Add(BattleStatusType.Confuse);
+					if (st.Remove(BattleStatusType.Sleep)) removed33004.Add(BattleStatusType.Sleep);
+					if (st.Remove(BattleStatusType.Paralyze)) removed33004.Add(BattleStatusType.Paralyze);
+					if (st.Remove(BattleStatusType.Seal)) removed33004.Add(BattleStatusType.Seal);
+					if (removed33004.Count > 0) SyncRemovedStatusesVisual(session, st, cureTgtX, cureTgtY, removed33004);
 				}
 				else // 33019 痊癒藥水
 				{
-					st.Clear();
+					ClearTurnStatusesAndSyncVisual(session, st, cureTgtX, cureTgtY);
 					st.ClearDebuffs();
 					st.DamageToOneTurns = 0;
 				}
@@ -4652,8 +4845,8 @@ namespace Server
 				int rawDmg = Math.Max(1, (int)Math.Round(glazeBaseDmg * elemMult));
 				int dmg = Math.Min(targetMob.CurHP, rawDmg);
 				targetMob.CurHP = Math.Max(0, targetMob.CurHP - dmg);
-				if (dmg > 0) ms.Remove(BattleStatusType.Sleep);
-				if (targetMob.CurHP <= 0) ms.ClearAll();
+				if (dmg > 0) RemoveStatusAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, BattleStatusType.Sleep);
+				if (targetMob.CurHP <= 0) ClearStatusesAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, false, false);
 
 				BattleTargetResult glRes = new BattleTargetResult();
 				glRes.DstX = targetMob.GridX;
@@ -4699,8 +4892,8 @@ namespace Server
 						: Math.Max(1, (int)Math.Round(targetMob.CurHP * 0.70));
 					int dmg = Math.Min(targetMob.CurHP, rawDmg);
 					targetMob.CurHP = Math.Max(0, targetMob.CurHP - dmg);
-					if (dmg > 0) ms.Remove(BattleStatusType.Sleep);
-					if (targetMob.CurHP <= 0) ms.ClearAll();
+					if (dmg > 0) RemoveStatusAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, BattleStatusType.Sleep);
+					if (targetMob.CurHP <= 0) ClearStatusesAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, false, false);
 					scRes.AtkType = 0;
 					scRes.Effects.Add(new BattleEffect(EffectCodeHp, (uint)dmg, 1));
 					List<BattleTargetResult> scList = new List<BattleTargetResult>(1);
@@ -4746,8 +4939,8 @@ namespace Server
 				int shurDmg = (turn.ItemId == 33051) ? 700 : 350;
 				int dmg = Math.Min(targetMob.CurHP, shurDmg);
 				targetMob.CurHP = Math.Max(0, targetMob.CurHP - dmg);
-				if (dmg > 0) ms.Remove(BattleStatusType.Sleep);
-				if (targetMob.CurHP <= 0) ms.ClearAll();
+				if (dmg > 0) RemoveStatusAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, BattleStatusType.Sleep);
+				if (targetMob.CurHP <= 0) ClearStatusesAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, false, false);
 				BattleTargetResult shRes = new BattleTargetResult();
 				shRes.DstX = targetMob.GridX;
 				shRes.DstY = targetMob.GridY;
@@ -4831,7 +5024,7 @@ namespace Server
 					return;
 				}
 				BattleStatusState ms = GetMobStatus(session, targetMob);
-				ms.Apply(BattleStatusType.Poison, 3);
+				ApplyStatusAndBroadcastVisual(session, ms, targetMob.GridX, targetMob.GridY, BattleStatusType.Poison, 3, 0);
 				BattleTargetResult pRes = new BattleTargetResult();
 				pRes.DstX = targetMob.GridX;
 				pRes.DstY = targetMob.GridY;
@@ -4914,7 +5107,7 @@ namespace Server
 				BattleStatusState ms = GetMobStatus(session, targetMob);
 				int dmg = Math.Min(targetMob.CurHP, 150);
 				targetMob.CurHP = Math.Max(0, targetMob.CurHP - dmg);
-				if (dmg > 0) ms.Remove(BattleStatusType.Sleep);
+				if (dmg > 0) RemoveStatusAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, BattleStatusType.Sleep);
 				BattleTargetResult peelRes = new BattleTargetResult();
 				peelRes.DstX = targetMob.GridX;
 				peelRes.DstY = targetMob.GridY;
@@ -4923,11 +5116,11 @@ namespace Server
 				peelRes.Effects.Add(new BattleEffect(EffectCodeHp, (uint)dmg, 1));
 				if (targetMob.CurHP <= 0)
 				{
-					ms.ClearAll();
+					ClearStatusesAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, false, false);
 				}
 				else
 				{
-					ms.Apply(BattleStatusType.Confuse, 2);
+					ApplyStatusAndBroadcastVisual(session, ms, targetMob.GridX, targetMob.GridY, BattleStatusType.Confuse, 2, 0);
 					ms.ApplyDebuff(BattleDebuffKind.Spd, 2);
 					peelRes.Effects.Add(new BattleEffect(EffectCodeConfuse, 2u, 0));
 				}
@@ -4985,8 +5178,8 @@ namespace Server
 						BattleStatusState mStat = GetMobStatus(session, m);
 						int dmg = Math.Min(m.CurHP, 3000);
 						m.CurHP = Math.Max(0, m.CurHP - dmg);
-						if (dmg > 0) mStat.Remove(BattleStatusType.Sleep);
-						if (m.CurHP <= 0) mStat.ClearAll();
+						if (dmg > 0) RemoveStatusAndSyncVisual(session, mStat, m.GridX, m.GridY, BattleStatusType.Sleep);
+						if (m.CurHP <= 0) ClearStatusesAndSyncVisual(session, mStat, m.GridX, m.GridY, false, false);
 						BattleTargetResult tr = new BattleTargetResult();
 						tr.DstX = m.GridX;
 						tr.DstY = m.GridY;
@@ -5048,13 +5241,13 @@ namespace Server
 				targetMob.CurHP = Math.Max(0, targetMob.CurHP - dmgSingle);
 				if (dmgSingle > 0)
 				{
-					ms.Remove(BattleStatusType.Sleep);
+					RemoveStatusAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, BattleStatusType.Sleep);
 				}
 				offRes.AtkType = 0;
 				offRes.Effects.Add(new BattleEffect(EffectCodeHp, (uint)dmgSingle, 1));
 				if (targetMob.CurHP <= 0)
 				{
-					ms.ClearAll();
+					ClearStatusesAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, false, false);
 				}
 				List<BattleTargetResult> offTargets = new List<BattleTargetResult>(1);
 				offTargets.Add(offRes);
@@ -5111,7 +5304,7 @@ namespace Server
 					}
 					if (isBlackCoffee)
 					{
-						tgtPart.PetStatus.Remove(BattleStatusType.Sleep);
+						RemoveStatusAndSyncVisual(session, tgtPart.PetStatus, tgtPart.PetGridX, tgtPart.PetGridY, BattleStatusType.Sleep);
 					}
 				}
 				else if (tgtPart.Player != null)
@@ -5128,7 +5321,7 @@ namespace Server
 					}
 					if (isBlackCoffee)
 					{
-						tgtPart.PlayerStatus.Remove(BattleStatusType.Sleep);
+						RemoveStatusAndSyncVisual(session, tgtPart.PlayerStatus, tgtPart.GridX, tgtPart.GridY, BattleStatusType.Sleep);
 					}
 				}
 				if (drinkEffects.Count == 0)
@@ -5174,7 +5367,7 @@ namespace Server
 				targetMob.CurHP = Math.Max(0, targetMob.CurHP - dmg);
 				if (dmg > 0)
 				{
-					ms.Remove(BattleStatusType.Sleep);
+					RemoveStatusAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, BattleStatusType.Sleep);
 				}
 				bool isBananaPeel = (itemDatName.IndexOf("香蕉皮", StringComparison.Ordinal) >= 0 ||
 					itemDatName.IndexOf("芭蕉皮", StringComparison.Ordinal) >= 0);
@@ -5186,7 +5379,7 @@ namespace Server
 				thrRes.Effects.Add(new BattleEffect(EffectCodeHp, (uint)dmg, 1));
 				if (targetMob.CurHP <= 0)
 				{
-					ms.ClearAll();
+					ClearStatusesAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, false, false);
 				}
 				else
 				{
@@ -5196,7 +5389,7 @@ namespace Server
 					}
 					if (isBananaPeel)
 					{
-						ms.Apply(BattleStatusType.Confuse, 2);
+						ApplyStatusAndBroadcastVisual(session, ms, targetMob.GridX, targetMob.GridY, BattleStatusType.Confuse, 2, 0);
 						thrRes.Effects.Add(new BattleEffect(EffectCodeConfuse, 2u, 0));
 					}
 				}
@@ -5406,8 +5599,8 @@ namespace Server
 				dmg = CalcOfficialDamageInternal(atkStat, mobTarget.FullDef, mobTarget.FullMdef, true, actorElem, mobTarget.Element, false, 0.0, 1.0, 1, basicSkill, HasMobShield(session, mobTarget), RebornJob.none, RebornJob.none, confMagic, 0.0, 1.0, 0.0, 0.0, false, ms.HasDefDebuff(), confRangedFixed, out confCritMob);
 				if (srcDamageToOne) dmg = 1;
 				mobTarget.CurHP = Math.Max(0, mobTarget.CurHP - dmg);
-				if (dmg > 0) ms.Remove(BattleStatusType.Sleep);
-				if (mobTarget.CurHP <= 0) ms.ClearAll();
+				if (dmg > 0) RemoveStatusAndSyncVisual(session, ms, mobTarget.GridX, mobTarget.GridY, BattleStatusType.Sleep);
+				if (mobTarget.CurHP <= 0) ClearStatusesAndSyncVisual(session, ms, mobTarget.GridX, mobTarget.GridY, false, false);
 				dstX = mobTarget.GridX;
 				dstY = mobTarget.GridY;
 			}
@@ -5422,8 +5615,8 @@ namespace Server
 					dmg = CalcOfficialDamageInternal(atkStat, tp.FullDef, tp.FullMdef, true, actorElem, tp.Element, partTarget.Defending, 0.0, 1.0, 1, basicSkill, partTarget.ShieldTurns > 0, RebornJob.none, tp.Job, confMagic, 0.0, 1.0, 0.0, tpDmgRed, false, partTarget.PlayerStatus.HasDefDebuff(), confRangedFixed, out confCritP);
 					if (srcDamageToOne) dmg = 1;
 					tp.CurHP = Math.Max(0, tp.CurHP - dmg);
-					if (dmg > 0) partTarget.PlayerStatus.Remove(BattleStatusType.Sleep);
-					if (tp.CurHP <= 0) partTarget.PlayerStatus.ClearAll();
+					if (dmg > 0) RemoveStatusAndSyncVisual(session, partTarget.PlayerStatus, partTarget.GridX, partTarget.GridY, BattleStatusType.Sleep);
+					if (tp.CurHP <= 0) ClearStatusesAndSyncVisual(session, partTarget.PlayerStatus, partTarget.GridX, partTarget.GridY, false, false);
 					dstX = partTarget.GridX;
 					dstY = partTarget.GridY;
 				}
@@ -5453,7 +5646,7 @@ namespace Server
 						petTarget.CurHP = Math.Max(0, petTarget.CurHP - dmg);
 						if (ownerPart != null)
 						{
-							if (dmg > 0) ownerPart.PetStatus.Remove(BattleStatusType.Sleep);
+							if (dmg > 0) RemoveStatusAndSyncVisual(session, ownerPart.PetStatus, ownerPart.PetGridX, ownerPart.PetGridY, BattleStatusType.Sleep);
 							if (petTarget.CurHP <= 0)
 							{
 								deadPetPart = ownerPart;
@@ -5634,18 +5827,27 @@ namespace Server
 			int turns = (sk.StatusTurns > 0) ? (int)sk.StatusTurns : 2;
 			byte code = GetStatusEffectCode(sk.StatusType);
 			List<BattleTargetResult> results = new List<BattleTargetResult>(targets.Count);
+			List<MobFighter> appliedMobs = new List<MobFighter>();
 			for (int i = 0; i < targets.Count; i++)
 			{
 				MobFighter t = targets[i];
 				bool targetIsBoss = IsBossMob(t);
-				bool applied = RollStatusSuccess(sk, casterWis, ResolveMobWis(session, t), casterJob, RebornJob.none, targetIsBoss);
+				BattleStatusState tSt = GetMobStatus(session, t);
+				bool applied = (tSt == null || !tSt.IsStatusImmune()) &&
+					RollStatusSuccess(sk, casterWis, ResolveMobWis(session, t), casterJob, RebornJob.none, targetIsBoss);
 				BattleTargetResult tr = new BattleTargetResult();
 				tr.DstX = t.GridX;
 				tr.DstY = t.GridY;
 				tr.AtkType = 4;
 				if (applied)
 				{
-					GetMobStatus(session, t).Apply(sk.StatusType, turns);
+					tSt.Apply(sk.StatusType, turns);
+					if (tSt.Has(sk.StatusType))
+					{
+						ushort visualSkill = (animSkill != 0) ? animSkill : GetDefaultStatusVisualSkillId(sk.StatusType);
+						tSt.SetVisualSkill(sk.StatusType, visualSkill);
+						appliedMobs.Add(t);
+					}
 					tr.Hit = 1;
 					tr.Effects.Add(new BattleEffect(code, (uint)turns, 0));
 				}
@@ -5658,6 +5860,12 @@ namespace Server
 				Log(string.Format("{0} status skill={1} type={2} target={3} applied={4} turns={5}", logPrefix, animSkill, sk.StatusType, t.ID, applied, turns));
 			}
 			BroadcastMultiAction(session, srcX, srcY, animSkill, results);
+			for (int i = 0; i < appliedMobs.Count; i++)
+			{
+				MobFighter am = appliedMobs[i];
+				ushort visualSkill = (animSkill != 0) ? animSkill : GetDefaultStatusVisualSkillId(sk.StatusType);
+				BroadcastBattleStatusVisual(session, am.GridX, am.GridY, sk.StatusType, visualSkill);
+			}
 		}
 
 		private struct AllyTarget
@@ -5847,11 +6055,11 @@ namespace Server
 				{
 					if (targetStatus != BattleStatusType.None)
 					{
-						st.Remove(targetStatus);
+						RemoveStatusAndSyncVisual(session, st, at.GridX, at.GridY, targetStatus);
 					}
 					else
 					{
-						st.Clear();
+						ClearTurnStatusesAndSyncVisual(session, st, at.GridX, at.GridY);
 					}
 				}
 				BattleTargetResult tr = new BattleTargetResult();
@@ -6014,7 +6222,7 @@ namespace Server
 					BattleStatusState zSt = at.IsPet ? at.Participant.PetStatus : at.Participant.PlayerStatus;
 					if (zSt != null)
 					{
-						zSt.ClearNegativeStatuses();
+						ClearStatusesAndSyncVisual(session, zSt, at.GridX, at.GridY, false, true);
 						zSt.ZephyrTurns = 3;
 					}
 				}
@@ -6434,7 +6642,7 @@ namespace Server
 						targetMob.CurHP = Math.Max(0, targetMob.CurHP - holyDmg);
 						if (targetMob.CurHP <= 0)
 						{
-							ms.ClearAllPreserveNoRevive();
+							ClearStatusesAndSyncVisual(session, ms, targetMob.GridX, targetMob.GridY, true, false);
 						}
 					}
 					BroadcastSingleAction(session, srcX, srcY, targetMob.GridX, targetMob.GridY, animSkill, (applied || holyDmg > 0) ? (byte)1 : (byte)0, (holyDmg > 0) ? (byte)0 : (byte)4, EffectCodeHp, (uint)holyDmg, (holyDmg > 0) ? (byte)1 : (byte)0);
@@ -6538,7 +6746,7 @@ namespace Server
 
 			// Pure status / seal / debuff skills
 			if (sk != null && sk.StatusType != BattleStatusType.None &&
-				(sk.EffectType == 3 || sk.EffectType == 5 || sk.EffectType == 13 || sk.Power <= 1.0))
+				(sk.EffectType == 3 || sk.EffectType == 5 || sk.EffectType == 13 || sk.EffectType == 15 || sk.Power <= 1.0))
 			{
 				ExecutePureStatusSkillOnMobs(session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill, sk, p.Wis, "Player " + p.CharID, p.Job);
 				return;
@@ -6819,7 +7027,7 @@ namespace Server
 								at.Participant.Pet.CurHP = Math.Max(0, at.Participant.Pet.CurHP - dmg);
 								if (dmg > 0)
 								{
-									at.Participant.PetStatus.Remove(BattleStatusType.Sleep);
+									RemoveStatusAndSyncVisual(session, at.Participant.PetStatus, at.GridX, at.GridY, BattleStatusType.Sleep);
 									at.Participant.PetStatus.ClearInvisible();
 								}
 								BattleTargetResult tr = new BattleTargetResult();
@@ -6862,10 +7070,10 @@ namespace Server
 								tp.CurHP = Math.Max(0, tp.CurHP - dmg);
 								if (dmg > 0)
 								{
-									at.Participant.PlayerStatus.Remove(BattleStatusType.Sleep);
+									RemoveStatusAndSyncVisual(session, at.Participant.PlayerStatus, at.GridX, at.GridY, BattleStatusType.Sleep);
 									at.Participant.PlayerStatus.ClearInvisible();
 								}
-								if (tp.CurHP <= 0) at.Participant.PlayerStatus.ClearAllPreserveNoRevive();
+								if (tp.CurHP <= 0) ClearStatusesAndSyncVisual(session, at.Participant.PlayerStatus, at.GridX, at.GridY, true, false);
 								BattleTargetResult tr = new BattleTargetResult();
 								tr.DstX = at.GridX;
 								tr.DstY = at.GridY;
@@ -6887,7 +7095,7 @@ namespace Server
 					ushort cand = mob.SkillIDs[NextRand(0, mob.SkillIDs.Length)];
 					SkillInfo msk = SkillDatLoader.Get(cand);
 					if (!mobDustSealed && msk != null && msk.StatusType != BattleStatusType.None &&
-						(msk.EffectType == 3 || msk.EffectType == 5 || msk.EffectType == 13 || msk.Power <= 1.0))
+						(msk.EffectType == 3 || msk.EffectType == 5 || msk.EffectType == 13 || msk.EffectType == 15 || msk.Power <= 1.0))
 					{
 						animSkill = cand;
 						chosenStatusSkill = msk;
@@ -6971,9 +7179,12 @@ namespace Server
 				byte dstY = hitPet ? targetPart.PetGridY : targetPart.GridY;
 				if (applied)
 				{
-					if (hitPet) targetPart.PetStatus.Apply(chosenStatusSkill.StatusType, turns);
-					else targetPart.PlayerStatus.Apply(chosenStatusSkill.StatusType, turns);
+					BattleStatusState appliedSt = hitPet ? targetPart.PetStatus : targetPart.PlayerStatus;
+					appliedSt.Apply(chosenStatusSkill.StatusType, turns);
+					ushort visualSkill = (animSkill != 0) ? animSkill : GetDefaultStatusVisualSkillId(chosenStatusSkill.StatusType);
+					if (appliedSt.Has(chosenStatusSkill.StatusType)) appliedSt.SetVisualSkill(chosenStatusSkill.StatusType, visualSkill);
 					BroadcastSingleAction(session, mob.GridX, mob.GridY, dstX, dstY, animSkill, 1, 4, GetStatusEffectCode(chosenStatusSkill.StatusType), (uint)turns, 0);
+					if (appliedSt.Has(chosenStatusSkill.StatusType)) BroadcastBattleStatusVisual(session, dstX, dstY, chosenStatusSkill.StatusType, visualSkill);
 				}
 				else
 				{
@@ -7021,7 +7232,7 @@ namespace Server
 					int reflectCap = Math.Max(50, Math.Max(targetPart.Pet.FullAtk, targetPart.Pet.FullMatk) * 3 + (int)targetPart.Pet.Level * 20);
 					int reflectDmg = Math.Max(1, Math.Min(dmg, reflectCap));
 					mob.CurHP = Math.Max(0, mob.CurHP - reflectDmg);
-					if (mob.CurHP <= 0) mobStatus.ClearAllPreserveNoRevive();
+					if (mob.CurHP <= 0) ClearStatusesAndSyncVisual(session, mobStatus, mob.GridX, mob.GridY, true, false);
 					BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.PetGridX, targetPart.PetGridY, animSkill, 0, 0, EffectCodeHp, 0, 0);
 					BroadcastSingleAction(session, targetPart.PetGridX, targetPart.PetGridY, mob.GridX, mob.GridY, 15240, 1, 4, EffectCodeHp, (uint)reflectDmg, 1);
 					BroadcastBattleStat(session, mob.GridX, mob.GridY, EffectCodeHp, Math.Max(0, mob.CurHP));
@@ -7029,7 +7240,7 @@ namespace Server
 					return animSkill;
 				}
 				targetPart.Pet.CurHP = Math.Max(0, targetPart.Pet.CurHP - dmg);
-				if (dmg > 0) targetPart.PetStatus.Remove(BattleStatusType.Sleep);
+				if (dmg > 0) RemoveStatusAndSyncVisual(session, targetPart.PetStatus, targetPart.PetGridX, targetPart.PetGridY, BattleStatusType.Sleep);
 				BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.PetGridX, targetPart.PetGridY, animSkill, 1, 0, 25, (uint)dmg, 1);
 				if (targetPart.Pet.CurHP <= 0)
 				{
@@ -7060,7 +7271,7 @@ namespace Server
 					int reflectCap = Math.Max(50, Math.Max(tp.FullAtk, tp.FullMatk) * 3 + (int)tp.Level * 20);
 					int reflectDmg = Math.Max(1, Math.Min(dmg, reflectCap));
 					mob.CurHP = Math.Max(0, mob.CurHP - reflectDmg);
-					if (mob.CurHP <= 0) mobStatus.ClearAllPreserveNoRevive();
+					if (mob.CurHP <= 0) ClearStatusesAndSyncVisual(session, mobStatus, mob.GridX, mob.GridY, true, false);
 					BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.GridX, targetPart.GridY, animSkill, 0, 0, EffectCodeHp, 0, 0);
 					BroadcastSingleAction(session, targetPart.GridX, targetPart.GridY, mob.GridX, mob.GridY, 15240, 1, 4, EffectCodeHp, (uint)reflectDmg, 1);
 					BroadcastBattleStat(session, mob.GridX, mob.GridY, EffectCodeHp, Math.Max(0, mob.CurHP));
@@ -7068,8 +7279,8 @@ namespace Server
 					return animSkill;
 				}
 				tp.CurHP = Math.Max(0, tp.CurHP - dmg);
-				if (dmg > 0) targetPart.PlayerStatus.Remove(BattleStatusType.Sleep);
-				if (tp.CurHP <= 0) targetPart.PlayerStatus.ClearAllPreserveNoRevive();
+				if (dmg > 0) RemoveStatusAndSyncVisual(session, targetPart.PlayerStatus, targetPart.GridX, targetPart.GridY, BattleStatusType.Sleep);
+				if (tp.CurHP <= 0) ClearStatusesAndSyncVisual(session, targetPart.PlayerStatus, targetPart.GridX, targetPart.GridY, true, false);
 				BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.GridX, targetPart.GridY, animSkill, 1, 0, 25, (uint)dmg, 1);
 				if (tp.CurHP > 0 && !isMagic)
 				{
@@ -7352,7 +7563,7 @@ namespace Server
 				return;
 			}
 			if (sk != null && sk.StatusType != BattleStatusType.None &&
-				(sk.EffectType == 3 || sk.EffectType == 5 || sk.EffectType == 13 || sk.Power <= 1.0))
+				(sk.EffectType == 3 || sk.EffectType == 5 || sk.EffectType == 13 || sk.EffectType == 15 || sk.Power <= 1.0))
 			{
 				ExecutePureStatusSkillOnMobs(session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill, sk, pet.Wis, "Pet " + pet.NpcID);
 				return;
@@ -7667,8 +7878,8 @@ namespace Server
 				false, 0.0, 1.0, 1, counterSkill, HasMobShield(session, attackerMob), atkJob, RebornJob.none, counterMagic,
 				0.0, 1.0, 0.0, 0.0, defStatus != null && defStatus.HasAtkDebuff(), mobStatus.HasDefDebuff(), counterRangedFixed, out isCrit);
 			attackerMob.CurHP = Math.Max(0, attackerMob.CurHP - dmg);
-			if (dmg > 0) mobStatus.Remove(BattleStatusType.Sleep);
-			if (attackerMob.CurHP <= 0) mobStatus.ClearAll();
+			if (dmg > 0) RemoveStatusAndSyncVisual(session, mobStatus, attackerMob.GridX, attackerMob.GridY, BattleStatusType.Sleep);
+			if (attackerMob.CurHP <= 0) ClearStatusesAndSyncVisual(session, mobStatus, attackerMob.GridX, attackerMob.GridY, false, false);
 			if (defenderIsPet)
 			{
 				if (EquipmentPassiveHelper.ConsumePetMudBodhisattvaOnCounter(defenderPart.Pet, EquipmentPassiveHelper.MudBodhisattvaCounterWear) && defenderPart.Player != null)
@@ -7713,7 +7924,7 @@ namespace Server
 				int dmg = CalcOfficialDamageInternal(targetMob.FullAtk, attackerPart.Pet.FullDef, attackerPart.Pet.FullMdef, true, targetMob.Element, attackerPart.Pet.Element, attackerPart.PetDefending, 0.0, 1.0, 1, 10001, attackerPart.PetShieldTurns > 0, RebornJob.none, RebornJob.none, false, 0.0, 1.0, 0.0, petDmgRed, mobStatus.HasAtkDebuff(), attackerPart.PetStatus.HasDefDebuff(), 0, out mobCrit);
 				if (mobStatus.HasDamageToOne()) dmg = 1;
 				attackerPart.Pet.CurHP = Math.Max(0, attackerPart.Pet.CurHP - dmg);
-				if (dmg > 0) attackerPart.PetStatus.Remove(BattleStatusType.Sleep);
+				if (dmg > 0) RemoveStatusAndSyncVisual(session, attackerPart.PetStatus, attackerPart.PetGridX, attackerPart.PetGridY, BattleStatusType.Sleep);
 				BroadcastSingleAction(session, targetMob.GridX, targetMob.GridY, attackerPart.PetGridX, attackerPart.PetGridY, 10001, 1, 0, EffectCodeHp, (uint)dmg, 1);
 				BroadcastBattleStat(session, attackerPart.PetGridX, attackerPart.PetGridY, EffectCodeHp, Math.Max(0, attackerPart.Pet.CurHP));
 				if (attackerPart.Pet.CurHP <= 0) HandlePetDeathInBattle(session, attackerPart, petWasAlive);
@@ -7726,8 +7937,8 @@ namespace Server
 				int dmg = CalcOfficialDamageInternal(targetMob.FullAtk, tp.FullDef, tp.FullMdef, true, targetMob.Element, tp.Element, attackerPart.Defending, 0.0, 1.0, 1, 10001, attackerPart.ShieldTurns > 0, RebornJob.none, tp.Job, false, 0.0, 1.0, 0.0, pDmgRed, mobStatus.HasAtkDebuff(), attackerPart.PlayerStatus.HasDefDebuff(), 0, out mobCrit);
 				if (mobStatus.HasDamageToOne()) dmg = 1;
 				tp.CurHP = Math.Max(0, tp.CurHP - dmg);
-				if (dmg > 0) attackerPart.PlayerStatus.Remove(BattleStatusType.Sleep);
-				if (tp.CurHP <= 0) attackerPart.PlayerStatus.ClearAll();
+				if (dmg > 0) RemoveStatusAndSyncVisual(session, attackerPart.PlayerStatus, attackerPart.GridX, attackerPart.GridY, BattleStatusType.Sleep);
+				if (tp.CurHP <= 0) ClearStatusesAndSyncVisual(session, attackerPart.PlayerStatus, attackerPart.GridX, attackerPart.GridY, false, false);
 				BroadcastSingleAction(session, targetMob.GridX, targetMob.GridY, attackerPart.GridX, attackerPart.GridY, 10001, 1, 0, EffectCodeHp, (uint)dmg, 1);
 				BroadcastBattleStat(session, attackerPart.GridX, attackerPart.GridY, EffectCodeHp, Math.Max(0, tp.CurHP));
 			}

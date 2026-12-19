@@ -192,6 +192,14 @@ namespace Game.Code
 			}
 		}
 
+		public byte Rank
+		{
+			get
+			{
+				return (data != null) ? data.rank : (byte)0;
+			}
+		}
+
 		private int GetConsumeBonus(byte statType)
 		{
 			int num = 0;
