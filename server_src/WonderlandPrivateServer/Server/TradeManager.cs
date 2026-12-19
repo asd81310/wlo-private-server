@@ -919,6 +919,10 @@ namespace Server
 								bPetSlots.Sort();
 								bPetSlots.Reverse();
 
+								int aPetCountBefore = a.Player.PetCount;
+								int bPetCountBefore = b.Player.PetCount;
+								int aRemovedMin = 99;
+								int bRemovedMin = 99;
 								for (int i = 0; i < aPetSlots.Count; i++)
 								{
 									PetData pd = a.Player.GetPet(aPetSlots[i]);
@@ -927,7 +931,12 @@ namespace Server
 										petFailed = true;
 										break;
 									}
+									if (aPetSlots[i] < aRemovedMin) aRemovedMin = aPetSlots[i];
 									removedPetsFromA.Add(pd);
+								}
+								if (!petFailed && aRemovedMin < aPetCountBefore)
+								{
+									Wonderland_Private_Server.ActionCodes.AC31.ResyncCompactedPartyPets(a.Player, aRemovedMin, aPetCountBefore, aPetSlots);
 								}
 								if (!petFailed)
 								{
@@ -939,7 +948,12 @@ namespace Server
 											petFailed = true;
 											break;
 										}
+										if (bPetSlots[i] < bRemovedMin) bRemovedMin = bPetSlots[i];
 										removedPetsFromB.Add(pd);
+									}
+									if (!petFailed && bRemovedMin < bPetCountBefore)
+									{
+										Wonderland_Private_Server.ActionCodes.AC31.ResyncCompactedPartyPets(b.Player, bRemovedMin, bPetCountBefore, bPetSlots);
 									}
 								}
 								if (!petFailed)

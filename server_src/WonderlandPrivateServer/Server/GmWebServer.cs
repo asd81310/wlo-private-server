@@ -1620,9 +1620,14 @@ namespace Server
 
 			if (GetBool(obj, "remove", false))
 			{
+				int countBefore = p.PetCount;
 				if (!p.RemovePet(slot, true))
 				{
 					return GmApiResponse.Error(404, "該欄位沒有夥伴 slot=" + slot);
+				}
+				if (slot < countBefore)
+				{
+					Wonderland_Private_Server.ActionCodes.AC31.ResyncCompactedPartyPets(p, slot, countBefore);
 				}
 				return GmApiResponse.Ok("{\"ok\":true,\"slot\":" + slot + ",\"removed\":true}");
 			}

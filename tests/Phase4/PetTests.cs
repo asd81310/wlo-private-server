@@ -1699,6 +1699,31 @@ static partial class Phase4Tests
 			PetData hydratedHpPet = p1.GetPet(1);
 			Assert(hydratedHpPet != null && hydratedHpPet.FullHP == rawHpBefore + 180 && hydratedHpPet.CurHP == rawHpBefore + 180,
 				"215e LoadPets + HydrateLoadedPets preserved equipped CurHP (" + (hydratedHpPet != null ? hydratedHpPet.CurHP : -1) + "/" + (rawHpBefore + 180) + ")");
+
+			// 215f. Dismissing non-last pet via AC 15,2 must resync compacted party slots on client
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			ushort[] fourNpcs = new ushort[] { 14162, 23001, 17162, 14081 };
+			for (int k = 0; k < fourNpcs.Length; k++)
+			{
+				PetData mp = new PetData();
+				mp.NpcID = fourNpcs[k];
+				mp.Name = "Pet" + (k + 1);
+				mp.Level = 20;
+				mp.EnsureArrays();
+				Assert(p1.AddPet(mp, false), "215f Added party pet " + (k + 1));
+			}
+			DrainOutgoingPackets(p1);
+			AC15 ac15 = new AC15();
+			RecievePacket dismissPkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 15, 2, 3 });
+			dismissPkt.SetPtr(4);
+			dismissPkt.Unpack8(); // consume AC 15
+			ac15.ProcessPkt(p1, dismissPkt);
+			List<byte[]> dismissOut = DrainOutgoingPackets(p1);
+			bool removedSlot3 = dismissOut.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 3; });
+			bool removedSlot4 = dismissOut.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 15 && b[5] == 2 && b[10] == 4; });
+			bool readdedNiss = dismissOut.Exists(delegate(byte[] b) { return b.Length >= 14 && b[4] == 15 && b[5] == 1 && BitConverter.ToUInt32(b, 10) == 14081u; });
+			Assert(removedSlot3 && removedSlot4 && readdedNiss,
+				"215f AC 15,2 dismiss slot 3 emitted 15,2(3)+15,2(4)+15,1(14081) compaction resync");
 		}
 		finally
 		{

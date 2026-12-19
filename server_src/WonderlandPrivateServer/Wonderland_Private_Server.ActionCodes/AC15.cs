@@ -145,7 +145,11 @@ namespace Wonderland_Private_Server.ActionCodes
 						{
 							p.SetActivePet(0, true);
 						}
-						p.RemovePet(slot, true);
+						int countBefore = p.PetCount;
+						if (p.RemovePet(slot, true) && slot < countBefore)
+						{
+							AC31.ResyncCompactedPartyPets(p, slot, countBefore);
+						}
 					}
 				}
 				else if (sub == 6)
