@@ -495,6 +495,12 @@ namespace Server
 					if (w1 == 1 || w1 == 5)
 					{
 						int curVal = p.GetQuestFlag(w0);
+						// In eve.Emg, w1=1/5 with op=1(<) or op=3(<=) and target>0 tests an ACTIVE quest flag (1..target-1);
+						// unset flags (curVal==0) are matched via w1=2 (!HasQuestFlag) or op=5,target=0 (curVal==0).
+						if ((op == 1 || op == 3) && target > 0 && curVal == 0)
+						{
+							return false;
+						}
 						return CompareOp(curVal, op, target);
 					}
 					return true;
@@ -895,6 +901,39 @@ namespace Server
 			return FindMatchingClickBranch(p, branches, startIndex, 0, -1);
 		}
 
+		private static bool IsPureStateSetupBranch(EvBranch b)
+		{
+			if (b == null || b.Actions == null || b.Actions.Count == 0) return false;
+			bool hasMutation = false;
+			for (int i = 0; i < b.Actions.Count; i++)
+			{
+				EvSubSub ss = b.Actions[i];
+				if (ss == null) continue;
+				// Interactive or terminating actions: dialog, menu, battle, shop, cutscene, minigame, warp
+				if (ss.dialogPtr == 4 || ss.dialogPtr == 7 || ss.dialogPtr == 8 || ss.dialogPtr == 9) return false;
+				if (ss.dialogPtr == 1 && (ss.d1 == 2 || ss.d1 == 3)) return false;
+				if (ss.dialogPtr == 2 && (ss.d2 == 1 || ss.d2 == 6)) return false;
+				if (ss.dialogPtr == 5 || ss.dialogPtr == 17 || ss.dialogPtr == 14) hasMutation = true;
+			}
+			return hasMutation;
+		}
+
+		internal static int GetBranchSpecificity(EvBranch b)
+		{
+			if (b == null || b.Conditions == null || b.Conditions.Count == 0) return 0;
+			int score = 0;
+			for (int i = 0; i < b.Conditions.Count; i++)
+			{
+				EvSub cond = b.Conditions[i];
+				if (cond == null || cond.words == null || cond.words.Length < 4) continue;
+				ushort w0 = cond.words[0];
+				ushort w1 = cond.words[1];
+				if (w0 == 0 || (w0 < 1000 && w1 >= 30 && w1 <= 45)) continue;
+				score++;
+			}
+			return score;
+		}
+
 		internal static EvBranch FindMatchingClickBranch(Player p, List<EvBranch> branches, int startIndex, byte activeMiniGameType, int activeMiniGameResult, ushort mapId = 0)
 		{
 			if (p == null || branches == null) return null;
@@ -902,6 +941,8 @@ namespace Server
 			bool hasBattle = HasBattleSubStep(branches);
 			byte mgMask = GetMiniGameTypeMask(branches);
 			if (mapId == 0) mapId = SafeMapId(p);
+			EvBranch bestMatch = null;
+			int bestScore = -1;
 			for (int i = startIndex; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
@@ -944,16 +985,32 @@ namespace Server
 					}
 					if (condOk)
 					{
-						return b;
+						int score = GetBranchSpecificity(b);
+						if (bestMatch == null || score > bestScore)
+						{
+							bestMatch = b;
+							bestScore = score;
+						}
 					}
 					continue;
 				}
 				if (EvaluateBranchConditions(p, b, mapId, true))
 				{
-					return b;
+					// Pure state-setup prefixes (e.g. resetting a stale quiz flag before chaining to the dialog branch)
+					// must execute in top-to-bottom order rather than being skipped by a later interactive branch.
+					if (bestMatch == null && IsPureStateSetupBranch(b))
+					{
+						return b;
+					}
+					int score = GetBranchSpecificity(b);
+					if (bestMatch == null || score > bestScore)
+					{
+						bestMatch = b;
+						bestScore = score;
+					}
 				}
 			}
-			return null;
+			return bestMatch;
 		}
 
 		private static bool HasExplicitEmptyChoiceSub(EvEvent ev, ushort groupId, byte choiceByte)
@@ -977,6 +1034,8 @@ namespace Server
 		public static EvBranch FindMatchingBattleResultBranch(Player p, List<EvBranch> branches, bool won)
 		{
 			if (p == null || branches == null) return null;
+			EvBranch bestMatch = null;
+			int bestScore = -1;
 			for (int i = 0; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
@@ -996,31 +1055,45 @@ namespace Server
 				}
 				if (condOk)
 				{
-					return b;
+					int score = GetBranchSpecificity(b);
+					if (bestMatch == null || score > bestScore)
+					{
+						bestMatch = b;
+						bestScore = score;
+					}
 				}
 			}
-			return null;
+			return bestMatch;
 		}
 
 		public static EvBranch FindMatchingChoiceBranch(Player p, List<EvBranch> branches, ushort menuGroupId, byte choiceByte)
 		{
 			if (p == null || branches == null) return null;
+			EvBranch exactBest = null;
+			int exactBestScore = -1;
 			EvBranch fallback = null;
+			int fallbackBestScore = -1;
 			for (int i = 0; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
 				if (b == null || !b.IsChoiceBranch || b.ChoiceByte != choiceByte) continue;
 				if (!EvaluateBranchConditions(p, b)) continue;
+				int score = GetBranchSpecificity(b);
 				if (menuGroupId != 0 && b.ChoiceGroupId == menuGroupId)
 				{
-					return b;
+					if (exactBest == null || score > exactBestScore)
+					{
+						exactBest = b;
+						exactBestScore = score;
+					}
 				}
-				if (fallback == null)
+				else if (fallback == null || score > fallbackBestScore)
 				{
 					fallback = b;
+					fallbackBestScore = score;
 				}
 			}
-			return fallback;
+			return exactBest ?? fallback;
 		}
 
 		public static void ClearSession(uint charId)

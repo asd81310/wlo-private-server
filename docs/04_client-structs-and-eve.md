@@ -183,6 +183,9 @@
   - `w0=2, w1=6, w2==0`：**出戰夥伴 NpcID 比對**，`targetNpcId = target | (w4 << 8)`（`op=5` `==`、`op=6` `!=`，例如 `w3=20997/20998, w4=55` → `14162 蘿卡`）。
   - `w0=2, w1=7, w2>=10000`：**指定夥伴好感度比對**（例如 `14242 依娃 > 79`、`12148 雅典娜 >= 90`）。
   - **`mapId >= 30000` 副本計數器條件**（`w0=1..999, w1=1, w2=0, op!=0`）：比對 `GetDungeonVar(charId, mapId, w0)`（未初始化固定視為 `0`，不可回退 `true`），且必須置於 Pitfall #4 的 `(w0 < 1000 && w1 == 3)` 之後、`w0 == 1`/`w0 == 2` 之前。
+- **任務旗標 `<` / `<=` 與分支選取規則（`QuestEventEngine`）**：
+  - 任務旗標（`w0 >= 1000`, `w1 == 1 || w1 == 5`）使用 `op=1 (<)` 或 `op=3 (<=)` 且 `target > 0` 時，僅比對**已啟用旗標**（`curVal > 0 && CompareOp(curVal, op, target)`）；未接取（`0`）在 `eve.Emg` 一律透過 `w1 == 2`（`!HasQuestFlag`）或 `op=5, target=0` 表達（如羅卡 `12001 ev=3 SUB#1` vs `SUB#8`）。
+  - `FindMatchingClickBranch` / `FindMatchingChoiceBranch` / `FindMatchingBattleResultBranch` 統一依 `GetBranchSpecificity(b)`（排除無條件 `w0==0` 與選項標頭後的有效條件數）選取最精確分支（同分維持順序）；唯一例外為純狀態前導分支（`IsPureStateSetupBranch`，如艾密 `12000 ev=16 SUB#9` 重置舊旗標後串接），維持由上而下優先執行。
 
 ---
 

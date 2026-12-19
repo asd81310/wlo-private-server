@@ -3830,4 +3830,64 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T225_Quest_MostSpecificBranchSelection_Dick12050(Phase4Ctx c)
+	{
+		Console.WriteLine("[T225] Quest Most-Specific Branch Selection (Map 12050 Dick ev=46 + Unconditional Fallback)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+
+		EvEvent ev46 = EveEventLoader.GetEvent(12050, 46);
+		Assert(ev46 != null, "225a: Map 12050 ev=46 (Dick) loaded from eve.Emg");
+		List<QuestEventEngine.EvBranch> branches = QuestEventEngine.ParseBranches(ev46);
+		Assert(branches != null && branches.Count >= 6, "225a: ev=46 parsed branches");
+
+		// 1. Accepted quest (flag 15004=1, 15005=0) WITHOUT materials -> selects SUB#1 reminder (2 conditions)
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+		p1.SetQuestFlag(15004, 1);
+		p1.SetQuestFlag(15005, 0);
+		QuestEventEngine.EvBranch noItemsMatch = QuestEventEngine.FindMatchingClickBranch(p1, branches);
+		Assert(noItemsMatch != null && noItemsMatch.Head != null && noItemsMatch.Head.subIndex == 1,
+			"225b: Without materials, Dick selects SUB#1 reminder (got SUB#" + (noItemsMatch != null && noItemsMatch.Head != null ? noItemsMatch.Head.subIndex.ToString() : "null") + ")");
+
+		// 2. Accepted quest (flag 15004=1, 15005=0) WITH all 5 materials -> selects SUB#7 turn-in (6 conditions > SUB#1's 2)
+		Assert(p1.Inv.AddItem(40022, 1) > 0, "225c: Added 40022 x1");
+		Assert(p1.Inv.AddItem(40015, 2) > 0, "225c: Added 40015 x2");
+		Assert(p1.Inv.AddItem(40014, 2) > 0, "225c: Added 40014 x2");
+		Assert(p1.Inv.AddItem(41127, 1) > 0, "225c: Added 41127 x1");
+		Assert(p1.Inv.AddItem(43001, 2) > 0, "225c: Added 43001 x2");
+		QuestEventEngine.EvBranch withItemsMatch = QuestEventEngine.FindMatchingClickBranch(p1, branches);
+		Assert(withItemsMatch != null && withItemsMatch.Head != null && withItemsMatch.Head.subIndex == 7,
+			"225c: With all 5 materials, Dick selects SUB#7 turn-in (got SUB#" + (withItemsMatch != null && withItemsMatch.Head != null ? withItemsMatch.Head.subIndex.ToString() : "null") + ")");
+
+		// 3. Stage 2 (flag 15004=2, 15005=0) with free bag slots -> selects SUB#15 reward
+		p1.SetQuestFlag(15004, 2);
+		QuestEventEngine.EvBranch rewardMatch = QuestEventEngine.FindMatchingClickBranch(p1, branches);
+		Assert(rewardMatch != null && rewardMatch.Head != null && rewardMatch.Head.subIndex == 15,
+			"225d: Stage 2 with bag space selects SUB#15 reward (got SUB#" + (rewardMatch != null && rewardMatch.Head != null ? rewardMatch.Head.subIndex.ToString() : "null") + ")");
+
+		// 4. Synthetic: unconditional fallback (w0=0, specificity=0) listed BEFORE a 1-condition branch (specificity=1)
+		//    must NOT shadow the 1-condition branch when that condition is satisfied.
+		EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 1 };
+		EvSub subFallback = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, 256 } };
+		subFallback.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 10001 });
+		EvSub subFlag = new EvSub { subIndex = 2, words = new ushort[6] { 15005, 1, 1, 261, 0, 256 } };
+		subFlag.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 10002 });
+		synEv.subs.Add(subFallback);
+		synEv.subs.Add(subFlag);
+		List<QuestEventEngine.EvBranch> synBranches = QuestEventEngine.ParseBranches(synEv);
+
+		p1.SetQuestFlag(15005, 0);
+		QuestEventEngine.EvBranch synOff = QuestEventEngine.FindMatchingClickBranch(p1, synBranches);
+		Assert(synOff != null && synOff.Head.subIndex == 1, "225e: When flag=0, unconditional fallback SUB#1 selected");
+
+		p1.SetQuestFlag(15005, 1);
+		QuestEventEngine.EvBranch synOn = QuestEventEngine.FindMatchingClickBranch(p1, synBranches);
+		Assert(synOn != null && synOn.Head.subIndex == 2, "225e: When flag=1, 1-condition SUB#2 beats unconditional fallback SUB#1");
+
+		p1.SetQuestFlag(15004, 0);
+		p1.SetQuestFlag(15005, 0);
+		QuestEventEngine.ClearPlayerState(cid1);
+		DrainOutgoingPackets(p1);
+	}
 }
