@@ -4216,4 +4216,366 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T260_Quest_PreEventStateMutations_RocaFatherDeath12055(Phase4Ctx c)
+	{
+		Console.WriteLine("[T260] Pre-event state mutations (dp=5/dp=3) and AC20.BuildDialog MODE=1 fix for map 12055");
+		Player p1 = c.P1;
+		uint cid1 = p1.CharID;
+		int orig13098 = p1.GetQuestFlag(13098);
+		int orig13099 = p1.GetQuestFlag(13099);
+		int orig13052 = p1.GetQuestFlag(13052);
+
+		try
+		{
+			p1.SetQuestFlag(13098, 4);
+			p1.SetQuestFlag(13099, 0);
+			p1.SetQuestFlag(13052, 0);
+			if (!p1.HasPet(14162))
+			{
+				PetData roca = PetHelper.CreateByNpcId(14162);
+				Assert(roca != null && p1.AddPet(roca, false), "T260 Added Roca (14162) to party");
+			}
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+
+			QuestEventEngine.ApplyPreEvents(p1, 12055);
+			List<byte[]> prePkts = DrainOutgoingPackets(p1);
+			Assert(p1.GetQuestFlag(13098) == 5, "T260a PreEvent incremented flag 13098 from 4 to 5");
+			Assert(!p1.HasPet(14162), "T260a PreEvent removed Roca (14162) from party");
+			bool gotPreSty11017 = prePkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 19 && b[4] == 20 && b[5] == 1 && b[10] == 5 && b[14] == 1 && BitConverter.ToUInt32(b, 15) == 11017u; });
+			Assert(gotPreSty11017, "T260a PreEvent immediately emitted AC 20,1 MODE=5 sty=11017 (not warping)");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T260a OnDialogNext handled completion of pre-event cutscene");
+			List<byte[]> preUnlockPkts = DrainOutgoingPackets(p1);
+			Assert(preUnlockPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; }),
+				"T260a OnDialogNext unlocked client with AC 20,8 after sty=11017");
+
+			// Warping path: queue pre-event cutscene and flush via TryFlushPendingPreEventCutscene
+			p1.SetQuestFlag(13098, 4);
+			p1.Flags.Add(PlayerFlag.Warping);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+			QuestEventEngine.ApplyPreEvents(p1, 12055);
+			List<byte[]> warpPrePkts = DrainOutgoingPackets(p1);
+			bool immediateStyDuringWarp = warpPrePkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 19 && b[4] == 20 && b[5] == 1 && b[10] == 5; });
+			Assert(!immediateStyDuringWarp, "T260a-warp PreEvent queued sty=11017 instead of sending during warp");
+			Assert(QuestEventEngine.TryFlushPendingPreEventCutscene(p1), "T260a-warp TryFlushPendingPreEventCutscene returned true");
+			List<byte[]> flushedPkts = DrainOutgoingPackets(p1);
+			bool gotFlushedSty11017 = flushedPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 19 && b[4] == 20 && b[5] == 1 && b[10] == 5 && b[14] == 1 && BitConverter.ToUInt32(b, 15) == 11017u; });
+			Assert(gotFlushedSty11017, "T260a-warp Flushed AC 20,1 MODE=5 sty=11017");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T260a-warp OnDialogNext unlocked after flushed sty=11017");
+			p1.Flags.Remove(PlayerFlag.Warping);
+			DrainOutgoingPackets(p1);
+
+			// Idempotent on re-entry (pe=1 sub#1 no longer matches when 13098==5)
+			QuestEventEngine.ApplyPreEvents(p1, 12055);
+			Assert(p1.GetQuestFlag(13098) == 5, "T260b Re-entering map 12055 keeps flag 13098 at 5");
+
+			// T260c: Clicking Roca (click=4) triggers EV 6; dialog 31404 (d3=3) must send MODE=1 (not 3) and complete flags
+			DrainOutgoingPackets(p1);
+			EvNpc npc4 = EveEventLoader.GetNpc(12055, 4);
+			Assert(npc4 != null, "T260c Loaded map 12055 click=4 (Roca)");
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12055, 4, npc4), "T260c StartNpcInteraction(12055, 4) returned true");
+
+			List<byte[]> allPkts = new List<byte[]>();
+			allPkts.AddRange(DrainOutgoingPackets(p1));
+			for (int step = 0; step < 16 && p1.GetQuestFlag(13099) != 1; step++)
+			{
+				QuestEventEngine.OnDialogNext(p1);
+				allPkts.AddRange(DrainOutgoingPackets(p1));
+			}
+
+			bool saw31404Mode1 = false;
+			bool sawBadMode = false;
+			for (int i = 0; i < allPkts.Count; i++)
+			{
+				byte[] b = allPkts[i];
+				if (b != null && b.Length >= 21 && b[4] == 20 && b[5] == 1)
+				{
+					byte mode = b[10];
+					byte dlgType = b[11];
+					ushort dlgId = BitConverter.ToUInt16(b, 19);
+					if (mode == 2 || mode == 3) sawBadMode = true;
+					if (dlgId == 31404 && mode == 1 && dlgType == 7) saw31404Mode1 = true;
+				}
+			}
+			Assert(saw31404Mode1, "T260c Dialog 31404 (dp=1 d1=2 d3=3) emitted with MODE=1 and type=7");
+			Assert(!sawBadMode, "T260c No AC 20,1 packet emitted bad MODE=2 (skip) or MODE=3 (AC 11,1 soft-lock)");
+			Assert(p1.GetQuestFlag(13098) == 0 && p1.GetQuestFlag(13099) == 1 && p1.GetQuestFlag(13052) == 1,
+				"T260c EV 6 completed final quest flags (13098=0, 13099=1, 13052=1)");
+
+			// T260d: Verify dp=1 d1=2 d3=2 (e.g. dialog 30961) also emits MODE=1 (not 2)
+			MethodInfo buildDialog = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetMethod("BuildDialog", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(buildDialog != null, "T260d Found AC20.BuildDialog via reflection");
+			EvEvent synEv = new EvEvent { ubyte1 = 1 };
+			EvSubSub synSs = new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 2, d2 = 30961, d3 = 2 };
+			SendPacket pktObj = (SendPacket)buildDialog.Invoke(null, new object[] { synEv, synSs });
+			byte[] raw = pktObj.Buffer;
+			Assert(raw != null && raw.Length >= 21 && raw[4] == 20 && raw[5] == 1 && raw[10] == 1 && raw[11] == 7 && BitConverter.ToUInt16(raw, 19) == 30961,
+				"T260d dp=1 d1=2 d3=2 dialog 30961 emits MODE=1 (not 2)");
+		}
+		finally
+		{
+			p1.SetQuestFlag(13098, orig13098);
+			p1.SetQuestFlag(13099, orig13099);
+			p1.SetQuestFlag(13052, orig13052);
+			p1.RemovePetByNpcId(14162, false);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T261_Quest_Sec5WeightedRandomRewardGroups(Phase4Ctx c)
+	{
+		Console.WriteLine("[T261] eve.Emg sec[5] action group parsing (mode=3) and weighted random pick-1 for map=12050 ev=61");
+		Player p1 = c.P1;
+		uint cid1 = p1.CharID;
+		int orig13208 = p1.GetQuestFlag(13208);
+		int orig13209 = p1.GetQuestFlag(13209);
+
+		try
+		{
+			// 261a. Verify EveEventLoader parses map=12050 sec[5] groups 33 (5 items), 35 (16 items), 37 (25 items) as mode=3 with weight sum 100
+			ushort[] expectedGids = new ushort[] { 33, 35, 37 };
+			int[] expectedCounts = new int[] { 5, 16, 25 };
+			for (int i = 0; i < expectedGids.Length; i++)
+			{
+				EvActionGroup grp = EveEventLoader.GetActionGroup(12050, expectedGids[i]);
+				Assert(grp != null, "T261a Loaded map=12050 sec[5] group " + expectedGids[i]);
+				Assert(grp.Mode == 3, "T261a Group " + expectedGids[i] + " has mode=3 (got " + grp.Mode + ")");
+				Assert(grp.Items != null && grp.Items.Count == expectedCounts[i],
+					"T261a Group " + expectedGids[i] + " has " + expectedCounts[i] + " items (got " + (grp.Items != null ? grp.Items.Count : 0) + ")");
+				int weightSum = 0;
+				for (int j = 0; j < grp.Items.Count; j++) weightSum += grp.Items[j].Weight;
+				Assert(weightSum == 100, "T261a Group " + expectedGids[i] + " weight sum is 100 (got " + weightSum + ")");
+			}
+
+			// 261b. Execute map=12050 ev=61 sub[8] (Lv.50-89, gid=35, 16 necklaces): verify exactly 1 necklace granted per run
+			EvEvent ev61 = EveEventLoader.GetEvent(12050, 61);
+			Assert(ev61 != null && ev61.subs != null && ev61.subs.Count > 0, "T261b Loaded map=12050 ev=61");
+
+			EvSub sub8 = null;
+			for (int i = 0; i < ev61.subs.Count; i++)
+			{
+				EvSub cand = ev61.subs[i];
+				if (cand == null || cand.items == null) continue;
+				bool hasGid35 = false;
+				for (int j = 0; j < cand.items.Count; j++)
+				{
+					EvSubSub act = cand.items[j];
+					if (act != null && ((act.dw1 >> 24) & 0xFFu) == 35u)
+					{
+						hasGid35 = true;
+						break;
+					}
+				}
+				if (hasGid35)
+				{
+					sub8 = cand;
+					if (cand.subIndex == 8) break;
+				}
+			}
+			Assert(sub8 != null, "T261b Located map=12050 ev=61 sub[8] containing gid=35");
+
+			HashSet<ushort> poolIds = new HashSet<ushort>();
+			for (int i = 0; i < sub8.items.Count; i++)
+			{
+				EvSubSub act = sub8.items[i];
+				if (act == null || ((act.dw1 >> 24) & 0xFFu) != 35u) continue;
+				if (act.dialogPtr == 1 && act.d1 == 1 && (act.d2 == 1 || act.d2 == 7) && act.d3 > 0)
+				{
+					poolIds.Add(act.d3);
+				}
+				else if (act.dialogPtr == 1 && (act.d1 == 10 || act.d1 == 11) && act.d2 > 0)
+				{
+					poolIds.Add(act.d2);
+				}
+			}
+			Assert(poolIds.Count == 16, "T261b sub[8] gid=35 pool has 16 necklace IDs (got " + poolIds.Count + ")");
+
+			FieldInfo fiSessions = typeof(QuestEventEngine).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo miAdvance = typeof(QuestEventEngine).GetMethod("AdvanceSession", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(fiSessions != null && miAdvance != null, "T261b Found QuestEventEngine._sessions and AdvanceSession via reflection");
+			global::System.Collections.Concurrent.ConcurrentDictionary<uint, QuestEventEngine.EventSession> sessions =
+				(global::System.Collections.Concurrent.ConcurrentDictionary<uint, QuestEventEngine.EventSession>)fiSessions.GetValue(null);
+
+			HashSet<ushort> drawnIds = new HashSet<ushort>();
+			for (int run = 0; run < 25; run++)
+			{
+				QuestEventEngine.ClearPlayerState(cid1);
+				for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+				DrainOutgoingPackets(p1);
+
+				QuestEventEngine.EvBranch br = new QuestEventEngine.EvBranch();
+				br.Head = sub8;
+				br.Actions = sub8.items;
+				QuestEventEngine.EventSession sess = new QuestEventEngine.EventSession();
+				sess.MapId = 12050;
+				sess.ClickId = 38;
+				sess.Event = ev61;
+				sess.Branches = new List<QuestEventEngine.EvBranch>();
+				sess.Branches.Add(br);
+				sess.ActiveBranch = br;
+				sess.ActionIndex = 0;
+				sess.UpdatedAt = DateTime.Now;
+				sessions[cid1] = sess;
+
+				miAdvance.Invoke(null, new object[] { p1, sess });
+				for (int step = 0; step < 20 && sess.WaitingDialog; step++)
+				{
+					QuestEventEngine.OnDialogNext(p1);
+				}
+
+				int addedCount = 0;
+				ushort grantedItem = 0;
+				for (byte s = 1; s <= 50; s++)
+				{
+					if (p1.Inv[s].ItemID > 0 && p1.Inv[s].Ammt > 0)
+					{
+						addedCount += p1.Inv[s].Ammt;
+						grantedItem = p1.Inv[s].ItemID;
+					}
+				}
+				Assert(addedCount == 1, "T261b Run " + run + " granted exactly 1 necklace (got " + addedCount + ")");
+				Assert(poolIds.Contains(grantedItem), "T261b Run " + run + " granted item " + grantedItem + " is in gid=35 pool");
+				drawnIds.Add(grantedItem);
+			}
+			Assert(drawnIds.Count >= 2, "T261b 25 weighted runs drew multiple distinct necklaces (distinct=" + drawnIds.Count + ")");
+
+			// 261c. Verify 1-free-slot bag check passes (does not falsely demand 16 free slots for mode=3 group)
+			QuestEventEngine.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			for (byte s = 1; s <= 49; s++)
+			{
+				InvItem filler = new InvItem();
+				filler.CopyFrom(c.ItemDat.GetItemByID(34163));
+				filler.Ammt = 1;
+				p1.Inv.AddItem(filler, s, false);
+			}
+			DrainOutgoingPackets(p1);
+
+			QuestEventEngine.EvBranch brOneSlot = new QuestEventEngine.EvBranch();
+			brOneSlot.Head = sub8;
+			brOneSlot.Actions = sub8.items;
+			QuestEventEngine.EventSession sessOneSlot = new QuestEventEngine.EventSession();
+			sessOneSlot.MapId = 12050;
+			sessOneSlot.ClickId = 38;
+			sessOneSlot.Event = ev61;
+			sessOneSlot.Branches = new List<QuestEventEngine.EvBranch>();
+			sessOneSlot.Branches.Add(brOneSlot);
+			sessOneSlot.ActiveBranch = brOneSlot;
+			sessOneSlot.ActionIndex = 0;
+			sessOneSlot.UpdatedAt = DateTime.Now;
+			sessions[cid1] = sessOneSlot;
+
+			miAdvance.Invoke(null, new object[] { p1, sessOneSlot });
+			for (int step = 0; step < 20 && sessOneSlot.WaitingDialog; step++)
+			{
+				QuestEventEngine.OnDialogNext(p1);
+			}
+			Assert(p1.Inv[50].ItemID > 0 && poolIds.Contains(p1.Inv[50].ItemID),
+				"T261c With 1 empty slot (49/50 full), mode=3 reward succeeded and placed 1 necklace in slot 50");
+		}
+		finally
+		{
+			p1.SetQuestFlag(13208, orig13208);
+			p1.SetQuestFlag(13209, orig13209);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T262_Quest_Dp2D2_9NpcWalkOffCutscene(Phase4Ctx c)
+	{
+		Console.WriteLine("[T262] dp=2,d2=9 NPC walk-off cutscene (AC 20,1 MODE=4 TARGET=3 SUB=3) and AC 20,6 advance on map=12067 ev=6 sub[1]");
+		Player p1 = c.P1;
+		uint cid1 = p1.CharID;
+		int orig13208 = p1.GetQuestFlag(13208);
+
+		try
+		{
+			EvEvent ev6 = EveEventLoader.GetEvent(12067, 6);
+			Assert(ev6 != null && ev6.subs != null && ev6.subs.Count > 0, "T262 Loaded map=12067 ev=6");
+
+			EvSub sub1 = null;
+			for (int i = 0; i < ev6.subs.Count; i++)
+			{
+				EvSub cand = ev6.subs[i];
+				if (cand == null || cand.items == null) continue;
+				bool hasDp2D2_9 = false;
+				for (int j = 0; j < cand.items.Count; j++)
+				{
+					EvSubSub act = cand.items[j];
+					if (act != null && act.dialogPtr == 2 && act.d2 == 9)
+					{
+						hasDp2D2_9 = true;
+						break;
+					}
+				}
+				if (hasDp2D2_9)
+				{
+					sub1 = cand;
+					if (cand.subIndex == 1) break;
+				}
+			}
+			Assert(sub1 != null, "T262 Located map=12067 ev=6 sub[1] containing dp=2,d2=9 actions");
+
+			FieldInfo fiSessions = typeof(QuestEventEngine).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo miAdvance = typeof(QuestEventEngine).GetMethod("AdvanceSession", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(fiSessions != null && miAdvance != null, "T262 Found QuestEventEngine._sessions and AdvanceSession via reflection");
+			global::System.Collections.Concurrent.ConcurrentDictionary<uint, QuestEventEngine.EventSession> sessions =
+				(global::System.Collections.Concurrent.ConcurrentDictionary<uint, QuestEventEngine.EventSession>)fiSessions.GetValue(null);
+
+			p1.SetQuestFlag(13208, 0);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+
+			QuestEventEngine.EvBranch br = new QuestEventEngine.EvBranch();
+			br.Head = sub1;
+			br.Actions = sub1.items;
+			QuestEventEngine.EventSession sess = new QuestEventEngine.EventSession();
+			sess.MapId = 12067;
+			sess.ClickId = 6;
+			sess.Event = ev6;
+			sess.Branches = new List<QuestEventEngine.EvBranch>();
+			sess.Branches.Add(br);
+			sess.ActiveBranch = br;
+			sess.ActionIndex = 0;
+			sess.UpdatedAt = DateTime.Now;
+			sessions[cid1] = sess;
+
+			miAdvance.Invoke(null, new object[] { p1, sess });
+
+			List<ushort> walkOffClicks = new List<ushort>();
+			for (int step = 0; step < 30; step++)
+			{
+				List<byte[]> pkts = DrainOutgoingPackets(p1);
+				for (int k = 0; k < pkts.Count; k++)
+				{
+					byte[] b = pkts[k];
+					if (b.Length >= 22 && b[4] == 20 && b[5] == 1 && b[10] == 4 && b[11] == 3 && b[14] == 3)
+					{
+						ushort targetClick = BitConverter.ToUInt16(b, 12);
+						walkOffClicks.Add(targetClick);
+						Assert(sess.WaitingDialog, "T262 Paused with WaitingDialog=true after walk-off cutscene for click=" + targetClick);
+					}
+				}
+				if (!sess.WaitingDialog) break;
+				QuestEventEngine.OnDialogNext(p1);
+			}
+
+			Assert(walkOffClicks.Count == 4, "T262 Emitted 4 NPC walk-off AC 20,1 packets (got " + walkOffClicks.Count + ")");
+			Assert(walkOffClicks[0] == 4 && walkOffClicks[1] == 3 && walkOffClicks[2] == 2 && walkOffClicks[3] == 1,
+				"T262 Walk-off NPC clickIds emitted in order 4, 3, 2, 1");
+			Assert(p1.GetQuestFlag(13208) > 0, "T262 Advanced quest flag 13208 after completing all walk-off cutscenes (flag=" + p1.GetQuestFlag(13208) + ")");
+			Assert(!sess.WaitingDialog, "T262 Session completed cleanly without lingering WaitingDialog");
+		}
+		finally
+		{
+			p1.SetQuestFlag(13208, orig13208);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

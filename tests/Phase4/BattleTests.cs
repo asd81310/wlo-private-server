@@ -8797,4 +8797,94 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T259_Battle_WildRandomEncounterAndMobChaseAggro(Phase4Ctx c)
+	{
+		Console.WriteLine("[T259] Wild walking random encounters (OnStep) and roaming mob chase + contact aggro");
+		Player p1 = c.P1;
+		uint cid1 = p1.CharID;
+		IMap prevMap = p1.CurMap;
+		ushort prevX = p1.CurX;
+		ushort prevY = p1.CurY;
+		DateTime prevPeace = p1.PeaceRamenUntilUtc;
+
+		GenericMap townMap = new GenericMap(12050);
+		GenericMap wildMap = new GenericMap(11030);
+		FieldInfo fiNextWander = typeof(GenericMap).GetField("_nextWander", BindingFlags.NonPublic | BindingFlags.Instance);
+		Assert(fiNextWander != null, "T259 Resolved GenericMap._nextWander");
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.PeaceRamenUntilUtc = DateTime.MinValue;
+
+			// 259a. Wild map detection
+			Assert(GenericMap.HasWildMobs(11030), "T259a Map 11030 has roaming wild mobs");
+			Assert(!GenericMap.HasWildMobs(12050), "T259a Town map 12050 has NO roaming wild mobs");
+
+			// 259b. Walking on town 12050 never triggers random battle
+			p1.CurMap = townMap;
+			for (int i = 0; i < 40; i++) BattleManager.OnStep(p1);
+			Assert(!BattleManager.IsInBattle(cid1), "T259b Town 12050 walking never triggers battle");
+
+			// 259c. PeaceRamen suppresses random battle on wild map 11030
+			p1.CurMap = wildMap;
+			p1.PeaceRamenUntilUtc = DateTime.UtcNow.AddMinutes(5);
+			for (int i = 0; i < 40; i++) BattleManager.OnStep(p1);
+			Assert(!BattleManager.IsInBattle(cid1), "T259c PeaceRamen suppresses random battle on wild map 11030");
+
+			// 259d. Walking on wild map 11030 without PeaceRamen triggers random battle within 30 steps
+			p1.PeaceRamenUntilUtc = DateTime.MinValue;
+			for (int i = 0; i < 30 && !BattleManager.IsInBattle(cid1); i++) BattleManager.OnStep(p1);
+			Assert(BattleManager.IsInBattle(cid1), "T259d Walking on wild map 11030 triggered random wild battle within 30 steps");
+
+			// 259e. Post-battle grace blocks immediate re-aggro
+			MethodInfo miFinish = typeof(BattleManager).GetMethod("FinishBattle", BindingFlags.NonPublic | BindingFlags.Static);
+			FieldInfo fiSessions = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			System.Collections.IDictionary sessDict = (System.Collections.IDictionary)fiSessions.GetValue(null);
+			object sess = sessDict[cid1];
+			Assert(miFinish != null && sess != null, "T259e Retrieved session for FinishBattle");
+			miFinish.Invoke(null, new object[] { sess, true, false });
+			Assert(BattleManager.IsInPostBattleGrace(cid1), "T259e Post-battle grace active immediately after FinishBattle");
+			Assert(!BattleManager.CanTriggerWildEncounter(p1), "T259e CanTriggerWildEncounter blocked during post-battle grace");
+			BattleManager.ForceClear(cid1); // clears grace for chase test
+
+			// 259f. Roaming wild mob chases player within 240px and triggers contact battle <= 65px
+			List<EvNpc> roaming = GenericMap.GetRoamingWildMobs(11030);
+			Assert(roaming != null && roaming.Count > 0, "T259f Loaded roaming wild mobs for map 11030");
+			EvNpc targetMob = roaming[0];
+			wildMap.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 11030, DstX_Axis = (ushort)(targetMob.x + 150), DstY_Axis = (ushort)targetMob.y }, 0);
+			p1.CurMap = wildMap;
+			p1.CurX = (ushort)(targetMob.x + 150);
+			p1.CurY = (ushort)targetMob.y;
+			DrainOutgoingPackets(p1);
+
+			fiNextWander.SetValue(wildMap, DateTime.MinValue);
+			wildMap.TickMobWandering();
+			List<byte[]> chasePkts = DrainOutgoingPackets(p1);
+			bool sawChaseMove = chasePkts.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 13 && b[4] == 22 && b[5] == 2
+					&& BitConverter.ToUInt16(b, 6) == targetMob.clickId
+					&& BitConverter.ToUInt16(b, 8) > targetMob.x;
+			});
+			Assert(sawChaseMove, "T259f Roaming mob emitted AC 22,2 moving closer to nearby player");
+			Assert(!BattleManager.IsInBattle(cid1), "T259f First chase step at 150px does not aggro prematurely");
+
+			// Second tick closes distance to <= 65px and triggers contact battle
+			fiNextWander.SetValue(wildMap, DateTime.MinValue);
+			wildMap.TickMobWandering();
+			Assert(BattleManager.IsInBattle(cid1), "T259f Second chase step closed contact range and triggered wild battle");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			wildMap.RemovePlayer(p1);
+			p1.CurMap = prevMap;
+			p1.CurX = prevX;
+			p1.CurY = prevY;
+			p1.PeaceRamenUntilUtc = prevPeace;
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

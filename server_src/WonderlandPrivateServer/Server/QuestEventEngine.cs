@@ -103,7 +103,16 @@ namespace Server
 			public DateTime UpdatedAt;
 		}
 
+		private class PendingPreEventCutscene
+		{
+			public ushort MapId;
+			public EvEvent Event;
+			public EvSubSub Action;
+			public uint StyId;
+		}
+
 		private static readonly ConcurrentDictionary<uint, EventSession> _sessions = new ConcurrentDictionary<uint, EventSession>();
+		private static readonly ConcurrentDictionary<uint, PendingPreEventCutscene> _pendingPreEventCutscenes = new ConcurrentDictionary<uint, PendingPreEventCutscene>();
 		private static readonly ConcurrentDictionary<string, byte> _propStates = new ConcurrentDictionary<string, byte>();
 		private static readonly ConcurrentDictionary<uint, Dictionary<int, int>> _dungeonVars = new ConcurrentDictionary<uint, Dictionary<int, int>>();
 		private static readonly ConcurrentDictionary<uint, uint> _lastSceneEffects = new ConcurrentDictionary<uint, uint>();
@@ -370,6 +379,8 @@ namespace Server
 			ClearGatherCooldowns(charId);
 			uint dummyFx;
 			_lastSceneEffects.TryRemove(charId, out dummyFx);
+			PendingPreEventCutscene dummyPreCutscene;
+			_pendingPreEventCutscenes.TryRemove(charId, out dummyPreCutscene);
 			string prefix = charId + ":";
 			foreach (string key in _propStates.Keys)
 			{
@@ -517,6 +528,41 @@ namespace Server
 			}
 		}
 
+		private static bool SendPreEventCutscene(Player p, PendingPreEventCutscene pending)
+		{
+			if (p == null || pending == null || pending.Event == null || pending.Action == null) return false;
+			SendPacket styPkt = AC20.BuildDialog(pending.Event, pending.Action);
+			if (styPkt == null) return false;
+			p.Send(styPkt);
+			EventSession sess = new EventSession
+			{
+				MapId = pending.MapId,
+				ClickId = 0,
+				Event = pending.Event,
+				ActiveBranch = new EvBranch { Actions = new List<EvSubSub>() },
+				ActionIndex = 0,
+				WaitingDialog = true,
+				WaitingMenu = false,
+				ShowedInteraction = true,
+				UpdatedAt = DateTime.Now
+			};
+			_sessions[p.CharID] = sess;
+			AC32._lastDialog[p.CharID] = DateTime.Now;
+			Log(string.Format("PreEventStoryCutscene char={0} map={1} mode={2} sty={3}", p.CharID, pending.MapId, pending.Action.d1, pending.StyId));
+			return true;
+		}
+
+		public static bool TryFlushPendingPreEventCutscene(Player p)
+		{
+			if (p == null) return false;
+			PendingPreEventCutscene pending;
+			if (!_pendingPreEventCutscenes.TryRemove(p.CharID, out pending) || pending == null)
+			{
+				return false;
+			}
+			return SendPreEventCutscene(p, pending);
+		}
+
 		public static void ApplyPreEvents(Player p, ushort mapId)
 		{
 			if (p == null || mapId == 0) return;
@@ -553,6 +599,44 @@ namespace Server
 									byte propState = (byte)((ss.d4 >> 8) & 0xFF);
 									SetPropState(p, mapId, ss.d1, propState);
 									SendPropState(p, ss.d1, propState);
+								}
+								else if (ss.dialogPtr == 5)
+								{
+									int prevVal;
+									int newVal;
+									ApplyQuestFlagAction(p, ss, "PreEventFlag", out prevVal, out newVal);
+								}
+								else if (ss.dialogPtr == 3)
+								{
+									ApplyCompanionAction(p, mapId, ss, "PreEventCompanion");
+								}
+								else if (ss.dialogPtr == 17)
+								{
+									ApplyDungeonVarAction(p, mapId, ss, 0);
+								}
+								else if (ss.dialogPtr == 8)
+								{
+									uint styId = ((uint)(ss.d4 >> 8)) | (ss.dw1 << 8);
+									if (ss.d1 >= 1 && ss.d1 <= 4 && styId > 0)
+									{
+										PendingPreEventCutscene pending = new PendingPreEventCutscene
+										{
+											MapId = mapId,
+											Event = ev,
+											Action = ss,
+											StyId = styId
+										};
+										bool isWarping = (p.Flags != null && p.Flags.HasFlag(PlayerFlag.Warping));
+										if (isWarping)
+										{
+											_pendingPreEventCutscenes[p.CharID] = pending;
+											Log(string.Format("PreEventCutsceneQueued char={0} map={1} mode={2} sty={3}", p.CharID, mapId, ss.d1, styId));
+										}
+										else
+										{
+											SendPreEventCutscene(p, pending);
+										}
+									}
 								}
 							}
 						}
@@ -729,6 +813,13 @@ namespace Server
 				SafeUnlockDialog(p);
 				return false;
 			}
+		}
+
+		public static bool HasActiveSession(uint charId)
+		{
+			EventSession session;
+			return _sessions.TryGetValue(charId, out session) && session != null
+				&& (session.WaitingDialog || session.WaitingMenu || session.WaitingBattle || session.WaitingMiniGame);
 		}
 
 		public static bool GetSessionState(uint charId, out bool waitingDialog, out bool waitingMenu, out int actionIndex)

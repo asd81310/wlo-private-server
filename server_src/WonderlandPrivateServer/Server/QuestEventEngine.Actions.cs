@@ -157,7 +157,92 @@ namespace Server
 			}
 		}
 
-		private static Dictionary<ushort, int> CollectPendingRewardItems(Player p, List<EvSubSub> actions, int startIndex)
+		private static bool IsWeightedRandomGroupAction(ushort mapId, EvSubSub a)
+		{
+			if (a == null) return false;
+			ushort gid = (ushort)((a.dw1 >> 24) & 0xFFu);
+			if (gid == 0) return false;
+			EvActionGroup grp = EveEventLoader.GetActionGroup(mapId, gid);
+			return grp != null && grp.Mode == 3;
+		}
+
+		private static bool IsItemGrantAction(EvSubSub a)
+		{
+			if (a == null) return false;
+			if (a.dialogPtr == 1 && a.d1 == 1 && (a.d2 == 1 || a.d2 == 7) && a.d3 > 0)
+			{
+				int delta = ((short)a.d4) >> 8;
+				if (a.d2 == 1 && delta == 0) delta = 1;
+				return delta > 0;
+			}
+			if (a.dialogPtr == 1 && (a.d1 == 10 || a.d1 == 11) && a.d2 > 0)
+			{
+				return true;
+			}
+			return false;
+		}
+
+		private static EvSubSub PickWeightedRandomAction(List<EvSubSub> groupRun, EvActionGroup actionGroup)
+		{
+			if (groupRun == null || groupRun.Count == 0) return null;
+			if (groupRun.Count == 1) return groupRun[0];
+
+			Dictionary<ushort, EvSubSub> bySubSubIndex = new Dictionary<ushort, EvSubSub>();
+			for (int i = 0; i < groupRun.Count; i++)
+			{
+				EvSubSub act = groupRun[i];
+				if (act != null && !bySubSubIndex.ContainsKey(act.subsubIndex))
+				{
+					bySubSubIndex[act.subsubIndex] = act;
+				}
+			}
+
+			List<EvSubSub> candidates = new List<EvSubSub>();
+			List<int> weights = new List<int>();
+			int totalWeight = 0;
+
+			if (actionGroup != null && actionGroup.Items != null)
+			{
+				for (int i = 0; i < actionGroup.Items.Count; i++)
+				{
+					EvActionGroupItem item = actionGroup.Items[i];
+					if (item == null || item.Weight == 0) continue;
+					EvSubSub matched;
+					if (bySubSubIndex.TryGetValue(item.ItemIndex, out matched) && matched != null)
+					{
+						candidates.Add(matched);
+						weights.Add(item.Weight);
+						totalWeight += item.Weight;
+					}
+				}
+			}
+
+			if (candidates.Count > 0 && totalWeight > 0)
+			{
+				int roll;
+				lock (_gatherRng)
+				{
+					roll = _gatherRng.Next(totalWeight);
+				}
+				int acc = 0;
+				for (int i = 0; i < candidates.Count; i++)
+				{
+					acc += weights[i];
+					if (roll < acc)
+					{
+						return candidates[i];
+					}
+				}
+				return candidates[candidates.Count - 1];
+			}
+
+			lock (_gatherRng)
+			{
+				return groupRun[_gatherRng.Next(groupRun.Count)];
+			}
+		}
+
+		private static Dictionary<ushort, int> CollectPendingRewardItems(Player p, ushort mapId, List<EvSubSub> actions, int startIndex)
 		{
 			Dictionary<ushort, int> rewards = new Dictionary<ushort, int>();
 			if (p == null || actions == null) return rewards;
@@ -170,6 +255,7 @@ namespace Server
 				if (a.dialogPtr == 1 && a.d1 == 3) break;
 				if (a.dialogPtr == 1 && a.d1 == 4 && a.d2 > 0) break;
 				if (a.dialogPtr == 2 && a.d2 == 6 && a.d3 > 0) break;
+				if (IsWeightedRandomGroupAction(mapId, a)) continue;
 				if (a.dialogPtr == 1 && a.d1 == 1)
 				{
 					if (a.d2 == 1 || a.d2 == 7)
@@ -232,7 +318,7 @@ namespace Server
 			return rewards;
 		}
 
-		private static bool HasRandomPoolRewardInSegment(List<EvSubSub> actions, int startIndex)
+		private static bool HasRandomPoolRewardInSegment(ushort mapId, List<EvSubSub> actions, int startIndex)
 		{
 			if (actions == null) return false;
 			for (int i = startIndex; i < actions.Count; i++)
@@ -245,7 +331,127 @@ namespace Server
 				if (a.dialogPtr == 2 && a.d2 == 6 && a.d3 > 0) break;
 				if (a.dialogPtr == 1 && a.d1 == 1 && a.d2 == 6) return true;
 				if (a.dialogPtr == 1 && a.d1 == 8 && a.d2 == 1 && a.d3 > 0) return true;
+				if (IsWeightedRandomGroupAction(mapId, a) && IsItemGrantAction(a)) return true;
 			}
+			return false;
+		}
+
+		internal static void ApplyQuestFlagAction(Player p, EvSubSub ss, string logPrefix, out int prevVal, out int newVal)
+		{
+			prevVal = 0;
+			newVal = 0;
+			if (p == null || ss == null) return;
+			if (ss.d2 == 2)
+			{
+				newVal = 0;
+			}
+			else if (ss.d2 == 1)
+			{
+				int step = ((short)ss.d4) >> 8;
+				if (step == 0) step = 1;
+				long sum = (long)p.GetQuestFlag(ss.d1) + (long)step;
+				if (sum < 0) newVal = 0;
+				else if (sum > int.MaxValue) newVal = int.MaxValue;
+				else newVal = (int)sum;
+			}
+			else if (ss.d2 == 3)
+			{
+				int curVal = p.GetQuestFlag(ss.d1);
+				if (ss.d3 >= 1 && ss.d3 <= 30)
+				{
+					int mask = 1 << (ss.d3 - 1);
+					int bitVal = ((short)ss.d4) >> 8;
+					newVal = (bitVal != 0) ? (curVal | mask) : (curVal & ~mask);
+				}
+				else
+				{
+					newVal = curVal;
+				}
+			}
+			else
+			{
+				newVal = (ss.d3 > 0) ? ss.d3 : 1;
+			}
+			prevVal = p.GetQuestFlag(ss.d1);
+			p.SetQuestFlag(ss.d1, newVal);
+			if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
+			{
+				try { cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, ss.d1, newVal); }
+				catch (Exception dbEx) { Log("SaveQuestFlag error: " + dbEx.Message); }
+			}
+			Log(string.Format("{0} char={1} flag={2} d2={3} d4={4} -> val={5}", logPrefix, p.CharID, ss.d1, ss.d2, ss.d4, newVal));
+		}
+
+		internal static bool ApplyCompanionAction(Player p, ushort mapId, EvSubSub ss, string logPrefix)
+		{
+			if (p == null || ss == null) return false;
+			if ((ss.d1 == 1 || ss.d1 == 3) && ss.d2 > 0)
+			{
+				if (!p.HasPet(ss.d2) && p.FreePetSlots > 0)
+				{
+					// Official WLO: story/quest companions join at their Npc.dat starting level (e.g. Loka Lv.12, Niss Lv.10, Fred Lv.79)
+					PetData pet = PetHelper.CreateByNpcId(ss.d2);
+					if (pet != null && p.AddPet(pet, true))
+					{
+						if (p.ActivePetSlot == 0)
+						{
+							p.SetActivePet(pet.Slot, true);
+						}
+						Log(string.Format("{0}Join map={1} d1={2} npc={3} slot={4}", logPrefix, mapId, ss.d1, ss.d2, pet.Slot));
+						return true;
+					}
+				}
+				return false;
+			}
+			if ((ss.d1 == 2 || ss.d1 == 4) && ss.d2 > 0)
+			{
+				PetData leavingPet = p.GetPetByNpcId(ss.d2);
+				byte leavingSlot = (leavingPet != null) ? leavingPet.Slot : (byte)0;
+				bool removed = p.RemovePetByNpcId(ss.d2, true);
+				Log(string.Format("{0}Leave map={1} d1={2} npc={3} slot={4} ok={5}", logPrefix, mapId, ss.d1, ss.d2, leavingSlot, removed));
+				return removed;
+			}
+			if (ss.d1 == 5 && ss.d2 > 0)
+			{
+				int delta = ((short)ss.d4) >> 8;
+				if (delta == 0) delta = 1;
+				p.AdjustPetAmity(ss.d2, delta);
+				Log(string.Format("{0}Amity map={1} npc={2} delta={3}", logPrefix, mapId, ss.d2, delta));
+				return false;
+			}
+			Log(string.Format("{0}Other dp=3 d1={1} d2={2} d3={3} d4={4}", logPrefix, ss.d1, ss.d2, ss.d3, ss.d4));
+			return false;
+		}
+
+		internal static bool ApplyDungeonVarAction(Player p, ushort mapId, EvSubSub ss, ushort clickId)
+		{
+			if (p == null || ss == null) return false;
+			// Verified across 1,107 eve.Emg maps (935 entries): d1=varId, d2=1(inc)/2(reset)/3(set), d4=step<<8
+			int varId = (int)ss.d1;
+			if (ss.d2 == 1)
+			{
+				int step = ((short)ss.d4) >> 8;
+				if (step == 0) step = 1;
+				int nextVal = IncrementDungeonVar(p.CharID, mapId, varId, step);
+				Log(string.Format("DungeonVar inc char={0} map={1} var={2} step={3} -> {4}", p.CharID, mapId, varId, step, nextVal));
+				return true;
+			}
+			if (ss.d2 == 2)
+			{
+				SetDungeonVar(p.CharID, mapId, varId, 0);
+				Log(string.Format("DungeonVar reset char={0} map={1} var={2} -> 0", p.CharID, mapId, varId));
+				return true;
+			}
+			if (ss.d2 == 3)
+			{
+				int d4Val = ((short)ss.d4) >> 8;
+				int setVal = (ss.d3 > 0) ? (int)ss.d3 : (d4Val != 0 ? d4Val : 1);
+				SetDungeonVar(p.CharID, mapId, varId, setVal);
+				Log(string.Format("DungeonVar set char={0} map={1} var={2} val={3}", p.CharID, mapId, varId, setVal));
+				return true;
+			}
+			Log(string.Format("DungeonVar unknown sub dp=17 d1={0} map={1} click={2} d2={3} d3={4} d4={5} dw1={6}",
+				ss.d1, mapId, clickId, ss.d2, ss.d3, ss.d4, ss.dw1));
 			return false;
 		}
 
@@ -264,7 +470,7 @@ namespace Server
 			List<EvSubSub> actions = session.ActiveBranch.Actions;
 			if (p.Inv != null && session.ActionIndex < actions.Count)
 			{
-				Dictionary<ushort, int> pendingRewards = CollectPendingRewardItems(p, actions, session.ActionIndex);
+				Dictionary<ushort, int> pendingRewards = CollectPendingRewardItems(p, session.MapId, actions, session.ActionIndex);
 				if (pendingRewards.Count > 0 && !p.Inv.CanAddBatch(pendingRewards))
 				{
 					Log(string.Format("[WARN] RewardBagFull char={0} map={1} click={2} rewardTypes={3} -> abort before side effects",
@@ -273,7 +479,7 @@ namespace Server
 					SafeUnlockDialog(p);
 					return;
 				}
-				if (HasRandomPoolRewardInSegment(actions, session.ActionIndex) && p.Inv.FindFirstEmptySlot() == 0)
+				if (HasRandomPoolRewardInSegment(session.MapId, actions, session.ActionIndex) && p.Inv.FindFirstEmptySlot() == 0)
 				{
 					Log(string.Format("[WARN] RandomPoolBagFull char={0} map={1} click={2} -> abort before side effects",
 						p.CharID, session.MapId, session.ClickId));
@@ -288,48 +494,46 @@ namespace Server
 				session.ActionIndex++;
 				if (ss == null) continue;
 
+				ushort actionGroupId = (ushort)((ss.dw1 >> 24) & 0xFFu);
+				if (actionGroupId > 0)
+				{
+					EvActionGroup actionGroup = EveEventLoader.GetActionGroup(session.MapId, actionGroupId);
+					if (actionGroup != null && actionGroup.Mode == 3)
+					{
+						List<EvSubSub> groupRun = new List<EvSubSub>();
+						groupRun.Add(ss);
+						while (session.ActionIndex < actions.Count)
+						{
+							EvSubSub nextAct = actions[session.ActionIndex];
+							if (nextAct == null)
+							{
+								session.ActionIndex++;
+								continue;
+							}
+							ushort nextGid = (ushort)((nextAct.dw1 >> 24) & 0xFFu);
+							if (nextGid == actionGroupId)
+							{
+								groupRun.Add(nextAct);
+								session.ActionIndex++;
+							}
+							else
+							{
+								break;
+							}
+						}
+						ss = PickWeightedRandomAction(groupRun, actionGroup);
+						if (ss == null) continue;
+						Log(string.Format("ActionGroupWeightedPick char={0} map={1} click={2} gid={3} pool={4} chosenSubSub={5}",
+							p.CharID, session.MapId, session.ClickId, actionGroupId, groupRun.Count, ss.subsubIndex));
+					}
+				}
+
 				if (ss.dialogPtr == 5)
 				{
-					int newVal = 0;
-					if (ss.d2 == 2)
-					{
-						newVal = 0;
-					}
-					else if (ss.d2 == 1)
-					{
-						int step = ((short)ss.d4) >> 8;
-						if (step == 0) step = 1;
-						long sum = (long)p.GetQuestFlag(ss.d1) + (long)step;
-						if (sum < 0) newVal = 0;
-						else if (sum > int.MaxValue) newVal = int.MaxValue;
-						else newVal = (int)sum;
-					}
-					else if (ss.d2 == 3)
-					{
-						int curVal = p.GetQuestFlag(ss.d1);
-						if (ss.d3 >= 1 && ss.d3 <= 30)
-						{
-							int mask = 1 << (ss.d3 - 1);
-							int bitVal = ((short)ss.d4) >> 8;
-							newVal = (bitVal != 0) ? (curVal | mask) : (curVal & ~mask);
-						}
-						else
-						{
-							newVal = curVal;
-						}
-					}
-					else
-					{
-						newVal = (ss.d3 > 0) ? ss.d3 : 1;
-					}
-					int prevVal = p.GetQuestFlag(ss.d1);
-					p.SetQuestFlag(ss.d1, newVal);
+					int prevVal;
+					int newVal;
+					ApplyQuestFlagAction(p, ss, "Flag", out prevVal, out newVal);
 					session.MutatedState = true;
-					if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
-					{
-						try { cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, ss.d1, newVal); }
-						catch (Exception dbEx) { Log("SaveQuestFlag error: " + dbEx.Message); }
-					}
 					RecordUnlockIfNeeded(p, session);
 					if (prevVal == 0 && newVal > 0 && p.Inv != null)
 					{
@@ -345,7 +549,6 @@ namespace Server
 							Log(string.Format("BonusStar char={0} flag={1} qty={2} added={3}", p.CharID, ss.d1, bonusStars, addedStars));
 						}
 					}
-					Log(string.Format("Flag char={0} flag={1} d2={2} d4={3} -> val={4}", p.CharID, ss.d1, ss.d2, ss.d4, newVal));
 					continue;
 				}
 
@@ -770,44 +973,9 @@ namespace Server
 
 				if (ss.dialogPtr == 3)
 				{
-					if ((ss.d1 == 1 || ss.d1 == 3) && ss.d2 > 0)
+					if (ApplyCompanionAction(p, session.MapId, ss, "Companion"))
 					{
-						if (!p.HasPet(ss.d2) && p.FreePetSlots > 0)
-						{
-							// Official WLO: story/quest companions join at their Npc.dat starting level (e.g. Loka Lv.12, Niss Lv.10, Fred Lv.79)
-							PetData pet = PetHelper.CreateByNpcId(ss.d2);
-							if (pet != null && p.AddPet(pet, true))
-							{
-								session.MutatedState = true;
-								if (p.ActivePetSlot == 0)
-								{
-									p.SetActivePet(pet.Slot, true);
-								}
-								Log(string.Format("CompanionJoin map={0} d1={1} npc={2} slot={3}", session.MapId, ss.d1, ss.d2, pet.Slot));
-							}
-						}
-					}
-					else if ((ss.d1 == 2 || ss.d1 == 4) && ss.d2 > 0)
-					{
-						PetData leavingPet = p.GetPetByNpcId(ss.d2);
-						byte leavingSlot = (leavingPet != null) ? leavingPet.Slot : (byte)0;
-						bool removed = p.RemovePetByNpcId(ss.d2, true);
-						if (removed)
-						{
-							session.MutatedState = true;
-						}
-						Log(string.Format("CompanionLeave map={0} d1={1} npc={2} slot={3} ok={4}", session.MapId, ss.d1, ss.d2, leavingSlot, removed));
-					}
-					else if (ss.d1 == 5 && ss.d2 > 0)
-					{
-						int delta = ((short)ss.d4) >> 8;
-						if (delta == 0) delta = 1;
-						p.AdjustPetAmity(ss.d2, delta);
-						Log(string.Format("CompanionAmity map={0} npc={1} delta={2}", session.MapId, ss.d2, delta));
-					}
-					else
-					{
-						Log(string.Format("CompanionOther dp=3 d1={0} d2={1} d3={2} d4={3}", ss.d1, ss.d2, ss.d3, ss.d4));
+						session.MutatedState = true;
 					}
 					continue;
 				}
@@ -988,6 +1156,36 @@ namespace Server
 					continue;
 				}
 
+				if (ss.dialogPtr == 2 && ss.d2 == 9)
+				{
+					if (ss.d1 > 0 && ss.d3 >= 1 && ss.d3 <= 3 && session.Event != null)
+					{
+						SendPacket movePkt = AC20.BuildDialog(session.Event, ss);
+						if (movePkt != null)
+						{
+							p.Send(movePkt);
+							session.WaitingDialog = true;
+							session.WaitingMenu = false;
+							session.ShowedInteraction = true;
+							AC32._lastDialog[p.CharID] = DateTime.Now;
+							Log(string.Format("NpcCutsceneMove char={0} map={1} click={2} targetNpc={3} sub={4} wp={5}",
+								p.CharID, session.MapId, session.ClickId, ss.d1, ss.d3, (ss.d4 >> 8) & 0xFF));
+							return;
+						}
+					}
+					Log(string.Format("NpcCutsceneMoveSkip char={0} map={1} click={2} d1={3} d3={4} d4={5}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d3, ss.d4));
+					continue;
+				}
+
+				if (ss.dialogPtr == 2 && (ss.d2 == 4 || ss.d2 == 7 || ss.d2 == 8 || ss.d2 == 10 || ss.d2 == 11))
+				{
+					// Pending client RE verification (FUN_006f9558 / AC 22 FUN_00781344 / FUN_00834d54); safely skip.
+					Log(string.Format("NpcCutsceneSkipPendingRe char={0} map={1} click={2} d1={3} d2={4} d3={5} d4={6}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ss.d3, ss.d4));
+					continue;
+				}
+
 				if (ss.dialogPtr == 2 && (ss.d3 < 100 || ss.d4 != 0))
 				{
 					continue;
@@ -1032,34 +1230,9 @@ namespace Server
 
 				if (ss.dialogPtr == 17)
 				{
-					// Verified across 1,107 eve.Emg maps (935 entries): d1=varId, d2=1(inc)/2(reset)/3(set), d4=step<<8
-					int varId = (int)ss.d1;
-					if (ss.d2 == 1)
+					if (ApplyDungeonVarAction(p, session.MapId, ss, session.ClickId))
 					{
-						int step = ((short)ss.d4) >> 8;
-						if (step == 0) step = 1;
-						int nextVal = IncrementDungeonVar(p.CharID, session.MapId, varId, step);
 						session.MutatedState = true;
-						Log(string.Format("DungeonVar inc char={0} map={1} var={2} step={3} -> {4}", p.CharID, session.MapId, varId, step, nextVal));
-					}
-					else if (ss.d2 == 2)
-					{
-						SetDungeonVar(p.CharID, session.MapId, varId, 0);
-						session.MutatedState = true;
-						Log(string.Format("DungeonVar reset char={0} map={1} var={2} -> 0", p.CharID, session.MapId, varId));
-					}
-					else if (ss.d2 == 3)
-					{
-						int d4Val = ((short)ss.d4) >> 8;
-						int setVal = (ss.d3 > 0) ? (int)ss.d3 : (d4Val != 0 ? d4Val : 1);
-						SetDungeonVar(p.CharID, session.MapId, varId, setVal);
-						session.MutatedState = true;
-						Log(string.Format("DungeonVar set char={0} map={1} var={2} val={3}", p.CharID, session.MapId, varId, setVal));
-					}
-					else
-					{
-						Log(string.Format("DungeonVar unknown sub dp=17 d1={0} map={1} click={2} d2={3} d3={4} d4={5} dw1={6}",
-							ss.d1, session.MapId, session.ClickId, ss.d2, ss.d3, ss.d4, ss.dw1));
 					}
 					continue;
 				}

@@ -152,6 +152,8 @@
 | `2` | `clickId` | `2` / `3` | `d3=sec`, `d4hi<0` 表永久 `0xFFFF` | 隱藏(`2` → `AC 22, 10`) / 顯示(`3` → `AC 22, 11`) 地圖 NPC/物件 |
 | `2` | `clickId` | `5` | `state = (d4 >> 8) & 0xFF` | 設定物件影格狀態並送 `AC 22, 1 (clickId, state)` |
 | `2` | `clickId` | `6` | `d3=groupId` | 開啟對話選單或商店群組 |
+| `2` | `clickId` | `9` | `d3=1/2/3`, `wp=(d4>>8)&0xFF` | **NPC 路徑點移動／開船退場**（1,484 筆）：下發 `AC 20, 1`（`MODE=4, TARGET=3, SUB=d3, PARAM=wp` → `FUN_006f9558 case 4`；`d3=1` 走路、`2` 瞬移、`3` 走完呼叫 `FUN_0080a0a8(npc, 0x03e7fc18)` 永久隱藏）並設 `WaitingDialog=true` 等待 `C→S AC 20, 6` 續跑 |
+| `2` | `clickId` | `4`/`7`/`8`/`10`/`11` | - | **待逆向驗證**（共 2,750 筆：`d2=4` 723、`d2=7` 405、`d2=8` 553、`d2=10` 1,024、`d2=11` 45；`client_re/` 尚缺 `FUN_006f9558`／`AC 22` 對應函式實證），目前安全略過並記錄 `NpcCutsceneSkipPendingRe` |
 | `3` | `1`/`3`/`2`/`4`/`5` | `npcId` | `d4hi=delta` | 夥伴入隊(`1`/`3`，如 `13118` 魚人 `30178`) / 離隊(`2`/`4`) / 好感度(`5`) |
 | `4` | `*` | `groupId` | - | 觸發任務戰鬥（戰後回呼 `QuestEventEngine.OnBattleResult`） |
 | `5` | `flagId` | `0`/`1`/`2`/`3` | `d2=2`清0、`d2=1`加 `d4>>8`、`d2=3`位元遮罩(`d3=1..30`, `d4>>8`設/清) | 讀寫任務旗標並持久化至 MariaDB `charquest`（`d2=3` 38 筆用於 `11154`/`11155` 機關旗標 `10040` 8-bit 組合 `255`） |
@@ -172,6 +174,7 @@
 - `sec[0]` NPC 紀錄的 `bType` 決定進圖預設顯隱：`5`=預設顯示、`4`=預設隱藏（Client `0x1eec=2`，需由伺服端送 `AC 22, 11` 顯示）。
 - `sec[0]` 漫遊欄位：`moveType`（`npcId` 4B 後第 2 個 byte：`1`=靜止、`2`=定線巡邏、`4/5`=區域漫遊）與 `walkRangeX` / `walkRangeY`（`n4*12` + 2B 後之兩組 `uint32` 漫遊半徑）；`GenericMap.IsRoamingWildMob` 僅對 `bType == 5 && (moveType == 4 || moveType == 5) && (walkRangeX > 0 || walkRangeY > 0)` 且含 `dp == 4` 戰鬥事件之野外怪執行 `TickMobWandering`，避免靜止任務物件／劇情 NPC（如 `12007` 卷軸、小小變色龍、`12002` 強盜）亂跑。
 - `sec[9]`（檔尾索引表 `+36`，`前置事件`）與 `sec[4]` 同結構（1,107 張地圖全數吻合），於 `GenericMap.SendMapInfo` 呼叫 `QuestEventEngine.ApplyPreEvents` 依玩家旗標/夥伴條件批次套用 `AC 22, 10/11` 顯隱與 `AC 22, 1` 物件影格狀態（如 `12007` 山洞三樓捲軸／變色龍／蘿卡、`12003` 占卜婆婆、`12002` 小蘭家強盜）。
+- `sec[5]`（檔尾索引表 `+20`，**動作群組表 `TAIL[5]`**，1,107/1,107 張地圖 0 錯誤實證）：開頭 `u16 groupCount`，每筆依序為 `u16 groupId`、`20B name`（`u8 len` + 19B Big5）、`u8 mode`（`1`=2,106 組同步、`2`=4,943 組依序全執行、**`3`=282 組加權隨機抽 1 項**）、`u16 evId`（1-based）、`u16 subIdx`（1-based）、`u16 itemCount` 與 `itemCount * (u16 itemIdx, u8 weight)`（`itemIdx` 1-based 對應 `EvSubSub.subsubIndex`）。`EvSubSub` 透過 `groupId = (dw1 >> 24) & 0xFF` 關聯，由 `EveEventLoader.GetActionGroup(mapId, groupId)` 查詢；`QuestEventEngine.AdvanceSession` 對連續同群組 `mode=3` 項目依權重僅抽 1 項執行（如 `12050 ev=61` 威靈村守衛 `gid=33/35/37` 項圈獎勵），`mode=1/2` 或未定義群組維持依序全執行。
 - `sec[8]`（檔尾索引表 `+32`，**戰鬥群組表 `TAIL[8]`**，1,107/1,107 張地圖全數吻合）：開頭 `u16 groupCount`，每筆依序為 `u16 groupId`、`20B name`、`12B unk`、`4B flags`、`u8 mobCount` + `mobCount * (u16 npcId, u8 gridPos)`、`u8 allyCount` + `allyCount * (u16 npcId, u8 gridPos)`、`u8 trailing`。事件 `dp == 4` 的 `d2` 即對應此表 `groupId`（例如地圖 `12007` 群組 `2` 為 `17175 大變色龍`，而非觸發事件的 `Type=9` 道具 `19051 小小變色龍`）。
 
 ### `eve.Emg` 條件運算子與高頻條件語義（全 1,107 張地圖實證）

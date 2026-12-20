@@ -510,6 +510,7 @@ namespace Server
 		private static readonly ConcurrentDictionary<uint, BattleSession> _sessions = new ConcurrentDictionary<uint, BattleSession>();
 		private static readonly ConcurrentDictionary<uint, int> _stepCounters = new ConcurrentDictionary<uint, int>();
 		private static readonly ConcurrentDictionary<uint, int> _stepThresholds = new ConcurrentDictionary<uint, int>();
+		private static readonly ConcurrentDictionary<uint, DateTime> _postBattleGraceUntil = new ConcurrentDictionary<uint, DateTime>();
 		private static readonly HashSet<ushort> _safeMaps = new HashSet<ushort>
 		{
 			10002, // Ship cabin
@@ -562,8 +563,22 @@ namespace Server
 			return _sessions.ContainsKey(charId);
 		}
 
+		public static bool IsInPostBattleGrace(uint charId)
+		{
+			DateTime until;
+			if (!_postBattleGraceUntil.TryGetValue(charId, out until)) return false;
+			if (DateTime.UtcNow < until) return true;
+			DateTime dummy;
+			_postBattleGraceUntil.TryRemove(charId, out dummy);
+			return false;
+		}
+
 		public static void ForceClear(uint charId)
 		{
+			DateTime dummyGrace;
+			int dummySteps;
+			_postBattleGraceUntil.TryRemove(charId, out dummyGrace);
+			_stepCounters.TryRemove(charId, out dummySteps);
 			BattleSession session;
 			if (_sessions.TryRemove(charId, out session) && session != null)
 			{
@@ -1262,31 +1277,111 @@ namespace Server
 			return true;
 		}
 
+		public static bool CanTriggerWildEncounter(Player p)
+		{
+			if (p == null || p.CurMap == null || p.isDisconnected()) return false;
+			if (IsInBattle(p.CharID) || p.MyBattle != null) return false;
+			if (IsInPostBattleGrace(p.CharID)) return false;
+			if (p.IsPeaceRamenActive()) return false;
+			if (p.RemoteCloakRemSec > 0) return false;
+			if (p.IsFishing) return false;
+			if (p.Flags.HasFlag(PlayerFlag.Warping)) return false;
+			if (TradeManager.IsInTrade(p.CharID)) return false;
+			if (QuestEventEngine.HasActiveSession(p.CharID)) return false;
+			if (p.CurMap.Type == MapType.Tent) return false;
+			ushort mapId = (ushort)p.CurMap.MapID;
+			if (_safeMaps.Contains(mapId)) return false;
+			List<uint> party = PartyManager.GetPartyMembers(p.CharID);
+			if (party != null && party.Count > 1 && !PartyManager.IsLeader(p.CharID))
+			{
+				return false;
+			}
+			return true;
+		}
+
+		public static List<NpcInfo> BuildRoamingMobGroup(ushort mapId, EvNpc mob)
+		{
+			List<NpcInfo> result = new List<NpcInfo>();
+			if (mob == null) return result;
+			ushort bgId = 0;
+			if (mob.ev != null)
+			{
+				for (int i = 0; i < mob.ev.Count && bgId == 0; i++)
+				{
+					EvEvent ev = EveEventLoader.GetEvent(mapId, mob.ev[i]);
+					if (ev == null || ev.subs == null) continue;
+					for (int si = 0; si < ev.subs.Count && bgId == 0; si++)
+					{
+						EvSub sub = ev.subs[si];
+						if (sub == null || sub.items == null) continue;
+						for (int ii = 0; ii < sub.items.Count; ii++)
+						{
+							EvSubSub ss = sub.items[ii];
+							if (ss != null && ss.dialogPtr == 4 && ss.d2 > 0)
+							{
+								bgId = ss.d2;
+								break;
+							}
+						}
+					}
+				}
+			}
+			EvBattleGroup bg = (bgId > 0) ? EveEventLoader.GetBattleGroup(mapId, bgId) : null;
+			if (bg != null && bg.mobNpcIds != null && bg.mobNpcIds.Count > 0)
+			{
+				int maxMobs = EnemyGridSlots.GetLength(0);
+				for (int i = 0; i < bg.mobNpcIds.Count && result.Count < maxMobs; i++)
+				{
+					NpcInfo gm = NpcDatLoader.Get(bg.mobNpcIds[i]);
+					if (gm != null && !QuestEventEngine.IsStatefulPropType(gm.Type))
+					{
+						result.Add(gm);
+					}
+				}
+			}
+			if (result.Count == 0)
+			{
+				NpcInfo fallback = NpcDatLoader.Get(mob.npcId);
+				if (fallback != null && !QuestEventEngine.IsStatefulPropType(fallback.Type))
+				{
+					int cnt = NextRand(1, 4);
+					for (int i = 0; i < cnt; i++) result.Add(fallback);
+				}
+			}
+			return result;
+		}
+
 		public static void OnStep(Player p)
 		{
-			if (p == null || p.CurMap == null || p.isDisconnected()) return;
-			if (IsInBattle(p.CharID)) return;
-			if (p.IsPeaceRamenActive()) return;
-			if (p.RemoteCloakRemSec > 0) return;
+			if (!CanTriggerWildEncounter(p)) return;
 
 			ushort mapId = (ushort)p.CurMap.MapID;
-			if (_safeMaps.Contains(mapId) || p.CurMap.Type == MapType.Tent)
-			{
-				return;
-			}
+			if (!GenericMap.HasWildMobs(mapId)) return;
 
-			int threshold = _stepThresholds.GetOrAdd(p.CharID, id => NextRand(12, 22));
+			int threshold = _stepThresholds.GetOrAdd(p.CharID, id => NextRand(14, 26));
 			int steps = _stepCounters.AddOrUpdate(p.CharID, 1, (id, cur) => cur + 1);
 			if (steps >= threshold)
 			{
 				_stepCounters[p.CharID] = 0;
-				_stepThresholds[p.CharID] = NextRand(12, 22);
-				List<NpcInfo> mobs;
-				lock (_rngLock)
+				_stepThresholds[p.CharID] = NextRand(14, 26);
+				List<NpcInfo> mobs = null;
+				List<EvNpc> roaming = GenericMap.GetRoamingWildMobs(mapId);
+				if (roaming != null && roaming.Count > 0)
 				{
-					mobs = NpcDatLoader.PickWildMobs(mapId, p.Level, _rng);
+					EvNpc chosen = roaming[NextRand(0, roaming.Count)];
+					mobs = BuildRoamingMobGroup(mapId, chosen);
 				}
-				StartWildBattle(p, mobs, 140);
+				if (mobs == null || mobs.Count == 0)
+				{
+					lock (_rngLock)
+					{
+						mobs = NpcDatLoader.PickWildMobs(mapId, p.Level, _rng);
+					}
+				}
+				if (mobs != null && mobs.Count > 0)
+				{
+					StartWildBattle(p, mobs, 140);
+				}
 			}
 		}
 
@@ -4240,6 +4335,7 @@ namespace Server
 			session.PendingEnd = false;
 			session.TurnQueue.Clear();
 			ClearAllSessionStatuses(session);
+			DateTime graceUntil = DateTime.UtcNow.AddSeconds(3);
 			for (int i = 0; i < session.Participants.Count; i++)
 			{
 				BattleParticipant part = session.Participants[i];
@@ -4247,12 +4343,16 @@ namespace Server
 				{
 					BattleSession removed;
 					_sessions.TryRemove(part.Player.CharID, out removed);
+					_postBattleGraceUntil[part.Player.CharID] = graceUntil;
+					_stepCounters[part.Player.CharID] = 0;
 				}
 			}
 			if (session.Player != null)
 			{
 				BattleSession removed2;
 				_sessions.TryRemove(session.Player.CharID, out removed2);
+				_postBattleGraceUntil[session.Player.CharID] = graceUntil;
+				_stepCounters[session.Player.CharID] = 0;
 			}
 
 			long expGain = 0;

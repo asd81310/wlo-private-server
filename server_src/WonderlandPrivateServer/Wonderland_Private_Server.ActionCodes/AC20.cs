@@ -392,7 +392,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			switch (ss.dialogPtr)
 			{
 			case 1:
-				sendPacket.Pack8((ss.d1 == 4 && ss.d2 > 0) ? (byte)6 : (byte)ss.d3);
+				// Verified via aLogin.exe FUN_006f9558: MODE=1 is dialog, MODE=6 is menu.
+				// For dp=1 d1=2 (player dialog), d3=1/2/3 is dialog style/variant, NOT MODE:
+				// passing d3=2 triggers case 2 (auto-skip without showing), d3=3 triggers case 3 (AC 11,1 soft-lock).
+				sendPacket.Pack8((ss.d1 == 4 && ss.d2 > 0) ? (byte)6 : (ss.d1 == 2 ? (byte)1 : (byte)ss.d3));
 				sendPacket.Pack8(7);
 				sendPacket.Pack16(0);
 				sendPacket.Pack32(ss.dw2);
@@ -401,6 +404,17 @@ namespace Wonderland_Private_Server.ActionCodes
 				sendPacket.Pack8(ev.ubyte1);
 				break;
 			case 2:
+				if (ss.d2 == 9)
+				{
+					sendPacket.Pack8(4);
+					sendPacket.Pack8(3);
+					sendPacket.Pack16(ss.d1);
+					sendPacket.Pack8((byte)ss.d3);
+					sendPacket.Pack32((uint)((ss.d4 >> 8) & 0xFF));
+					sendPacket.Pack16(0);
+					sendPacket.Pack8(ev.ubyte1);
+					break;
+				}
 				sendPacket.Pack8((byte)ss.d2);
 				sendPacket.Pack8(3);
 				sendPacket.Pack16(ss.d1);
@@ -455,13 +469,17 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch
 			{
 			}
-			SendUnlock(p);
 			if (p.Flags != null && p.Flags.HasFlag(PlayerFlag.Warping))
 			{
 				p.Flags.Remove(PlayerFlag.Warping);
 				p.Flags.Add(PlayerFlag.InMap);
 				p.Send(Tools.FromFormat("bb", 5, 4));
 			}
+			if (QuestEventEngine.TryFlushPendingPreEventCutscene(p))
+			{
+				return;
+			}
+			SendUnlock(p);
 			p.ContinueInteraction();
 		}
 

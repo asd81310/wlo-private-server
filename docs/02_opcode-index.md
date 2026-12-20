@@ -157,6 +157,11 @@
 - **S→C `sub = 13`**（`0x006d9a7e` → `FUN_0060d9c8`）：`23, 13, itemId(2), qty(1), invSlot(1)`（拒絕／無匹配／滿包時只送 `23, 13`，必要時搭配 `23, 15` 解鎖；鍊金降階失敗仍產出合法低階成品並送完整 `23, 13` 與聊天提示）。
 - **S→C `sub = 26`**（`0x006d9e94` → `FUN_007cb17c`）：`"bbWb", 23, 26, itemId, 1` — 顯示丟棄提示訊息（末位為 `1` 才顯示）。
 
+### `RECV AC = 20, sub = 1`（`0x006d788a` → `FUN_006f9558`，NPC 過場移動／退場演出）
+- **NPC 路徑點移動／開船退場隱藏（`MODE = 4, TARGET = 3`，對應 `eve.Emg` `dp=2, d2=9`）**：
+  - **Wire Format（22 bytes 含 4B 封包頭，payload 18B）**：`AC=20`, `sub=1`, `b1(1)`, `evId(2 LE)`, `subsubIndex(1)`, `MODE=4(1)`, `TARGET=3(1)`, `clickId(2 LE = ss.d1)`, `SUB(1 = (byte)ss.d3)`, `PARAM(4 LE = (uint)((ss.d4 >> 8) & 0xFF))`, `pad(2 = 0)`, `ev.ubyte1(1)`。
+  - **行為（`FUN_006f9558 case 4` + `FUN_006fb888`）**：`SUB=1` 走至路徑點 `PARAM`、`SUB=2` 瞬移至路徑點、`SUB=3` 走至路徑點後自動呼叫 `FUN_0080a0a8(npc, 0x03e7fc18)` 永久隱藏消失。動畫播完（或 NPC／路徑點不存在時於下一幀）由 `FUN_006fb888` 自動回送 `C→S AC 20, 6`；伺服端發送後須設 `WaitingDialog=true` 暫停並等待 `AC 20, 6` 推進下一筆動作。
+
 ### `RECV AC = 22`（`0x006d91a0` 跳表 `0x006d91b7`，地圖物件/NPC 控制）
 | Sub | Client 位址 / 函式 | Wire Format（`Tools.FromFormat`） | 行為 |
 | :-: | :--- | :--- | :--- |

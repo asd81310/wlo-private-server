@@ -72,6 +72,26 @@ namespace Server
 		}
 	}
 
+	public class EvActionGroupItem
+	{
+		public ushort ItemIndex;
+
+		public byte Weight;
+	}
+
+	public class EvActionGroup
+	{
+		public ushort GroupId;
+
+		public byte Mode;
+
+		public ushort EventId;
+
+		public ushort SubIndex;
+
+		public List<EvActionGroupItem> Items = new List<EvActionGroupItem>();
+	}
+
 	public static class EveEventLoader
 	{
 		private class MapEntry
@@ -84,6 +104,8 @@ namespace Server
 		}
 
 		private static Dictionary<ushort, EvMap> _maps = new Dictionary<ushort, EvMap>();
+
+		private static Dictionary<ushort, Dictionary<ushort, EvActionGroup>> _actionGroups = new Dictionary<ushort, Dictionary<ushort, EvActionGroup>>();
 
 		public static bool Loaded { get; private set; }
 
@@ -103,6 +125,7 @@ namespace Server
 				return false;
 			}
 			Dictionary<ushort, EvMap> dictionary = new Dictionary<ushort, EvMap>();
+			Dictionary<ushort, Dictionary<ushort, EvActionGroup>> actionGroupsDict = new Dictionary<ushort, Dictionary<ushort, EvActionGroup>>();
 			try
 			{
 				byte[] d = File.ReadAllBytes(filename);
@@ -156,6 +179,7 @@ namespace Server
 						uint doorOff = U32(d, num4 + 4);
 						uint num5 = U32(d, num4 + 12);
 						uint eventOff = U32(d, num4 + 16);
+						uint actionGroupOff = U32(d, num4 + 20);
 						uint num6 = U32(d, num4 + 28);
 						uint battleOff = U32(d, num4 + 32);
 						uint preOff = U32(d, num4 + 36);
@@ -184,6 +208,18 @@ namespace Server
 						if (p2 >= 0 && p2 + 2L <= d.Length)
 						{
 							LoadEvents(d, (int)p2, evMap);
+						}
+						if (actionGroupOff != 0)
+						{
+							long actionGroupPos = (long)item.dataptr + (long)actionGroupOff;
+							if (actionGroupPos >= 0 && actionGroupPos + 2L <= d.Length)
+							{
+								Dictionary<ushort, EvActionGroup> mapGroups = LoadActionGroups(d, (int)actionGroupPos);
+								if (mapGroups != null && mapGroups.Count > 0)
+								{
+									actionGroupsDict[item.mapID] = mapGroups;
+								}
+							}
 						}
 						if (num6 != 0)
 						{
@@ -222,6 +258,7 @@ namespace Server
 				return false;
 			}
 			_maps = dictionary;
+			_actionGroups = actionGroupsDict;
 			Loaded = true;
 			return true;
 		}
@@ -440,6 +477,45 @@ namespace Server
 			}
 		}
 
+		private static Dictionary<ushort, EvActionGroup> LoadActionGroups(byte[] d, int p)
+		{
+			Dictionary<ushort, EvActionGroup> groups = new Dictionary<ushort, EvActionGroup>();
+			if (d == null || p < 0 || p + 2 > d.Length) return groups;
+			int count = U16(d, p);
+			p += 2;
+			for (int i = 0; i < count; i++)
+			{
+				if (p + 29 > d.Length) break;
+				EvActionGroup grp = new EvActionGroup();
+				grp.GroupId = U16(d, p);
+				p += 2;
+				p += 20; // name (u8 len + 19B Big5)
+				grp.Mode = d[p];
+				p++;
+				grp.EventId = U16(d, p);
+				p += 2;
+				grp.SubIndex = U16(d, p);
+				p += 2;
+				int itemCount = U16(d, p);
+				p += 2;
+				if (p + itemCount * 3 > d.Length) break;
+				for (int j = 0; j < itemCount; j++)
+				{
+					EvActionGroupItem agi = new EvActionGroupItem();
+					agi.ItemIndex = U16(d, p);
+					p += 2;
+					agi.Weight = d[p];
+					p++;
+					grp.Items.Add(agi);
+				}
+				if (grp.GroupId > 0)
+				{
+					groups[grp.GroupId] = grp;
+				}
+			}
+			return groups;
+		}
+
 		private static void LoadShops(byte[] d, int p, EvMap m)
 		{
 			if (d == null || m == null || p < 0 || p + 2 > d.Length) return;
@@ -635,6 +711,26 @@ namespace Server
 		public static EvBattleGroupEx GetBattleGroupEx(ushort mapID, ushort groupId)
 		{
 			return GetBattleGroup(mapID, groupId) as EvBattleGroupEx;
+		}
+
+		public static EvActionGroup GetActionGroup(ushort mapID, ushort groupId)
+		{
+			if (!Loaded || mapID == 0 || groupId == 0)
+			{
+				return null;
+			}
+			Dictionary<ushort, Dictionary<ushort, EvActionGroup>> allGroups = _actionGroups;
+			if (allGroups == null)
+			{
+				return null;
+			}
+			Dictionary<ushort, EvActionGroup> mapGroups;
+			if (!allGroups.TryGetValue(mapID, out mapGroups) || mapGroups == null)
+			{
+				return null;
+			}
+			EvActionGroup grp;
+			return mapGroups.TryGetValue(groupId, out grp) ? grp : null;
 		}
 
 		public static List<ushort> GetAllMapIds()

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using Game;
 using Game.Maps;
@@ -14,6 +15,35 @@ namespace Server
 		private DateTime _nextWander = DateTime.MinValue;
 		private readonly Random _wanderRng = new Random();
 		private List<EvNpc> _battleMobs;
+		private readonly Dictionary<ushort, int[]> _mobCurPos = new Dictionary<ushort, int[]>();
+		private readonly Dictionary<ushort, DateTime> _mobAggroCooldown = new Dictionary<ushort, DateTime>();
+		private static readonly ConcurrentDictionary<ushort, List<EvNpc>> _roamingWildMobCache = new ConcurrentDictionary<ushort, List<EvNpc>>();
+
+		public static List<EvNpc> GetRoamingWildMobs(ushort mapId)
+		{
+			return _roamingWildMobCache.GetOrAdd(mapId, delegate(ushort mid)
+			{
+				List<EvNpc> list = new List<EvNpc>();
+				EvMap evMap = EveEventLoader.GetMap(mid);
+				if (evMap != null && evMap.npcs != null)
+				{
+					foreach (EvNpc npc in evMap.npcs.Values)
+					{
+						if (IsRoamingWildMob(mid, npc))
+						{
+							list.Add(npc);
+						}
+					}
+				}
+				return list;
+			});
+		}
+
+		public static bool HasWildMobs(ushort mapId)
+		{
+			List<EvNpc> mobs = GetRoamingWildMobs(mapId);
+			return mobs != null && mobs.Count > 0;
+		}
 
 		public override uint MapID
 		{
@@ -364,6 +394,8 @@ namespace Server
 		{
 			Wonderland_Private_Server.ActionCodes.AC23.TickGroundRespawns(this);
 			List<SendPacket> movePackets = null;
+			List<KeyValuePair<Player, EvNpc>> aggroTriggers = null;
+			DateTime nowUtc = DateTime.UtcNow;
 			lock (_mapSync)
 			{
 				if (DateTime.Now < _nextWander) return;
@@ -374,18 +406,7 @@ namespace Server
 
 				if (_battleMobs == null)
 				{
-					_battleMobs = new List<EvNpc>();
-					EvMap evMap = EveEventLoader.GetMap((ushort)_mapID);
-					if (evMap != null && evMap.npcs != null)
-					{
-						foreach (EvNpc npc in evMap.npcs.Values)
-						{
-							if (IsRoamingWildMob((ushort)_mapID, npc))
-							{
-								_battleMobs.Add(npc);
-							}
-						}
-					}
+					_battleMobs = GetRoamingWildMobs((ushort)_mapID);
 				}
 
 				if (_battleMobs.Count == 0) return;
@@ -408,9 +429,90 @@ namespace Server
 				}
 				if (candidates.Count == 0) return;
 
-				int picks = Math.Min(candidates.Count, _wanderRng.Next(3, 6));
 				HashSet<ushort> moved = new HashSet<ushort>();
-				movePackets = new List<SendPacket>(picks);
+				HashSet<uint> aggroedPlayers = new HashSet<uint>();
+				movePackets = new List<SendPacket>();
+
+				// Phase 1: Aggressive chase & contact aggro toward nearby eligible players
+				for (int i = 0; i < candidates.Count; i++)
+				{
+					EvNpc mob = candidates[i];
+					DateTime cdUntil;
+					if (_mobAggroCooldown.TryGetValue(mob.clickId, out cdUntil) && nowUtc < cdUntil)
+					{
+						continue;
+					}
+					int[] curPos;
+					if (!_mobCurPos.TryGetValue(mob.clickId, out curPos) || curPos == null || curPos.Length < 2)
+					{
+						curPos = new int[] { (int)mob.x, (int)mob.y };
+						_mobCurPos[mob.clickId] = curPos;
+					}
+					int curX = curPos[0];
+					int curY = curPos[1];
+
+					Player targetPl = null;
+					int bestDistSq = int.MaxValue;
+					for (int j = 0; j < players.Length; j++)
+					{
+						Player pl = players[j];
+						if (IsPlayerOffline(pl) || aggroedPlayers.Contains(pl.CharID)) continue;
+						if (!BattleManager.CanTriggerWildEncounter(pl)) continue;
+						int dxToPl = (int)pl.CurX - curX;
+						int dyToPl = (int)pl.CurY - curY;
+						if (Math.Abs(dxToPl) <= 240 && Math.Abs(dyToPl) <= 240)
+						{
+							int distSq = dxToPl * dxToPl + dyToPl * dyToPl;
+							if (distSq < bestDistSq)
+							{
+								bestDistSq = distSq;
+								targetPl = pl;
+							}
+						}
+					}
+					if (targetPl == null) continue;
+
+					int dx = (int)targetPl.CurX - curX;
+					int dy = (int)targetPl.CurY - curY;
+					int stepX = Math.Max(-75, Math.Min(75, dx));
+					int stepY = Math.Max(-75, Math.Min(75, dy));
+					int nx = Math.Min(ushort.MaxValue, Math.Max(40, curX + stepX));
+					int ny = Math.Min(ushort.MaxValue, Math.Max(40, curY + stepY));
+
+					int leashX = Math.Max(140, (int)mob.walkRangeX) + 140;
+					int leashY = Math.Max(140, (int)mob.walkRangeY) + 140;
+					if (Math.Abs(nx - (int)mob.x) > leashX || Math.Abs(ny - (int)mob.y) > leashY)
+					{
+						continue;
+					}
+
+					curPos[0] = nx;
+					curPos[1] = ny;
+					moved.Add(mob.clickId);
+
+					byte dir = (dx >= 0) ? ((dy >= 0) ? (byte)5 : (byte)7) : ((dy >= 0) ? (byte)3 : (byte)1);
+					SendPacket chasePkt = new SendPacket(17652);
+					chasePkt.Pack8(22);
+					chasePkt.Pack8(2);
+					chasePkt.Pack16(mob.clickId);
+					chasePkt.Pack16((ushort)nx);
+					chasePkt.Pack16((ushort)ny);
+					chasePkt.Pack8(dir);
+					movePackets.Add(chasePkt);
+
+					if (Math.Abs(nx - (int)targetPl.CurX) <= 65 && Math.Abs(ny - (int)targetPl.CurY) <= 65)
+					{
+						aggroedPlayers.Add(targetPl.CharID);
+						_mobAggroCooldown[mob.clickId] = nowUtc.AddSeconds(8);
+						curPos[0] = (int)mob.x;
+						curPos[1] = (int)mob.y;
+						if (aggroTriggers == null) aggroTriggers = new List<KeyValuePair<Player, EvNpc>>();
+						aggroTriggers.Add(new KeyValuePair<Player, EvNpc>(targetPl, mob));
+					}
+				}
+
+				// Phase 2: Random wandering for mobs that did not chase this tick
+				int picks = Math.Min(candidates.Count, _wanderRng.Next(3, 6));
 				for (int i = 0; i < picks; i++)
 				{
 					EvNpc mob = candidates[_wanderRng.Next(candidates.Count)];
@@ -426,6 +528,7 @@ namespace Server
 					}
 					int nx = Math.Min(ushort.MaxValue, Math.Max(40, (int)mob.x + dx));
 					int ny = Math.Min(ushort.MaxValue, Math.Max(40, (int)mob.y + dy));
+					_mobCurPos[mob.clickId] = new int[] { nx, ny };
 					byte dir = (dx >= 0) ? ((dy >= 0) ? (byte)5 : (byte)7) : ((dy >= 0) ? (byte)3 : (byte)1);
 					// Exact client format from aLogin.exe 0x006D91FF: AC 22, 2, clickId(2B), X(2B), Y(2B), dir(1B)
 					SendPacket movePkt = new SendPacket(17652);
@@ -443,6 +546,20 @@ namespace Server
 				for (int i = 0; i < movePackets.Count; i++)
 				{
 					Broadcast(movePackets[i]);
+				}
+			}
+			if (aggroTriggers != null)
+			{
+				for (int i = 0; i < aggroTriggers.Count; i++)
+				{
+					Player pl = aggroTriggers[i].Key;
+					EvNpc mob = aggroTriggers[i].Value;
+					if (!BattleManager.CanTriggerWildEncounter(pl)) continue;
+					List<DataFiles.NpcInfo> mobs = BattleManager.BuildRoamingMobGroup((ushort)_mapID, mob);
+					if (mobs != null && mobs.Count > 0)
+					{
+						BattleManager.StartWildBattle(pl, mobs, 140);
+					}
 				}
 			}
 		}

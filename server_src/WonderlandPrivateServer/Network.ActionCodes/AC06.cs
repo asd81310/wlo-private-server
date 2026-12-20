@@ -74,6 +74,10 @@ namespace Network.ActionCodes
 			move.Pack16(p.CurX);
 			move.Pack16(p.CurY);
 			p.CurMap.Broadcast(move, "Ex", p.CharID);
+			if (nextX != oldX || nextY != oldY)
+			{
+				Server.BattleManager.OnStep(p);
+			}
 		}
 
 		private void Recv2(Player p, RecievePacket r)
