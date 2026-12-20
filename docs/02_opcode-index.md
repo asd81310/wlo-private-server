@@ -270,6 +270,7 @@
 ### `AC = 11` 組隊進入／離開戰鬥與地圖 NPC PK（Client RECV `0x006d5a66` / SEND `0x006b7dfc`）
 - **C→S `11, 2`**（`0x006b7fa7`）：`11, 2, kind(1), targetId(4 LE), clickId(2 LE)` — `kind=3` 為地圖點擊 NPC PK（允許於城鎮安全圖如 `12000` 克蘭村對非道具類 NPC 單挑，僅禁止帳篷 `MapType.Tent`/`63507` 與交易／戰鬥中；固定進入與該 1 隻目標 NPC 的戰鬥，不隨機複製多隻）。
 - `S→C 11, 250` 必須為每位參戰者單獨組包並將**該收件者本人排在第一位**：Client `FUN_007853e0` 僅在 `slot[1]` 空閒時將本機玩家放入 `slot 1`（`fighter+0x48 == 1`），而 `FUN_0078fc30`（`RECV 11, 1`）僅在 `fighter+0x48 == 1 && fighter.CharID == selfCharID` 時才觸發 `FUN_00784310` 退出戰鬥場景。
+- 戰鬥格子座標為嚴格 **1-based**（每側 8 格）：敵方 `X ∈ {1, 2}`、我方 `X ∈ {3, 4}`、`Y ∈ {1..4}`；`Y = 0` 不存在於客戶端座標表，會被畫在畫面左上角 `(0, 0)` 角色頭像後面（`BattleManager.EnemyGridSlots` / `QuestAllyCandidateTiles`）。
 - `FinishBattle` 先對所有參戰者個別送完 `11, 1`（寵物與玩家）及 `11, 0` 後，再對同地圖非參戰者廣播 `11, 0`。
 
 ### `AC = 75` 點數商城（Client SEND `0x006ce8e2` / RECV `0x006e2215`）

@@ -747,6 +747,148 @@ namespace Server
 			return false;
 		}
 
+		private static bool TryResolveChoiceBranch(
+			Player p,
+			EventSession session,
+			ushort groupId,
+			byte choiceByte,
+			out EvEvent matchedEvent,
+			out List<EvBranch> matchedBranches,
+			out EvBranch matchedBranch)
+		{
+			matchedEvent = session.Event;
+			matchedBranches = session.Branches;
+			matchedBranch = null;
+
+			ushort currentEvId = (session.Event != null) ? session.Event.clickID : (ushort)0;
+
+			// Pass 1: exact menuGroupId match (active event first, then sibling events on the same NPC/door).
+			if (groupId != 0)
+			{
+				EvBranch exact = FindMatchingChoiceBranch(p, session.Branches, groupId, choiceByte, true);
+				if (exact != null)
+				{
+					matchedBranch = exact;
+					return true;
+				}
+				if (session.Npc != null && session.Npc.ev != null)
+				{
+					for (int i = 0; i < session.Npc.ev.Count; i++)
+					{
+						ushort evId = session.Npc.ev[i];
+						if (evId == currentEvId) continue;
+						EvEvent sibling = EveEventLoader.GetEvent(session.MapId, evId);
+						if (sibling == null || sibling.subs == null || sibling.subs.Count == 0) continue;
+						List<EvBranch> sibBranches = ParseBranches(sibling);
+						exact = FindMatchingChoiceBranch(p, sibBranches, groupId, choiceByte, true);
+						if (exact != null)
+						{
+							matchedEvent = sibling;
+							matchedBranches = sibBranches;
+							matchedBranch = exact;
+							return true;
+						}
+					}
+				}
+			}
+
+			// Pass 2: fallback any ChoiceGroupId matching choiceByte (active event first, then sibling events).
+			EvBranch fallback = FindMatchingChoiceBranch(p, session.Branches, groupId, choiceByte, false);
+			if (fallback != null)
+			{
+				matchedBranch = fallback;
+				return true;
+			}
+			if (session.Npc != null && session.Npc.ev != null)
+			{
+				for (int i = 0; i < session.Npc.ev.Count; i++)
+				{
+					ushort evId = session.Npc.ev[i];
+					if (evId == currentEvId) continue;
+					EvEvent sibling = EveEventLoader.GetEvent(session.MapId, evId);
+					if (sibling == null || sibling.subs == null || sibling.subs.Count == 0) continue;
+					List<EvBranch> sibBranches = ParseBranches(sibling);
+					fallback = FindMatchingChoiceBranch(p, sibBranches, groupId, choiceByte, false);
+					if (fallback != null)
+					{
+						matchedEvent = sibling;
+						matchedBranches = sibBranches;
+						matchedBranch = fallback;
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		private static bool TryResolveSiblingBattleResultBranch(
+			Player p,
+			EventSession session,
+			bool won,
+			out EvEvent matchedEvent,
+			out List<EvBranch> matchedBranches,
+			out EvBranch matchedBranch)
+		{
+			matchedEvent = session.Event;
+			matchedBranches = session.Branches;
+			matchedBranch = null;
+			if (session.Npc == null || session.Npc.ev == null) return false;
+			ushort currentEvId = (session.Event != null) ? session.Event.clickID : (ushort)0;
+			for (int i = 0; i < session.Npc.ev.Count; i++)
+			{
+				ushort evId = session.Npc.ev[i];
+				if (evId == currentEvId) continue;
+				EvEvent sibling = EveEventLoader.GetEvent(session.MapId, evId);
+				if (sibling == null || sibling.subs == null || sibling.subs.Count == 0) continue;
+				List<EvBranch> sibBranches = ParseBranches(sibling);
+				EvBranch found = FindMatchingBattleResultBranch(p, sibBranches, won);
+				if (found == null && session.BattleMustLose && won)
+				{
+					found = FindMatchingBattleResultBranch(p, sibBranches, false);
+				}
+				if (found != null)
+				{
+					matchedEvent = sibling;
+					matchedBranches = sibBranches;
+					matchedBranch = found;
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private static bool TryResolveSiblingMiniGameResultBranch(
+			Player p,
+			EventSession session,
+			int result,
+			out EvEvent matchedEvent,
+			out List<EvBranch> matchedBranches,
+			out EvBranch matchedBranch)
+		{
+			matchedEvent = session.Event;
+			matchedBranches = session.Branches;
+			matchedBranch = null;
+			if (session.Npc == null || session.Npc.ev == null) return false;
+			ushort currentEvId = (session.Event != null) ? session.Event.clickID : (ushort)0;
+			for (int i = 0; i < session.Npc.ev.Count; i++)
+			{
+				ushort evId = session.Npc.ev[i];
+				if (evId == currentEvId) continue;
+				EvEvent sibling = EveEventLoader.GetEvent(session.MapId, evId);
+				if (sibling == null || sibling.subs == null || sibling.subs.Count == 0) continue;
+				List<EvBranch> sibBranches = ParseBranches(sibling);
+				EvBranch found = FindMatchingMiniGameResultBranch(p, sibBranches, session.MapId, session.MiniGameType, result);
+				if (found != null)
+				{
+					matchedEvent = sibling;
+					matchedBranches = sibBranches;
+					matchedBranch = found;
+					return true;
+				}
+			}
+			return false;
+		}
+
 		public static bool OnMenuChoice(Player p, byte choiceByte)
 		{
 			if (p == null) return false;
@@ -780,7 +922,15 @@ namespace Server
 					AC20._lastShopGroupId.TryGetValue(p.CharID, out groupId);
 				}
 
-				EvBranch nextBranch = FindMatchingChoiceBranch(p, session.Branches, groupId, choiceByte);
+				EvEvent matchedEvent;
+				List<EvBranch> matchedBranches;
+				EvBranch nextBranch;
+				if (TryResolveChoiceBranch(p, session, groupId, choiceByte, out matchedEvent, out matchedBranches, out nextBranch)
+					&& matchedEvent != null && matchedEvent != session.Event)
+				{
+					session.Event = matchedEvent;
+					session.Branches = matchedBranches;
+				}
 				if (nextBranch == null || nextBranch.Actions == null || nextBranch.Actions.Count == 0)
 				{
 					// Quiz / partial-choice menus (e.g. map 12000 ev 16 group 11) only declare a SUB for the
@@ -873,6 +1023,18 @@ namespace Server
 					// MustLose scripted battle: if solo player wins and no win branch exists, route cleanly to defeat branch
 					resultBranch = FindMatchingBattleResultBranch(p, session.Branches, false);
 				}
+				if (resultBranch == null)
+				{
+					EvEvent sibEvent;
+					List<EvBranch> sibBranches;
+					EvBranch sibBranch;
+					if (TryResolveSiblingBattleResultBranch(p, session, won, out sibEvent, out sibBranches, out sibBranch))
+					{
+						session.Event = sibEvent;
+						session.Branches = sibBranches;
+						resultBranch = sibBranch;
+					}
+				}
 				if (resultBranch == null || resultBranch.Actions == null || resultBranch.Actions.Count == 0)
 				{
 					Log(string.Format("BattleResult map={0} click={1} grp={2} flags=0x{3:X8} won={4} -> no matching branch",
@@ -924,6 +1086,18 @@ namespace Server
 				session.UpdatedAt = DateTime.Now;
 
 				EvBranch resultBranch = FindMatchingMiniGameResultBranch(p, session.Branches, session.MapId, session.MiniGameType, (int)result);
+				if (resultBranch == null)
+				{
+					EvEvent sibEvent;
+					List<EvBranch> sibBranches;
+					EvBranch sibBranch;
+					if (TryResolveSiblingMiniGameResultBranch(p, session, (int)result, out sibEvent, out sibBranches, out sibBranch))
+					{
+						session.Event = sibEvent;
+						session.Branches = sibBranches;
+						resultBranch = sibBranch;
+					}
+				}
 				if (resultBranch == null || resultBranch.Actions == null || resultBranch.Actions.Count == 0)
 				{
 					Log(string.Format("MiniGameResult map={0} click={1} type={2} result={3} -> no matching branch -> 20,8",

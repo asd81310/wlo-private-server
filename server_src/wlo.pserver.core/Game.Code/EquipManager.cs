@@ -1015,24 +1015,18 @@ namespace Game.Code
 					int windSpdBonus = 0;
 					if (Element == Affinity.Wind)
 					{
-						int windPct = 0;
+						ushort[] windIds = new ushort[6];
+						byte[] windDmgs = new byte[6];
 						for (byte b = 1; b < 7; b++)
 						{
 							Equip eq = this[b];
-							if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-							ushort iid = eq.ItemID;
-							bool isWindAccessory = (iid == 25210 || iid == 25211 ||
-								(Item.SpecialStatusResolver != null && Item.SpecialStatusResolver(iid) == 138));
-							if (isWindAccessory)
+							if (eq != null)
 							{
-								windPct += (iid == 25211) ? 25 : 15;
+								windIds[b - 1] = eq.ItemID;
+								windDmgs[b - 1] = eq.Damage;
 							}
 						}
-						if (windPct > 40) windPct = 40;
-						if (windPct > 0)
-						{
-							windSpdBonus = Math.Max(1, (int)Math.Round((double)Math.Max(1, (int)Spd) * (double)windPct / 100.0));
-						}
+						windSpdBonus = Equip.ComputeWindSpdBonus(Element, (int)Spd, windIds, windDmgs);
 					}
 					return ClampSum((long)Spd + (long)EquippedSPD + (long)SaddleSpd + (long)windSpdBonus, 1);
 				}

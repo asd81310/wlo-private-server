@@ -70,8 +70,7 @@ namespace Network.Packets
 
 		private static bool IsEnhanceableSaddleItem(ushort itemId)
 		{
-			return itemId == 25208 || itemId == 25535 || itemId == 25536 ||
-				itemId == 25539 || itemId == 25625 || itemId == 25641;
+			return Game.Code.Inventory.IsEnhanceableSaddle(itemId);
 		}
 
 		public static SendPacket EquipLogin(byte petSlot, ushort itemId, byte damage, byte forge, byte bombId, ushort socketId, ushort sewId)

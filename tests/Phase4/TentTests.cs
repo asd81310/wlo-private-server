@@ -1366,6 +1366,17 @@ static partial class Phase4Tests
 					&& BitConverter.ToUInt16(b, 37) == cabA.index;
 			}), "149e C->S 62,12 emitted S->C 62,7 with 31B block + trailing furnSlot");
 
+			// Entering tent (SendCabinetContents) must also emit S->C 62,7 for independent storage room/cabinets
+			DrainOutgoingPackets(p1);
+			p1.Tent.SendCabinetContents(p1);
+			List<byte[]> enterCabPkts = DrainOutgoingPackets(p1);
+			Assert(enterCabPkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 39 && b[4] == 62 && b[5] == 7 && b[6] == 2
+					&& BitConverter.ToUInt16(b, 7) == 46004 && b[9] == 2
+					&& BitConverter.ToUInt16(b, 37) == cabB.index;
+			}), "149e-2 SendCabinetContents emitted S->C 62,7 on tent entry for cabinet B (39023)");
+
 			// Move inside cabinet A from slot 2 -> slot 7 via C->S 62,8 -> S->C 62,7 refresh
 			DrainOutgoingPackets(p1);
 			{

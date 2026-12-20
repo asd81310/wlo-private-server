@@ -8614,4 +8614,187 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T256_Symmetry_PlayerVsPet_BattleModifiers(Phase4Ctx c)
+	{
+		Console.WriteLine("[T235] Player vs. Pet Battle Attack Passives, Broken Weapon Crit Guard, Damage Reduction & Flee Symmetry");
+		Player p1 = c.P1;
+		Assert(p1 != null, "T235 Preconditions ready");
+
+		Equip[] savedEquips = new Equip[7];
+		for (byte s = 1; s <= 6; s++)
+		{
+			savedEquips[s] = new Equip();
+			if (p1[s].ItemID != 0) savedEquips[s].CopyFrom(p1[s]);
+		}
+		int prevHp = p1.CurHP;
+
+		FieldInfo itemDictFi = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemDictFi.GetValue(null);
+		ushort[] synthIds = new ushort[] { 65421, 65422, 65423, 65424, 65425, 65426 };
+		Dictionary<ushort, ItemPriceInfo> prevSynth = new Dictionary<ushort, ItemPriceInfo>();
+		for (int i = 0; i < synthIds.Length; i++)
+		{
+			ItemPriceInfo oldVal;
+			if (itemDict.TryGetValue(synthIds[i], out oldVal)) prevSynth[synthIds[i]] = oldVal;
+		}
+
+		try
+		{
+			itemDict[65421] = new ItemPriceInfo { ItemID = 65421, Name = "SymHighCritBow", Type = 4, SpecialStatus = EquipmentPassiveHelper.SubHighCritWeapon, Description = "25%爆擊 爆擊時造成的傷害大幅增加" };
+			itemDict[65422] = new ItemPriceInfo { ItemID = 65422, Name = "SymCritDiamond20%", Type = 54, Description = "20%爆擊鑽" };
+			itemDict[65423] = new ItemPriceInfo { ItemID = 65423, Name = "SymCritArmor", SpecialStatus = EquipmentPassiveHelper.SubCritDamageArmor, Description = "爆擊時造成的傷害微幅增加" };
+			itemDict[65424] = new ItemPriceInfo { ItemID = 65424, Name = "SymLowHp", SpecialStatus = EquipmentPassiveHelper.SubLowHpDamageBoost, Description = "HP低於50%時傷害增加8%" };
+			itemDict[65425] = new ItemPriceInfo { ItemID = 65425, Name = "SymFireVest", SpecialStatus = EquipmentPassiveHelper.SubFireDmgReduceB, Description = "火屬性傷害減少5%" };
+			itemDict[65426] = new ItemPriceInfo { ItemID = 65426, Name = "SymRangedVest", SpecialStatus = EquipmentPassiveHelper.SubBulletproofVest, Description = "強力防彈衣" };
+			EquipmentPassiveHelper.ClearCache();
+
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			p1[(byte)1].CopyFrom(new PhxItemInfo { ItemID = 65423 });
+			p1[(byte)2].CopyFrom(new PhxItemInfo { ItemID = 65424 });
+			p1[(byte)3].CopyFrom(new PhxItemInfo { ItemID = 65421 });
+			p1[(byte)3].SocketID = 65422;
+			p1[(byte)4].CopyFrom(new PhxItemInfo { ItemID = 65425 });
+			p1[(byte)5].CopyFrom(new PhxItemInfo { ItemID = 65426 });
+			for (byte s = 1; s <= 5; s++) p1[s].Damage = 0;
+
+			PetData pet = new PetData();
+			pet.NpcID = 14162;
+			pet.Level = 50;
+			pet.Str = 40; pet.Con = 40; pet.Int = 40; pet.Wis = 40; pet.Agi = 40;
+			pet.Amity = 80;
+			pet.EnsureArrays();
+			pet.SetEquip(1, 65423, 0);
+			pet.SetEquip(2, 65424, 0);
+			pet.SetEquip(3, 65421, 0);
+			pet.EquipSockets[2] = 65422;
+			pet.SetEquip(4, 65425, 0);
+			pet.SetEquip(5, 65426, 0);
+
+			p1.CurHP = Math.Max(1, p1.FullHP / 4);
+			pet.CurHP = Math.Max(1, pet.FullHP / 4);
+
+			MethodInfo miPlayerEp = typeof(BattleManager).GetMethod("ResolvePlayerAttackPassives", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo miPetEp = typeof(BattleManager).GetMethod("ResolvePetAttackPassives", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(miPlayerEp != null && miPetEp != null, "235a Resolved ResolvePlayerAttackPassives & ResolvePetAttackPassives");
+
+			object pEp = miPlayerEp.Invoke(null, new object[] { p1 });
+			object petEp = miPetEp.Invoke(null, new object[] { pet });
+			Type epType = pEp.GetType();
+
+			double pCrit = (double)epType.GetField("CritChance").GetValue(pEp);
+			double petCrit = (double)epType.GetField("CritChance").GetValue(petEp);
+			double pCritMult = (double)epType.GetField("CritMult").GetValue(pEp);
+			double petCritMult = (double)epType.GetField("CritMult").GetValue(petEp);
+			double pLowHp = (double)epType.GetField("LowHpBonus").GetValue(pEp);
+			double petLowHp = (double)epType.GetField("LowHpBonus").GetValue(petEp);
+
+			Assert(Math.Abs(pCrit - 0.45) < 0.0001 && Math.Abs(pCrit - petCrit) < 0.0001,
+				"235a Intact weapon CritChance symmetric (P=" + pCrit + ", Pet=" + petCrit + ")");
+			Assert(Math.Abs(pCritMult - 3.15) < 0.0001 && Math.Abs(pCritMult - petCritMult) < 0.0001,
+				"235a Intact weapon CritMult symmetric (P=" + pCritMult + ", Pet=" + petCritMult + ")");
+			Assert(Math.Abs(pLowHp - 0.08) < 0.0001 && Math.Abs(pLowHp - petLowHp) < 0.0001,
+				"235a LowHpBonus symmetric (P=" + pLowHp + ", Pet=" + petLowHp + ")");
+
+			// 235b. Broken weapon (Damage=100) must disable weapon crit & 3.0x high crit mult on BOTH Player and Pet
+			p1[(byte)3].Damage = 100;
+			pet.EquipDamages[2] = 100;
+			object pEpBroken = miPlayerEp.Invoke(null, new object[] { p1 });
+			object petEpBroken = miPetEp.Invoke(null, new object[] { pet });
+			double pCritBroken = (double)epType.GetField("CritChance").GetValue(pEpBroken);
+			double petCritBroken = (double)epType.GetField("CritChance").GetValue(petEpBroken);
+			double pMultBroken = (double)epType.GetField("CritMult").GetValue(pEpBroken);
+			double petMultBroken = (double)epType.GetField("CritMult").GetValue(petEpBroken);
+			Assert(pCritBroken == 0.0 && petCritBroken == 0.0,
+				"235b Broken weapon grants 0 CritChance on both (P=" + pCritBroken + ", Pet=" + petCritBroken + ")");
+			Assert(Math.Abs(pMultBroken - 1.15) < 0.0001 && Math.Abs(pMultBroken - petMultBroken) < 0.0001,
+				"235b Broken weapon drops 3.0x mult and matches (P=" + pMultBroken + ", Pet=" + petMultBroken + ")");
+
+			// 235c. 4-param DamageReduction (fire + ranged bulletproof vest) symmetric on Player and Pet
+			double pRed = EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Fire, true);
+			double petRed = EquipmentPassiveHelper.GetPetDamageReduction(pet, false, Affinity.Fire, true);
+			Assert(Math.Abs(pRed - 0.30) < 0.0001 && Math.Abs(pRed - petRed) < 0.0001,
+				"235c 4-param DamageReduction (Fire 5% + Ranged 25%) symmetric (P=" + pRed + ", Pet=" + petRed + ")");
+
+			Console.WriteLine("  [PASS] T256_Symmetry_PlayerVsPet_BattleModifiers");
+		}
+		finally
+		{
+			for (int i = 0; i < synthIds.Length; i++)
+			{
+				ItemPriceInfo oldVal;
+				if (prevSynth.TryGetValue(synthIds[i], out oldVal)) itemDict[synthIds[i]] = oldVal;
+				else itemDict.Remove(synthIds[i]);
+			}
+			EquipmentPassiveHelper.ClearCache();
+			for (byte s = 1; s <= 6; s++)
+			{
+				p1[s].Clear();
+				if (savedEquips[s].ItemID != 0) p1[s].CopyFrom(savedEquips[s]);
+			}
+			p1.CurHP = prevHp;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T258_Battle_ValidGridCoordinatesNoZeroY(Phase4Ctx c)
+	{
+		Console.WriteLine("[T258] Battle grid coordinates strictly 1-based (no GridY=0) for 5-mob and 8-mob fights");
+		Player p1 = c.P1;
+		uint cid1 = p1.CharID;
+		FieldInfo fiSessions = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert(fiSessions != null, "T258 Resolved BattleManager._sessions");
+		System.Collections.IDictionary sessDict = (System.Collections.IDictionary)fiSessions.GetValue(null);
+
+		try
+		{
+			List<NpcInfo> mobs5 = new List<NpcInfo>();
+			for (int i = 0; i < 5; i++)
+			{
+				mobs5.Add(new NpcInfo { NpcID = (ushort)(12091 + i), Name = "Pirate" + i, Level = 50, HP = 500, SP = 100, STR = 10, CON = 10, INT = 10, WIS = 10, AGI = 10, Element = (byte)Affinity.Fire });
+			}
+			Assert(BattleManager.StartWildBattle(p1, mobs5, 140), "T258a Started 5-mob battle");
+			object sess5 = sessDict[cid1];
+			Assert(sess5 != null, "T258a Got BattleSession");
+			List<Game.Battle.MobFighter> spawned5 = (List<Game.Battle.MobFighter>)sess5.GetType().GetField("Mobs").GetValue(sess5);
+			Assert(spawned5.Count == 5, "T258a All 5 mobs spawned");
+			HashSet<int> used5 = new HashSet<int>();
+			for (int i = 0; i < spawned5.Count; i++)
+			{
+				Game.Battle.MobFighter m = spawned5[i];
+				Assert(m.GridX >= 1 && m.GridX <= 2 && m.GridY >= 1 && m.GridY <= 4,
+					"T258a Mob " + i + " grid (" + m.GridX + "," + m.GridY + ") within valid 1-based bounds");
+				Assert(used5.Add(((int)m.GridX << 8) | m.GridY),
+					"T258a Mob " + i + " occupies unique tile (" + m.GridX + "," + m.GridY + ")");
+			}
+			Assert(spawned5[4].GridX == 2 && spawned5[4].GridY == 2,
+				"T258a 5th mob placed on back row (2,2), not invalid (1,0)");
+			BattleManager.ForceClear(cid1);
+
+			List<NpcInfo> mobs8 = new List<NpcInfo>();
+			for (int i = 0; i < 8; i++)
+			{
+				mobs8.Add(new NpcInfo { NpcID = (ushort)(12091 + (i % 4)), Name = "StageMob" + i, Level = 60, HP = 600, SP = 100, STR = 10, CON = 10, INT = 10, WIS = 10, AGI = 10, Element = (byte)Affinity.Water });
+			}
+			Assert(BattleManager.StartWildBattle(p1, mobs8, 140), "T258b Started 8-mob battle");
+			object sess8 = sessDict[cid1];
+			Assert(sess8 != null, "T258b Got BattleSession");
+			List<Game.Battle.MobFighter> spawned8 = (List<Game.Battle.MobFighter>)sess8.GetType().GetField("Mobs").GetValue(sess8);
+			Assert(spawned8.Count == 8, "T258b All 8 mobs spawned");
+			HashSet<int> used8 = new HashSet<int>();
+			for (int i = 0; i < spawned8.Count; i++)
+			{
+				Game.Battle.MobFighter m = spawned8[i];
+				Assert(m.GridX >= 1 && m.GridX <= 2 && m.GridY >= 1 && m.GridY <= 4,
+					"T258b Mob " + i + " grid (" + m.GridX + "," + m.GridY + ") within valid 1-based bounds");
+				Assert(used8.Add(((int)m.GridX << 8) | m.GridY),
+					"T258b Mob " + i + " occupies unique tile (" + m.GridX + "," + m.GridY + ")");
+			}
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

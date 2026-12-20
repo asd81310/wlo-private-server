@@ -1406,13 +1406,7 @@ namespace Game.Code
 			pkt.Pack16(item.ItemID);
 			pkt.Pack8(item.Ammt);
 			pkt.Pack8(item.Damage);
-			byte[] nVal = new byte[26];
-			nVal[8] = (byte)(item.SocketID & 0xFF);
-			nVal[9] = (byte)(item.SocketID >> 8);
-			nVal[18] = item.Forge;
-			nVal[19] = item.BombID;
-			nVal[20] = (byte)(item.SewID & 0xFF);
-			nVal[21] = (byte)(item.SewID >> 8);
+			byte[] nVal = Inventory.PackItemTail26(item.ItemID, item.Charge, item.SocketID, item.Forge, item.BombID, item.SewID);
 			pkt.PackArray(nVal);
 		}
 
@@ -2863,6 +2857,33 @@ namespace Game.Code
 								packets.Add(BuildPetFurnitureAddPacket(ti.index, s, gIdx, storedPet));
 							}
 						}
+					}
+				}
+				// 5. Independent storage room (39030 儲藏室) & other independent cabinets -> S->C AC 62, 7 (owner-only)
+				for (int i = 0; i < _items.Count; i++)
+				{
+					TentItem ti = _items[i];
+					if (ti == null || ti.parentSlot != 0 || ti.index == 0 || ti.index > 130) continue;
+					if (GetWardrobeSlotCount(ti.ItemID) > 0 || ti.ItemID == GarageItemId || GetPetFurnitureSlotCount(ti.ItemID) > 0) continue;
+					bool shouldSend = (ti.ItemID == 39030);
+					if (!shouldSend)
+					{
+						InvItem[] slots;
+						if (_cabinetStorage.TryGetValue(ti.index, out slots) && slots != null)
+						{
+							for (byte s = 1; s <= CabinetSlotCount && s < slots.Length; s++)
+							{
+								if (slots[s] != null && slots[s].ItemID > 0 && slots[s].Ammt > 0)
+								{
+									shouldSend = true;
+									break;
+								}
+							}
+						}
+					}
+					if (shouldSend)
+					{
+						packets.Add(BuildCabinetListPacket(ti.index));
 					}
 				}
 			}

@@ -705,30 +705,92 @@ namespace DataFiles
 			}
 		}
 
-		private static ushort[] CollectPlayerEquipIds(Player p)
+		private sealed class EquipSlotSnapshot
 		{
-			ushort[] ids = new ushort[6];
-			if (p == null) return ids;
+			public ushort[] Ids;
+			public byte[] Damages;
+			public ushort[] SewIds;
+			public byte WeaponFallbackType;
+			public Affinity Element;
+			public int CurHP;
+			public int FullHP;
+			public EquipSetBonusResult SetBonus;
+
+			public ushort[] GetActiveEquipIds()
+			{
+				ushort[] active = new ushort[6];
+				if (Ids == null) return active;
+				int len = Math.Min(6, Ids.Length);
+				for (int i = 0; i < len; i++)
+				{
+					if (Ids[i] != 0 && (Damages == null || i >= Damages.Length || Damages[i] < 100))
+					{
+						active[i] = Ids[i];
+					}
+				}
+				return active;
+			}
+
+			public bool IsSlotActive(int idx)
+			{
+				if (Ids == null || idx < 0 || idx >= Ids.Length || Ids[idx] == 0) return false;
+				return (Damages == null || idx >= Damages.Length || Damages[idx] < 100);
+			}
+		}
+
+		private static EquipSlotSnapshot SnapshotPlayer(Player p, bool includeSetBonus)
+		{
+			if (p == null) return null;
+			EquipSlotSnapshot snap = new EquipSlotSnapshot();
+			snap.Ids = new ushort[6];
+			snap.Damages = new byte[6];
+			snap.SewIds = new ushort[6];
+			snap.Element = p.Element;
+			snap.CurHP = p.CurHP;
+			snap.FullHP = p.FullHP;
 			for (byte slot = 1; slot <= 6; slot++)
 			{
 				Equip eq = p[slot];
 				if (eq != null && eq.ItemID != 0)
 				{
-					ids[slot - 1] = eq.ItemID;
+					snap.Ids[slot - 1] = eq.ItemID;
+					snap.Damages[slot - 1] = eq.Damage;
+					snap.SewIds[slot - 1] = eq.SewID;
+					if (slot == 3) snap.WeaponFallbackType = (byte)eq.Type;
 				}
 			}
-			return ids;
+			if (includeSetBonus)
+			{
+				snap.SetBonus = EquipmentSetHelper.EvaluatePlayer(p);
+			}
+			return snap;
 		}
 
-		private static ushort[] CollectPetEquipIds(PetData pet)
+		private static EquipSlotSnapshot SnapshotPet(PetData pet, bool includeSetBonus)
 		{
-			ushort[] ids = new ushort[6];
-			if (pet == null) return ids;
+			if (pet == null) return null;
+			EquipSlotSnapshot snap = new EquipSlotSnapshot();
+			snap.Ids = new ushort[6];
+			snap.Damages = new byte[6];
+			snap.SewIds = new ushort[6];
+			snap.Element = pet.Element;
+			snap.CurHP = pet.CurHP;
+			snap.FullHP = pet.FullHP;
 			for (int i = 0; i < 6; i++)
 			{
-				ids[i] = pet.GetEquipId(i);
+				ushort iid = pet.GetEquipId(i);
+				if (iid != 0)
+				{
+					snap.Ids[i] = iid;
+					snap.Damages[i] = pet.GetEquipDamage(i);
+					snap.SewIds[i] = (pet.EquipSewIds != null && i < pet.EquipSewIds.Length) ? pet.EquipSewIds[i] : (ushort)0;
+				}
 			}
-			return ids;
+			if (includeSetBonus)
+			{
+				snap.SetBonus = EquipmentSetHelper.EvaluatePet(pet);
+			}
+			return snap;
 		}
 
 		public static double GetCritDamageBonus(ushort[] equipIds)
@@ -746,16 +808,21 @@ namespace DataFiles
 			return bonus;
 		}
 
+		private static double GetCritDamageBonusCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null) return 0.0;
+			double setVal = (snap.SetBonus != null) ? snap.SetBonus.CritDamageBonus : 0.0;
+			return GetCritDamageBonus(snap.GetActiveEquipIds()) + setVal;
+		}
+
 		public static double GetPlayerCritDamageBonus(Player p)
 		{
-			if (p == null) return 0.0;
-			return GetCritDamageBonus(CollectPlayerEquipIds(p)) + EquipmentSetHelper.EvaluatePlayer(p).CritDamageBonus;
+			return GetCritDamageBonusCore(SnapshotPlayer(p, true));
 		}
 
 		public static double GetPetCritDamageBonus(PetData pet)
 		{
-			if (pet == null) return 0.0;
-			return GetCritDamageBonus(CollectPetEquipIds(pet)) + EquipmentSetHelper.EvaluatePet(pet).CritDamageBonus;
+			return GetCritDamageBonusCore(SnapshotPet(pet, true));
 		}
 
 		public static double GetAntiSealChance(ushort[] equipIds)
@@ -775,18 +842,22 @@ namespace DataFiles
 			return (chance > MaxAntiSealChance) ? MaxAntiSealChance : chance;
 		}
 
+		private static double GetAntiSealChanceCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null) return 0.0;
+			double setVal = (snap.SetBonus != null) ? snap.SetBonus.AntiSealBonus : 0.0;
+			double total = GetAntiSealChance(snap.GetActiveEquipIds()) + setVal;
+			return (total > MaxAntiSealChance) ? MaxAntiSealChance : total;
+		}
+
 		public static double GetPlayerAntiSealChance(Player p)
 		{
-			if (p == null) return 0.0;
-			double total = GetAntiSealChance(CollectPlayerEquipIds(p)) + EquipmentSetHelper.EvaluatePlayer(p).AntiSealBonus;
-			return (total > MaxAntiSealChance) ? MaxAntiSealChance : total;
+			return GetAntiSealChanceCore(SnapshotPlayer(p, true));
 		}
 
 		public static double GetPetAntiSealChance(PetData pet)
 		{
-			if (pet == null) return 0.0;
-			double total = GetAntiSealChance(CollectPetEquipIds(pet)) + EquipmentSetHelper.EvaluatePet(pet).AntiSealBonus;
-			return (total > MaxAntiSealChance) ? MaxAntiSealChance : total;
+			return GetAntiSealChanceCore(SnapshotPet(pet, true));
 		}
 
 		public static double GetLowHpDamageBonus(ushort[] equipIds, int curHp, int fullHp)
@@ -807,47 +878,22 @@ namespace DataFiles
 			return (bonus > MaxLowHpDamageBonus) ? MaxLowHpDamageBonus : bonus;
 		}
 
+		private static double GetLowHpDamageBonusCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null || snap.CurHP <= 0 || snap.FullHP <= 0 || (long)snap.CurHP * 2L >= (long)snap.FullHP) return 0.0;
+			double setVal = (snap.SetBonus != null) ? snap.SetBonus.LowHpDamageBonus : 0.0;
+			double total = GetLowHpDamageBonus(snap.GetActiveEquipIds(), snap.CurHP, snap.FullHP) + setVal;
+			return (total > MaxLowHpDamageBonus) ? MaxLowHpDamageBonus : total;
+		}
+
 		public static double GetPlayerLowHpDamageBonus(Player p)
 		{
-			if (p == null || p.CurHP <= 0 || p.FullHP <= 0 || (long)p.CurHP * 2L >= (long)p.FullHP) return 0.0;
-			double total = GetLowHpDamageBonus(CollectPlayerEquipIds(p), p.CurHP, p.FullHP) + EquipmentSetHelper.EvaluatePlayer(p).LowHpDamageBonus;
-			return (total > MaxLowHpDamageBonus) ? MaxLowHpDamageBonus : total;
+			return GetLowHpDamageBonusCore(SnapshotPlayer(p, true));
 		}
 
 		public static double GetPetLowHpDamageBonus(PetData pet)
 		{
-			if (pet == null || pet.CurHP <= 0 || pet.FullHP <= 0 || (long)pet.CurHP * 2L >= (long)pet.FullHP) return 0.0;
-			double total = GetLowHpDamageBonus(CollectPetEquipIds(pet), pet.CurHP, pet.FullHP) + EquipmentSetHelper.EvaluatePet(pet).LowHpDamageBonus;
-			return (total > MaxLowHpDamageBonus) ? MaxLowHpDamageBonus : total;
-		}
-
-		private static ushort[] CollectPlayerUndamagedEquipIds(Player p)
-		{
-			ushort[] ids = new ushort[6];
-			if (p == null) return ids;
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq != null && eq.ItemID != 0 && eq.Damage < 100)
-				{
-					ids[slot - 1] = eq.ItemID;
-				}
-			}
-			return ids;
-		}
-
-		private static ushort[] CollectPetUndamagedEquipIds(PetData pet)
-		{
-			ushort[] ids = new ushort[6];
-			if (pet == null) return ids;
-			for (int i = 0; i < 6; i++)
-			{
-				ushort iid = pet.GetEquipId(i);
-				if (iid == 0) continue;
-				if (pet.GetEquipDamage(i) >= 100) continue;
-				ids[i] = iid;
-			}
-			return ids;
+			return GetLowHpDamageBonusCore(SnapshotPet(pet, true));
 		}
 
 		public static double GetDamageReduction(ushort[] equipIds, bool isMagic)
@@ -908,60 +954,56 @@ namespace DataFiles
 			return (total > MaxDamageReduction) ? MaxDamageReduction : total;
 		}
 
+		private static double GetDamageReductionCore(EquipSlotSnapshot snap, bool isMagic, Affinity attackElement, bool isRanged, bool includeElemental)
+		{
+			if (snap == null) return 0.0;
+			double r = GetDamageReductionInternal(snap.GetActiveEquipIds(), isMagic, attackElement, isRanged, includeElemental);
+			return AddSetDamageReduction(r, snap.SetBonus, attackElement, includeElemental);
+		}
+
 		public static double GetPlayerDamageReduction(Player p, bool isMagic)
 		{
-			double r = GetDamageReductionInternal(CollectPlayerUndamagedEquipIds(p), isMagic, Affinity.Normal, false, false);
-			return AddSetDamageReduction(r, EquipmentSetHelper.EvaluatePlayer(p), Affinity.Normal, false);
+			return GetDamageReductionCore(SnapshotPlayer(p, true), isMagic, Affinity.Normal, false, false);
 		}
 
 		public static double GetPlayerDamageReduction(Player p, bool isMagic, Affinity attackElement, bool isRanged)
 		{
-			double r = GetDamageReductionInternal(CollectPlayerUndamagedEquipIds(p), isMagic, attackElement, isRanged, true);
-			return AddSetDamageReduction(r, EquipmentSetHelper.EvaluatePlayer(p), attackElement, true);
+			return GetDamageReductionCore(SnapshotPlayer(p, true), isMagic, attackElement, isRanged, true);
 		}
 
 		public static double GetPetDamageReduction(PetData pet, bool isMagic)
 		{
-			double r = GetDamageReductionInternal(CollectPetUndamagedEquipIds(pet), isMagic, Affinity.Normal, false, false);
-			return AddSetDamageReduction(r, EquipmentSetHelper.EvaluatePet(pet), Affinity.Normal, false);
+			return GetDamageReductionCore(SnapshotPet(pet, true), isMagic, Affinity.Normal, false, false);
 		}
 
 		public static double GetPetDamageReduction(PetData pet, bool isMagic, Affinity attackElement, bool isRanged)
 		{
-			double r = GetDamageReductionInternal(CollectPetUndamagedEquipIds(pet), isMagic, attackElement, isRanged, true);
-			return AddSetDamageReduction(r, EquipmentSetHelper.EvaluatePet(pet), attackElement, true);
+			return GetDamageReductionCore(SnapshotPet(pet, true), isMagic, attackElement, isRanged, true);
+		}
+
+		private static double GetRangedDamageReductionCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null) return 0.0;
+			ushort[] active = snap.GetActiveEquipIds();
+			int totalPct = 0;
+			for (int i = 0; i < active.Length; i++)
+			{
+				ParsedPassive pp = GetParsed(active[i]);
+				if (pp != null && pp.RangedDmgReducePct > 0) totalPct += pp.RangedDmgReducePct;
+			}
+			if (totalPct <= 0) return 0.0;
+			double red = (double)totalPct / 100.0;
+			return (red > MaxDamageReduction) ? MaxDamageReduction : red;
 		}
 
 		public static double GetPlayerRangedDamageReduction(Player p)
 		{
-			if (p == null) return 0.0;
-			int totalPct = 0;
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
-				if (pp != null && pp.RangedDmgReducePct > 0) totalPct += pp.RangedDmgReducePct;
-			}
-			if (totalPct <= 0) return 0.0;
-			double red = (double)totalPct / 100.0;
-			return (red > MaxDamageReduction) ? MaxDamageReduction : red;
+			return GetRangedDamageReductionCore(SnapshotPlayer(p, false));
 		}
 
 		public static double GetPetRangedDamageReduction(PetData pet)
 		{
-			if (pet == null) return 0.0;
-			int totalPct = 0;
-			for (int i = 0; i < 6; i++)
-			{
-				ushort iid = pet.GetEquipId(i);
-				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
-				ParsedPassive pp = GetParsed(iid);
-				if (pp != null && pp.RangedDmgReducePct > 0) totalPct += pp.RangedDmgReducePct;
-			}
-			if (totalPct <= 0) return 0.0;
-			double red = (double)totalPct / 100.0;
-			return (red > MaxDamageReduction) ? MaxDamageReduction : red;
+			return GetRangedDamageReductionCore(SnapshotPet(pet, false));
 		}
 
 		public static int GetFriendshipBroochBonusPct(ushort[] equipIds)
@@ -983,17 +1025,8 @@ namespace DataFiles
 		{
 			if (pet == null || pet.Amity < 100) return 0;
 			int bestPct = pet.GetFriendshipBroochBonusPct();
-			for (int i = 0; i < 6; i++)
-			{
-				ushort iid = pet.GetEquipId(i);
-				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
-				ParsedPassive p = GetParsed(iid);
-				if (p != null && p.IsFriendshipBrooch && p.FriendshipBroochBonusPct > bestPct)
-				{
-					bestPct = p.FriendshipBroochBonusPct;
-				}
-			}
-			return bestPct;
+			int parsedBest = GetFriendshipBroochBonusPct(SnapshotPet(pet, false).GetActiveEquipIds());
+			return (parsedBest > bestPct) ? parsedBest : bestPct;
 		}
 
 		public static bool HasFriendshipBrooch(ushort[] equipIds)
@@ -1006,23 +1039,24 @@ namespace DataFiles
 			return GetPetFriendshipBroochBonusPct(pet) > 0;
 		}
 
+		private static bool HasDeathProtectionCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null) return false;
+			ushort[] active = snap.GetActiveEquipIds();
+			for (int i = 0; i < active.Length; i++)
+			{
+				ParsedPassive pp = GetParsed(active[i]);
+				if (pp != null && pp.HasDeathProtection) return true;
+			}
+			return false;
+		}
+
 		/// <summary>
 		/// Checks player equip slots 1..6 for SpecialStatus == 115 (玩具木偶 / 玩具人偶) with Damage &lt; 100.
 		/// </summary>
 		public static bool HasDeathProtection(Player p)
 		{
-			if (p == null) return false;
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
-				if (pp != null && pp.HasDeathProtection)
-				{
-					return true;
-				}
-			}
-			return false;
+			return HasDeathProtectionCore(SnapshotPlayer(p, false));
 		}
 
 		/// <summary>
@@ -1030,22 +1064,20 @@ namespace DataFiles
 		/// </summary>
 		public static bool HasPetDeathProtection(PetData pet)
 		{
-			if (pet == null) return false;
-			for (int slot = 0; slot < 6; slot++)
+			return HasDeathProtectionCore(SnapshotPet(pet, false));
+		}
+
+		private static int GetFleeChanceBonusCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null) return 0;
+			ushort[] active = snap.GetActiveEquipIds();
+			int bonus = 0;
+			for (int i = 0; i < active.Length; i++)
 			{
-				ushort itemId = pet.GetEquipId(slot);
-				if (itemId == 0) continue;
-				if (pet.EquipDamages != null && slot < pet.EquipDamages.Length && pet.EquipDamages[slot] >= 100)
-				{
-					continue;
-				}
-				ParsedPassive pp = GetParsed(itemId);
-				if (pp != null && pp.HasDeathProtection)
-				{
-					return true;
-				}
+				ParsedPassive pp = GetParsed(active[i]);
+				if (pp != null && pp.FleeChanceBonus > 0) bonus += pp.FleeChanceBonus;
 			}
-			return false;
+			return (bonus > EscapeLeggingsFleeBonus) ? EscapeLeggingsFleeBonus : bonus;
 		}
 
 		/// <summary>
@@ -1053,19 +1085,15 @@ namespace DataFiles
 		/// </summary>
 		public static int GetFleeChanceBonus(Player p)
 		{
-			if (p == null) return 0;
-			int bonus = 0;
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
-				if (pp != null && pp.FleeChanceBonus > 0)
-				{
-					bonus += pp.FleeChanceBonus;
-				}
-			}
-			return (bonus > EscapeLeggingsFleeBonus) ? EscapeLeggingsFleeBonus : bonus;
+			return GetFleeChanceBonusCore(SnapshotPlayer(p, false));
+		}
+
+		/// <summary>
+		/// Returns flee chance bonus (%) from equipped SpecialStatus == 116 (脫逃綁腿) in pet slots 0..5.
+		/// </summary>
+		public static int GetPetFleeChanceBonus(PetData pet)
+		{
+			return GetFleeChanceBonusCore(SnapshotPet(pet, false));
 		}
 
 		/// <summary>
@@ -1073,17 +1101,14 @@ namespace DataFiles
 		/// </summary>
 		public static int GetCaptureChanceBonus(Player p)
 		{
-			if (p == null) return 0;
+			EquipSlotSnapshot snap = SnapshotPlayer(p, false);
+			if (snap == null) return 0;
+			ushort[] active = snap.GetActiveEquipIds();
 			int bonus = 0;
-			for (byte slot = 1; slot <= 6; slot++)
+			for (int i = 0; i < active.Length; i++)
 			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
-				if (pp != null && pp.CaptureChanceBonus > 0)
-				{
-					bonus += pp.CaptureChanceBonus;
-				}
+				ParsedPassive pp = GetParsed(active[i]);
+				if (pp != null && pp.CaptureChanceBonus > 0) bonus += pp.CaptureChanceBonus;
 			}
 			return (bonus > CaptureNetChanceBonus) ? CaptureNetChanceBonus : bonus;
 		}
@@ -1093,16 +1118,13 @@ namespace DataFiles
 		/// </summary>
 		public static int GetCaptureLevelRangeBonus(Player p)
 		{
-			if (p == null) return 0;
-			for (byte slot = 1; slot <= 6; slot++)
+			EquipSlotSnapshot snap = SnapshotPlayer(p, false);
+			if (snap == null) return 0;
+			ushort[] active = snap.GetActiveEquipIds();
+			for (int i = 0; i < active.Length; i++)
 			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
-				if (pp != null && pp.CaptureLevelRangeBonus > 0)
-				{
-					return pp.CaptureLevelRangeBonus;
-				}
+				ParsedPassive pp = GetParsed(active[i]);
+				if (pp != null && pp.CaptureLevelRangeBonus > 0) return pp.CaptureLevelRangeBonus;
 			}
 			return 0;
 		}
@@ -1120,12 +1142,12 @@ namespace DataFiles
 		/// </summary>
 		public static bool HasShopDiscountVip(Player p)
 		{
-			if (p == null) return false;
-			for (byte slot = 1; slot <= 6; slot++)
+			EquipSlotSnapshot snap = SnapshotPlayer(p, false);
+			if (snap == null) return false;
+			ushort[] active = snap.GetActiveEquipIds();
+			for (int i = 0; i < active.Length; i++)
 			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				if (IsShopDiscountVipItem(eq.ItemID)) return true;
+				if (IsShopDiscountVipItem(active[i])) return true;
 			}
 			return false;
 		}
@@ -1135,11 +1157,13 @@ namespace DataFiles
 		/// </summary>
 		public static bool HasPetNoFleeThread(PetData pet)
 		{
-			if (pet == null) return false;
-			for (int i = 0; i < 6; i++)
+			EquipSlotSnapshot snap = SnapshotPet(pet, false);
+			if (snap == null) return false;
+			ushort[] active = snap.GetActiveEquipIds();
+			for (int i = 0; i < active.Length; i++)
 			{
-				ushort iid = pet.GetEquipId(i);
-				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
+				ushort iid = active[i];
+				if (iid == 0) continue;
 				if (iid == 34084) return true;
 				ParsedPassive pp = GetParsed(iid);
 				if (pp != null && pp.IsPetNoFleeThread) return true;
@@ -1152,15 +1176,22 @@ namespace DataFiles
 		/// </summary>
 		public static int GetRobberyMaskDropBonusPct(Player p)
 		{
-			if (p == null) return 0;
-			for (byte slot = 1; slot <= 6; slot++)
+			EquipSlotSnapshot snap = SnapshotPlayer(p, false);
+			if (snap == null) return 0;
+			ushort[] active = snap.GetActiveEquipIds();
+			for (int i = 0; i < active.Length; i++)
 			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
+				ParsedPassive pp = GetParsed(active[i]);
 				if (pp != null && pp.IsRobberyMask) return RobberyMaskDropChanceBonus;
 			}
 			return 0;
+		}
+
+		private static double GetSpDrainWeaponRatioCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null || !snap.IsSlotActive(2)) return 0.0;
+			ParsedPassive pp = GetParsed(snap.Ids[2]);
+			return (pp != null && pp.SpDrainRatio > 0.0) ? pp.SpDrainRatio : 0.0;
 		}
 
 		/// <summary>
@@ -1168,31 +1199,33 @@ namespace DataFiles
 		/// </summary>
 		public static double GetPlayerSpDrainWeaponRatio(Player p)
 		{
-			if (p == null) return 0.0;
-			Equip weapon = p[(byte)3];
-			if (weapon == null || weapon.ItemID == 0 || weapon.Damage >= 100) return 0.0;
-			ParsedPassive pp = GetParsed(weapon.ItemID);
-			return (pp != null && pp.SpDrainRatio > 0.0) ? pp.SpDrainRatio : 0.0;
+			return GetSpDrainWeaponRatioCore(SnapshotPlayer(p, false));
 		}
 
 		public static double GetPetSpDrainWeaponRatio(PetData pet)
 		{
-			if (pet == null) return 0.0;
-			ushort iid = pet.GetEquipId(2);
-			if (iid == 0 || pet.GetEquipDamage(2) >= 100) return 0.0;
-			ParsedPassive pp = GetParsed(iid);
-			return (pp != null && pp.SpDrainRatio > 0.0) ? pp.SpDrainRatio : 0.0;
+			return GetSpDrainWeaponRatioCore(SnapshotPet(pet, false));
+		}
+
+		private static bool TryComputeSpDrainWeaponWear(ushort itemId, byte curDamage, byte wear, out byte nextDamage)
+		{
+			nextDamage = curDamage;
+			if (itemId == 0 || wear == 0 || curDamage >= 100) return false;
+			ParsedPassive pp = GetParsed(itemId);
+			if (pp == null || pp.SpDrainRatio <= 0.0) return false;
+			byte next = (byte)Math.Min(100, (int)curDamage + (int)wear);
+			if (next == curDamage) return false;
+			nextDamage = next;
+			return true;
 		}
 
 		public static bool ConsumePlayerSpDrainWeaponDurability(Player p, byte wear)
 		{
 			if (p == null || wear == 0) return false;
 			Equip weapon = p[(byte)3];
-			if (weapon == null || weapon.ItemID == 0 || weapon.Damage >= 100) return false;
-			ParsedPassive pp = GetParsed(weapon.ItemID);
-			if (pp == null || pp.SpDrainRatio <= 0.0) return false;
-			byte next = (byte)Math.Min(100, (int)weapon.Damage + (int)wear);
-			if (next == weapon.Damage) return false;
+			if (weapon == null) return false;
+			byte next;
+			if (!TryComputeSpDrainWeaponWear(weapon.ItemID, weapon.Damage, wear, out next)) return false;
 			weapon.Damage = next;
 			Action<uint, Player> dirtyCb = Player.OnPlayerDirty;
 			if (dirtyCb != null && p.CharID > 0)
@@ -1205,82 +1238,69 @@ namespace DataFiles
 		public static bool ConsumePetSpDrainWeaponDurability(PetData pet, byte wear)
 		{
 			if (pet == null || wear == 0 || pet.EquipDamages == null || pet.EquipDamages.Length <= 2) return false;
-			ushort iid = pet.GetEquipId(2);
-			if (iid == 0 || pet.EquipDamages[2] >= 100) return false;
-			ParsedPassive pp = GetParsed(iid);
-			if (pp == null || pp.SpDrainRatio <= 0.0) return false;
-			byte next = (byte)Math.Min(100, (int)pet.EquipDamages[2] + (int)wear);
-			if (next == pet.EquipDamages[2]) return false;
+			byte next;
+			if (!TryComputeSpDrainWeaponWear(pet.GetEquipId(2), pet.EquipDamages[2], wear, out next)) return false;
 			pet.EquipDamages[2] = next;
 			return true;
+		}
+
+		private static int FindMudBodhisattvaCounterSlot(EquipSlotSnapshot snap)
+		{
+			if (snap == null || snap.Ids == null) return -1;
+			for (int i = 0; i < snap.Ids.Length; i++)
+			{
+				if (!snap.IsSlotActive(i)) continue;
+				ParsedPassive pp = GetParsed(snap.Ids[i]);
+				if (pp != null && pp.IsMudBodhisattvaCounter) return i;
+			}
+			return -1;
 		}
 
 		public static bool ConsumePlayerMudBodhisattvaOnCounter(Player p, byte wear)
 		{
 			if (p == null || wear == 0) return false;
-			for (byte slot = 1; slot <= 6; slot++)
+			int idx = FindMudBodhisattvaCounterSlot(SnapshotPlayer(p, false));
+			if (idx < 0) return false;
+			Equip eq = p[(byte)(idx + 1)];
+			if (eq == null) return false;
+			eq.Damage = (byte)Math.Min(100, (int)eq.Damage + (int)wear);
+			Action<uint, Player> dirtyCb = Player.OnPlayerDirty;
+			if (dirtyCb != null && p.CharID > 0)
 			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
-				if (pp != null && pp.IsMudBodhisattvaCounter)
-				{
-					eq.Damage = (byte)Math.Min(100, (int)eq.Damage + (int)wear);
-					Action<uint, Player> dirtyCb = Player.OnPlayerDirty;
-					if (dirtyCb != null && p.CharID > 0)
-					{
-						try { dirtyCb(p.CharID, p); } catch { }
-					}
-					return true;
-				}
+				try { dirtyCb(p.CharID, p); } catch { }
 			}
-			return false;
+			return true;
 		}
 
 		public static bool ConsumePetMudBodhisattvaOnCounter(PetData pet, byte wear)
 		{
 			if (pet == null || wear == 0 || pet.EquipDamages == null) return false;
-			int len = Math.Min(6, pet.EquipDamages.Length);
-			for (int i = 0; i < len; i++)
-			{
-				ushort iid = pet.GetEquipId(i);
-				if (iid == 0 || pet.EquipDamages[i] >= 100) continue;
-				ParsedPassive pp = GetParsed(iid);
-				if (pp != null && pp.IsMudBodhisattvaCounter)
-				{
-					pet.EquipDamages[i] = (byte)Math.Min(100, (int)pet.EquipDamages[i] + (int)wear);
-					return true;
-				}
-			}
-			return false;
+			int idx = FindMudBodhisattvaCounterSlot(SnapshotPet(pet, false));
+			if (idx < 0 || idx >= pet.EquipDamages.Length) return false;
+			pet.EquipDamages[idx] = (byte)Math.Min(100, (int)pet.EquipDamages[idx] + (int)wear);
+			return true;
+		}
+
+		private static byte ResolveSpecialStatusFromParsed(ushort itemId)
+		{
+			ParsedPassive pp = GetParsed(itemId);
+			return (pp != null) ? pp.SpecialStatus : (byte)0;
+		}
+
+		private static int GetWindSpdBonusPctCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null) return 0;
+			return Equip.ComputeWindSpdBonusPct(snap.Element, snap.Ids, snap.Damages, ResolveSpecialStatusFromParsed);
 		}
 
 		public static int GetPlayerWindSpdBonusPct(Player p)
 		{
-			if (p == null || p.Element != Affinity.Wind) return 0;
-			int pct = 0;
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
-				if (pp != null && pp.WindSpdBonusPct > 0) pct += pp.WindSpdBonusPct;
-			}
-			return (pct > 40) ? 40 : pct;
+			return GetWindSpdBonusPctCore(SnapshotPlayer(p, false));
 		}
 
 		public static int GetPetWindSpdBonusPct(PetData pet)
 		{
-			if (pet == null || pet.Element != Affinity.Wind) return 0;
-			int pct = 0;
-			for (int i = 0; i < 6; i++)
-			{
-				ushort iid = pet.GetEquipId(i);
-				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
-				ParsedPassive pp = GetParsed(iid);
-				if (pp != null && pp.WindSpdBonusPct > 0) pct += pp.WindSpdBonusPct;
-			}
-			return (pct > 40) ? 40 : pct;
+			return GetWindSpdBonusPctCore(SnapshotPet(pet, false));
 		}
 
 		private static byte ResolveWeaponItemType(ushort weaponId, byte fallbackType)
@@ -1293,87 +1313,77 @@ namespace DataFiles
 			return fallbackType;
 		}
 
-		/// <summary>
-		/// Returns weapon-type damage boost ratio (0.0..0.30) from sub=167 (bow) and sub=181 (blade/sword/gun).
-		/// </summary>
-		public static double GetPlayerWeaponTypeDamageBonus(Player p)
+		private static double GetWeaponTypeDamageBonusCore(EquipSlotSnapshot snap)
 		{
-			if (p == null) return 0.0;
-			Equip weapon = p[(byte)3];
-			if (weapon == null || weapon.ItemID == 0 || weapon.Damage >= 100) return 0.0;
-			byte wType = ResolveWeaponItemType(weapon.ItemID, (byte)weapon.Type);
+			if (snap == null || !snap.IsSlotActive(2)) return 0.0;
+			byte wType = ResolveWeaponItemType(snap.Ids[2], snap.WeaponFallbackType);
 			bool isBow = (wType == 4);
 			bool isSwordGun = (wType == 1 || wType == 2 || wType == 11);
 			bool isBladeClub = (wType == 1 || wType == 9);
 			bool isSpear = (wType == 3);
 			if (!isBow && !isSwordGun && !isBladeClub && !isSpear) return 0.0;
+			ushort[] active = snap.GetActiveEquipIds();
 			int totalPct = 0;
-			for (byte slot = 1; slot <= 6; slot++)
+			for (int i = 0; i < active.Length; i++)
 			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
+				ParsedPassive pp = GetParsed(active[i]);
 				if (pp == null) continue;
 				if (isBow && pp.BowDmgBoostPct > 0) totalPct += pp.BowDmgBoostPct;
 				if (isSwordGun && pp.SwordGunDmgBoostPct > 0) totalPct += pp.SwordGunDmgBoostPct;
 			}
 			double bonus = (double)totalPct / 100.0;
-			EquipSetBonusResult setBonus = EquipmentSetHelper.EvaluatePlayer(p);
-			if (isSwordGun) bonus += setBonus.WeaponTypeBonusSwordGun;
-			if (isBladeClub) bonus += setBonus.WeaponTypeBonusBladeClub;
-			if (isSpear) bonus += setBonus.WeaponTypeBonusSpear;
+			if (snap.SetBonus != null)
+			{
+				if (isSwordGun) bonus += snap.SetBonus.WeaponTypeBonusSwordGun;
+				if (isBladeClub) bonus += snap.SetBonus.WeaponTypeBonusBladeClub;
+				if (isSpear) bonus += snap.SetBonus.WeaponTypeBonusSpear;
+			}
 			if (bonus <= 0.0) return 0.0;
 			return (bonus > MaxWeaponTypeDamageBonus) ? MaxWeaponTypeDamageBonus : bonus;
+		}
+
+		/// <summary>
+		/// Returns weapon-type damage boost ratio (0.0..0.50) from sub=167 (bow), sub=181 (blade/sword/gun), and sets.
+		/// </summary>
+		public static double GetPlayerWeaponTypeDamageBonus(Player p)
+		{
+			return GetWeaponTypeDamageBonusCore(SnapshotPlayer(p, true));
 		}
 
 		public static double GetPetWeaponTypeDamageBonus(PetData pet)
 		{
-			if (pet == null) return 0.0;
-			ushort weaponId = pet.GetEquipId(2);
-			if (weaponId == 0 || pet.GetEquipDamage(2) >= 100) return 0.0;
-			byte wType = ResolveWeaponItemType(weaponId, 0);
-			bool isBow = (wType == 4);
-			bool isSwordGun = (wType == 1 || wType == 2 || wType == 11);
-			bool isBladeClub = (wType == 1 || wType == 9);
-			bool isSpear = (wType == 3);
-			if (!isBow && !isSwordGun && !isBladeClub && !isSpear) return 0.0;
-			int totalPct = 0;
-			for (int i = 0; i < 6; i++)
-			{
-				ushort iid = pet.GetEquipId(i);
-				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
-				ParsedPassive pp = GetParsed(iid);
-				if (pp == null) continue;
-				if (isBow && pp.BowDmgBoostPct > 0) totalPct += pp.BowDmgBoostPct;
-				if (isSwordGun && pp.SwordGunDmgBoostPct > 0) totalPct += pp.SwordGunDmgBoostPct;
-			}
-			double bonus = (double)totalPct / 100.0;
-			EquipSetBonusResult setBonus = EquipmentSetHelper.EvaluatePet(pet);
-			if (isSwordGun) bonus += setBonus.WeaponTypeBonusSwordGun;
-			if (isBladeClub) bonus += setBonus.WeaponTypeBonusBladeClub;
-			if (isSpear) bonus += setBonus.WeaponTypeBonusSpear;
-			if (bonus <= 0.0) return 0.0;
-			return (bonus > MaxWeaponTypeDamageBonus) ? MaxWeaponTypeDamageBonus : bonus;
+			return GetWeaponTypeDamageBonusCore(SnapshotPet(pet, true));
+		}
+
+		private static int GetBowFlatDamageBonusCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null || !snap.IsSlotActive(2) || snap.SetBonus == null) return 0;
+			byte wType = ResolveWeaponItemType(snap.Ids[2], snap.WeaponFallbackType);
+			if (wType != 4) return 0;
+			return snap.SetBonus.BowFlatDamageBonus;
 		}
 
 		public static int GetPlayerBowFlatDamageBonus(Player p)
 		{
-			if (p == null) return 0;
-			Equip weapon = p[(byte)3];
-			if (weapon == null || weapon.ItemID == 0 || weapon.Damage >= 100) return 0;
-			byte wType = ResolveWeaponItemType(weapon.ItemID, (byte)weapon.Type);
-			if (wType != 4) return 0;
-			return EquipmentSetHelper.EvaluatePlayer(p).BowFlatDamageBonus;
+			return GetBowFlatDamageBonusCore(SnapshotPlayer(p, true));
 		}
 
 		public static int GetPetBowFlatDamageBonus(PetData pet)
 		{
-			if (pet == null) return 0;
-			ushort weaponId = pet.GetEquipId(2);
-			if (weaponId == 0 || pet.GetEquipDamage(2) >= 100) return 0;
-			byte wType = ResolveWeaponItemType(weaponId, 0);
-			if (wType != 4) return 0;
-			return EquipmentSetHelper.EvaluatePet(pet).BowFlatDamageBonus;
+			return GetBowFlatDamageBonusCore(SnapshotPet(pet, true));
+		}
+
+		private static bool HasAntiSleepCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null || snap.Ids == null) return false;
+			for (int i = 0; i < snap.Ids.Length; i++)
+			{
+				if (!snap.IsSlotActive(i)) continue;
+				if (snap.SewIds != null && i < snap.SewIds.Length && snap.SewIds[i] != 0) continue;
+				ParsedPassive pp = GetParsed(snap.Ids[i]);
+				if (pp != null && pp.IsAntiSleepBracelet) return true;
+			}
+			return false;
 		}
 
 		/// <summary>
@@ -1382,15 +1392,7 @@ namespace DataFiles
 		/// </summary>
 		public static bool HasPlayerAntiSleep(Player p)
 		{
-			if (p == null) return false;
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100 || eq.SewID != 0) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
-				if (pp != null && pp.IsAntiSleepBracelet) return true;
-			}
-			return false;
+			return HasAntiSleepCore(SnapshotPlayer(p, false));
 		}
 
 		/// <summary>
@@ -1398,63 +1400,45 @@ namespace DataFiles
 		/// </summary>
 		public static bool HasPetAntiSleep(PetData pet)
 		{
-			if (pet == null) return false;
-			for (int i = 0; i < 6; i++)
+			return HasAntiSleepCore(SnapshotPet(pet, false));
+		}
+
+		private static double GetEquipExpMultiplierCore(EquipSlotSnapshot snap, out int slotIdx)
+		{
+			slotIdx = -1;
+			if (snap == null || snap.Ids == null) return 1.0;
+			for (int i = 0; i < snap.Ids.Length; i++)
 			{
-				ushort iid = pet.GetEquipId(i);
-				if (iid == 0 || pet.GetEquipDamage(i) >= 100) continue;
-				if (pet.EquipSewIds != null && i < pet.EquipSewIds.Length && pet.EquipSewIds[i] != 0) continue;
-				ParsedPassive pp = GetParsed(iid);
-				if (pp != null && pp.IsAntiSleepBracelet) return true;
+				if (!snap.IsSlotActive(i)) continue;
+				ParsedPassive pp = GetParsed(snap.Ids[i]);
+				if (pp != null && pp.ExpMultiplier > 1.0)
+				{
+					slotIdx = i;
+					return pp.ExpMultiplier;
+				}
 			}
-			return false;
+			return 1.0;
 		}
 
 		/// <summary>
-		/// Returns EXP multiplier (1.5x) and equip slot (1..6) for SpecialStatus == 127/126 (笑臉泥菩薩 / 泥菩薩)
+		/// Returns EXP multiplier (1.5x) and equip slot (1..6) for SpecialStatus == 127 (笑臉泥菩薩)
 		/// when Damage &lt; 100. Returns 1.0 and wearSlot = 0 if not equipped or broken (Damage &gt;= 100).
 		/// </summary>
 		public static double GetEquipExpMultiplier(Player p, out byte wearSlot)
 		{
-			wearSlot = 0;
-			if (p == null) return 1.0;
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
-				if (pp != null && pp.ExpMultiplier > 1.0)
-				{
-					wearSlot = slot;
-					return pp.ExpMultiplier;
-				}
-			}
-			return 1.0;
+			int idx;
+			double mult = GetEquipExpMultiplierCore(SnapshotPlayer(p, false), out idx);
+			wearSlot = (idx >= 0) ? (byte)(idx + 1) : (byte)0;
+			return mult;
 		}
 
 		/// <summary>
-		/// Returns EXP multiplier (1.5x) and 0-based equip index (0..5) for pet equips with SpecialStatus == 127/126
-		/// (笑臉泥菩薩 / 泥菩薩) when Damage &lt; 100. Returns 1.0 and equipIdx = -1 if not equipped or broken.
+		/// Returns EXP multiplier (1.5x) and 0-based equip index (0..5) for pet equips with SpecialStatus == 127
+		/// (笑臉泥菩薩) when Damage &lt; 100. Returns 1.0 and equipIdx = -1 if not equipped or broken.
 		/// </summary>
 		public static double GetPetEquipExpMultiplier(PetData pet, out int equipIdx)
 		{
-			equipIdx = -1;
-			if (pet == null || pet.EquipIds == null) return 1.0;
-			int len = Math.Min(6, pet.EquipIds.Length);
-			for (int i = 0; i < len; i++)
-			{
-				ushort iid = pet.EquipIds[i];
-				if (iid == 0) continue;
-				byte dmg = pet.GetEquipDamage(i);
-				if (dmg >= 100) continue;
-				ParsedPassive pp = GetParsed(iid);
-				if (pp != null && pp.ExpMultiplier > 1.0)
-				{
-					equipIdx = i;
-					return pp.ExpMultiplier;
-				}
-			}
-			return 1.0;
+			return GetEquipExpMultiplierCore(SnapshotPet(pet, false), out equipIdx);
 		}
 
 		/// <summary>
@@ -1519,35 +1503,22 @@ namespace DataFiles
 			return (chance > MaxCounterChance) ? MaxCounterChance : chance;
 		}
 
+		private static double GetCounterChanceCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null) return 0.0;
+			double setVal = (snap.SetBonus != null) ? snap.SetBonus.CounterChanceBonus : 0.0;
+			double total = GetCounterChance(snap.GetActiveEquipIds()) + setVal;
+			return (total > MaxCounterChance) ? MaxCounterChance : total;
+		}
+
 		public static double GetPlayerCounterChance(Player p)
 		{
-			if (p == null) return 0.0;
-			ushort[] ids = new ushort[6];
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq != null && eq.ItemID != 0 && eq.Damage < 100)
-				{
-					ids[slot - 1] = eq.ItemID;
-				}
-			}
-			double total = GetCounterChance(ids) + EquipmentSetHelper.EvaluatePlayer(p).CounterChanceBonus;
-			return (total > MaxCounterChance) ? MaxCounterChance : total;
+			return GetCounterChanceCore(SnapshotPlayer(p, true));
 		}
 
 		public static double GetPetCounterChance(PetData pet)
 		{
-			if (pet == null) return 0.0;
-			ushort[] ids = new ushort[6];
-			for (int i = 0; i < 6; i++)
-			{
-				ushort itemId = pet.GetEquipId(i);
-				if (itemId == 0) continue;
-				if (pet.EquipDamages != null && i < pet.EquipDamages.Length && pet.EquipDamages[i] >= 100) continue;
-				ids[i] = itemId;
-			}
-			double total = GetCounterChance(ids) + EquipmentSetHelper.EvaluatePet(pet).CounterChanceBonus;
-			return (total > MaxCounterChance) ? MaxCounterChance : total;
+			return GetCounterChanceCore(SnapshotPet(pet, true));
 		}
 
 		private static bool IsRangedWeaponItem(ushort itemId)
@@ -1560,42 +1531,31 @@ namespace DataFiles
 			return false;
 		}
 
-		public static bool HasUncounterableWeapon(Player p)
+		private static bool HasUncounterableWeaponCore(EquipSlotSnapshot snap)
 		{
-			if (p == null) return false;
-			Equip weapon = p[(byte)3];
-			if (weapon != null && weapon.ItemID != 0 && weapon.Damage < 100)
+			if (snap == null) return false;
+			if (snap.IsSlotActive(2))
 			{
-				if (IsRangedWeaponItem(weapon.ItemID)) return true;
-				if ((byte)weapon.Type == 4 || (byte)weapon.Type == 11) return true;
+				if (IsRangedWeaponItem(snap.Ids[2])) return true;
+				if (snap.WeaponFallbackType == 4 || snap.WeaponFallbackType == 11) return true;
 			}
-			for (byte slot = 1; slot <= 6; slot++)
+			ushort[] active = snap.GetActiveEquipIds();
+			for (int i = 0; i < active.Length; i++)
 			{
-				Equip eq = p[slot];
-				if (eq == null || eq.ItemID == 0 || eq.Damage >= 100) continue;
-				ParsedPassive pp = GetParsed(eq.ItemID);
+				ParsedPassive pp = GetParsed(active[i]);
 				if (pp != null && pp.IsUncounterable) return true;
 			}
 			return false;
 		}
 
+		public static bool HasUncounterableWeapon(Player p)
+		{
+			return HasUncounterableWeaponCore(SnapshotPlayer(p, false));
+		}
+
 		public static bool HasPetUncounterableWeapon(PetData pet)
 		{
-			if (pet == null) return false;
-			ushort weaponId = pet.GetEquipId(2);
-			if (weaponId != 0 && (pet.EquipDamages == null || pet.EquipDamages.Length <= 2 || pet.EquipDamages[2] < 100))
-			{
-				if (IsRangedWeaponItem(weaponId)) return true;
-			}
-			for (int i = 0; i < 6; i++)
-			{
-				ushort itemId = pet.GetEquipId(i);
-				if (itemId == 0) continue;
-				if (pet.EquipDamages != null && i < pet.EquipDamages.Length && pet.EquipDamages[i] >= 100) continue;
-				ParsedPassive pp = GetParsed(itemId);
-				if (pp != null && pp.IsUncounterable) return true;
-			}
-			return false;
+			return HasUncounterableWeaponCore(SnapshotPet(pet, false));
 		}
 
 		public static double GetLifestealRatio(ushort[] equipIds)
@@ -1615,30 +1575,20 @@ namespace DataFiles
 			return (ratio > MaxDrainRatio) ? MaxDrainRatio : ratio;
 		}
 
+		private static double GetLifestealRatioCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null) return 0.0;
+			return GetLifestealRatio(snap.GetActiveEquipIds());
+		}
+
 		public static double GetPlayerLifestealRatio(Player p)
 		{
-			if (p == null) return 0.0;
-			ushort[] ids = new ushort[6];
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq != null && eq.ItemID != 0 && eq.Damage < 100) ids[slot - 1] = eq.ItemID;
-			}
-			return GetLifestealRatio(ids);
+			return GetLifestealRatioCore(SnapshotPlayer(p, false));
 		}
 
 		public static double GetPetLifestealRatio(PetData pet)
 		{
-			if (pet == null) return 0.0;
-			ushort[] ids = new ushort[6];
-			for (int i = 0; i < 6; i++)
-			{
-				ushort itemId = pet.GetEquipId(i);
-				if (itemId == 0) continue;
-				if (pet.EquipDamages != null && i < pet.EquipDamages.Length && pet.EquipDamages[i] >= 100) continue;
-				ids[i] = itemId;
-			}
-			return GetLifestealRatio(ids);
+			return GetLifestealRatioCore(SnapshotPet(pet, false));
 		}
 
 		public static double GetManastealRatio(ushort[] equipIds)
@@ -1658,30 +1608,20 @@ namespace DataFiles
 			return (ratio > MaxDrainRatio) ? MaxDrainRatio : ratio;
 		}
 
+		private static double GetManastealRatioCore(EquipSlotSnapshot snap)
+		{
+			if (snap == null) return 0.0;
+			return GetManastealRatio(snap.GetActiveEquipIds());
+		}
+
 		public static double GetPlayerManastealRatio(Player p)
 		{
-			if (p == null) return 0.0;
-			ushort[] ids = new ushort[6];
-			for (byte slot = 1; slot <= 6; slot++)
-			{
-				Equip eq = p[slot];
-				if (eq != null && eq.ItemID != 0 && eq.Damage < 100) ids[slot - 1] = eq.ItemID;
-			}
-			return GetManastealRatio(ids);
+			return GetManastealRatioCore(SnapshotPlayer(p, false));
 		}
 
 		public static double GetPetManastealRatio(PetData pet)
 		{
-			if (pet == null) return 0.0;
-			ushort[] ids = new ushort[6];
-			for (int i = 0; i < 6; i++)
-			{
-				ushort itemId = pet.GetEquipId(i);
-				if (itemId == 0) continue;
-				if (pet.EquipDamages != null && i < pet.EquipDamages.Length && pet.EquipDamages[i] >= 100) continue;
-				ids[i] = itemId;
-			}
-			return GetManastealRatio(ids);
+			return GetManastealRatioCore(SnapshotPet(pet, false));
 		}
 	}
 }

@@ -7,7 +7,7 @@ namespace Game.Code
 {
 	public class Equip : Item
 	{
-		private static int GetRawStatBonus(PhxItemInfo d, byte statType)
+		public static int ComputeRawStatBonus(PhxItemInfo d, byte statType)
 		{
 			int num = 0;
 			if (d != null && d.StatusType != null && d.StatusUp != null)
@@ -24,24 +24,35 @@ namespace Game.Code
 			return num;
 		}
 
+		private static int GetRawStatBonus(PhxItemInfo d, byte statType)
+		{
+			return ComputeRawStatBonus(d, statType);
+		}
+
 		public static int ComputeStatBonus(
 			PhxItemInfo d,
 			ushort itemId,
 			byte forge,
-			byte bombId,
 			ushort socketId,
-			int socketMult,
+			byte bombId,
+			byte damage,
 			byte statType,
-			Func<ushort, PhxItemInfo> itemResolver,
-			Func<ushort, byte> specialStatusResolver)
+			int socketMultiplier = 1,
+			Func<ushort, PhxItemInfo> itemResolver = null,
+			Func<ushort, byte> specialStatusResolver = null)
 		{
-			int num = GetRawStatBonus(d, statType);
+			if (itemId == 0 || damage >= 100 || d == null)
+			{
+				return 0;
+			}
+
+			int num = ComputeRawStatBonus(d, statType);
 
 			// Forge bonus: aLogin.exe (0x0066bcdf..0x0066bd50) adds +Forge*2 if 1 positive stat, or +Forge*1 per stat if 2+ positive stats
 			if (forge > 0 && num > 0)
 			{
 				int posStatSlots = 0;
-				if (d != null && d.StatusType != null && d.StatusUp != null)
+				if (d.StatusType != null && d.StatusUp != null)
 				{
 					int len = Math.Min(d.StatusType.Length, d.StatusUp.Length);
 					for (int i = 0; i < len; i++)
@@ -60,9 +71,11 @@ namespace Game.Code
 			// - SpecialStatus == 182: extra MaxHP +2 per forge level (cap +200)
 			// - SpecialStatus == 172: extra SPD +1 per +2 forge levels (cap +50)
 			// - SpecialStatus == 184: extra +1 per +2 forge levels to each non-zero native stat (cap +50 each)
-			if (forge > 0 && itemId != 0 && specialStatusResolver != null)
+			if (forge > 0)
 			{
-				byte spStatus = specialStatusResolver(itemId);
+				byte spStatus = 0;
+				if (specialStatusResolver != null) spStatus = specialStatusResolver(itemId);
+				if (spStatus == 0 && Item.SpecialStatusResolver != null) spStatus = Item.SpecialStatusResolver(itemId);
 				if (spStatus == 182 && statType == 207)
 				{
 					num += Math.Min(200, (int)forge * 2);
@@ -71,42 +84,104 @@ namespace Game.Code
 				{
 					num += Math.Min(50, (int)forge / 2);
 				}
-				else if (spStatus == 184 && GetRawStatBonus(d, statType) != 0)
+				else if (spStatus == 184 && ComputeRawStatBonus(d, statType) != 0)
 				{
 					num += Math.Min(50, (int)forge / 2);
 				}
 			}
 
-			// Socketed gem / diamond bonus
-			int sMult = (socketMult > 0) ? socketMult : 1;
-			num += ComputeSocketStatBonus(d, socketId, statType, itemResolver) * sMult;
+			// Socketed gem / diamond bonus (optionally doubled by DoubleSocketStats sets)
+			int sockMult = (socketMultiplier < 1) ? 1 : socketMultiplier;
+			num += ComputeSocketStatBonus(d, socketId, statType, damage, itemResolver) * sockMult;
 
 			// Plan B dual-layer Chaos Crystal / Limit Magic Stone bonus
 			// (BombID stores stage 1..16 -> 61063..61078 [+6..+96], 17..32 -> 61084..61099 [+102..+192])
-			num += ComputeChaosCrystalBonus(d, bombId, statType);
+			num += ComputeChaosCrystalBonus(d, bombId, statType, damage);
 
 			return num;
 		}
 
-		private int GetStatBonus(byte statType)
+		public static int ComputeChaosCrystalBonus(PhxItemInfo equipData, byte bombId, byte statType, byte damage = 0)
 		{
-			return ComputeStatBonus(base.RawData, base.ItemID, base.Forge, base.BombID, base.SocketID, 1, statType, Item.ItemResolver, Item.SpecialStatusResolver);
-		}
-
-		public static int ComputeChaosCrystalBonus(PhxItemInfo d, byte bombId, byte statType)
-		{
-			if (bombId == 0)
+			if (damage >= 100 || bombId == 0)
 			{
 				return 0;
 			}
 			int stage = (bombId > 32) ? 32 : (int)bombId;
 			int totalPts = stage * 6;
-			return DistributeCombatStatBonus(d, statType, totalPts);
+			return DistributeCombatStatBonus(equipData, statType, totalPts);
+		}
+
+		public static int ComputeSocketStatBonus(PhxItemInfo equipData, ushort socketId, byte statType, byte damage = 0, Func<ushort, PhxItemInfo> itemResolver = null)
+		{
+			if (damage >= 100 || socketId == 0)
+			{
+				return 0;
+			}
+			Func<ushort, PhxItemInfo> resolver = (itemResolver != null) ? itemResolver : Item.ItemResolver;
+			if (resolver == null)
+			{
+				return 0;
+			}
+			PhxItemInfo jewel = resolver(socketId);
+			if (jewel == null)
+			{
+				return 0;
+			}
+			int direct = ComputeRawStatBonus(jewel, statType);
+			if (direct > 0)
+			{
+				return direct;
+			}
+			if (jewel.ItemType == 52)
+			{
+				// 彩鑽: total attribute bonus = Rank * 2, distributed across positive combat stats
+				int totalPts = Math.Max(1, (int)jewel.rank) * 2;
+				return DistributeCombatStatBonus(equipData, statType, totalPts);
+			}
+			return 0;
+		}
+
+		public static int GetWindAccessorySpdBonusPct(ushort itemId, Func<ushort, byte> specialStatusResolver = null)
+		{
+			if (itemId == 0) return 0;
+			if (itemId == 25211) return 25;
+			if (itemId == 25210) return 15;
+			byte spStatus = 0;
+			if (specialStatusResolver != null) spStatus = specialStatusResolver(itemId);
+			if (spStatus == 0 && Item.SpecialStatusResolver != null) spStatus = Item.SpecialStatusResolver(itemId);
+			return (spStatus == 138) ? 15 : 0;
+		}
+
+		public static int ComputeWindSpdBonusPct(Affinity element, ushort[] equipIds, byte[] equipDamages, Func<ushort, byte> specialStatusResolver = null)
+		{
+			if (element != Affinity.Wind || equipIds == null) return 0;
+			int windPct = 0;
+			for (int i = 0; i < equipIds.Length; i++)
+			{
+				ushort iid = equipIds[i];
+				if (iid == 0) continue;
+				if (equipDamages != null && i < equipDamages.Length && equipDamages[i] >= 100) continue;
+				windPct += GetWindAccessorySpdBonusPct(iid, specialStatusResolver);
+			}
+			return (windPct > 40) ? 40 : windPct;
+		}
+
+		public static int ComputeWindSpdBonus(Affinity element, int baseSpd, ushort[] equipIds, byte[] equipDamages, Func<ushort, byte> specialStatusResolver = null)
+		{
+			int windPct = ComputeWindSpdBonusPct(element, equipIds, equipDamages, specialStatusResolver);
+			if (windPct <= 0) return 0;
+			return Math.Max(1, (int)Math.Round((double)Math.Max(1, baseSpd) * (double)windPct / 100.0));
+		}
+
+		private int GetStatBonus(byte statType)
+		{
+			return ComputeStatBonus(base.RawData, base.ItemID, base.Forge, base.SocketID, base.BombID, base.Damage, statType, 1, Item.ItemResolver, Item.SpecialStatusResolver);
 		}
 
 		public int GetChaosCrystalBonus(byte statType)
 		{
-			return ComputeChaosCrystalBonus(base.RawData, base.BombID, statType);
+			return ComputeChaosCrystalBonus(base.RawData, base.BombID, statType, base.Damage);
 		}
 
 		private static int DistributeCombatStatBonus(PhxItemInfo d, byte statType, int totalPts)
@@ -122,7 +197,7 @@ namespace Game.Code
 			for (int i = 0; i < combatStats.Length; i++)
 			{
 				if (combatStats[i] == statType) isCombatIdx = i;
-				if (GetRawStatBonus(d, combatStats[i]) > 0)
+				if (ComputeRawStatBonus(d, combatStats[i]) > 0)
 				{
 					if (firstPosIdx < 0) firstPosIdx = i;
 					posCount++;
@@ -130,7 +205,7 @@ namespace Game.Code
 			}
 			if (isCombatIdx >= 0)
 			{
-				if (posCount > 0 && GetRawStatBonus(d, statType) > 0)
+				if (posCount > 0 && ComputeRawStatBonus(d, statType) > 0)
 				{
 					int add = totalPts / posCount;
 					if (isCombatIdx == firstPosIdx) add += totalPts % posCount;
@@ -144,34 +219,9 @@ namespace Game.Code
 			return 0;
 		}
 
-		public static int ComputeSocketStatBonus(PhxItemInfo d, ushort socketId, byte statType, Func<ushort, PhxItemInfo> itemResolver)
-		{
-			if (socketId == 0 || itemResolver == null)
-			{
-				return 0;
-			}
-			PhxItemInfo jewel = itemResolver(socketId);
-			if (jewel == null)
-			{
-				return 0;
-			}
-			int direct = GetRawStatBonus(jewel, statType);
-			if (direct > 0)
-			{
-				return direct;
-			}
-			if (jewel.ItemType == 52)
-			{
-				// 彩鑽: total attribute bonus = Rank * 2, distributed across positive combat stats
-				int totalPts = Math.Max(1, (int)jewel.rank) * 2;
-				return DistributeCombatStatBonus(d, statType, totalPts);
-			}
-			return 0;
-		}
-
 		public int GetSocketStatBonus(byte statType)
 		{
-			return ComputeSocketStatBonus(base.RawData, base.SocketID, statType, Item.ItemResolver);
+			return ComputeSocketStatBonus(base.RawData, base.SocketID, statType, base.Damage, Item.ItemResolver);
 		}
 
 		public int HP { get { return GetStatBonus(207); } }

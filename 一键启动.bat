@@ -7,6 +7,7 @@ set "ROOT=%~dp0"
 set "MYSQL=%ROOT%mysql"
 set "SERVER=%ROOT%server"
 set "CLIENT=%ROOT%client"
+set "MAGPIE=%ROOT%tools\Magpie\Magpie.exe"
 
 echo ==============================================
 echo    漂流幻境 (Wonderland Online) 单机一键端
@@ -75,6 +76,7 @@ if errorlevel 1 (
 )
 echo [2/3] 数据库就绪 (端口 3306)。
 
+:server
 REM ---- 3. 启动服务端 ----
 echo [3/3] 正在启动游戏服务端...
 pushd "%SERVER%"
@@ -97,7 +99,21 @@ if errorlevel 1 (
 echo [3/3] 服务端就绪 (端口 6414)。
 
 :client
-REM ---- 4. 启动客户端 ----
+REM ---- 4. 启动 Magpie（如已安装且未运行，最小化到系统托盘）----
+if exist "%MAGPIE%" (
+    tasklist /FI "IMAGENAME eq Magpie.exe" 2>nul | findstr /I "Magpie.exe" >nul
+    if errorlevel 1 (
+        echo 正在启动 Magpie 缩放工具（系统托盘）...
+        pushd "%ROOT%tools\Magpie"
+        start "" "%MAGPIE%" -t
+        popd
+        timeout /t 1 /nobreak >nul
+    ) else (
+        echo [提示] Magpie 已在运行，跳过启动。
+    )
+)
+
+REM ---- 5. 启动客户端 ----
 echo 正在启动游戏客户端...
 pushd "%CLIENT%"
 start "" "%CLIENT%\aLogin.exe"
@@ -107,6 +123,7 @@ echo ==============================================
 echo  启动完成！
 echo  请在游戏中选择 "漂流幻境" 服务器
 echo  账号: WR10002   密码: 123456
+if exist "%MAGPIE%" echo  视窗放大: 切到游戏窗口按 Win + Shift + A（Magpie 托盘运行中）
 echo  （如需关闭，运行 一键停止.bat）
 echo ==============================================
 echo.

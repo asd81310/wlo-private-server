@@ -268,46 +268,41 @@ namespace Game
 
 			if (itemDat != null && itemDat.Count > 0 && EquipIds != null)
 			{
-				Func<ushort, PhxItemInfo> itemResolver = delegate(ushort id)
-				{
-					return itemDat.GetItemByID(id);
-				};
-				Func<ushort, byte> spResolver = delegate(ushort id)
-				{
-					byte s = itemDat.GetSpecialStatus(id);
-					if (s == 0 && Game.Code.Item.SpecialStatusResolver != null)
-					{
-						s = Game.Code.Item.SpecialStatusResolver(id);
-					}
-					return s;
-				};
-
 				int equipCount = Math.Min(EquipSlotCount, EquipIds.Length);
 				for (int i = 0; i < equipCount; i++)
 				{
 					ushort iid = EquipIds[i];
-					if (iid == 0) continue;
+					byte dmg = GetEquipDamage(i);
+					if (iid == 0 || dmg >= 100) continue;
 					PhxItemInfo info = itemDat.GetItemByID(iid);
-					if (info == null || info.ItemID == 0 || info.StatusType == null || info.StatusUp == null) continue;
+					if (info == null || info.ItemID == 0) continue;
 
 					byte forge = (EquipForges != null && i < EquipForges.Length) ? EquipForges[i] : (byte)0;
-					byte bombId = (EquipBombIds != null && i < EquipBombIds.Length) ? EquipBombIds[i] : (byte)0;
 					ushort socketId = (EquipSockets != null && i < EquipSockets.Length) ? EquipSockets[i] : (ushort)0;
-					int socketMult = (setBonus.DoubleSocketStats && GetEquipDamage(i) < 100 && setBonus.IsDoubleSocketItem(iid)) ? 2 : 1;
+					byte bombId = (EquipBombIds != null && i < EquipBombIds.Length) ? EquipBombIds[i] : (byte)0;
+					int socketMult = (setBonus.DoubleSocketStats && setBonus.IsDoubleSocketItem(iid)) ? 2 : 1;
 
-					// Unified single-source-of-truth stat math shared with Player Equip (includes raw, forge, passives, socket, and Chaos/Limit BombID)
-					hp += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 207, itemResolver, spResolver);
-					sp += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 208, itemResolver, spResolver);
-					atk += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 210, itemResolver, spResolver);
-					def += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 211, itemResolver, spResolver);
-					spd += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 214, itemResolver, spResolver);
-					matk += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 215, itemResolver, spResolver);
-					mdef += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 216, itemResolver, spResolver);
+					// Unified single-source-of-truth stat math shared with Player Equip (includes raw, forge, passives, socket, Chaos/Limit BombID, and broken-equip filter)
+					hp += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, socketId, bombId, dmg, 207, socketMult, itemDat.GetItemByID, itemDat.GetSpecialStatus);
+					sp += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, socketId, bombId, dmg, 208, socketMult, itemDat.GetItemByID, itemDat.GetSpecialStatus);
+					atk += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, socketId, bombId, dmg, 210, socketMult, itemDat.GetItemByID, itemDat.GetSpecialStatus);
+					def += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, socketId, bombId, dmg, 211, socketMult, itemDat.GetItemByID, itemDat.GetSpecialStatus);
+					spd += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, socketId, bombId, dmg, 214, socketMult, itemDat.GetItemByID, itemDat.GetSpecialStatus);
+					matk += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, socketId, bombId, dmg, 215, socketMult, itemDat.GetItemByID, itemDat.GetSpecialStatus);
+					mdef += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, socketId, bombId, dmg, 216, socketMult, itemDat.GetItemByID, itemDat.GetSpecialStatus);
 
 					// Pet-specific Friendship/Cute/Naughty/Kind Brooch bonus (136: MaxHP +30/forge when undamaged)
-					if (forge > 0 && GetEquipDamage(i) < 100 && GetFriendshipBroochItemBonusPct(iid, spResolver(iid)) > 0)
+					if (forge > 0)
 					{
-						hp += (long)forge * 30L;
+						byte spStatus = itemDat.GetSpecialStatus(iid);
+						if (spStatus == 0 && Game.Code.Item.SpecialStatusResolver != null)
+						{
+							spStatus = Game.Code.Item.SpecialStatusResolver(iid);
+						}
+						if (GetFriendshipBroochItemBonusPct(iid, spStatus) > 0)
+						{
+							hp += (long)forge * 30L;
+						}
 					}
 				}
 			}
@@ -462,28 +457,7 @@ namespace Game
 		{
 			get
 			{
-				int windSpdBonus = 0;
-				if (Element == Affinity.Wind && EquipIds != null)
-				{
-					int windPct = 0;
-					int len = Math.Min(EquipSlotCount, EquipIds.Length);
-					for (int i = 0; i < len; i++)
-					{
-						ushort iid = EquipIds[i];
-						if (iid == 0 || GetEquipDamage(i) >= 100) continue;
-						bool isWindAccessory = (iid == 25210 || iid == 25211 ||
-							(Game.Code.Item.SpecialStatusResolver != null && Game.Code.Item.SpecialStatusResolver(iid) == 138));
-						if (isWindAccessory)
-						{
-							windPct += (iid == 25211) ? 25 : 15;
-						}
-					}
-					if (windPct > 40) windPct = 40;
-					if (windPct > 0)
-					{
-						windSpdBonus = Math.Max(1, (int)Math.Round((double)Math.Max(1, RawSpd) * (double)windPct / 100.0));
-					}
-				}
+				int windSpdBonus = Game.Code.Equip.ComputeWindSpdBonus(Element, RawSpd, EquipIds, EquipDamages);
 				return ClampStatInt((long)RawSpd + (long)EquipSpd + (long)windSpdBonus, 2);
 			}
 		}

@@ -4136,4 +4136,84 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p2);
 		}
 	}
+
+	public static void T257_Quest_CrossEventMenuAndLevelCondition12050(Phase4Ctx c)
+	{
+		Console.WriteLine("[T257] Cross-event menu lookup (map 12050 click=38 ev=[62,61]) and w0=1,w1=3 level vs prop disambiguation");
+		Player p1 = c.P1;
+		uint cid1 = p1.CharID;
+		long origExp = p1.TotalExp;
+		int orig13208 = p1.GetQuestFlag(13208);
+		int orig13209 = p1.GetQuestFlag(13209);
+		byte reb = BitConverter.GetBytes(p1.Reborn)[0];
+
+		try
+		{
+			EvNpc guard = EveEventLoader.GetNpc(12050, 38);
+			Assert(guard != null && guard.ev != null && guard.ev.Count >= 2, "T257 Loaded map 12050 click=38 (guard) with multiple events");
+
+			// 257a. Low-level player (Lv.10): ev=62 opens menu group=11, choice=30 resolves in sibling ev=61 sub[15] (dialog 21034, no flag 13208 set)
+			long expLv10 = 6L;
+			for (int lv = 1; lv < 10; lv++) expLv10 += p1.CalcMaxExp(reb, lv);
+			p1.TotalExp = expLv10;
+			p1.SetQuestFlag(13208, 0);
+			p1.SetQuestFlag(13209, 0);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12050, 38, guard), "T257a Started guard interaction (Lv.10)");
+			List<byte[]> startLowPkts = DrainOutgoingPackets(p1);
+			Assert(startLowPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
+				"T257a Guard opened menu dialog (AC 20,1)");
+
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T257a Chose 願意 (30) on Lv.10");
+			List<byte[]> lowChoicePkts = DrainOutgoingPackets(p1);
+			bool lowGotDialog = lowChoicePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			bool lowGotUnlock = lowChoicePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(lowGotDialog && !lowGotUnlock && p1.GetQuestFlag(13208) == 0,
+				"T257a Lv.10 routed to sibling ev=61 low-level dialog without unlocking or setting flag 13208");
+
+			// 257b. High-level player (Lv.58): ev=62 opens menu group=11, choice=30 resolves in sibling ev=61 sub[17] (dialog 33067 + sets flag 13208=1)
+			long expLv58 = 6L;
+			for (int lv = 1; lv < 58; lv++) expLv58 += p1.CalcMaxExp(reb, lv);
+			p1.TotalExp = expLv58;
+			p1.SetQuestFlag(13208, 0);
+			p1.SetQuestFlag(13209, 0);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12050, 38, guard), "T257b Started guard interaction (Lv.58)");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T257b Chose 願意 (30) on Lv.58");
+			List<byte[]> hiChoicePkts = DrainOutgoingPackets(p1);
+			bool hiGotDialog = hiChoicePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			bool hiGotUnlock = hiChoicePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(hiGotDialog && !hiGotUnlock, "T257b Lv.58 routed to sibling ev=61 accept dialog (no premature 20,8)");
+
+			// Advance dialog to run dp=5 (set flag 13208=1)
+			for (int step = 0; step < 3; step++) QuestEventEngine.OnDialogNext(p1);
+			Assert(p1.GetQuestFlag(13208) == 1, "T257b Lv.58 set quest flag 13208=1 after advancing dialog");
+
+			// 257c. Verify Pitfall #4 preserved: w0=1, w1=3, op=5, target=0 still evaluates as prop-state, not level
+			EvSub propCond = new EvSub { words = new ushort[] { 1, 3, 0, 5 } }; // op=5, target=0
+			QuestEventEngine.SetPropState(p1, 12002, 1, 0);
+			Assert(QuestEventEngine.EvaluateCondition(p1, propCond, 12002, true), "T257c Prop state 0 matches (w0=1,w1=3,op=5,target=0)");
+			QuestEventEngine.SetPropState(p1, 12002, 1, 1);
+			Assert(!QuestEventEngine.EvaluateCondition(p1, propCond, 12002, true), "T257c Prop state 1 does NOT match (w0=1,w1=3,op=5,target=0)");
+
+			// Direct level check: w0=1, w1=3, op=1 (<), target=30
+			EvSub lvlLt30 = new EvSub { words = new ushort[] { 1, 3, 0, (ushort)((30 << 8) | 1) } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, lvlLt30, 12050, true), "T257c Lv.58 fails (w0=1,w1=3,op=1,target=30)");
+			p1.TotalExp = expLv10;
+			Assert(QuestEventEngine.EvaluateCondition(p1, lvlLt30, 12050, true), "T257c Lv.10 passes (w0=1,w1=3,op=1,target=30)");
+		}
+		finally
+		{
+			p1.TotalExp = origExp;
+			p1.SetQuestFlag(13208, orig13208);
+			p1.SetQuestFlag(13209, orig13209);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

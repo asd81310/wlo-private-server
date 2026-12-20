@@ -1155,6 +1155,21 @@ namespace Server
 			}
 		}
 
+		// aLogin.exe battle grid coordinates are strictly 1-based:
+		// Enemy columns X in {1, 2}, Ally columns X in {3, 4}, rows Y in {1..4} (8 slots per side).
+		// Y == 0 is unmapped and renders at screen pixel (0, 0) behind the player portrait.
+		private static readonly byte[,] EnemyGridSlots = new byte[,]
+		{
+			{ 1, 2 }, { 1, 3 }, { 1, 1 }, { 1, 4 },
+			{ 2, 2 }, { 2, 3 }, { 2, 1 }, { 2, 4 }
+		};
+
+		private static readonly byte[,] QuestAllyCandidateTiles = new byte[,]
+		{
+			{ 3, 4 }, { 3, 1 }, { 3, 3 }, { 3, 2 },
+			{ 4, 4 }, { 4, 1 }, { 4, 3 }, { 4, 2 }
+		};
+
 		public static bool StartWildBattleVariant(Player p, List<NpcInfo> mobInfos, ushort background, int variant)
 		{
 			ForceClear(p.CharID);
@@ -1163,13 +1178,13 @@ namespace Server
 			BattleSession session = new BattleSession();
 			session.Player = p;
 			session.Background = background;
-			byte[] mobYs = new byte[] { 2, 3, 1, 4, 0 };
-			for (int i = 0; i < mobInfos.Count && i < mobYs.Length; i++)
+			int maxMobs = EnemyGridSlots.GetLength(0);
+			for (int i = 0; i < mobInfos.Count && i < maxMobs; i++)
 			{
 				NpcInfo info = mobInfos[i];
 				MobFighter mob = new MobFighter(info.NpcID, info.Name, info.Level, (int)info.HP, (int)info.SP, info.STR, info.CON, info.INT, info.WIS, info.AGI, info.Element);
-				mob.GridX = 1;
-				mob.GridY = mobYs[i];
+				mob.GridX = EnemyGridSlots[i, 0];
+				mob.GridY = EnemyGridSlots[i, 1];
 				session.Mobs.Add(mob);
 			}
 			_sessions[p.CharID] = session;
@@ -1360,7 +1375,7 @@ namespace Server
 					session.BattleIsBoss = EvBattleGroupEx.IsBossFlags(ctxFlags);
 					if (ctxAllies != null && ctxAllies.Count > 0)
 					{
-						byte[] qaYs = new byte[] { 0, 4, 1, 3, 2 };
+						byte[] qaYs = new byte[] { 4, 1, 3, 2 };
 						for (int ai = 0; ai < ctxAllies.Count && session.QuestAllies.Count < 4; ai++)
 						{
 							EvBattleAlly allyDef = ctxAllies[ai];
@@ -1434,9 +1449,9 @@ namespace Server
 				session.PetGridX = session.Participants[0].PetGridX;
 				session.PetGridY = session.Participants[0].PetGridY;
 
-				// Place mobs in enemy front column (GridX = 1, GridY = 2, 3, 1, 4, 0)
-				byte[] mobYs = new byte[] { 2, 3, 1, 4, 0 };
-				for (int i = 0; i < mobInfos.Count && i < mobYs.Length; i++)
+				// Place mobs on valid 1-based enemy grid (X in {1,2}, Y in {1..4}; front col first, then back col)
+				int maxMobs = EnemyGridSlots.GetLength(0);
+				for (int i = 0; i < mobInfos.Count && i < maxMobs; i++)
 				{
 					NpcInfo info = mobInfos[i];
 					MobFighter mob = new MobFighter(
@@ -1454,8 +1469,8 @@ namespace Server
 					);
 					mob.SkillIDs = (info.SkillIDs != null) ? info.SkillIDs : new ushort[0];
 					mob.DropItems = (info.DropItems != null) ? info.DropItems : new ushort[0];
-					mob.GridX = 1;
-					mob.GridY = mobYs[i];
+					mob.GridX = EnemyGridSlots[i, 0];
+					mob.GridY = EnemyGridSlots[i, 1];
 					session.Mobs.Add(mob);
 					session.MobNpcInfos[mob] = info;
 				}
@@ -1470,17 +1485,16 @@ namespace Server
 						usedAllyTiles.Add(((int)pt.GridX << 8) | pt.GridY);
 						if (pt.Pet != null) usedAllyTiles.Add(((int)pt.PetGridX << 8) | pt.PetGridY);
 					}
-					byte[,] candidateTiles = new byte[,] { { 3, 0 }, { 3, 4 }, { 3, 1 }, { 3, 3 }, { 3, 2 }, { 4, 0 }, { 4, 4 }, { 4, 1 }, { 4, 3 } };
 					for (int ai = 0; ai < session.QuestAllies.Count; ai++)
 					{
 						MobFighter qa = session.QuestAllies[ai];
-						for (int ci = 0; ci < candidateTiles.GetLength(0); ci++)
+						for (int ci = 0; ci < QuestAllyCandidateTiles.GetLength(0); ci++)
 						{
-							int key = ((int)candidateTiles[ci, 0] << 8) | candidateTiles[ci, 1];
+							int key = ((int)QuestAllyCandidateTiles[ci, 0] << 8) | QuestAllyCandidateTiles[ci, 1];
 							if (usedAllyTiles.Add(key))
 							{
-								qa.GridX = candidateTiles[ci, 0];
-								qa.GridY = candidateTiles[ci, 1];
+								qa.GridX = QuestAllyCandidateTiles[ci, 0];
+								qa.GridY = QuestAllyCandidateTiles[ci, 1];
 								break;
 							}
 						}
@@ -3209,58 +3223,116 @@ namespace Server
 			return isMagic ? pet.FullMatk : pet.FullAtk;
 		}
 
-		private static AttackEquipPassives ResolvePlayerAttackPassives(Player p)
+		private static AttackEquipPassives ResolveAttackPassivesCore(
+			ushort weaponId,
+			byte weaponForge,
+			ushort weaponSocket,
+			byte weaponDamage,
+			EquipSetBonusResult setBonus,
+			double critDamageBonus,
+			double lowHpBonus,
+			double weaponTypeBonus,
+			int bowFlatDamageBonus,
+			double spDrainWeaponRatio,
+			int friendshipBroochBonusPct)
 		{
 			AttackEquipPassives ep = new AttackEquipPassives();
 			ep.CritMult = 1.0;
 			ep.ElementSetAffinity = Affinity.Normal;
-			if (p == null) return ep;
+			if (weaponId != 0 && weaponDamage < 100)
+			{
+				EquipmentPassiveHelper.ResolveWeaponCrit(weaponId, weaponForge, weaponSocket, out ep.CritChance, out ep.CritMult);
+			}
+			if (setBonus != null)
+			{
+				if (setBonus.CritChanceBonus > 0.0)
+				{
+					ep.CritChance = Math.Min(0.95, ep.CritChance + setBonus.CritChanceBonus);
+					if (ep.CritMult < 2.0) ep.CritMult = 2.0;
+				}
+				ep.SetDamageBonus = setBonus.DamageBonusPct;
+				ep.ElementSetAffinity = setBonus.ElementSetAffinity;
+			}
+			ep.CritMult += critDamageBonus;
+			ep.LowHpBonus = lowHpBonus;
+			ep.FriendshipBroochBonusPct = friendshipBroochBonusPct;
+			ep.WeaponTypeBonus = weaponTypeBonus;
+			ep.BowFlatDamageBonus = bowFlatDamageBonus;
+			ep.SpDrainWeaponRatio = spDrainWeaponRatio;
+			return ep;
+		}
+
+		private static AttackEquipPassives ResolvePlayerAttackPassives(Player p)
+		{
+			if (p == null)
+			{
+				return ResolveAttackPassivesCore(0, 0, 0, 0, null, 0.0, 0.0, 0.0, 0, 0.0, 0);
+			}
 			Equip weapon = p[(byte)3];
 			ushort weaponId = (weapon != null) ? weapon.ItemID : (ushort)0;
 			byte weaponForge = (weapon != null) ? weapon.Forge : (byte)0;
 			ushort weaponSocket = (weapon != null) ? weapon.SocketID : (ushort)0;
-			EquipmentPassiveHelper.ResolveWeaponCrit(weaponId, weaponForge, weaponSocket, out ep.CritChance, out ep.CritMult);
-			EquipSetBonusResult setBonus = EquipmentSetHelper.EvaluatePlayer(p);
-			if (setBonus.CritChanceBonus > 0.0)
-			{
-				ep.CritChance = Math.Min(0.95, ep.CritChance + setBonus.CritChanceBonus);
-				if (ep.CritMult < 2.0) ep.CritMult = 2.0;
-			}
-			ep.CritMult += EquipmentPassiveHelper.GetPlayerCritDamageBonus(p);
-			ep.LowHpBonus = EquipmentPassiveHelper.GetPlayerLowHpDamageBonus(p);
-			ep.WeaponTypeBonus = EquipmentPassiveHelper.GetPlayerWeaponTypeDamageBonus(p);
-			ep.SetDamageBonus = setBonus.DamageBonusPct;
-			ep.BowFlatDamageBonus = EquipmentPassiveHelper.GetPlayerBowFlatDamageBonus(p);
-			ep.ElementSetAffinity = setBonus.ElementSetAffinity;
-			ep.SpDrainWeaponRatio = EquipmentPassiveHelper.GetPlayerSpDrainWeaponRatio(p);
-			return ep;
+			byte weaponDamage = (weapon != null) ? weapon.Damage : (byte)0;
+			return ResolveAttackPassivesCore(
+				weaponId, weaponForge, weaponSocket, weaponDamage,
+				EquipmentSetHelper.EvaluatePlayer(p),
+				EquipmentPassiveHelper.GetPlayerCritDamageBonus(p),
+				EquipmentPassiveHelper.GetPlayerLowHpDamageBonus(p),
+				EquipmentPassiveHelper.GetPlayerWeaponTypeDamageBonus(p),
+				EquipmentPassiveHelper.GetPlayerBowFlatDamageBonus(p),
+				EquipmentPassiveHelper.GetPlayerSpDrainWeaponRatio(p),
+				0);
 		}
 
 		private static AttackEquipPassives ResolvePetAttackPassives(PetData pet)
 		{
-			AttackEquipPassives ep = new AttackEquipPassives();
-			ep.CritMult = 1.0;
-			ep.ElementSetAffinity = Affinity.Normal;
-			if (pet == null) return ep;
+			if (pet == null)
+			{
+				return ResolveAttackPassivesCore(0, 0, 0, 0, null, 0.0, 0.0, 0.0, 0, 0.0, 0);
+			}
 			ushort weaponId = pet.GetEquipId(2);
 			byte weaponForge = (pet.EquipForges != null && pet.EquipForges.Length > 2) ? pet.EquipForges[2] : (byte)0;
 			ushort weaponSocket = (pet.EquipSockets != null && pet.EquipSockets.Length > 2) ? pet.EquipSockets[2] : (ushort)0;
-			EquipmentPassiveHelper.ResolveWeaponCrit(weaponId, weaponForge, weaponSocket, out ep.CritChance, out ep.CritMult);
-			EquipSetBonusResult setBonus = EquipmentSetHelper.EvaluatePet(pet);
-			if (setBonus.CritChanceBonus > 0.0)
+			byte weaponDamage = pet.GetEquipDamage(2);
+			return ResolveAttackPassivesCore(
+				weaponId, weaponForge, weaponSocket, weaponDamage,
+				EquipmentSetHelper.EvaluatePet(pet),
+				EquipmentPassiveHelper.GetPetCritDamageBonus(pet),
+				EquipmentPassiveHelper.GetPetLowHpDamageBonus(pet),
+				EquipmentPassiveHelper.GetPetWeaponTypeDamageBonus(pet),
+				EquipmentPassiveHelper.GetPetBowFlatDamageBonus(pet),
+				EquipmentPassiveHelper.GetPetSpDrainWeaponRatio(pet),
+				EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet));
+		}
+
+		private static void ResolveActorCombatModifiers(
+			BattleParticipant part,
+			bool isPet,
+			SkillInfo sk,
+			ushort animSkill,
+			double comboMult,
+			out AttackEquipPassives ep,
+			out ushort weaponId,
+			out double atkMult,
+			out int flatBowDmg,
+			out bool weaponUndamaged)
+		{
+			if (isPet)
 			{
-				ep.CritChance = Math.Min(0.95, ep.CritChance + setBonus.CritChanceBonus);
-				if (ep.CritMult < 2.0) ep.CritMult = 2.0;
+				PetData pet = (part != null) ? part.Pet : null;
+				ep = ResolvePetAttackPassives(pet);
+				weaponId = GetPetWeaponItemId(pet);
+				weaponUndamaged = IsPetWeaponUndamaged(pet);
 			}
-			ep.CritMult += EquipmentPassiveHelper.GetPetCritDamageBonus(pet);
-			ep.LowHpBonus = EquipmentPassiveHelper.GetPetLowHpDamageBonus(pet);
-			ep.FriendshipBroochBonusPct = EquipmentPassiveHelper.GetPetFriendshipBroochBonusPct(pet);
-			ep.WeaponTypeBonus = EquipmentPassiveHelper.GetPetWeaponTypeDamageBonus(pet);
-			ep.SetDamageBonus = setBonus.DamageBonusPct;
-			ep.BowFlatDamageBonus = EquipmentPassiveHelper.GetPetBowFlatDamageBonus(pet);
-			ep.ElementSetAffinity = setBonus.ElementSetAffinity;
-			ep.SpDrainWeaponRatio = EquipmentPassiveHelper.GetPetSpDrainWeaponRatio(pet);
-			return ep;
+			else
+			{
+				Player pl = (part != null) ? part.Player : null;
+				ep = ResolvePlayerAttackPassives(pl);
+				weaponId = GetPlayerWeaponItemId(pl);
+				weaponUndamaged = IsPlayerWeaponUndamaged(pl);
+			}
+			atkMult = GetParticipantAtkBuffMultiplierCore(part, isPet, sk, animSkill, weaponId) * comboMult * (1.0 + ep.WeaponTypeBonus) * (1.0 + ep.SetDamageBonus);
+			flatBowDmg = (ep.BowFlatDamageBonus > 0 && (animSkill == 10006 || animSkill == 11041 || IsBasicAttackSkill(animSkill))) ? ep.BowFlatDamageBonus : 0;
 		}
 
 		public static double GetElementSetMultiplier(Affinity setAffinity, Affinity targetElement)
@@ -3755,15 +3827,17 @@ namespace Server
 				ushort animSkill = (skillId == 0) ? ResolveWeaponBasicAttackSkill(p) : skillId;
 				int skillLv = Math.Max(1, (int)p.GetSkillLevel(skillId));
 				part.PlayerStatus.ClearInvisible();
-				AttackEquipPassives pEp = ResolvePlayerAttackPassives(p);
-				ushort pWeaponId = GetPlayerWeaponItemId(p);
-				double extraMult = GetParticipantAtkBuffMultiplierCore(part, false, sk, animSkill, pWeaponId) * comboMult * (1.0 + pEp.WeaponTypeBonus) * (1.0 + pEp.SetDamageBonus);
-				int pFlatBowDmg = (pEp.BowFlatDamageBonus > 0 && (animSkill == 10006 || animSkill == 11041 || IsBasicAttackSkill(animSkill))) ? pEp.BowFlatDamageBonus : 0;
+				AttackEquipPassives pEp;
+				ushort pWeaponId;
+				double extraMult;
+				int pFlatBowDmg;
+				bool pWeaponUndamaged;
+				ResolveActorCombatModifiers(part, false, sk, animSkill, comboMult, out pEp, out pWeaponId, out extraMult, out pFlatBowDmg, out pWeaponUndamaged);
 				ComboActionBlock pBlock = BuildOffensiveAttackBlockExtended(
 					session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill,
 					p.FullAtk, p.FullMatk, p.Element, sk, skillLv, extraMult, nextLocked, "Player", p.Job,
 					pEp.CritChance, pEp.CritMult, pEp.LowHpBonus, p.Wis, part.PlayerStatus.HasAtkDebuff(), part.PlayerStatus.HasDamageToOne(), pEp.SpDrainWeaponRatio,
-					pWeaponId, pFlatBowDmg, pEp.ElementSetAffinity, part.PlayerStatus.IsShrunk(), IsPlayerWeaponUndamaged(p));
+					pWeaponId, pFlatBowDmg, pEp.ElementSetAffinity, part.PlayerStatus.IsShrunk(), pWeaponUndamaged);
 				if (pBlock != null)
 				{
 					if (pEp.SpDrainWeaponRatio > 0.0)
@@ -3814,20 +3888,22 @@ namespace Server
 				AwardPetSkillExp(p, pet, skillId);
 				ushort animSkill = (skillId == 0) ? ResolvePetBasicAttackSkill(pet) : skillId;
 				int petSkillLv = GetPetSkillLevel(pet, skillId);
-				AttackEquipPassives petEp = ResolvePetAttackPassives(pet);
+				part.PetStatus.ClearInvisible();
+				AttackEquipPassives petEp;
+				ushort petWeaponId;
+				double petExtraMult;
+				int petFlatBowDmg;
+				bool petWeaponUndamaged;
+				ResolveActorCombatModifiers(part, true, sk, animSkill, comboMult, out petEp, out petWeaponId, out petExtraMult, out petFlatBowDmg, out petWeaponUndamaged);
 				// PetData.FullAtk / FullMatk already include Friendship Brooch bonus; avoid double-multiplying.
 				int effPetAtk = pet.FullAtk;
 				int effPetMatk = pet.FullMatk;
 				string petLogTag = (petEp.FriendshipBroochBonusPct > 0) ? ("Pet " + pet.NpcID + "[Brooch+" + petEp.FriendshipBroochBonusPct + "%]") : ("Pet " + pet.NpcID);
-				part.PetStatus.ClearInvisible();
-				ushort petWeaponId = GetPetWeaponItemId(pet);
-				double petExtraMult = GetParticipantAtkBuffMultiplierCore(part, true, sk, animSkill, petWeaponId) * comboMult * (1.0 + petEp.WeaponTypeBonus) * (1.0 + petEp.SetDamageBonus);
-				int petFlatBowDmg = (petEp.BowFlatDamageBonus > 0 && (animSkill == 10006 || animSkill == 11041 || IsBasicAttackSkill(animSkill))) ? petEp.BowFlatDamageBonus : 0;
 				ComboActionBlock petBlock = BuildOffensiveAttackBlockExtended(
 					session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
 					effPetAtk, effPetMatk, pet.Element, sk, petSkillLv, petExtraMult, nextLocked, petLogTag, RebornJob.none,
 					petEp.CritChance, petEp.CritMult, petEp.LowHpBonus, pet.Wis, part.PetStatus.HasAtkDebuff(), part.PetStatus.HasDamageToOne(), petEp.SpDrainWeaponRatio,
-					petWeaponId, petFlatBowDmg, petEp.ElementSetAffinity, part.PetStatus.IsShrunk(), IsPetWeaponUndamaged(pet));
+					petWeaponId, petFlatBowDmg, petEp.ElementSetAffinity, part.PetStatus.IsShrunk(), petWeaponUndamaged);
 				if (petBlock != null)
 				{
 					if (petEp.SpDrainWeaponRatio > 0.0 && EquipmentPassiveHelper.ConsumePetSpDrainWeaponDurability(pet, EquipmentPassiveHelper.SpDrainWeaponAttackWear) && p != null)
@@ -4465,7 +4541,7 @@ namespace Server
 			}
 			int actorLevel = isPet ? (int)pet.Level : (int)p.Level;
 			int actorSpd = isPet ? pet.FullSpd : p.FullSpd;
-			int fleeBonus = EquipmentPassiveHelper.GetFleeChanceBonus(p);
+			int fleeBonus = isPet ? EquipmentPassiveHelper.GetPetFleeChanceBonus(pet) : EquipmentPassiveHelper.GetFleeChanceBonus(p);
 			int fleeChance = CalcFleeChance(actorLevel, actorSpd, maxMobLv, maxMobSpd, fleeBonus);
 			bool ok = NextRand(0, 100) < fleeChance;
 			BroadcastSingleAction(session, actorX, actorY, actorX, actorY, skillId, ok ? (byte)1 : (byte)0, 17, 25, 0, 0);
@@ -5814,6 +5890,7 @@ namespace Server
 				}
 			}
 			int confRangedFixed = ResolveRangedFixedDamageForAttack(confWeaponId, basicSkill, null);
+			bool confRanged = IsRangedBasicAttackSkill(basicSkill);
 
 			MobFighter mobTarget = picked as MobFighter;
 			if (mobTarget != null)
@@ -5834,7 +5911,7 @@ namespace Server
 				if (partTarget != null)
 				{
 					Player tp = partTarget.Player;
-					double tpDmgRed = EquipmentPassiveHelper.GetPlayerDamageReduction(tp, confMagic);
+					double tpDmgRed = EquipmentPassiveHelper.GetPlayerDamageReduction(tp, confMagic, actorElem, confRanged);
 					bool confCritP;
 					dmg = CalcOfficialDamageInternal(atkStat, tp.FullDef, tp.FullMdef, true, actorElem, tp.Element, partTarget.Defending, 0.0, 1.0, 1, basicSkill, partTarget.ShieldTurns > 0, RebornJob.none, tp.Job, confMagic, 0.0, 1.0, 0.0, tpDmgRed, false, partTarget.PlayerStatus.HasDefDebuff(), confRangedFixed, out confCritP);
 					if (srcDamageToOne) dmg = 1;
@@ -5862,7 +5939,7 @@ namespace Server
 						}
 						bool petDef = (ownerPart != null && ownerPart.PetDefending);
 						bool petWasAlive = petTarget.CurHP > 0;
-						double petDmgRed = EquipmentPassiveHelper.GetPetDamageReduction(petTarget, confMagic);
+						double petDmgRed = EquipmentPassiveHelper.GetPetDamageReduction(petTarget, confMagic, actorElem, confRanged);
 						bool confCritPet;
 						bool petShield = (ownerPart != null && ownerPart.PetShieldTurns > 0);
 						bool petDefDebuffed = (ownerPart != null && ownerPart.PetStatus.HasDefDebuff());
@@ -7088,16 +7165,18 @@ namespace Server
 
 			// Offensive skill / attack (single or multi-target AoE)
 			part.PlayerStatus.ClearInvisible();
-			AttackEquipPassives pEp = ResolvePlayerAttackPassives(p);
-			ushort pWeaponId = GetPlayerWeaponItemId(p);
-			double pAtkMult = GetParticipantAtkBuffMultiplierCore(part, false, sk, animSkill, pWeaponId) * (1.0 + pEp.WeaponTypeBonus) * (1.0 + pEp.SetDamageBonus);
-			int pFlatBowDmg = (pEp.BowFlatDamageBonus > 0 && (animSkill == 10006 || animSkill == 11041 || IsBasicAttackSkill(animSkill))) ? pEp.BowFlatDamageBonus : 0;
+			AttackEquipPassives pEp;
+			ushort pWeaponId;
+			double pAtkMult;
+			int pFlatBowDmg;
+			bool pWeaponUndamaged;
+			ResolveActorCombatModifiers(part, false, sk, animSkill, 1.0, out pEp, out pWeaponId, out pAtkMult, out pFlatBowDmg, out pWeaponUndamaged);
 			ComboActionBlock block = BuildOffensiveAttackBlockExtended(
 				session, part.GridX, part.GridY, turn.DstX, turn.DstY, animSkill,
 				p.FullAtk, p.FullMatk, p.Element, sk, skillLv,
 				pAtkMult, null, "Player", p.Job,
 				pEp.CritChance, pEp.CritMult, pEp.LowHpBonus, p.Wis, part.PlayerStatus.HasAtkDebuff(), part.PlayerStatus.HasDamageToOne(), pEp.SpDrainWeaponRatio,
-				pWeaponId, pFlatBowDmg, pEp.ElementSetAffinity, part.PlayerStatus.IsShrunk(), IsPlayerWeaponUndamaged(p));
+				pWeaponId, pFlatBowDmg, pEp.ElementSetAffinity, part.PlayerStatus.IsShrunk(), pWeaponUndamaged);
 			if (block != null)
 			{
 				if (pEp.SpDrainWeaponRatio > 0.0)
@@ -7933,19 +8012,21 @@ namespace Server
 				return;
 			}
 			part.PetStatus.ClearInvisible();
-			AttackEquipPassives petEp = ResolvePetAttackPassives(pet);
+			AttackEquipPassives petEp;
+			ushort petWeaponId;
+			double petAtkMult;
+			int petFlatBowDmg;
+			bool petWeaponUndamaged;
+			ResolveActorCombatModifiers(part, true, sk, animSkill, 1.0, out petEp, out petWeaponId, out petAtkMult, out petFlatBowDmg, out petWeaponUndamaged);
 			// PetData.FullAtk / FullMatk already include Friendship Brooch bonus; avoid double-multiplying.
 			int effPetAtk = pet.FullAtk;
 			int effPetMatk = pet.FullMatk;
 			string petLogTag = (petEp.FriendshipBroochBonusPct > 0) ? ("Pet " + pet.NpcID + "[Brooch+" + petEp.FriendshipBroochBonusPct + "%]") : ("Pet " + pet.NpcID);
-			ushort petWeaponId = GetPetWeaponItemId(pet);
-			double petAtkMult = GetParticipantAtkBuffMultiplierCore(part, true, sk, animSkill, petWeaponId) * (1.0 + petEp.WeaponTypeBonus) * (1.0 + petEp.SetDamageBonus);
-			int petFlatBowDmg = (petEp.BowFlatDamageBonus > 0 && (animSkill == 10006 || animSkill == 11041 || IsBasicAttackSkill(animSkill))) ? petEp.BowFlatDamageBonus : 0;
 			ComboActionBlock block = BuildOffensiveAttackBlockExtended(
 				session, part.PetGridX, part.PetGridY, turn.DstX, turn.DstY, animSkill,
 				effPetAtk, effPetMatk, pet.Element, sk, petSkillLv, petAtkMult, null, petLogTag, RebornJob.none,
 				petEp.CritChance, petEp.CritMult, petEp.LowHpBonus, pet.Wis, part.PetStatus.HasAtkDebuff(), part.PetStatus.HasDamageToOne(), petEp.SpDrainWeaponRatio,
-				petWeaponId, petFlatBowDmg, petEp.ElementSetAffinity, part.PetStatus.IsShrunk(), IsPetWeaponUndamaged(pet));
+				petWeaponId, petFlatBowDmg, petEp.ElementSetAffinity, part.PetStatus.IsShrunk(), petWeaponUndamaged);
 			if (block != null)
 			{
 				if (petEp.SpDrainWeaponRatio > 0.0 && EquipmentPassiveHelper.ConsumePetSpDrainWeaponDurability(pet, EquipmentPassiveHelper.SpDrainWeaponAttackWear) && p != null)

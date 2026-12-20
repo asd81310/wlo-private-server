@@ -106,6 +106,13 @@ namespace Server
 					return true;
 				}
 
+				// Verified across eve.Emg: w0=1, w1=3, w2=0 has 266 prop-state checks (op=5/6, target<=1)
+				// and 66 player-level checks (target>1 or op not in {5,6}, e.g. map 12050 ev 61).
+				if (w0 == 1 && w1 == 3 && w2 == 0 && op != 0 && (target > 1 || (op != 5 && op != 6)))
+				{
+					return CompareOp((int)p.Level, op, target);
+				}
+
 				// Pitfall #4: MUST include w0 == 1 and w0 == 2 for breakable quest props (e.g. map 12002 clickId=1 jar)
 				if (w0 < 1000 && w1 == 3)
 				{
@@ -716,6 +723,11 @@ namespace Server
 
 		public static EvBranch FindMatchingChoiceBranch(Player p, List<EvBranch> branches, ushort menuGroupId, byte choiceByte)
 		{
+			return FindMatchingChoiceBranch(p, branches, menuGroupId, choiceByte, false);
+		}
+
+		internal static EvBranch FindMatchingChoiceBranch(Player p, List<EvBranch> branches, ushort menuGroupId, byte choiceByte, bool exactGroupOnly)
+		{
 			if (p == null || branches == null) return null;
 			EvBranch exactBest = null;
 			int exactBestScore = -1;
@@ -735,13 +747,13 @@ namespace Server
 						exactBestScore = score;
 					}
 				}
-				else if (fallback == null || score > fallbackBestScore)
+				else if (!exactGroupOnly && (fallback == null || score > fallbackBestScore))
 				{
 					fallback = b;
 					fallbackBestScore = score;
 				}
 			}
-			return exactBest ?? fallback;
+			return exactGroupOnly ? exactBest : (exactBest ?? fallback);
 		}
 
 		private static bool BranchHasPropIntactCondition(EvBranch b, ushort clickId)

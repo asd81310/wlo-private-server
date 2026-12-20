@@ -2057,7 +2057,7 @@ static partial class Phase4Tests
 		{
 			PhxItemInfo jewel = c.ItemDat.GetItemByID(61044);
 			Assert(jewel != null, "T254a Loaded socket diamond 61044 from Item.dat");
-			int jewelBonus = Equip.ComputeSocketStatBonus(bluebird, 61044, 215, delegate(ushort id) { return c.ItemDat.GetItemByID(id); });
+			int jewelBonus = Equip.ComputeSocketStatBonus(bluebird, 61044, 215, 0, delegate(ushort id) { return c.ItemDat.GetItemByID(id); });
 			int expectedMat = 35 + 400 + jewelBonus + 192;
 
 			Assert(eqSingle.MAT == expectedMat, "T254a Player Equip.MAT == " + expectedMat + " (got " + eqSingle.MAT + ")");
@@ -2065,7 +2065,7 @@ static partial class Phase4Tests
 			// Verify via Equip.ComputeStatBonus directly with PetData-style delegate
 			Func<ushort, PhxItemInfo> petRes = delegate(ushort id) { return (id == 21999) ? bluebird : c.ItemDat.GetItemByID(id); };
 			Func<ushort, byte> spRes = delegate(ushort id) { return c.ItemDat.GetSpecialStatus(id); };
-			int petMat = Equip.ComputeStatBonus(bluebird, 21999, 200, 32, 61044, 1, 215, petRes, spRes);
+			int petMat = Equip.ComputeStatBonus(bluebird, 21999, 200, 61044, 32, 0, 215, 1, petRes, spRes);
 			Assert(petMat == eqSingle.MAT, "T254a Pet ComputeStatBonus MAT matches Player Equip.MAT (" + petMat + " == " + eqSingle.MAT + ")");
 
 			// Verify real Item.dat equipment with BombID=32 through PetData.RecalcEquipBonuses matches Equip exactly
@@ -2099,8 +2099,8 @@ static partial class Phase4Tests
 			Equip dualEq = new Equip();
 			dualEq.CopyFrom(dual);
 			dualEq.BombID = 16;
-			int dualPetAtk = Equip.ComputeStatBonus(dual, 21998, 0, 16, 0, 1, 210, petRes, spRes);
-			int dualPetSpd = Equip.ComputeStatBonus(dual, 21998, 0, 16, 0, 1, 214, petRes, spRes);
+			int dualPetAtk = Equip.ComputeStatBonus(dual, 21998, 0, 0, 16, 0, 210, 1, petRes, spRes);
+			int dualPetSpd = Equip.ComputeStatBonus(dual, 21998, 0, 0, 16, 0, 214, 1, petRes, spRes);
 			Assert(dualEq.ATK == 68 && dualEq.SPD == 58 && dualPetAtk == dualEq.ATK && dualPetSpd == dualEq.SPD,
 				"T254c Dual-stat BombID=16 (+96 -> +48/+48) identical on Player and Pet (atk=" + dualPetAtk + ", spd=" + dualPetSpd + ")");
 		}
@@ -2108,6 +2108,257 @@ static partial class Phase4Tests
 		{
 			Item.ItemResolver = prevResolver;
 			Item.SpecialStatusResolver = prevSpResolver;
+		}
+	}
+
+	public static void T255_Symmetry_PlayerVsPet_EquipPassives(Phase4Ctx c)
+	{
+		Console.WriteLine("[T255] Player vs. Pet Single-Source Equip Stats, BombID, Broken Filter & Passive Symmetry");
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+		Assert(p1 != null && itemDat != null, "T234 Preconditions ready");
+
+		Equip[] savedEquips = new Equip[7];
+		for (byte s = 1; s <= 6; s++)
+		{
+			savedEquips[s] = new Equip();
+			if (p1[s].ItemID != 0) savedEquips[s].CopyFrom(p1[s]);
+		}
+		Affinity prevElem = p1.Element;
+		int prevHp = p1.CurHP;
+
+		FieldInfo itemDictFi = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemDictFi.GetValue(null);
+		ushort[] synthIds = new ushort[] { 65401, 65402, 65403, 65404, 65405, 65406, 65407, 65408, 65409, 65410, 65411, 65412 };
+		Dictionary<ushort, ItemPriceInfo> prevSynth = new Dictionary<ushort, ItemPriceInfo>();
+		for (int i = 0; i < synthIds.Length; i++)
+		{
+			ItemPriceInfo oldVal;
+			if (itemDict.TryGetValue(synthIds[i], out oldVal)) prevSynth[synthIds[i]] = oldVal;
+		}
+
+		try
+		{
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			p1.Element = Affinity.Wind;
+
+			PetData pet = new PetData();
+			pet.NpcID = 14162;
+			pet.Level = 50;
+			pet.Element = Affinity.Wind;
+			pet.Str = 40; pet.Con = 40; pet.Int = 40; pet.Wis = 40; pet.Agi = 40;
+			pet.Amity = 80;
+			pet.EnsureArrays();
+			pet.RecalcEquipBonuses(itemDat);
+			pet.FullRestore();
+
+			int basePAtk = p1.FullAtk;
+			int basePDef = p1.FullDef;
+			int basePMatk = p1.FullMatk;
+			int basePMdef = p1.FullMdef;
+			int basePSpd = p1.FullSpd;
+			int basePHp = p1.FullHP;
+			int basePSp = p1.FullSP;
+
+			// 234a. Equip identical real weapon with Forge + Socket + Chaos Crystal / Limit Magic Stone (BombID 10 & 20)
+			ushort testWeaponId = 0;
+			ushort testGemId = 0;
+			foreach (PhxItemInfo cand in itemDat.GetItemList())
+			{
+				if (cand == null || cand.ItemID == 0 || cand.StatusType == null || cand.StatusUp == null) continue;
+				if (testWeaponId == 0 && cand.Equippos == 3 && cand.StatusType.Length >= 1 && cand.StatusUp[0] > 100)
+				{
+					testWeaponId = cand.ItemID;
+				}
+				if (testGemId == 0 && cand.ItemType == 52 && cand.rank >= 2)
+				{
+					testGemId = cand.ItemID;
+				}
+				if (testWeaponId != 0 && testGemId != 0) break;
+			}
+			Assert(testWeaponId != 0, "234a Found real weapon in ItemDat");
+			PhxItemInfo wInfo = itemDat.GetItemByID(testWeaponId);
+
+			byte[] testBombs = new byte[] { 10, 20 };
+			for (int bi = 0; bi < testBombs.Length; bi++)
+			{
+				byte bombStage = testBombs[bi];
+				p1[(byte)3].Clear();
+				p1[(byte)3].CopyFrom(wInfo);
+				p1[(byte)3].Forge = 6;
+				p1[(byte)3].SocketID = testGemId;
+				p1[(byte)3].BombID = bombStage;
+				p1[(byte)3].Damage = 0;
+
+				pet.SetEquip(3, testWeaponId, 0);
+				pet.EquipForges[2] = 6;
+				pet.EquipSockets[2] = testGemId;
+				pet.EquipBombIds[2] = bombStage;
+				pet.EquipDamages[2] = 0;
+				pet.RecalcEquipBonuses(itemDat);
+
+				Assert((p1.FullAtk - basePAtk) == pet.EquipAtk,
+					"234a Bomb=" + bombStage + " ATK delta matches (P=" + (p1.FullAtk - basePAtk) + ", Pet=" + pet.EquipAtk + ")");
+				Assert((p1.FullDef - basePDef) == pet.EquipDef,
+					"234a Bomb=" + bombStage + " DEF delta matches (P=" + (p1.FullDef - basePDef) + ", Pet=" + pet.EquipDef + ")");
+				Assert((p1.FullMatk - basePMatk) == pet.EquipMatk,
+					"234a Bomb=" + bombStage + " MATK delta matches (P=" + (p1.FullMatk - basePMatk) + ", Pet=" + pet.EquipMatk + ")");
+				Assert((p1.FullMdef - basePMdef) == pet.EquipMdef,
+					"234a Bomb=" + bombStage + " MDEF delta matches (P=" + (p1.FullMdef - basePMdef) + ", Pet=" + pet.EquipMdef + ")");
+				Assert((p1.FullSpd - basePSpd) == pet.EquipSpd,
+					"234a Bomb=" + bombStage + " SPD delta matches (P=" + (p1.FullSpd - basePSpd) + ", Pet=" + pet.EquipSpd + ")");
+				Assert((p1.FullHP - basePHp) == pet.EquipMaxHP && (p1.FullSP - basePSp) == pet.EquipMaxSP,
+					"234a Bomb=" + bombStage + " HP/SP deltas match");
+			}
+
+			// 234b. Broken equipment (Damage == 100) zeroes ALL stat bonuses identically on Player and Pet
+			p1[(byte)3].Damage = 100;
+			pet.EquipDamages[2] = 100;
+			pet.RecalcEquipBonuses(itemDat);
+			Assert(p1.FullAtk == basePAtk && p1.FullDef == basePDef && p1.FullMatk == basePMatk && p1.FullMdef == basePMdef && p1.FullSpd == basePSpd,
+				"234b Broken weapon (Damage=100) grants zero stats on Player");
+			Assert(pet.EquipAtk == 0 && pet.EquipDef == 0 && pet.EquipMatk == 0 && pet.EquipMdef == 0 && pet.EquipSpd == 0 && pet.EquipMaxHP == 0 && pet.EquipMaxSP == 0,
+				"234b Broken weapon (Damage=100) grants zero stats on Pet");
+
+			// 234c. Wind SPD accessory symmetry (25210 +15%, 25211 +25%, cap 40%)
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			for (int i = 0; i < 6; i++) { pet.EquipIds[i] = 0; pet.EquipDamages[i] = 0; pet.EquipForges[i] = 0; pet.EquipSockets[i] = 0; pet.EquipBombIds[i] = 0; pet.EquipSewIds[i] = 0; }
+			p1[(byte)6].CopyFrom(new PhxItemInfo { ItemID = 25211 });
+			p1[(byte)6].Damage = 0;
+			pet.SetEquip(6, 25211, 0);
+			Assert(EquipmentPassiveHelper.GetPlayerWindSpdBonusPct(p1) == 25 && EquipmentPassiveHelper.GetPetWindSpdBonusPct(pet) == 25,
+				"234c Wind SPD 25211 intact -> 25% on both Player and Pet");
+			p1[(byte)6].Damage = 100;
+			pet.EquipDamages[5] = 100;
+			Assert(EquipmentPassiveHelper.GetPlayerWindSpdBonusPct(p1) == 0 && EquipmentPassiveHelper.GetPetWindSpdBonusPct(pet) == 0,
+				"234c Wind SPD 25211 broken -> 0% on both Player and Pet");
+
+			// 234d. Comprehensive EquipmentPassiveHelper symmetry (intact vs broken Damage=100)
+			itemDict[65401] = new ItemPriceInfo { ItemID = 65401, Name = "SymCritArmor", SpecialStatus = EquipmentPassiveHelper.SubCritDamageArmor, Description = "爆擊時造成的傷害微幅增加" };
+			itemDict[65402] = new ItemPriceInfo { ItemID = 65402, Name = "SymAntiSeal", SpecialStatus = EquipmentPassiveHelper.SubAntiSealDefault, Description = "20%抗封印" };
+			itemDict[65403] = new ItemPriceInfo { ItemID = 65403, Name = "SymLowHp", SpecialStatus = EquipmentPassiveHelper.SubLowHpDamageBoost, Description = "HP低於50%時傷害增加10%" };
+			itemDict[65404] = new ItemPriceInfo { ItemID = 65404, Name = "SymVest", SpecialStatus = EquipmentPassiveHelper.SubBulletproofVest, Description = "防彈衣" };
+			itemDict[65405] = new ItemPriceInfo { ItemID = 65405, Name = "SymDeathProt", SpecialStatus = EquipmentPassiveHelper.SubDeathProtection, Description = "玩具木偶" };
+			itemDict[65406] = new ItemPriceInfo { ItemID = 65406, Name = "SymEscape", SpecialStatus = EquipmentPassiveHelper.SubEscapeLeggings, Description = "脫逃綁腿" };
+			itemDict[65407] = new ItemPriceInfo { ItemID = 65407, Name = "SymSpDrain", Type = 1, SpecialStatus = EquipmentPassiveHelper.SubSpDrainWeapon, Description = "吸取七成SP" };
+			itemDict[65408] = new ItemPriceInfo { ItemID = 65408, Name = "SymBow", Type = 4, Description = "長弓" };
+			itemDict[65409] = new ItemPriceInfo { ItemID = 65409, Name = "SymBowBoost", SpecialStatus = EquipmentPassiveHelper.SubBowDmgBoost, Description = "弓類武器傷害增加5%" };
+			itemDict[65410] = new ItemPriceInfo { ItemID = 65410, Name = "SymAntiSleep", SpecialStatus = EquipmentPassiveHelper.SubAntiSleepBracelet, Description = "數羊手環" };
+			itemDict[65411] = new ItemPriceInfo { ItemID = 65411, Name = "SymExpCharm", SpecialStatus = EquipmentPassiveHelper.SubSmilingMudBodhisattva, Description = "笑臉泥菩薩" };
+			itemDict[65412] = new ItemPriceInfo { ItemID = 65412, Name = "SymDrainCounter", SpecialStatus = EquipmentPassiveHelper.SubMudBodhisattva, Description = "15%吸血 12%吸魔" };
+			EquipmentPassiveHelper.ClearCache();
+
+			// Set both to <50% HP for low-HP bonus check
+			p1.CurHP = Math.Max(1, p1.FullHP / 4);
+			pet.CurHP = Math.Max(1, pet.FullHP / 4);
+
+			// Loadout 1: CritArmor + AntiSeal + LowHp + BulletproofVest + DeathProt + EscapeLeggings
+			ushort[] load1 = new ushort[] { 65401, 65402, 65403, 65404, 65405, 65406 };
+			for (int i = 0; i < 6; i++)
+			{
+				p1[(byte)(i + 1)].Clear();
+				p1[(byte)(i + 1)].CopyFrom(new PhxItemInfo { ItemID = load1[i] });
+				p1[(byte)(i + 1)].Damage = 0;
+				pet.SetEquip((byte)(i + 1), load1[i], 0);
+			}
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerCritDamageBonus(p1) - EquipmentPassiveHelper.GetPetCritDamageBonus(pet)) < 0.0001 &&
+				EquipmentPassiveHelper.GetPlayerCritDamageBonus(p1) > 0.0, "234d CritDamageBonus intact symmetric");
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerAntiSealChance(p1) - EquipmentPassiveHelper.GetPetAntiSealChance(pet)) < 0.0001 &&
+				EquipmentPassiveHelper.GetPlayerAntiSealChance(p1) > 0.0, "234d AntiSealChance intact symmetric");
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerLowHpDamageBonus(p1) - EquipmentPassiveHelper.GetPetLowHpDamageBonus(pet)) < 0.0001 &&
+				EquipmentPassiveHelper.GetPlayerLowHpDamageBonus(p1) > 0.0, "234d LowHpDamageBonus intact symmetric");
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerRangedDamageReduction(p1) - EquipmentPassiveHelper.GetPetRangedDamageReduction(pet)) < 0.0001 &&
+				EquipmentPassiveHelper.GetPlayerRangedDamageReduction(p1) > 0.0, "234d RangedDamageReduction intact symmetric");
+			Assert(EquipmentPassiveHelper.HasDeathProtection(p1) && EquipmentPassiveHelper.HasPetDeathProtection(pet),
+				"234d DeathProtection intact symmetric");
+			Assert(EquipmentPassiveHelper.GetFleeChanceBonus(p1) == EquipmentPassiveHelper.EscapeLeggingsFleeBonus &&
+				EquipmentPassiveHelper.GetPetFleeChanceBonus(pet) == EquipmentPassiveHelper.EscapeLeggingsFleeBonus,
+				"234d FleeChanceBonus intact symmetric");
+
+			// Break all 6 slots (Damage=100) -> every passive must drop to 0/false on BOTH
+			for (int i = 0; i < 6; i++)
+			{
+				p1[(byte)(i + 1)].Damage = 100;
+				pet.EquipDamages[i] = 100;
+			}
+			Assert(EquipmentPassiveHelper.GetPlayerCritDamageBonus(p1) == 0.0 && EquipmentPassiveHelper.GetPetCritDamageBonus(pet) == 0.0,
+				"234d CritDamageBonus broken == 0 on both");
+			Assert(EquipmentPassiveHelper.GetPlayerAntiSealChance(p1) == 0.0 && EquipmentPassiveHelper.GetPetAntiSealChance(pet) == 0.0,
+				"234d AntiSealChance broken == 0 on both");
+			Assert(EquipmentPassiveHelper.GetPlayerLowHpDamageBonus(p1) == 0.0 && EquipmentPassiveHelper.GetPetLowHpDamageBonus(pet) == 0.0,
+				"234d LowHpDamageBonus broken == 0 on both");
+			Assert(EquipmentPassiveHelper.GetPlayerRangedDamageReduction(p1) == 0.0 && EquipmentPassiveHelper.GetPetRangedDamageReduction(pet) == 0.0,
+				"234d RangedDamageReduction broken == 0 on both");
+			Assert(!EquipmentPassiveHelper.HasDeathProtection(p1) && !EquipmentPassiveHelper.HasPetDeathProtection(pet),
+				"234d DeathProtection broken == false on both");
+			Assert(EquipmentPassiveHelper.GetFleeChanceBonus(p1) == 0 && EquipmentPassiveHelper.GetPetFleeChanceBonus(pet) == 0,
+				"234d FleeChanceBonus broken == 0 on both");
+
+			// Loadout 2: Bow + BowBoost + AntiSleep + ExpCharm + DrainCounter
+			ushort[] load2 = new ushort[] { 65409, 65410, 65408, 65411, 65412, 0 };
+			for (int i = 0; i < 6; i++)
+			{
+				p1[(byte)(i + 1)].Clear();
+				if (load2[i] != 0) p1[(byte)(i + 1)].CopyFrom(new PhxItemInfo { ItemID = load2[i] });
+				p1[(byte)(i + 1)].Damage = 0;
+				p1[(byte)(i + 1)].SewID = 0;
+				pet.SetEquip((byte)(i + 1), load2[i], 0);
+				pet.EquipSewIds[i] = 0;
+			}
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerWeaponTypeDamageBonus(p1) - EquipmentPassiveHelper.GetPetWeaponTypeDamageBonus(pet)) < 0.0001 &&
+				EquipmentPassiveHelper.GetPlayerWeaponTypeDamageBonus(p1) > 0.0, "234d Bow WeaponTypeDamageBonus intact symmetric");
+			Assert(EquipmentPassiveHelper.HasUncounterableWeapon(p1) && EquipmentPassiveHelper.HasPetUncounterableWeapon(pet),
+				"234d UncounterableWeapon (bow) intact symmetric");
+			Assert(EquipmentPassiveHelper.HasPlayerAntiSleep(p1) && EquipmentPassiveHelper.HasPetAntiSleep(pet),
+				"234d AntiSleep intact symmetric");
+			p1[(byte)2].SewID = 23001;
+			pet.EquipSewIds[1] = 23001;
+			Assert(!EquipmentPassiveHelper.HasPlayerAntiSleep(p1) && !EquipmentPassiveHelper.HasPetAntiSleep(pet),
+				"234d AntiSleep disabled when SewID != 0 on both");
+			byte pExpSlot; int petExpIdx;
+			Assert(Math.Abs(EquipmentPassiveHelper.GetEquipExpMultiplier(p1, out pExpSlot) - EquipmentPassiveHelper.GetPetEquipExpMultiplier(pet, out petExpIdx)) < 0.0001 &&
+				pExpSlot == 4 && petExpIdx == 3, "234d EquipExpMultiplier intact symmetric");
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerCounterChance(p1) - EquipmentPassiveHelper.GetPetCounterChance(pet)) < 0.0001 &&
+				EquipmentPassiveHelper.GetPlayerCounterChance(p1) > 0.0, "234d CounterChance intact symmetric");
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerLifestealRatio(p1) - EquipmentPassiveHelper.GetPetLifestealRatio(pet)) < 0.0001 &&
+				EquipmentPassiveHelper.GetPlayerLifestealRatio(p1) > 0.0, "234d LifestealRatio intact symmetric");
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerManastealRatio(p1) - EquipmentPassiveHelper.GetPetManastealRatio(pet)) < 0.0001 &&
+				EquipmentPassiveHelper.GetPlayerManastealRatio(p1) > 0.0, "234d ManastealRatio intact symmetric");
+
+			// SP-drain weapon symmetry
+			p1[(byte)3].Clear();
+			p1[(byte)3].CopyFrom(new PhxItemInfo { ItemID = 65407 });
+			p1[(byte)3].Damage = 0;
+			pet.SetEquip(3, 65407, 0);
+			Assert(Math.Abs(EquipmentPassiveHelper.GetPlayerSpDrainWeaponRatio(p1) - EquipmentPassiveHelper.GetPetSpDrainWeaponRatio(pet)) < 0.0001 &&
+				Math.Abs(EquipmentPassiveHelper.GetPlayerSpDrainWeaponRatio(p1) - 0.70) < 0.0001,
+				"234d SpDrainWeaponRatio intact == 0.70 on both");
+
+			// 234e. Single-source 26B item tail encoding (enhanceable saddle vs normal equip)
+			byte[] saddleTail = Inventory.PackItemTail26(25208, 0, 0, 15, 0, 0);
+			byte[] equipTail = Inventory.PackItemTail26(testWeaponId, 0, testGemId, 15, 20, 23001);
+			Assert(saddleTail[18] == 0 && saddleTail[22] == 15, "234e Saddle tail places Forge in [22] and 0 in [18]");
+			Assert(equipTail[18] == 15 && equipTail[19] == 20 && equipTail[22] == 0, "234e Regular equip tail places Forge in [18], BombID in [19], 0 in [22]");
+
+			Console.WriteLine("  [PASS] T255_Symmetry_PlayerVsPet_EquipPassives");
+		}
+		finally
+		{
+			for (int i = 0; i < synthIds.Length; i++)
+			{
+				ItemPriceInfo oldVal;
+				if (prevSynth.TryGetValue(synthIds[i], out oldVal)) itemDict[synthIds[i]] = oldVal;
+				else itemDict.Remove(synthIds[i]);
+			}
+			EquipmentPassiveHelper.ClearCache();
+			for (byte s = 1; s <= 6; s++)
+			{
+				p1[s].Clear();
+				if (savedEquips[s].ItemID != 0) p1[s].CopyFrom(savedEquips[s]);
+			}
+			p1.Element = prevElem;
+			p1.CurHP = prevHp;
+			DrainOutgoingPackets(p1);
 		}
 	}
 }
