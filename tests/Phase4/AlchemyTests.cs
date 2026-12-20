@@ -74,7 +74,7 @@ static partial class Phase4Tests
 		Assert(p1.Inv[1].Forge == 1 && p1.Inv[2].ItemID == 0,
 			"34238 forged 10002 to +1 (Forge=" + p1.Inv[1].Forge + ") and consumed scroll");
 
-		// 4. Equip socketed+forged 10002 via AC 23,11 -> check stats & _23_11Data (20B/equip)
+		// 4. Equip socketed+forged 10002 via AC 23,11 -> check stats & _23_11Data (21B/equip per FUN_007f659c)
 		p1.ProcessSocket(p1, new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 11, 1 }));
 		Assert(p1[3].ItemID == 10002 && p1[3].SocketID == 61044 && p1[3].Forge == 1,
 			"Equipped 10002 preserved SocketID=61044 & Forge=1");
@@ -83,10 +83,23 @@ static partial class Phase4Tests
 			"Equipped 10002 ATK==27, DEF==27 (got ATK=" + p1[3].ATK + ", DEF=" + p1[3].DEF + ")");
 
 		byte[] ac23_11 = p1._23_11Data;
-		Assert(ac23_11.Length == 6 + 20, "_23_11Data 1 equip len == 26 (got " + ac23_11.Length + ")");
+		Assert(ac23_11.Length == 6 + 21, "_23_11Data 1 equip len == 27 (got " + ac23_11.Length + ")");
 		Assert(ac23_11[6 + 3 + 12] == 1, "_23_11Data encodes Forge=1 at obj[12] (+15, right before SewID)");
 		ushort eqWireSock = BitConverter.ToUInt16(ac23_11, 6 + 5);
 		Assert(eqWireSock == 61044, "_23_11Data encodes SocketID=61044 at +5..+6 (got " + eqWireSock + ")");
+
+		// Verify multi-equip stride (21B/item) so slots after the first do not shift Forge/SocketID
+		Item armEq = new Item(c.ItemDat.GetItemByID(23401));
+		armEq.Forge = 200;
+		armEq.SocketID = 61049;
+		p1.Wear(4, armEq);
+		byte[] ac23_11Multi = p1._23_11Data;
+		Assert(ac23_11Multi.Length == 6 + 21 * 2, "_23_11Data 2 equips len == 48 (got " + ac23_11Multi.Length + ")");
+		int secondOff = 6 + 21;
+		Assert(BitConverter.ToUInt16(ac23_11Multi, secondOff) == 23401, "_23_11Data 2nd equip ItemID==23401 at +21");
+		Assert(BitConverter.ToUInt16(ac23_11Multi, secondOff + 5) == 61049, "_23_11Data 2nd equip SocketID==61049 at +26");
+		Assert(ac23_11Multi[secondOff + 3 + 12] == 200, "_23_11Data 2nd equip Forge==200 at +36");
+		p1.unWear(4);
 
 		// 5. MariaDB WritePlayer + LoadFinalData + storID=1 DB check round-trip for both equipped & bagged items
 		p1.Inv.AddItem((ushort)10002, 1); // slot 1 in bag

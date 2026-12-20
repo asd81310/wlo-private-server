@@ -1250,13 +1250,14 @@ namespace Game.Code
 							{
 								packetBuilder.Add(this[b].ItemID);
 								packetBuilder.Add(this[b].Damage);
-								byte[] obj = new byte[17];
+								byte[] obj = new byte[18];
 								obj[2] = (byte)(this[b].SocketID & 0xFF);
 								obj[3] = (byte)(this[b].SocketID >> 8);
 								obj[12] = this[b].Forge;
 								obj[13] = this[b].BombID;
 								obj[14] = (byte)(this[b].SewID & 0xFF);
 								obj[15] = (byte)(this[b].SewID >> 8);
+								// obj[16] = +0x1c (saddleEnhance, 0 for player equip), obj[17] = +0x1d (0); FUN_007f659c reads 11 fields = 21B/item
 								packetBuilder.Add(obj);
 							}
 						}
