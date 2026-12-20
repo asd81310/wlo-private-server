@@ -186,6 +186,22 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		private static byte FinalizeEquipEdit(Player p, byte eqSlot, ushort eqItemId, bool sendCompound13, bool sendUnlock15)
+		{
+			if (p == null || p.Inv == null) return eqSlot;
+			byte newSlot = p.Inv.SendSlotRefresh(eqSlot, !sendCompound13);
+			PersistPlayer(p);
+			if (sendCompound13)
+			{
+				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newSlot));
+			}
+			if (sendUnlock15)
+			{
+				SendUnlock15(p);
+			}
+			return newSlot;
+		}
+
 		public override void ProcessPkt(Player r, RecievePacket p)
 		{
 			if (r == null || p == null || p.Buffer == null)
@@ -206,6 +222,8 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch
 			{
 			}
+			try
+			{
 			switch (b)
 			{
 			case 2:
@@ -334,6 +352,16 @@ namespace Wonderland_Private_Server.ActionCodes
 				RecvMiscBagOpen(r, p);
 				break;
 			}
+			}
+			catch (Exception ex)
+			{
+				Log(string.Format("[{0}] ProcessPkt sub={1} EX: {2}", DateTime.Now.ToString("HH:mm:ss"), b, ex.Message));
+				if (b == 135)
+				{
+					r.Send(Tools.FromFormat("bbb", 23, 211, (byte)10));
+				}
+				SendUnlock15(r);
+			}
 		}
 
 		private void GuardDropItem(Player r, RecievePacket p)
@@ -450,11 +478,13 @@ namespace Wonderland_Private_Server.ActionCodes
 				_groundRespawnItems[gKey] = evGroundItem;
 				// Client RECV AC=23 sub=2 (FUN_007ca9d4): clickId(2), animFlag(1) -> removes ground item from map!
 				p.CurMap.Broadcast(Tools.FromFormat("bbWb", 23, 2, evGroundItem.clickId, 1));
+				PersistPlayer(p);
 				Log(string.Format("[{0}] Recv2 clickID={1} map={2} flag={3} -> grant itemID={4}, hide & respawn in {5}s", DateTime.Now.ToString("HH:mm:ss"), evGroundItem.clickId, num, b2, evGroundItem.itemID, respawnSec));
 			}
 			catch (Exception ex)
 			{
 				Log(string.Format("[{0}] Recv2 EX: {1}\r\n{2}", DateTime.Now.ToString("HH:mm:ss"), ex.Message, ex.StackTrace));
+				SendUnlock15(p);
 			}
 		}
 
@@ -698,44 +728,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					SendChatNotice(p, "[煉金] 請放入已鑲嵌寶石的裝備與拆卸鉗子／拆卸小鉗子");
 					return true;
 				}
-				if (IsChaosStageCrystal(eq.SocketID))
-				{
-					SendCompoundReject(p, true);
-					SendChatNotice(p, "[煉金] 混沌結晶／極限魔導石無法使用鉗子拆卸！");
-					return true;
-				}
-				List<KeyValuePair<ushort, int>> gemBatch = new List<KeyValuePair<ushort, int>>(1);
-				gemBatch.Add(new KeyValuePair<ushort, int>(eq.SocketID, 1));
-				if (!p.Inv.CanAddBatch(gemBatch))
-				{
-					SendCompoundReject(p, true);
-					SendChatNotice(p, "[煉金] 背包空間不足，無法拆下寶石");
-					return true;
-				}
-				ushort removedGem = eq.SocketID;
-				ushort eqItemId = eq.ItemID;
-				InvItem removedPlier = p.Inv.RemoveItem(plierSlot, 1, true);
-				if (removedPlier == null || removedPlier.ItemID == 0)
-				{
-					SendCompoundReject(p, true);
-					return true;
-				}
-				int gemAdded = p.Inv.AddItem(removedGem, 1);
-				if (gemAdded <= 0)
-				{
-					p.Inv.AddItem(removedPlier, plierSlot, true);
-					SendCompoundReject(p, true);
-					SendChatNotice(p, "[煉金] 背包空間不足，無法拆下寶石");
-					return true;
-				}
-				eq.SocketID = 0;
-				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
-				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
-				PersistPlayer(p);
-				ItemPriceInfo gemInfo = ItemDatLoader.Get(removedGem);
-				string gemName = (gemInfo != null && !string.IsNullOrEmpty(gemInfo.Name)) ? gemInfo.Name : removedGem.ToString();
-				SendChatNotice(p, string.Format("[煉金] 成功拆下 {0}！", gemName));
-				Log(string.Format("[{0}] Unsocket OK char={1} eq={2} gem={3} slot={4}->{5}", DateTime.Now.ToString("HH:mm:ss"), p.CharID, eqItemId, removedGem, eqSlot, newEqSlot));
+				TryUnsocketGem(p, eqSlot, plierSlot, (byte)(plier.ItemID == 34155 ? 2 : 1), true);
 				return true;
 			}
 
@@ -785,9 +778,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					return true;
 				}
 				eq.SocketID = gemId;
-				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
-				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
-				PersistPlayer(p);
+				byte newEqSlot = FinalizeEquipEdit(p, eqSlot, eqItemId, true, false);
 				SendChatNotice(p, string.Format("[煉金] 成功將 {0} 鑲嵌至 {1}！", gemName, eqName));
 				Log(string.Format("[{0}] Socket OK char={1} eq={2} gem={3} slot={4}->{5}", DateTime.Now.ToString("HH:mm:ss"), p.CharID, eqItemId, gemId, eqSlot, newEqSlot));
 				return true;
@@ -867,9 +858,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (nextForge > 200) nextForge = 200;
 				byte newForge = (byte)nextForge;
 				eq.Forge = newForge;
-				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
-				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
-				PersistPlayer(p);
+				byte newEqSlot = FinalizeEquipEdit(p, eqSlot, eqItemId, true, false);
 				if (ok)
 				{
 					SendChatNotice(p, string.Format("[鍛造] 成功！{0} 強化至 +{1}", eqName, newForge));
@@ -900,9 +889,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					SendCompoundReject(p, true);
 					return true;
 				}
-				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
-				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
-				PersistPlayer(p);
+				byte newEqSlot = FinalizeEquipEdit(p, eqSlot, eqItemId, true, false);
 				SendChatNotice(p, MallBoxHelper.BuildEquipmentInspectMessage(eq, string.Format("背包第{0}格", newEqSlot)));
 				return true;
 			}
@@ -928,9 +915,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					return true;
 				}
 				string msg = MallBoxHelper.RestoreEquipmentItem(eq);
-				byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
-				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
-				PersistPlayer(p);
+				FinalizeEquipEdit(p, eqSlot, eqItemId, true, false);
 				SendChatNotice(p, msg);
 				return true;
 			}
@@ -1005,9 +990,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				return true;
 			}
 			baseItem.SewID = lookItemId;
-			byte newBaseSlot = p.Inv.SendSlotRefresh(baseSlot);
-			p.Send(Tools.FromFormat("bbWbb", 23, 13, baseItemId, (byte)1, newBaseSlot));
-			PersistPlayer(p);
+			FinalizeEquipEdit(p, baseSlot, baseItemId, true, false);
 			string tag = isWeaponMold ? "[武器鑄模]" : "[針線包]";
 			SendChatNotice(p, string.Format("{0} 外觀縫合成功！{1} 已套用 {2} 的外觀（保留原數值）。", tag, baseName, lookName));
 			return true;
@@ -1510,18 +1493,7 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private static bool IsEnhanceableSaddle(ushort saddleId)
 		{
-			switch (saddleId)
-			{
-			case 25208: // 敏捷馬鞍
-			case 25535: // 猛擊馬鞍
-			case 25536: // 睿智馬鞍
-			case 25539: // 防禦馬鞍
-			case 25625: // 魔防馬鞍
-			case 25641: // 體力馬鞍
-				return true;
-			default:
-				return false;
-			}
+			return Inventory.IsEnhanceableSaddle(saddleId);
 		}
 
 		private static string GetSaddleDisplayName(ushort saddleId)
@@ -1644,6 +1616,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			p.SavePetsNow();
 			p.SendPetEquipList(pet);
+			p.SendPetAllStats(pet);
 			bool isMounted = (p.MountedPetSlot == pet.Slot);
 			if (isMounted)
 			{
@@ -1816,10 +1789,18 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendChatNotice(r, "[拆卸] 請放入已鑲嵌寶石的裝備與拆卸鉗子／拆卸小鉗子！");
 				return;
 			}
+			TryUnsocketGem(r, eqSlot, plierSlot, mode, false);
+		}
+
+		private static void TryUnsocketGem(Player p, byte eqSlot, byte plierSlot, byte mode, bool fromCompound)
+		{
+			string tag = fromCompound ? "[煉金]" : "[拆卸]";
+			InvItem eq = p.Inv[eqSlot];
+			InvItem plier = p.Inv[plierSlot];
 			if (IsChaosStageCrystal(eq.SocketID))
 			{
-				SendUnlock15(r);
-				SendChatNotice(r, "[拆卸] 混沌結晶／極限魔導石無法使用鉗子拆卸！");
+				if (fromCompound) SendCompoundReject(p, true); else SendUnlock15(p);
+				SendChatNotice(p, tag + " 混沌結晶／極限魔導石無法使用鉗子拆卸！");
 				return;
 			}
 			if (plier.ItemID == 34155 || mode == 2)
@@ -1827,44 +1808,52 @@ namespace Wonderland_Private_Server.ActionCodes
 				ItemPriceInfo gemChk = ItemDatLoader.Loaded ? ItemDatLoader.Get(eq.SocketID) : null;
 				if (gemChk != null && gemChk.Rank > 25 && plier.ItemID == 34155)
 				{
-					SendUnlock15(r);
-					SendChatNotice(r, "[拆卸] 拆卸小鉗子僅能拆卸加 50 以內（Rank <= 25）之寶石，請使用拆卸鉗子！");
+					if (fromCompound) SendCompoundReject(p, true); else SendUnlock15(p);
+					SendChatNotice(p, tag + " 拆卸小鉗子僅能拆卸加 50 以內（Rank <= 25）之寶石，請使用拆卸鉗子！");
 					return;
 				}
 			}
 			List<KeyValuePair<ushort, int>> gemBatch = new List<KeyValuePair<ushort, int>>(1);
 			gemBatch.Add(new KeyValuePair<ushort, int>(eq.SocketID, 1));
-			if (!r.Inv.CanAddBatch(gemBatch))
+			if (!p.Inv.CanAddBatch(gemBatch))
 			{
-				SendUnlock15(r);
-				SendChatNotice(r, "[拆卸] 背包空間不足，無法拆下寶石！");
+				if (fromCompound) SendCompoundReject(p, true); else SendUnlock15(p);
+				SendChatNotice(p, tag + " 背包空間不足，無法拆下寶石！");
 				return;
 			}
 			ushort removedGem = eq.SocketID;
 			ushort eqItemId = eq.ItemID;
-			InvItem removedPlier = r.Inv.RemoveItem(plierSlot, 1, true);
+			InvItem removedPlier = p.Inv.RemoveItem(plierSlot, 1, true);
 			if (removedPlier == null || removedPlier.ItemID == 0)
 			{
-				SendUnlock15(r);
+				if (fromCompound) SendCompoundReject(p, true); else SendUnlock15(p);
 				return;
 			}
-			if (r.Inv.AddItem(removedGem, 1) <= 0)
+			if (p.Inv.AddItem(removedGem, 1) <= 0)
 			{
-				r.Inv.AddItem(removedPlier, plierSlot, true);
-				SendUnlock15(r);
-				SendChatNotice(r, "[拆卸] 背包空間不足，無法拆下寶石！");
+				p.Inv.AddItem(removedPlier, plierSlot, true);
+				if (fromCompound) SendCompoundReject(p, true); else SendUnlock15(p);
+				SendChatNotice(p, tag + " 背包空間不足，無法拆下寶石！");
 				return;
 			}
 			eq.SocketID = 0;
-			// S->C AC 23, 143 (FUN_005e7748 + FUN_007c8600): updates damage in-place, clears client bag SocketID (+0x26=0), shows popup
-			r.Send(Tools.FromFormat("bbbbbDb", 23, 143, (byte)1, (byte)1, eqSlot, (uint)eq.Damage, (byte)0));
-			SendUnlock15(r);
-			PersistPlayer(r);
+			byte newEqSlot = eqSlot;
+			if (fromCompound)
+			{
+				newEqSlot = FinalizeEquipEdit(p, eqSlot, eqItemId, true, false);
+			}
+			else
+			{
+				// S->C AC 23, 143 (FUN_005e7748 + FUN_007c8600): updates damage in-place, clears client bag SocketID (+0x26=0), shows popup
+				p.Send(Tools.FromFormat("bbbbbDb", 23, 143, (byte)1, (byte)1, eqSlot, (uint)eq.Damage, (byte)0));
+				PersistPlayer(p);
+				SendUnlock15(p);
+			}
 			ItemPriceInfo gemInfo = ItemDatLoader.Loaded ? ItemDatLoader.Get(removedGem) : null;
 			string gemName = (gemInfo != null && !string.IsNullOrEmpty(gemInfo.Name)) ? gemInfo.Name : removedGem.ToString();
-			SendChatNotice(r, string.Format("[拆卸] 成功拆下 {0}！", gemName));
-			Log(string.Format("[{0}] RecvUnsocketGemUi OK char={1} eq={2} gem={3} eqSlot={4} plier={5}",
-				DateTime.Now.ToString("HH:mm:ss"), r.CharID, eqItemId, removedGem, eqSlot, removedPlier.ItemID));
+			SendChatNotice(p, string.Format("{0} 成功拆下 {1}！", tag, gemName));
+			Log(string.Format("[{0}] Unsocket OK ({1}) char={2} eq={3} gem={4} slot={5}->{6} plier={7}",
+				DateTime.Now.ToString("HH:mm:ss"), fromCompound ? "23,14" : "23,86", p.CharID, eqItemId, removedGem, eqSlot, newEqSlot, removedPlier.ItemID));
 		}
 
 		private void RecvBattleDelayClock(Player r, RecievePacket p)
@@ -1903,24 +1892,29 @@ namespace Wonderland_Private_Server.ActionCodes
 		private void RecvCompanionRebirthPill(Player r, RecievePacket p)
 		{
 			if (r == null || p == null) return;
-			if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 3))
+			bool handled = false;
+			try
+			{
+				if (r.Inv == null || IsPlayerBusy(r) || !HasBytes(p, 3))
+				{
+					return;
+				}
+				byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
+				byte qty = p.Unpack8();
+				byte petSlot = p.Unpack8();
+				if (HasBytes(p, 1)) p.Unpack8();
+				InvItem it = (slot >= 1 && slot <= 50) ? r.Inv[slot] : null;
+				handled = (it != null && it.ItemID > 0 && it.Ammt > 0 && qty > 0 &&
+					MallBoxHelper.TryUseFunctionalItem(r, slot, it.ItemID, petSlot));
+			}
+			finally
 			{
 				// S->C AC 23, 211, 10 (FUN_00601734): clears client 0x1f bag slot lock
 				r.Send(Tools.FromFormat("bbb", 23, 211, (byte)10));
-				SendUnlock15(r);
-				return;
-			}
-			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
-			byte qty = p.Unpack8();
-			byte petSlot = p.Unpack8();
-			if (HasBytes(p, 1)) p.Unpack8();
-			InvItem it = (slot >= 1 && slot <= 50) ? r.Inv[slot] : null;
-			bool handled = (it != null && it.ItemID > 0 && it.Ammt > 0 && qty > 0 &&
-				MallBoxHelper.TryUseFunctionalItem(r, slot, it.ItemID, petSlot));
-			r.Send(Tools.FromFormat("bbb", 23, 211, (byte)10));
-			if (!handled)
-			{
-				SendUnlock15(r);
+				if (!handled)
+				{
+					SendUnlock15(r);
+				}
 			}
 		}
 
@@ -2927,16 +2921,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				afterStage = (byte)(beforeStage - 1);
 			}
 			eq.BombID = afterStage;
-			byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
-			if (fromCompound)
-			{
-				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
-			}
-			else
-			{
-				SendUnlock15(p);
-			}
-			PersistPlayer(p);
+			byte newEqSlot = FinalizeEquipEdit(p, eqSlot, eqItemId, fromCompound, !fromCompound);
 			string tag = isLimit ? "[極限魔導石]" : "[混沌結晶]";
 			int maxStage = isLimit ? 32 : 16;
 			string tierLabel = isLimit ? "極限階級" : "混沌階級";

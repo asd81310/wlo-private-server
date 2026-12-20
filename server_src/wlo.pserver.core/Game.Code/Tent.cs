@@ -1436,11 +1436,27 @@ namespace Game.Code
 
 		public SendPacket BuildCabinetSetSlotPacket(byte cabSlot, InvItem item)
 		{
+			// Verified against aLogin.exe 0x007d1a50 case 0xb -> FUN_0075e0b8 (32 bytes after [62, 11]):
+			// itemId(2), qty(1), dmg(1), zero(8), cabSlot(1), socketId(2), zero(8), forge(1), bombId(1), sewId(2), zero(4), flag(1)
 			SendPacket pkt = new SendPacket(17652);
 			pkt.Pack8(62);
 			pkt.Pack8(11);
 			InvItem safeItem = (item != null) ? item : new InvItem();
-			PackCabinetItemBlock(pkt, cabSlot, safeItem);
+			pkt.Pack16(safeItem.ItemID);
+			pkt.Pack8(safeItem.Ammt);
+			pkt.Pack8(safeItem.Damage);
+			byte[] pad1 = new byte[8];
+			pkt.PackArray(pad1);
+			pkt.Pack8(cabSlot);
+			pkt.Pack16(safeItem.SocketID);
+			byte[] pad2 = new byte[8];
+			pkt.PackArray(pad2);
+			pkt.Pack8(safeItem.Forge);
+			pkt.Pack8(safeItem.BombID);
+			pkt.Pack16(safeItem.SewID);
+			byte[] pad3 = new byte[4];
+			pkt.PackArray(pad3);
+			pkt.Pack8(0); // flag
 			return pkt;
 		}
 
@@ -2886,6 +2902,16 @@ namespace Game.Code
 			return false;
 		}
 
+		private void BroadcastToOccupantsAndOwner(SendPacket pkt)
+		{
+			if (pkt == null) return;
+			Broadcast(pkt);
+			if (_owner != null && _owner.CurMap != this && !_owner.isDisconnected())
+			{
+				try { _owner.Send(pkt); } catch { }
+			}
+		}
+
 		public void SetFloorColor(ushort color)
 		{
 			if (color == 0) return;
@@ -2893,7 +2919,7 @@ namespace Game.Code
 			{
 				_floorcolor = color;
 			}
-			Broadcast(TentPackets.FloorColor(color));
+			BroadcastToOccupantsAndOwner(TentPackets.FloorColor(color));
 			MarkDirty();
 		}
 
@@ -2904,7 +2930,7 @@ namespace Game.Code
 			{
 				_wallcolor = color;
 			}
-			Broadcast(TentPackets.WallColor(color));
+			BroadcastToOccupantsAndOwner(TentPackets.WallColor(color));
 			MarkDirty();
 		}
 
@@ -2949,13 +2975,8 @@ namespace Game.Code
 				_enlarged = enlarged;
 			}
 			byte sizeLevel = (byte)(enlarged ? 3 : 1);
-			Broadcast(BuildEnlargedPacket(sizeLevel, 0));
-			Broadcast(BuildEnlargedPacket(sizeLevel, 1));
-			if (_owner != null && _owner.CurMap != this)
-			{
-				_owner.Send(BuildEnlargedPacket(sizeLevel, 0));
-				_owner.Send(BuildEnlargedPacket(sizeLevel, 1));
-			}
+			BroadcastToOccupantsAndOwner(BuildEnlargedPacket(sizeLevel, 0));
+			BroadcastToOccupantsAndOwner(BuildEnlargedPacket(sizeLevel, 1));
 			MarkDirty();
 			return true;
 		}
@@ -2966,14 +2987,11 @@ namespace Game.Code
 			{
 				_locked = locked;
 			}
-			if (_owner != null)
-			{
-				SendPacket pkt = new SendPacket(17652);
-				pkt.Pack8(65);
-				pkt.Pack8(14);
-				pkt.Pack8((byte)(locked ? 1 : 0));
-				_owner.Send(pkt);
-			}
+			SendPacket pkt = new SendPacket(17652);
+			pkt.Pack8(65);
+			pkt.Pack8(14);
+			pkt.Pack8((byte)(locked ? 1 : 0));
+			BroadcastToOccupantsAndOwner(pkt);
 			MarkDirty();
 		}
 

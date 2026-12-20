@@ -616,4 +616,198 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T242_TradeShopStorageCrafting_AsymmetryAudit(Phase4Ctx c)
+	{
+		Console.WriteLine("[T242] Trade/Shop/Storage/Crafting Packet Asymmetry Audit");
+		Player p1 = c.P1, p2 = c.P2;
+		uint cid1 = c.Cid1, cid2 = c.Cid2;
+		string msg;
+		try
+		{
+			ClearBag(p1);
+			ClearBag(p2);
+			for (byte s = 1; s <= 50; s++) p1.Storage[s].Clear();
+
+			// (a) TradeManager.SubmitOffer packs enhanceable saddle 25535 Forge into tail[22]
+			{
+				PhxItemInfo sadInfo = c.ItemDat.GetItemByID(25535) ?? new PhxItemInfo { ItemID = 25535, cellwidth = 1, cellheight = 1 };
+				p1.Inv[1].CopyFrom(sadInfo);
+				p1.Inv[1].Ammt = 1;
+				p1.Inv[1].Forge = 7;
+				Assert(TradeManager.RequestTrade(p1, p2, out msg), "T242a RequestTrade");
+				DrainOutgoingPackets(p2);
+				List<TradeOfferItem> offers = new List<TradeOfferItem>();
+				TradeOfferItem oi = new TradeOfferItem();
+				oi.InvSlot = 1;
+				oi.Qty = 1;
+				offers.Add(oi);
+				Assert(TradeManager.SubmitOffer(p1, 0, offers, out msg), "T242a SubmitOffer saddle");
+				List<byte[]> p2Pkts = DrainOutgoingPackets(p2);
+				bool saddleByteOk = false;
+				for (int i = 0; i < p2Pkts.Count; i++)
+				{
+					byte[] b = p2Pkts[i];
+					// [4]=25, [5]=3, [6..9]=gold, [10..11]=itemId, [12]=qty, [13]=dmg, [14..39]=tail26
+					if (b != null && b.Length >= 40 && b[4] == 25 && b[5] == 3
+						&& BitConverter.ToUInt16(b, 10) == 25535 && b[14 + 22] == 7 && b[14 + 18] == 0)
+					{
+						saddleByteOk = true;
+					}
+				}
+				Assert(saddleByteOk, "T242a S->C AC 25,3 encoded saddle 25535 Forge=7 at tail[22]");
+				TradeManager.CancelTrade(p1);
+			}
+
+			// (b) TradeManager.ConfirmTrade silent rollback on full bag (zero spurious 23,9 / 23,6, exact slot preserved)
+			{
+				ClearBag(p1);
+				ClearBag(p2);
+				PhxItemInfo eqInfo = c.ItemDat.GetItemByID(10002) ?? new PhxItemInfo { ItemID = 10002, cellwidth = 1, cellheight = 1 };
+				p1.Inv[7].CopyFrom(eqInfo);
+				p1.Inv[7].Ammt = 1;
+				for (byte s = 1; s <= 50; s++)
+				{
+					p2.Inv[s].CopyFrom(eqInfo);
+					p2.Inv[s].Ammt = 1;
+				}
+				Assert(TradeManager.RequestTrade(p1, p2, out msg), "T242b RequestTrade");
+				List<TradeOfferItem> offersA = new List<TradeOfferItem>();
+				TradeOfferItem oi = new TradeOfferItem();
+				oi.InvSlot = 7;
+				oi.Qty = 1;
+				offersA.Add(oi);
+				Assert(TradeManager.SubmitOffer(p1, 0, offersA, out msg), "T242b p1 SubmitOffer");
+				Assert(TradeManager.SubmitOffer(p2, 0, new List<TradeOfferItem>(), out msg), "T242b p2 SubmitOffer");
+				DrainOutgoingPackets(p1);
+				DrainOutgoingPackets(p2);
+				Assert(TradeManager.ConfirmTrade(p1, out msg), "T242b p1 confirm");
+				Assert(!TradeManager.ConfirmTrade(p2, out msg), "T242b p2 confirm rejected due to full bag");
+				List<byte[]> p1Roll = DrainOutgoingPackets(p1);
+				List<byte[]> p2Roll = DrainOutgoingPackets(p2);
+				bool spuriousInv = false, p1GotCancel7 = false, p2GotCancel7 = false;
+				for (int i = 0; i < p1Roll.Count; i++)
+				{
+					byte[] b = p1Roll[i];
+					if (b != null && b.Length >= 6 && b[4] == 23 && (b[5] == 6 || b[5] == 9)) spuriousInv = true;
+					if (b != null && b.Length >= 7 && b[4] == 25 && b[5] == 2 && b[6] == 7) p1GotCancel7 = true;
+				}
+				for (int i = 0; i < p2Roll.Count; i++)
+				{
+					byte[] b = p2Roll[i];
+					if (b != null && b.Length >= 6 && b[4] == 23 && (b[5] == 6 || b[5] == 9)) spuriousInv = true;
+					if (b != null && b.Length >= 7 && b[4] == 25 && b[5] == 2 && b[6] == 7) p2GotCancel7 = true;
+				}
+				Assert(!spuriousInv, "T242b Rollback emitted zero spurious AC 23,6 / 23,9 packets");
+				Assert(p1GotCancel7 && p2GotCancel7, "T242b Both sides received symmetric AC 25,2,7");
+				Assert(p1.Inv[7].ItemID == 10002 && p1.Inv[7].Ammt == 1, "T242b p1 item restored to original slot 7");
+				ClearBag(p1);
+				ClearBag(p2);
+			}
+
+			// (c) AC27.SellSlots removes item (AC 23,9) BEFORE crediting gold (AC 26,2)
+			{
+				ClearBag(p1);
+				p1.SetGold(100);
+				Assert(p1.Inv.AddItem(10002, 1) > 0, "T242c Added 10002 to sell");
+				byte sellSlot = 0;
+				Assert(p1.Inv.ContainsItem(10002, out sellSlot), "T242c Found 10002 at slot " + sellSlot);
+				DrainOutgoingPackets(p1);
+				Wonderland_Private_Server.ActionCodes.AC27 ac27 = new Wonderland_Private_Server.ActionCodes.AC27();
+				DispatchAC27(ac27, p1, new byte[] { 244, 68, 4, 0, 27, 2, sellSlot, 0 });
+				List<byte[]> sellOut = DrainOutgoingPackets(p1);
+				int idx23_9 = -1, idx26_4 = -1;
+				for (int i = 0; i < sellOut.Count; i++)
+				{
+					byte[] b = sellOut[i];
+					if (b != null && b.Length >= 6 && b[4] == 23 && b[5] == 9 && idx23_9 < 0) idx23_9 = i;
+					if (b != null && b.Length >= 6 && b[4] == 26 && b[5] == 4 && idx26_4 < 0) idx26_4 = i;
+				}
+				Assert(idx23_9 >= 0 && idx26_4 > idx23_9, "T242c AC27 sell emitted AC 23,9 before AC 26,4 (" + idx23_9 + " < " + idx26_4 + ")");
+				Assert(!p1.Inv.ContainsItem(10002) && p1.Gold > 100, "T242c AC27 sell removed item and credited gold");
+			}
+
+			// (d) AC30 full-bag TransferStorageToBag guard & saddle tail[22] in SendStorageItems
+			{
+				ClearBag(p1);
+				for (byte s = 1; s <= 50; s++) p1.Storage[s].Clear();
+				PhxItemInfo eqInfo = c.ItemDat.GetItemByID(10002) ?? new PhxItemInfo { ItemID = 10002, cellwidth = 1, cellheight = 1 };
+				for (byte s = 1; s <= 50; s++)
+				{
+					p1.Inv[s].CopyFrom(eqInfo);
+					p1.Inv[s].Ammt = 1;
+				}
+				PhxItemInfo sadInfo = c.ItemDat.GetItemByID(25535) ?? new PhxItemInfo { ItemID = 25535, cellwidth = 1, cellheight = 1 };
+				p1.Storage[1].CopyFrom(sadInfo);
+				p1.Storage[1].Ammt = 1;
+				p1.Storage[1].Forge = 5;
+				Wonderland_Private_Server.ActionCodes.AC30 ac30 = new Wonderland_Private_Server.ActionCodes.AC30();
+				DrainOutgoingPackets(p1);
+				// C->S AC 30, 3, storSlot=1 (transfer storage -> bag) while bag is full
+				RecievePacket wdPkt = MakeClientPacket(new byte[] { 30, 3, 1 });
+				wdPkt.Unpack8();
+				ac30.ProcessPkt(p1, wdPkt);
+				Assert(p1.Storage[1].ItemID == 25535 && p1.Storage[1].Forge == 5,
+					"T242d AC30 full-bag withdraw preserved storage item without loss");
+				// Verify SendStorageItems encodes saddle Forge=5 at tail[22]
+				DrainOutgoingPackets(p1);
+				MethodInfo miSendStor = typeof(Wonderland_Private_Server.ActionCodes.AC30).GetMethod("SendStorageItems", BindingFlags.NonPublic | BindingFlags.Static);
+				miSendStor.Invoke(null, new object[] { p1 });
+				List<byte[]> storOut = DrainOutgoingPackets(p1);
+				bool storSaddleOk = false;
+				for (int i = 0; i < storOut.Count; i++)
+				{
+					byte[] b = storOut[i];
+					// [4]=30, [5]=1, [6]=slot, [7..8]=itemId, [9]=ammt, [10]=dmg, [11..36]=tail26
+					if (b != null && b.Length >= 37 && b[4] == 30 && b[5] == 1
+						&& BitConverter.ToUInt16(b, 7) == 25535 && b[11 + 22] == 5 && b[11 + 18] == 0)
+					{
+						storSaddleOk = true;
+					}
+				}
+				Assert(storSaddleOk, "T242d AC30 SendStorageItems encoded saddle 25535 Forge=5 at tail[22]");
+				ClearBag(p1);
+				for (byte s = 1; s <= 50; s++) p1.Storage[s].Clear();
+			}
+
+			// (e) AC64 case 3 (pause) and case 4 (cancel) emit AC 64,11 unlock
+			{
+				Wonderland_Private_Server.ActionCodes.AC64 ac64 = new Wonderland_Private_Server.ActionCodes.AC64();
+				DrainOutgoingPackets(p1);
+				RecievePacket p3 = MakeClientPacket(new byte[] { 64, 3, 1 });
+				p3.Unpack8();
+				ac64.ProcessPkt(p1, p3);
+				List<byte[]> out3 = DrainOutgoingPackets(p1);
+				bool got64_11_a = false;
+				for (int i = 0; i < out3.Count; i++)
+				{
+					byte[] b = out3[i];
+					if (b != null && b.Length >= 6 && b[4] == 64 && b[5] == 11) got64_11_a = true;
+				}
+				Assert(got64_11_a, "T242e AC64 case 3 emitted AC 64,11 unlock");
+
+				DrainOutgoingPackets(p1);
+				RecievePacket p4 = MakeClientPacket(new byte[] { 64, 4, 1 });
+				p4.Unpack8();
+				ac64.ProcessPkt(p1, p4);
+				List<byte[]> out4 = DrainOutgoingPackets(p1);
+				bool got64_11_b = false;
+				for (int i = 0; i < out4.Count; i++)
+				{
+					byte[] b = out4[i];
+					if (b != null && b.Length >= 6 && b[4] == 64 && b[5] == 11) got64_11_b = true;
+				}
+				Assert(got64_11_b, "T242e AC64 case 4 emitted AC 64,11 unlock");
+			}
+		}
+		finally
+		{
+			TradeManager.CancelTrade(p1);
+			TradeManager.CancelTrade(p2);
+			ClearBag(p1);
+			ClearBag(p2);
+		}
+
+		Console.WriteLine("  [PASS] T242_TradeShopStorageCrafting_AsymmetryAudit");
+	}
+
 }

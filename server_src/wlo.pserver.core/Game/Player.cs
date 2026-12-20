@@ -580,7 +580,7 @@ namespace Game
 			set
 			{
 				IMap prev = base.CurMap;
-				if (prev != null && prev is GameMap)
+				if (prev != null && prev is GameMap && !(prev is Game.Code.Tent))
 				{
 					lock (mlock)
 					{
@@ -1964,6 +1964,15 @@ namespace Game
 		public void SendActivePet(uint npcId)
 		{
 			Send(PetPackets.ActivePet(npcId));
+			IMap map = CurMap;
+			if (map != null && npcId > 0)
+			{
+				PetData activePet = GetActivePet();
+				if (activePet != null && activePet.NpcID == npcId && MountedPetSlot != activePet.Slot)
+				{
+					map.Broadcast(PetPackets.Add(CharID, activePet), "Ex", CharID);
+				}
+			}
 		}
 
 		public void SendRestPet()
@@ -2117,15 +2126,67 @@ namespace Game
 
 		public void DismountPet(bool notifyClient = true)
 		{
+			bool wasMounted;
 			lock (_petLock)
 			{
+				wasMounted = (_mountedPetSlot != 0);
 				_mountedPetSlot = 0;
+			}
+			if (!wasMounted)
+			{
+				return;
 			}
 			if (notifyClient)
 			{
 				SendDismountPet();
 			}
 			RecalcMountedSaddleBonuses(notifyClient);
+		}
+
+		public int RestoreFullHpSpAndSync(bool allPets)
+		{
+			FillHP();
+			FillSP();
+			Send8_1(false);
+			int healedPets = 0;
+			if (allPets)
+			{
+				List<PetData> pets = GetPetsSnapshot();
+				if (pets != null)
+				{
+					for (int i = 0; i < pets.Count; i++)
+					{
+						PetData pet = pets[i];
+						if (pet != null)
+						{
+							pet.CurHP = pet.FullHP;
+							pet.CurSP = pet.FullSP;
+							SendPetAllStats(pet);
+							healedPets++;
+						}
+					}
+				}
+			}
+			else
+			{
+				PetData act = GetActivePet();
+				if (act != null)
+				{
+					act.CurHP = act.FullHP;
+					act.CurSP = act.FullSP;
+					SendPetAllStats(act);
+					healedPets = 1;
+				}
+			}
+			if (healedPets > 0)
+			{
+				SavePetsNow();
+			}
+			if (OnPlayerDirty != null && CharID > 0)
+			{
+				try { OnPlayerDirty(CharID, this); } catch { }
+			}
+			return healedPets;
 		}
 
 		public void SendAllPetsOnLogin()
@@ -2409,13 +2470,15 @@ namespace Game
 		public bool MountVehicle(ushort itemId, bool broadcast, byte invSlot)
 		{
 			if (itemId == 0) return false;
+			ushort resolvedVehId = (ResolveVehicleIdFunc != null) ? ResolveVehicleIdFunc(itemId) : (ushort)0;
+			ushort vehicleId = (resolvedVehId != 0) ? resolvedVehId : itemId;
 			if (MountedPetSlot != 0)
 			{
 				DismountPet(broadcast);
 			}
 			if (Inv == null) return false;
 			byte slotToSend = 0;
-			if (MatchesVehicleItem(invSlot, itemId))
+			if (MatchesVehicleItem(invSlot, vehicleId))
 			{
 				slotToSend = invSlot;
 			}
@@ -2423,7 +2486,7 @@ namespace Game
 			{
 				for (byte s = 1; s <= 50; s++)
 				{
-					if (MatchesVehicleItem(s, itemId))
+					if (MatchesVehicleItem(s, vehicleId))
 					{
 						slotToSend = s;
 						break;
@@ -2449,18 +2512,18 @@ namespace Game
 				}
 				curDamage = Inv[slotToSend].Damage;
 			}
-			if (ActiveVehicleId != 0 && (ActiveVehicleId != itemId || ActiveVehicleSlot != slotToSend))
+			if (ActiveVehicleId != 0 && (ActiveVehicleId != vehicleId || ActiveVehicleSlot != slotToSend))
 			{
 				DismountVehicle(broadcast, ActiveVehicleSlot);
 			}
 			InvItem mountedItem = (Inv != null) ? Inv[slotToSend] : null;
 			if (mountedItem == null || mountedItem.ItemID == 0) return false;
-			ActiveVehicleId = itemId;
+			ActiveVehicleId = vehicleId;
 			ActiveVehicleItemId = mountedItem.ItemID;
 			ActiveVehicleSlot = slotToSend;
 			SetSitting(false);
 			_vehicleMoveAccum = 0;
-			uint maxFuel = GetVehicleMaxFuelTicks(itemId);
+			uint maxFuel = GetVehicleMaxFuelTicks(vehicleId);
 			VehicleFuelTicks = (uint)((ulong)curDamage * (ulong)maxFuel / 100UL);
 			if (broadcast)
 			{
@@ -2470,7 +2533,7 @@ namespace Game
 				pkt.Pack8(10);
 				pkt.Pack8(slotToSend);
 				pkt.Pack32(CharID);
-				pkt.Pack16(itemId);
+				pkt.Pack16(vehicleId);
 				Send(pkt);
 				IMap map = CurMap;
 				if (map != null)

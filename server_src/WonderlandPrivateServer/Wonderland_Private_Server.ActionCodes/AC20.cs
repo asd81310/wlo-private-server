@@ -99,14 +99,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				GameMap curGm = p.CurMap as GameMap;
 				if (curGm != null)
 				{
-					curGm.Teleport(TeleportType.CmD, p, 0, warpData);
-					return true;
+					return curGm.Teleport(TeleportType.CmD, p, 0, warpData);
 				}
 				GameMap dstGm = cGlobal.gWorld.GetMap(dstMap);
 				if (dstGm != null)
 				{
-					dstGm.Teleport(TeleportType.CmD, p, 0, warpData);
-					return true;
+					return dstGm.Teleport(TeleportType.CmD, p, 0, warpData);
 				}
 			}
 			catch (Exception ex)
@@ -516,24 +514,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 7:
 			{
 				// Inn rest / full HP & SP recovery using verified packets (AC 8,1 + AC 8,2 + AC 20,8)
-				p.FillHP();
-				p.FillSP();
-				p.Send8_1(false);
-				List<PetData> pets = p.GetPetsSnapshot();
-				int petCount = (pets != null) ? pets.Count : 0;
-				if (pets != null)
-				{
-					for (int i = 0; i < pets.Count; i++)
-					{
-						PetData pet = pets[i];
-						if (pet != null)
-						{
-							pet.CurHP = pet.FullHP;
-							pet.CurSP = pet.FullSP;
-							p.SendPetAllStats(pet);
-						}
-					}
-				}
+				int petCount = p.RestoreFullHpSpAndSync(true);
 				try
 				{
 					File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] OpenShop d1=7 inn rest -> full HP/SP restore (pets={1}) + 20,8\r\n", DateTime.Now.ToString("HH:mm:ss"), petCount));

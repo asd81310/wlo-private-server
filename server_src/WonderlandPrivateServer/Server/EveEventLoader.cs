@@ -22,10 +22,13 @@ namespace Server
 
 	public class EvBattleGroupEx : EvBattleGroup
 	{
-		// 4-byte battle flags bitmask from eve.Emg sec[8]
-		public const uint FlagNoFlee = 0x00000001u;
-		public const uint FlagMustLose = 0x00000002u;
-		public const uint FlagBoss = 0x00000004u;
+		// 4-byte battle flags from eve.Emg sec[8] (+34):
+		// byte0 (0x000000FF): battle category (1=normal/wild, 2=quest/event, 3=major boss/trial)
+		// byte1 (0x0000FF00): background/scene param
+		// byte3 (0xFF000000): special battle flags (0x01=NoFlee/arena)
+		public const uint FlagNoFlee = 0x01000000u;
+		public const uint FlagMustLose = 0x02000000u;
+		public const uint FlagBoss = 0x04000000u;
 
 		public List<EvBattleAlly> Allies = new List<EvBattleAlly>();
 
@@ -33,19 +36,39 @@ namespace Server
 
 		public byte TrailingByte;
 
+		public byte BattleCategory
+		{
+			get { return (byte)(Flags & 0xFFu); }
+		}
+
+		public static bool IsNoFleeFlags(uint flags)
+		{
+			return (flags & FlagNoFlee) != 0u;
+		}
+
+		public static bool IsMustLoseFlags(uint flags)
+		{
+			return (flags & FlagMustLose) != 0u;
+		}
+
+		public static bool IsBossFlags(uint flags)
+		{
+			return (flags & FlagBoss) != 0u || (flags & 0xFFu) == 3u;
+		}
+
 		public bool NoFlee
 		{
-			get { return (Flags & FlagNoFlee) != 0u; }
+			get { return IsNoFleeFlags(Flags); }
 		}
 
 		public bool MustLose
 		{
-			get { return (Flags & FlagMustLose) != 0u; }
+			get { return IsMustLoseFlags(Flags); }
 		}
 
 		public bool IsBossFlag
 		{
-			get { return (Flags & FlagBoss) != 0u; }
+			get { return IsBossFlags(Flags); }
 		}
 	}
 

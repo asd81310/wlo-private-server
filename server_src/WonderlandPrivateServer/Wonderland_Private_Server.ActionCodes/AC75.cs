@@ -483,6 +483,29 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		internal static bool RefundImOrLog(Player r, int amount, string context)
+		{
+			if (amount <= 0)
+			{
+				return true;
+			}
+			bool ok = AddIM(r, amount);
+			if (!ok)
+			{
+				try
+				{
+					uint cid = (r != null) ? r.CharID : 0u;
+					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"),
+						string.Format("[{0}] [CRITICAL] RefundImOrLog FAILED ctx={1} char={2} amount={3}\r\n",
+							DateTime.Now.ToString("HH:mm:ss"), context ?? "", cid, amount));
+				}
+				catch
+				{
+				}
+			}
+			return ok;
+		}
+
 		public static bool TryParsePlusUpgradeName(string name, out string baseName, out int curTier, out bool usedFullWidthPlus, out bool usedFullWidthDigits)
 		{
 			baseName = "";
@@ -610,6 +633,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 75, 6, 7));
 				return;
 			}
+			try
+			{
 			byte slot = p.Unpack8();
 			if (slot < 1 || slot > 50)
 			{
@@ -689,7 +714,14 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				else
 				{
-					added = r.Inv.AddItem(nextId, 1);
+					InvItem upgraded = new InvItem();
+					upgraded.CopyFrom(new PhxItemInfo { ItemID = nextId });
+					upgraded.Ammt = 1;
+					upgraded.Forge = savedForge;
+					upgraded.SocketID = savedSocket;
+					upgraded.BombID = savedBomb;
+					upgraded.SewID = savedSew;
+					added = r.Inv.AddItem(upgraded, 0, true);
 				}
 				if (added <= 0)
 				{
@@ -742,6 +774,19 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (Player.OnPlayerDirty != null && r.CharID > 0)
 			{
 				Player.OnPlayerDirty(r.CharID, r);
+			}
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_ac75_debug.log"),
+						string.Format("[{0}] MallUpgrade EX char={1} {2}\r\n", DateTime.Now.ToString("HH:mm:ss"), r.CharID, ex.Message));
+				}
+				catch
+				{
+				}
+				r.Send(Tools.FromFormat("bbb", 75, 6, 7));
 			}
 		}
 
@@ -968,7 +1013,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 				}
 				SendRawFailReceipts(r, rawRows);
-				SendBalance(r);
 				return;
 			}
 			try
@@ -1030,11 +1074,14 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				if (num > 0L)
 				{
-					AddIM(r, (int)num);
+					RefundImOrLog(r, (int)num, "AC75.Buy");
+				}
+				else
+				{
+					SendBalance(r);
 				}
 				SendMallNotice(r, "[商城] 背包空間不足，購買已取消並退還點數！");
 				Receipt(r, list, false);
-				SendBalance(r);
 				return;
 			}
 			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
@@ -1042,7 +1089,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				Game.Player.OnPlayerDirty(r.CharID, r);
 			}
 			Receipt(r, list, true);
-			SendBalance(r);
+			if (num <= 0L)
+			{
+				SendBalance(r);
+			}
 		}
 
 		private struct RawCartRow

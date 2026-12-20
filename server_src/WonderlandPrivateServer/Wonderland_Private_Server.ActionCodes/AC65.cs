@@ -273,13 +273,17 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendNotice(r, "[小屋] 二樓仍有家具，無法取消二樓擴建");
 						SendUnlock(r);
 					}
-					else if (consumedContract)
+					else
 					{
-						SendNotice(r, "[小屋] 消耗 空間契約，已開啟帳篷二樓擴建空間！");
-						if (Player.OnPlayerDirty != null && r.CharID > 0)
+						if (consumedContract)
 						{
-							Player.OnPlayerDirty(r.CharID, r);
+							SendNotice(r, "[小屋] 消耗 空間契約，已開啟帳篷二樓擴建空間！");
+							if (Player.OnPlayerDirty != null && r.CharID > 0)
+							{
+								Player.OnPlayerDirty(r.CharID, r);
+							}
 						}
+						SendUnlock(r);
 					}
 					break;
 				}

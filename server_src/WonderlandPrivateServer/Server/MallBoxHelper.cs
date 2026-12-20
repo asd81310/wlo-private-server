@@ -2603,11 +2603,40 @@ namespace Server
 					return true;
 				}
 				int rem = totalGrant;
+				int totalAdded = 0;
 				while (rem > 0)
 				{
 					byte chunk = (byte)Math.Min(50, rem);
-					r.Inv.AddItem(rewardId, chunk);
-					rem -= chunk;
+					int added = r.Inv.AddItem(rewardId, chunk);
+					if (added <= 0)
+					{
+						break;
+					}
+					totalAdded += added;
+					rem -= added;
+				}
+				if (totalAdded <= 0)
+				{
+					if (r.Inv.AddItem(removed, bagSlot, true) <= 0)
+					{
+						r.Inv.AddItem(removed, 0, true);
+					}
+					SendChatNotice(r, "[兌換] 背包空間不足，已退還兌換卡！");
+					return true;
+				}
+				if (rem > 0 && rewardQtyPerCard > 0)
+				{
+					int cardsRefund = rem / (int)rewardQtyPerCard;
+					if (cardsRefund > 0)
+					{
+						InvItem refundCard = new InvItem();
+						refundCard.CopyFrom(removed);
+						refundCard.Ammt = (byte)Math.Min((int)useQty, cardsRefund);
+						if (r.Inv.AddItem(refundCard, bagSlot, true) <= 0)
+						{
+							r.Inv.AddItem(refundCard, 0, true);
+						}
+					}
 				}
 				// S->C AC 23, 108, 3: cardItemId(2), useQty(1), rewardId(2), rewardQtyPerCard(1)
 				SendPacket donePkt = new SendPacket(17652);
@@ -3677,6 +3706,7 @@ namespace Server
 					r.SendPetAllStats(pet);
 				}
 				if (repairedPets.Count > 0) r.SavePetsNow();
+				if (repairedEquip > 0) SyncPlayerEquipState(r);
 				r.Send8_1(false);
 				SendChatNotice(r, string.Format("[道具] 使用 {0}，已修復主角裝備 {1} 件、夥伴裝備 {2} 件、載具 {3} 台！",
 					ResolveItemName(iid), repairedEquip, repairedPetEquip, repairedVehicle));
@@ -4889,11 +4919,20 @@ namespace Server
 					SendChatNotice(r, "[燈謎] 背包空間不足，無法領取燈謎獎品！");
 					return true;
 				}
-				if (r.Inv.RemoveItem(slot, 1, true) == null)
+				InvItem removedRiddle = r.Inv.RemoveItem(slot, 1, true);
+				if (removedRiddle == null)
 				{
 					return true;
 				}
-				r.Inv.AddItem(prizeId, 1);
+				if (r.Inv.AddItem(prizeId, 1) <= 0)
+				{
+					if (r.Inv.AddItem(removedRiddle, slot, true) <= 0)
+					{
+						r.Inv.AddItem(removedRiddle, 0, true);
+					}
+					SendChatNotice(r, "[燈謎] 背包空間不足，已退還燈謎籤！");
+					return true;
+				}
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				SendChatNotice(r, string.Format("[燈謎] 答對元宵燈謎！獲得節慶獎品：{0}！", ResolveItemName(prizeId)));
 				return true;

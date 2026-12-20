@@ -116,12 +116,12 @@ namespace Server
 			base.RemovePlayer(src);
 		}
 
-		public new void Broadcast(SendPacket pkt)
+		public override void Broadcast(SendPacket pkt)
 		{
-			Broadcast(pkt, "ALL");
+			base.Broadcast(pkt, "ALL");
 		}
 
-		public new void Broadcast(SendPacket pkt, string parameter, params object[] To)
+		public override void Broadcast(SendPacket pkt, string parameter, params object[] To)
 		{
 			if (pkt == null || string.IsNullOrEmpty(parameter))
 			{
@@ -306,13 +306,13 @@ namespace Server
 			}
 			if (warpData == null || warpData.DstMap == 0)
 			{
-				sender.Send(Tools.FromFormat("bb", 20, 8));
+				AbortTeleport(sender);
 				return false;
 			}
 			GameMap map = (cGlobal.gWorld != null) ? cGlobal.gWorld.GetMap(warpData.DstMap) : null;
 			if (map == null)
 			{
-				sender.Send(Tools.FromFormat("bb", 20, 8));
+				AbortTeleport(sender);
 				return false;
 			}
 			sender.Send(Tools.FromFormat("bb", 20, 7));

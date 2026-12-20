@@ -546,4 +546,68 @@ static partial class Phase4Tests
 			"TryExtractPacket extracted second frame and drained residual count to 0");
 	}
 
+
+	public static void T252_Party_DisbandClearAndThreeMemberWarpSync(Phase4Ctx c)
+	{
+		Console.WriteLine("[T252] Party 2-member disband clears both members via AC 13,4 & 3-member OnLeaderWarped syncs all members");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		uint cid3 = 9999994u;
+		Player p3 = null;
+		IMap prevMap1 = p1.CurMap;
+		IMap prevMap2 = p2.CurMap;
+		GenericMap mapA = new GenericMap(11016);
+		string msg;
+		try
+		{
+			p3 = CreateTestPlayer(cid3, "TestParty3", c.ItemDat);
+			c.Cdb.OnCharacterJoin(p3);
+			p1.CurMap = mapA;
+			p2.CurMap = mapA;
+			p3.CurMap = mapA;
+
+			// 252a. 2-person party disband sends AC 13,4 for BOTH departing and remaining member to both players
+			Assert(PartyManager.Invite(p1, p2, out msg) && PartyManager.AcceptInvite(p2, cid1, out msg), "T252a Formed 2-person party");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			Assert(PartyManager.Leave(p2), "T252a p2 left 2-person party (disband)");
+			List<byte[]> p1Disband = DrainOutgoingPackets(p1);
+			List<byte[]> p2Disband = DrainOutgoingPackets(p2);
+			bool p1GotLeave2 = p1Disband.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 13 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == cid2; });
+			bool p1GotLeave1 = p1Disband.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 13 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == cid1; });
+			bool p2GotLeave2 = p2Disband.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 13 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == cid2; });
+			bool p2GotLeave1 = p2Disband.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 13 && b[5] == 4 && BitConverter.ToUInt32(b, 6) == cid1; });
+			Assert(p1GotLeave2 && p1GotLeave1 && p2GotLeave2 && p2GotLeave1,
+				"T252a Disband sent AC 13,4 for both members to both leader p1 and leaver p2");
+
+			// 252b. 3-person party OnLeaderWarped sends AC 13,5 for ALL warped members to ALL warped members (p2 sees p3, p3 sees p2)
+			Assert(PartyManager.Invite(p1, p2, out msg) && PartyManager.AcceptInvite(p2, cid1, out msg), "T252b p2 joined party");
+			Assert(PartyManager.Invite(p1, p3, out msg) && PartyManager.AcceptInvite(p3, cid1, out msg), "T252b p3 joined party");
+			p1.PrevMap = new Game.Maps.WarpData { DstMap = 11016, DstX_Axis = 500, DstY_Axis = 500 };
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			DrainOutgoingPackets(p3);
+
+			PartyManager.OnLeaderWarped(p1, 12000, 600, 600);
+			List<byte[]> p2Warp = DrainOutgoingPackets(p2);
+			List<byte[]> p3Warp = DrainOutgoingPackets(p3);
+			bool p2SawP3 = p2Warp.Exists(delegate(byte[] b) { return b.Length >= 14 && b[4] == 13 && b[5] == 5 && BitConverter.ToUInt32(b, 6) == cid1 && BitConverter.ToUInt32(b, 10) == cid3; });
+			bool p3SawP2 = p3Warp.Exists(delegate(byte[] b) { return b.Length >= 14 && b[4] == 13 && b[5] == 5 && BitConverter.ToUInt32(b, 6) == cid1 && BitConverter.ToUInt32(b, 10) == cid2; });
+			Assert(p2SawP3 && p3SawP2, "T252b OnLeaderWarped synced member-to-member AC 13,5 between p2 and p3");
+		}
+		finally
+		{
+			PartyManager.OnPlayerDisconnect(cid1);
+			PartyManager.OnPlayerDisconnect(cid2);
+			PartyManager.OnPlayerDisconnect(cid3);
+			if (p3 != null) { try { c.Cdb.OnCharacterLeave(p3); } catch { } }
+			CleanupAll(c.Cdb, cid3);
+			p1.CurMap = prevMap1;
+			p2.CurMap = prevMap2;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
 }

@@ -1054,7 +1054,14 @@ static partial class Phase4Tests
 			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 7, 1 }));
 			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 1, 0 }));
 			p1.ProcessSocket(p1, makeAc23Pkt(12, new byte[] { 1, 51 }));
-			Assert(DrainOutgoingPackets(p1).Count == 0, "Null/truncated/OOB AC 23,11/12 emitted zero packets");
+			List<byte[]> oobPkts70 = DrainOutgoingPackets(p1);
+			bool allUnlock70 = true;
+			for (int i = 0; i < oobPkts70.Count; i++)
+			{
+				byte[] b = oobPkts70[i];
+				if (b == null || b.Length < 6 || b[4] != 23 || b[5] != 15) { allUnlock70 = false; break; }
+			}
+			Assert(allUnlock70, "Null/truncated/OOB AC 23,11/12 only emitted AC 23,15 unlock packets");
 			Assert(p1[1].ItemID == 10002 && p1.Inv[1].ItemID == 10003,
 				"Null/truncated/OOB AC 23,11/12 preserved worn and bag equips");
 
@@ -1399,8 +1406,15 @@ static partial class Phase4Tests
 			p1.Inv.ProcessSocket(makeAc23Pkt(15, new byte[] { 51, 1, 0 }));
 			p1.Inv.ProcessSocket(makeAc23Pkt(15, new byte[] { 255, 1, 0 }));
 
-			Assert(DrainOutgoingPackets(p1).Count == 0,
-				"All null/truncated/OOB AC 23,3/10/15 packets emitted zero outgoing packets");
+			List<byte[]> oobPkts74 = DrainOutgoingPackets(p1);
+			bool allUnlock74 = true;
+			for (int i = 0; i < oobPkts74.Count; i++)
+			{
+				byte[] b = oobPkts74[i];
+				if (b == null || b.Length < 6 || b[4] != 23 || b[5] != 15) { allUnlock74 = false; break; }
+			}
+			Assert(allUnlock74,
+				"All null/truncated/OOB AC 23,3/10/15 packets only emitted AC 23,15 unlock packets");
 			Assert(p1.Inv[1].ItemID == 41001 && p1.Inv[1].Ammt == 10,
 				"All null/truncated/OOB AC 23,3/10/15 packets left slot 1 intact");
 

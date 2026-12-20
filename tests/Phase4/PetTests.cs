@@ -1930,4 +1930,184 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T250_Pet_ActivePetSameMapBroadcastDismountGuardAndCapsuleResolve(Phase4Ctx c)
+	{
+		Console.WriteLine("[T250] Pet SendActivePet same-map broadcast, DismountPet guard, Capsule MountVehicle resolve & RestoreFullHpSpAndSync");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		IMap prevMap1 = p1.CurMap;
+		IMap prevMap2 = p2.CurMap;
+		GenericMap gm12000 = new GenericMap(12000);
+		Action<uint, List<PetData>> origPetsSaved = Player.OnPetsSaved;
+		Action<uint, Player> origPlayerDirty = Player.OnPlayerDirty;
+		Func<ushort, ushort> origResolveVeh = Player.ResolveVehicleIdFunc;
+		try
+		{
+			gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+			gm12000.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 540, DstY_Axis = 500 }, 0);
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			p1.DismountPet(false);
+			p1.DismountVehicle(false);
+
+			// 250a. SetActivePet broadcasts AC 15,1 to same-map observer p2, symmetric with SetActivePet(0) -> AC 19,7
+			PetData pet = PetHelper.CreateByNpcId(14162, 10);
+			Assert(p1.AddPet(pet, false), "T250a Added test pet 14162");
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			Assert(p1.SetActivePet(pet.Slot, true), "T250a SetActivePet succeeded");
+			List<byte[]> p1Act = DrainOutgoingPackets(p1);
+			List<byte[]> p2Act = DrainOutgoingPackets(p2);
+			bool p1Got19_1 = p1Act.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 19 && b[5] == 1 && BitConverter.ToUInt32(b, 6) == 14162u; });
+			bool p2Got15_1 = p2Act.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 15 && b[5] == 1 && BitConverter.ToUInt32(b, 6) == p1.CharID; });
+			Assert(p1Got19_1 && p2Got15_1, "T250a SetActivePet sent AC 19,1 to self and broadcast AC 15,1 to same-map observer p2");
+
+			Assert(p1.SetActivePet(0, true), "T250a SetActivePet(0) rest succeeded");
+			List<byte[]> p1Rest = DrainOutgoingPackets(p1);
+			List<byte[]> p2Rest = DrainOutgoingPackets(p2);
+			bool p1Got19_2 = p1Rest.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 19 && b[5] == 2; });
+			bool p2Got19_7 = p2Rest.Exists(delegate(byte[] b) { return b.Length >= 10 && b[4] == 19 && b[5] == 7 && BitConverter.ToUInt32(b, 6) == p1.CharID; });
+			Assert(p1Got19_2 && p2Got19_7, "T250a SetActivePet(0) sent AC 19,2 to self and broadcast AC 19,7 to same-map observer p2");
+
+			// 250b. DismountPet(true) when NOT mounted emits 0 packets
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			p1.DismountPet(true);
+			Assert(DrainOutgoingPackets(p1).Count == 0 && DrainOutgoingPackets(p2).Count == 0,
+				"T250b DismountPet(true) while not mounted emitted zero redundant packets");
+
+			// 250c. MountVehicle with raw capsule ItemID 48061 resolves ActiveVehicleId to 48044 and broadcasts resolved ID
+			TrafficDatLoader.Load(global::System.IO.Path.Combine(SrvDir, "Data", "TrafficSetting.txt"));
+			Player.ResolveVehicleIdFunc = TrafficDatLoader.ResolveVehicleId;
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			PhxItemInfo capInfo = c.ItemDat.GetItemByID(48061);
+			if (capInfo == null) { capInfo = new PhxItemInfo(); capInfo.ItemID = 48061; }
+			InvItem capItem = new InvItem();
+			capItem.CopyFrom(capInfo);
+			capItem.Ammt = 1;
+			p1.Inv.AddItem(capItem, 5, false);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			Assert(p1.MountVehicle(48061, true, 5), "T250c MountVehicle(48061, true, 5) succeeded");
+			Assert(p1.ActiveVehicleId == 48044 && p1.ActiveVehicleItemId == 48061,
+				"T250c Resolved ActiveVehicleId=48044 while preserving ActiveVehicleItemId=48061");
+			List<byte[]> p1Veh = DrainOutgoingPackets(p1);
+			List<byte[]> p2Veh = DrainOutgoingPackets(p2);
+			bool p1Got15_10 = p1Veh.Exists(delegate(byte[] b) { return b.Length >= 13 && b[4] == 15 && b[5] == 10 && BitConverter.ToUInt16(b, 11) == 48044; });
+			bool p2Got15_10 = p2Veh.Exists(delegate(byte[] b) { return b.Length >= 13 && b[4] == 15 && b[5] == 10 && BitConverter.ToUInt16(b, 11) == 48044; });
+			Assert(p1Got15_10 && p2Got15_10, "T250c Both self and same-map observer received AC 15,10 with resolved vehicleId=48044");
+			p1.DismountVehicle(false);
+
+			// 250d. RestoreFullHpSpAndSync persists pets and marks player dirty
+			int petSaveCount = 0;
+			int playerDirtyCount = 0;
+			Player.OnPetsSaved = delegate(uint cid, List<PetData> list) { if (cid == p1.CharID) petSaveCount++; };
+			Player.OnPlayerDirty = delegate(uint cid, Player pl) { if (cid == p1.CharID) playerDirtyCount++; };
+			pet.CurHP = 1;
+			pet.CurSP = 1;
+			DrainOutgoingPackets(p1);
+			int healed = p1.RestoreFullHpSpAndSync(true);
+			List<byte[]> healPkts = DrainOutgoingPackets(p1);
+			bool got8_1 = healPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 1; });
+			bool got8_2 = healPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 8 && b[5] == 2; });
+			Assert(healed == 1 && pet.CurHP == pet.FullHP && pet.CurSP == pet.FullSP && got8_1 && got8_2 && petSaveCount == 1 && playerDirtyCount == 1,
+				"T250d RestoreFullHpSpAndSync restored HP/SP, sent AC 8,1 + AC 8,2, and triggered OnPetsSaved + OnPlayerDirty");
+		}
+		finally
+		{
+			Player.OnPetsSaved = origPetsSaved;
+			Player.OnPlayerDirty = origPlayerDirty;
+			Player.ResolveVehicleIdFunc = origResolveVeh;
+			p1.DismountVehicle(false);
+			p1.DismountPet(false);
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			gm12000.RemovePlayer(p1);
+			gm12000.RemovePlayer(p2);
+			p1.CurMap = prevMap1;
+			p2.CurMap = prevMap2;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T254_Pet_EquipStatSymmetryWithPlayer_ChaosAndLimitStone(Phase4Ctx c)
+	{
+		Console.WriteLine("[T254] Player vs. Pet Equipment Stat Symmetry (Forge +200 + Socket + Chaos/Limit Magic Stone)");
+		// Single-stat MAT item (+35), Forge=200 (+400), Socket=61044 (+60), Limit Magic Stone BombID=32 (+192) -> +687 total
+		PhxItemInfo bluebird = new PhxItemInfo();
+		bluebird.ItemID = 21999;
+		bluebird.StatusType = new ushort[] { 215 };
+		bluebird.StatusUp = new int[] { 135 }; // +35 MAT
+
+		Equip eqSingle = new Equip();
+		eqSingle.CopyFrom(bluebird);
+		eqSingle.Forge = 200;
+		eqSingle.SocketID = 61044;
+		eqSingle.BombID = 32;
+
+		PetData pet = new PetData();
+		pet.Level = 57;
+		pet.SetEquip(2, 21999, 0, 200, 32, 61044, 0);
+		Func<ushort, PhxItemInfo> prevResolver = Item.ItemResolver;
+		Func<ushort, byte> prevSpResolver = Item.SpecialStatusResolver;
+		try
+		{
+			PhxItemInfo jewel = c.ItemDat.GetItemByID(61044);
+			Assert(jewel != null, "T254a Loaded socket diamond 61044 from Item.dat");
+			int jewelBonus = Equip.ComputeSocketStatBonus(bluebird, 61044, 215, delegate(ushort id) { return c.ItemDat.GetItemByID(id); });
+			int expectedMat = 35 + 400 + jewelBonus + 192;
+
+			Assert(eqSingle.MAT == expectedMat, "T254a Player Equip.MAT == " + expectedMat + " (got " + eqSingle.MAT + ")");
+
+			// Verify via Equip.ComputeStatBonus directly with PetData-style delegate
+			Func<ushort, PhxItemInfo> petRes = delegate(ushort id) { return (id == 21999) ? bluebird : c.ItemDat.GetItemByID(id); };
+			Func<ushort, byte> spRes = delegate(ushort id) { return c.ItemDat.GetSpecialStatus(id); };
+			int petMat = Equip.ComputeStatBonus(bluebird, 21999, 200, 32, 61044, 1, 215, petRes, spRes);
+			Assert(petMat == eqSingle.MAT, "T254a Pet ComputeStatBonus MAT matches Player Equip.MAT (" + petMat + " == " + eqSingle.MAT + ")");
+
+			// Verify real Item.dat equipment with BombID=32 through PetData.RecalcEquipBonuses matches Equip exactly
+			PhxItemInfo realBody = c.ItemDat.GetItemByID(21001);
+			if (realBody == null || realBody.StatusType == null) realBody = c.ItemDat.GetItemByID(10002);
+			Assert(realBody != null, "T254b Loaded real Item.dat equipment for RecalcEquipBonuses check");
+			Equip realEq = new Equip();
+			realEq.CopyFrom(realBody);
+			realEq.Forge = 200;
+			realEq.SocketID = 61044;
+			realEq.BombID = 32;
+
+			PetData realPet = new PetData();
+			realPet.Level = 57;
+			realPet.SetEquip(2, realBody.ItemID, 0, 200, 32, 61044, 0);
+			realPet.RecalcEquipBonuses(c.ItemDat);
+			Assert(realPet.EquipMaxHP == realEq.HP
+				&& realPet.EquipMaxSP == realEq.SP
+				&& realPet.EquipAtk == realEq.ATK
+				&& realPet.EquipDef == realEq.DEF
+				&& realPet.EquipMatk == realEq.MAT
+				&& realPet.EquipMdef == realEq.MDF
+				&& realPet.EquipSpd == realEq.SPD,
+				"T254b PetData.RecalcEquipBonuses matches Player Equip across all 7 stats (BombID=32, Forge=200, Socket=61044)");
+
+			// Dual-stat split check: ATK+SPD with BombID=16 (+96 -> +48/+48)
+			PhxItemInfo dual = new PhxItemInfo();
+			dual.ItemID = 21998;
+			dual.StatusType = new ushort[] { 210, 214 };
+			dual.StatusUp = new int[] { 120, 110 };
+			Equip dualEq = new Equip();
+			dualEq.CopyFrom(dual);
+			dualEq.BombID = 16;
+			int dualPetAtk = Equip.ComputeStatBonus(dual, 21998, 0, 16, 0, 1, 210, petRes, spRes);
+			int dualPetSpd = Equip.ComputeStatBonus(dual, 21998, 0, 16, 0, 1, 214, petRes, spRes);
+			Assert(dualEq.ATK == 68 && dualEq.SPD == 58 && dualPetAtk == dualEq.ATK && dualPetSpd == dualEq.SPD,
+				"T254c Dual-stat BombID=16 (+96 -> +48/+48) identical on Player and Pet (atk=" + dualPetAtk + ", spd=" + dualPetSpd + ")");
+		}
+		finally
+		{
+			Item.ItemResolver = prevResolver;
+			Item.SpecialStatusResolver = prevSpResolver;
+		}
+	}
 }

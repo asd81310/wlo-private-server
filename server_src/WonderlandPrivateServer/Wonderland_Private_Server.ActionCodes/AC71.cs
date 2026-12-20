@@ -249,6 +249,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			public byte PairMatches;
 			public byte FirstOfPairIcon;
 			public byte PayMode;
+			public ushort SpentTokenItemId;
 		}
 
 		private static readonly ConcurrentDictionary<uint, FlipCardSession> _flipSessions = new ConcurrentDictionary<uint, FlipCardSession>();
@@ -501,45 +502,53 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 
-			switch (sub)
+			try
 			{
-			case 6:
-			case 22:
-				HandleGacha(r, sub, payMode);
-				return;
-			case 7:
-				HandleClaw(r, payMode);
-				return;
-			case 8:
-				HandleSlotMachine(r, 8, payMode, Slot1Prizes);
-				return;
-			case 9:
-				HandleBoxing(r, payMode);
-				return;
-			case 10:
-				HandleSlotMachine(r, 10, payMode, Slot2Prizes);
-				return;
-			case 11:
-				HandleMarioMachine(r, 11, payMode, Mario1Prizes);
-				return;
-			case 12:
-				HandleMarioMachine(r, 12, payMode, Mario2Prizes);
-				return;
-			case 14:
-				HandleMarioMachine(r, 14, payMode, Mario3Prizes);
-				return;
-			case 16:
-				HandleFlipCardStart(r, payMode);
-				return;
-			case 19:
-				HandleSlotMachine(r, 19, payMode, Slot19Prizes);
-				return;
-			case 20:
-				HandlePoke(r, payMode);
-				return;
-			case 21:
-				HandleWheel21(r, payMode);
-				return;
+				switch (sub)
+				{
+				case 6:
+				case 22:
+					HandleGacha(r, sub, payMode);
+					return;
+				case 7:
+					HandleClaw(r, payMode);
+					return;
+				case 8:
+					HandleSlotMachine(r, 8, payMode, Slot1Prizes);
+					return;
+				case 9:
+					HandleBoxing(r, payMode);
+					return;
+				case 10:
+					HandleSlotMachine(r, 10, payMode, Slot2Prizes);
+					return;
+				case 11:
+					HandleMarioMachine(r, 11, payMode, Mario1Prizes);
+					return;
+				case 12:
+					HandleMarioMachine(r, 12, payMode, Mario2Prizes);
+					return;
+				case 14:
+					HandleMarioMachine(r, 14, payMode, Mario3Prizes);
+					return;
+				case 16:
+					HandleFlipCardStart(r, payMode);
+					return;
+				case 19:
+					HandleSlotMachine(r, 19, payMode, Slot19Prizes);
+					return;
+				case 20:
+					HandlePoke(r, payMode);
+					return;
+				case 21:
+					HandleWheel21(r, payMode);
+					return;
+				}
+			}
+			catch (Exception ex)
+			{
+				LogDebug(string.Format("AC71 [EX] char={0} sub={1} err={2}", r.CharID, sub, ex.Message));
+				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 			}
 		}
 
@@ -558,6 +567,13 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		private static bool TryPay(Player r, byte payMode, int imCost, byte tokenCost)
 		{
+			ushort spentTokenId;
+			return TryPay(r, payMode, imCost, tokenCost, out spentTokenId);
+		}
+
+		private static bool TryPay(Player r, byte payMode, int imCost, byte tokenCost, out ushort spentTokenId)
+		{
+			spentTokenId = PlaygroundTokenItemId;
 			if (r == null || r.Inv == null || imCost < 0)
 			{
 				return false;
@@ -606,6 +622,10 @@ namespace Wonderland_Private_Server.ActionCodes
 					}
 					return false;
 				}
+				if (removedTokens.Count > 0)
+				{
+					spentTokenId = removedTokens[0].Key;
+				}
 				return true;
 			}
 			if (payMode == 1)
@@ -618,14 +638,20 @@ namespace Wonderland_Private_Server.ActionCodes
 
 		public static void RefundPayment(Player r, byte payMode, int imCost, byte tokenCost)
 		{
+			RefundPayment(r, payMode, imCost, tokenCost, PlaygroundTokenItemId);
+		}
+
+		public static void RefundPayment(Player r, byte payMode, int imCost, byte tokenCost, ushort tokenItemId)
+		{
 			if (r == null) return;
 			if (payMode == 1 && imCost > 0)
 			{
-				AC75.AddIM(r, imCost); // Emits S->C AC 75, 3 and 75, 9
+				AC75.RefundImOrLog(r, imCost, "AC71.RefundPayment"); // Emits S->C AC 75, 3 and 75, 9
 			}
 			else if (payMode == 2 && tokenCost > 0 && r.Inv != null)
 			{
-				r.Inv.AddItem(PlaygroundTokenItemId, tokenCost);
+				ushort refundTok = IsPlaygroundTokenItem(tokenItemId) ? tokenItemId : PlaygroundTokenItemId;
+				r.Inv.AddItem(refundTok, tokenCost);
 			}
 		}
 
@@ -704,7 +730,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
-			if (!TryPay(r, payMode, GachaImCost, StandardTokenCost))
+			ushort spentTokenId;
+			if (!TryPay(r, payMode, GachaImCost, StandardTokenCost, out spentTokenId))
 			{
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
@@ -712,7 +739,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			int added = TryAddPrizeItem(r, itemId);
 			if (added <= 0)
 			{
-				RefundPayment(r, payMode, GachaImCost, StandardTokenCost);
+				RefundPayment(r, payMode, GachaImCost, StandardTokenCost, spentTokenId);
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
@@ -747,7 +774,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
-			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			ushort spentTokenId;
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost, out spentTokenId))
 			{
 				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
@@ -756,7 +784,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			int added = TryAddPrizeItem(r, itemId);
 			if (added <= 0)
 			{
-				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost, spentTokenId);
 				r.Send(Tools.FromFormat("bbb", 71, sub, 2));
 				return;
 			}
@@ -797,7 +825,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, sub, (byte)5));
 				return;
 			}
-			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			ushort spentTokenId;
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost, out spentTokenId))
 			{
 				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
 				r.Send(Tools.FromFormat("bbb", 71, sub, (byte)2));
@@ -806,7 +835,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			int added = TryAddPrizeItem(r, itemId);
 			if (added <= 0)
 			{
-				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost, spentTokenId);
 				r.Send(Tools.FromFormat("bbb", 71, sub, (byte)5));
 				return;
 			}
@@ -843,7 +872,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 21, 2));
 				return;
 			}
-			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			ushort spentTokenId;
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost, out spentTokenId))
 			{
 				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
 				r.Send(Tools.FromFormat("bbb", 71, 21, 2));
@@ -852,7 +882,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			int added = TryAddPrizeItem(r, itemId);
 			if (added <= 0)
 			{
-				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost, spentTokenId);
 				r.Send(Tools.FromFormat("bbb", 71, 21, 2));
 				return;
 			}
@@ -902,7 +932,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 7, 2));
 				return;
 			}
-			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			ushort spentTokenId;
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost, out spentTokenId))
 			{
 				r.Send(Tools.FromFormat("bbb", 71, 7, 2));
 				return;
@@ -910,7 +941,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			int added = TryAddPrizeItem(r, itemId);
 			if (added <= 0)
 			{
-				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost, spentTokenId);
 				r.Send(Tools.FromFormat("bbb", 71, 7, 2));
 				return;
 			}
@@ -940,7 +971,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 9, 2));
 				return;
 			}
-			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			ushort spentTokenId;
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost, out spentTokenId))
 			{
 				r.Send(Tools.FromFormat("bbb", 71, 9, 2));
 				return;
@@ -948,7 +980,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			int added = TryAddPrizeItem(r, itemId);
 			if (added <= 0)
 			{
-				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost, spentTokenId);
 				r.Send(Tools.FromFormat("bbb", 71, 9, 2));
 				return;
 			}
@@ -987,7 +1019,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 16, 2));
 				return;
 			}
-			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			ushort spentTokenId;
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost, out spentTokenId))
 			{
 				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
 				r.Send(Tools.FromFormat("bbb", 71, 16, 2));
@@ -1012,6 +1045,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			session.PairMatches = 0;
 			session.FirstOfPairIcon = 0;
 			session.PayMode = payMode;
+			session.SpentTokenItemId = spentTokenId;
 			_flipSessions[r.CharID] = session;
 
 			if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
@@ -1108,6 +1142,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				byte flipCount = 0;
 				byte finalPairs = 0;
 				byte payMode = 0;
+				ushort spentTokenId = PlaygroundTokenItemId;
 				bool finished = false;
 				bool rejected = false;
 				byte[] boardSnapshot = null;
@@ -1163,6 +1198,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					{
 						finalPairs = session.PairMatches;
 						payMode = session.PayMode;
+						spentTokenId = session.SpentTokenItemId;
 						boardSnapshot = new byte[8];
 						for (int i = 0; i < 8; i++)
 						{
@@ -1183,26 +1219,26 @@ namespace Wonderland_Private_Server.ActionCodes
 				if (finished)
 				{
 					ClearFlipCardSession(r.CharID);
-					// 1. Reveal full 8-card board: S->C 57, 9, 4, cards[1..8] (11 bytes payload)
-					r.Send(Tools.FromFormat("bbbbbbbbbbb", 57, 9, 4,
-						boardSnapshot[0], boardSnapshot[1], boardSnapshot[2], boardSnapshot[3],
-						boardSnapshot[4], boardSnapshot[5], boardSnapshot[6], boardSnapshot[7]));
-
-					// 2. Grant pair-tier prize & emit RE_00559de4: S->C 71, 16, 4, itemId(uint32 LE), qty(1)
+					// Grant prize BEFORE revealing full board so a full-bag failure refunds cleanly without partial reveal
 					ushort itemId = PickFlipCardPrize(finalPairs);
 					int added = TryAddPrizeItem(r, itemId);
 					if (added <= 0)
 					{
-						RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+						RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost, spentTokenId);
 						r.Send(Tools.FromFormat("bbb", 71, 16, 2));
 						return;
 					}
+					// 1. Reveal full 8-card board: S->C 57, 9, 4, cards[1..8] (11 bytes payload)
+					r.Send(Tools.FromFormat("bbbbbbbbbbb", 57, 9, 4,
+						boardSnapshot[0], boardSnapshot[1], boardSnapshot[2], boardSnapshot[3],
+						boardSnapshot[4], boardSnapshot[5], boardSnapshot[6], boardSnapshot[7]));
 					if (Game.Player.OnPlayerDirty != null && r.CharID > 0)
 					{
 						Game.Player.OnPlayerDirty(r.CharID, r);
 					}
 					LogDebug(string.Format("AC71 [AWARD] char={0} sub=16 pairs={1} itemId={2} qty=1",
 						r.CharID, finalPairs, itemId));
+					// 2. Emit RE_00559de4: S->C 71, 16, 4, itemId(uint32 LE), qty(1)
 					r.Send(Tools.FromFormat("bbbDb", 71, 16, 4, (uint)itemId, (byte)1));
 				}
 				return;
@@ -1230,7 +1266,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bbb", 71, 20, 2));
 				return;
 			}
-			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost))
+			ushort spentTokenId;
+			if (!TryPay(r, payMode, StandardMachineImCost, StandardTokenCost, out spentTokenId))
 			{
 				if (payMode == 1 && r.UserAcc != null) AC75.SendBalance(r);
 				r.Send(Tools.FromFormat("bbb", 71, 20, 2));
@@ -1239,7 +1276,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			int added = TryAddPrizeItem(r, itemId);
 			if (added <= 0)
 			{
-				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost);
+				RefundPayment(r, payMode, StandardMachineImCost, StandardTokenCost, spentTokenId);
 				r.Send(Tools.FromFormat("bbb", 71, 20, 2));
 				return;
 			}

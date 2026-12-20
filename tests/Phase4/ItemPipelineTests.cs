@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
+using DataBase;
 using DataFiles;
 using Game;
 using Game.Code;
@@ -667,5 +668,289 @@ static partial class Phase4Tests
 		Assert(CountUnlock23_15(outTrunc) == 1, "T232b Truncated AC 23,111 emitted exactly 1 AC 23,15");
 
 		Console.WriteLine("  [PASS] T232_AC23_111_SafeGuardUnlock");
+	}
+
+	public static void T240_InventoryEquipMallBox_PacketSyncAudit(Phase4Ctx c)
+	{
+		Console.WriteLine("[T240] Inventory/EquipManager/MallBoxHelper Packet Sync & Boundary Audit");
+		Player p1 = c.P1;
+		ClearBag(p1);
+		for (byte e = 1; e <= 6; e++) p1[e].Clear();
+
+		// (a) Inventory.SendSlotRefresh preserves mounted vehicle AND original slot index
+		{
+			PhxItemInfo vehInfo = new PhxItemInfo();
+			vehInfo.ItemID = 42001;
+			vehInfo.cellwidth = 1;
+			vehInfo.cellheight = 1;
+			p1.Inv[5].CopyFrom(vehInfo);
+			p1.Inv[5].Ammt = 1;
+			p1.Inv[5].Forge = 3;
+			PropertyInfo piVehId = typeof(Player).GetProperty("ActiveVehicleId");
+			PropertyInfo piVehItemId = typeof(Player).GetProperty("ActiveVehicleItemId");
+			piVehId.SetValue(p1, (ushort)42001, null);
+			piVehItemId.SetValue(p1, (ushort)42001, null);
+			DrainOutgoingPackets(p1);
+			p1.Inv.SendSlotRefresh(5);
+			Assert(p1.ActiveVehicleId == 42001 && p1.ActiveVehicleItemId == 42001,
+				"T240a SendSlotRefresh preserved mounted vehicle state");
+			Assert(p1.Inv[5].ItemID == 42001 && p1.Inv[5].Forge == 3,
+				"T240a SendSlotRefresh kept item in original slot 5 (slot5=" + p1.Inv[5].ItemID + ")");
+			piVehId.SetValue(p1, (ushort)0, null);
+			piVehItemId.SetValue(p1, (ushort)0, null);
+			p1.Inv[5].Clear();
+		}
+
+		// (b) Inventory.PackItemTail26 encodes enhanceable saddle Forge in tail[22] vs normal equip in tail[18]
+		{
+			byte[] saddleTail = Inventory.PackItemTail26(25535, 0, 0, 9, 0, 0);
+			Assert(saddleTail.Length == 26 && saddleTail[22] == 9 && saddleTail[18] == 0,
+				"T240b PackItemTail26 saddle 25535 placed Forge=9 at tail[22]");
+			byte[] normalTail = Inventory.PackItemTail26(10002, 0, 61044, 7, 2, 10005);
+			Assert(normalTail.Length == 26 && normalTail[18] == 7 && normalTail[22] == 0 && normalTail[19] == 2
+				&& BitConverter.ToUInt16(normalTail, 8) == 61044 && BitConverter.ToUInt16(normalTail, 20) == 10005,
+				"T240b PackItemTail26 normal equip packed SocketID/Forge/BombID/SewID");
+		}
+
+		// (c) Inventory.ProcessSocket (case 3/15) & EquipManager.ProcessSocket (case 11/12) boundary AC 23,15 unlock
+		{
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(new RecievePacket(new byte[] { 244, 68, 2, 0, 23, 15 }));
+			Assert(CountUnlock23_15(DrainOutgoingPackets(p1)) == 1, "T240c Inventory case 15 truncated emitted AC 23,15");
+
+			DrainOutgoingPackets(p1);
+			p1.Inv.ProcessSocket(new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 3, 0 }));
+			Assert(CountUnlock23_15(DrainOutgoingPackets(p1)) == 1, "T240c Inventory case 3 slot=0 emitted AC 23,15");
+
+			DrainOutgoingPackets(p1);
+			p1.ProcessSocket(p1, new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 11, 0 }));
+			Assert(CountUnlock23_15(DrainOutgoingPackets(p1)) == 1, "T240c EquipManager case 11 slot=0 emitted AC 23,15");
+
+			DrainOutgoingPackets(p1);
+			p1.ProcessSocket(p1, new RecievePacket(new byte[] { 244, 68, 3, 0, 23, 12, 9 }));
+			Assert(CountUnlock23_15(DrainOutgoingPackets(p1)) == 1, "T240c EquipManager case 12 oob slot emitted AC 23,15");
+		}
+
+		// (d) EquipManager LoadStats CurSP > 65535, TakeGold decrement-before-send, SetBaseStat HP/SP clamp
+		{
+			List<long[]> st = new List<long[]>();
+			st.Add(new long[] { 26L, 70000L });
+			p1.LoadStats(st);
+			Assert(p1.CurSP == 70000, "T240d LoadStats preserved CurSP=70000 without ushort truncation (got " + p1.CurSP + ")");
+
+			p1.SetGold(500);
+			DrainOutgoingPackets(p1);
+			Assert(p1.TakeGold(120) && p1.Gold == 380, "T240d TakeGold(120) decremented Gold to 380");
+			List<byte[]> goldPkts = DrainOutgoingPackets(p1);
+			bool sawGold120 = false;
+			for (int i = 0; i < goldPkts.Count; i++)
+			{
+				byte[] b = goldPkts[i];
+				if (b != null && b.Length >= 10 && b[4] == 26 && b[5] == 2 && BitConverter.ToUInt32(b, 6) == 120u) sawGold120 = true;
+			}
+			Assert(sawGold120, "T240d TakeGold emitted AC 26,2 with deducted amount=120");
+
+			int oldCon = p1.Con;
+			p1.SetBaseStat((byte)29, (ushort)50);
+			p1.FillHP();
+			p1.SetBaseStat((byte)29, (ushort)1);
+			Assert(p1.CurHP <= p1.FullHP, "T240d SetBaseStat(Con) clamped CurHP <= FullHP");
+			p1.SetBaseStat((byte)29, (ushort)oldCon);
+			p1.FillHP();
+		}
+
+		// (e) MallBoxHelper 34105 repair equipped item emits AC 23,11 + AC 8,1; 34083 full bag restores ticket
+		{
+			ClearBag(p1);
+			Item eq = new Item(c.ItemDat.GetItemByID(10002));
+			eq.Damage = 50;
+			p1.Wear(3, eq);
+			Assert(p1.Inv.AddItem(34105, 1) > 0, "T240e Added 34105 repair kit");
+			byte repSlot = 0;
+			Assert(p1.Inv.ContainsItem(34105, out repSlot), "T240e Found 34105 at slot " + repSlot);
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryOpenBox(p1, repSlot, 34105), "T240e 34105 repair succeeded");
+			Assert(p1[3].Damage == 0, "T240e Equipped 10002 Damage reset to 0");
+			List<byte[]> repPkts = DrainOutgoingPackets(p1);
+			bool saw23_11 = false, saw8_1 = false;
+			for (int i = 0; i < repPkts.Count; i++)
+			{
+				byte[] b = repPkts[i];
+				if (b != null && b.Length >= 6 && b[4] == 23 && b[5] == 11) saw23_11 = true;
+				if (b != null && b.Length >= 6 && b[4] == 8 && b[5] == 1) saw8_1 = true;
+			}
+			Assert(saw23_11 && saw8_1, "T240e 34105 equipped repair synced both AC 23,11 and AC 8,1");
+			p1[3].Clear();
+
+			// 34083 full bag rollback (stack of 2 so removing 1 does not free a slot)
+			ClearBag(p1);
+			PhxItemInfo filler = new PhxItemInfo();
+			filler.ItemID = 10002;
+			filler.cellwidth = 1;
+			filler.cellheight = 1;
+			for (byte s = 2; s <= 50; s++)
+			{
+				p1.Inv[s].CopyFrom(filler);
+				p1.Inv[s].Ammt = 1;
+			}
+			PhxItemInfo riddleInfo = c.ItemDat.GetItemByID(34083) ?? new PhxItemInfo { ItemID = 34083, cellwidth = 1, cellheight = 1 };
+			p1.Inv[1].CopyFrom(riddleInfo);
+			p1.Inv[1].Ammt = 2;
+			DrainOutgoingPackets(p1);
+			MallBoxHelper.TryOpenBox(p1, 1, 34083);
+			Assert(CountItem(p1, 34083) == 2, "T240e 34083 full-bag failure rolled back ticket (count=" + CountItem(p1, 34083) + ")");
+			ClearBag(p1);
+		}
+
+		Console.WriteLine("  [PASS] T240_InventoryEquipMallBox_PacketSyncAudit");
+	}
+
+	public static void T241_PlaygroundMallStore_EconomySyncAudit(Phase4Ctx c)
+	{
+		Console.WriteLine("[T241] AC71/AC75/AC80 Economy & Packet Sync Audit");
+		Player p1 = c.P1;
+		ClearBag(p1);
+
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+		fiUdb.SetValue(null, udb);
+		try
+		{
+			uint testUid = 0u;
+			string[] udOut = null;
+			Assert(udb.GetUserData("phase4_t241_test", "pw", out testUid, out udOut) && testUid > 0u, "T241 created test user");
+			Assert(udb.UpdateUser(testUid, null, 500), "T241 set IM=500");
+			User ua = new User();
+			ua.DataBaseID = testUid;
+			ua.UserName = "phase4_t241_test";
+			ua.IM = 500;
+			fiUa.SetValue(p1, ua);
+			p1.Slot = 1;
+
+			// (a) AC71.RefundPayment exact token item ID (34008 / 34157)
+			ClearBag(p1);
+			AC71.RefundPayment(p1, 2, 0, 1, AC71.JoyTokenItemId);
+			Assert(CountItem(p1, AC71.JoyTokenItemId) == 1 && CountItem(p1, AC71.PlaygroundTokenItemId) == 0,
+				"T241a RefundPayment refunded exact token 34008 instead of 34007");
+			AC71.RefundPayment(p1, 2, 0, 1, AC71.ArcadeTokenItemId);
+			Assert(CountItem(p1, AC71.ArcadeTokenItemId) == 1,
+				"T241a RefundPayment refunded exact token 34157");
+
+			MethodInfo miClearFlip = typeof(AC71).GetMethod("ClearFlipCardSession", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			MethodInfo miHasFlip = typeof(AC71).GetMethod("HasActiveFlipCardSession", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			MethodInfo miFlipAct = typeof(AC71).GetMethod("HandleFlipCardAction", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			MethodInfo miRefundIm = typeof(AC75).GetMethod("RefundImOrLog", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+
+			// (b) AC71 FlipCard full-bag finish must NOT emit 57,9,4 before AddItem check
+			ClearBag(p1);
+			p1.Inv.AddItem(AC71.PlaygroundTokenItemId, 1);
+			miClearFlip.Invoke(null, new object[] { p1.CharID });
+			AC71 ac71 = new AC71();
+			DrainOutgoingPackets(p1);
+			RecievePacket startFlip = MakeClientPacket(new byte[] { 71, 16, 2 });
+			startFlip.Unpack8();
+			ac71.ProcessPkt(p1, startFlip);
+			Assert((bool)miHasFlip.Invoke(null, new object[] { p1.CharID }), "T241b FlipCard session started");
+			// Fill all 50 bag slots with non-stackable 10002 so prize AddItem fails
+			PhxItemInfo eqFiller = c.ItemDat.GetItemByID(10002) ?? new PhxItemInfo { ItemID = 10002, cellwidth = 1, cellheight = 1 };
+			for (byte s = 1; s <= 50; s++)
+			{
+				p1.Inv[s].CopyFrom(eqFiller);
+				p1.Inv[s].Ammt = 1;
+			}
+			DrainOutgoingPackets(p1);
+			// Flip 4 cards (1,2,3,4 or matching pair on 1,2) until session finishes
+			for (byte ci = 1; ci <= 8 && (bool)miHasFlip.Invoke(null, new object[] { p1.CharID }); ci++)
+			{
+				miFlipAct.Invoke(null, new object[] { p1, (byte)3, ci, true });
+			}
+			List<byte[]> flipPkts = DrainOutgoingPackets(p1);
+			bool saw57_9_4 = false, saw71_16_2 = false;
+			for (int i = 0; i < flipPkts.Count; i++)
+			{
+				byte[] b = flipPkts[i];
+				if (b != null && b.Length >= 7 && b[4] == 57 && b[5] == 9 && b[6] == 4) saw57_9_4 = true;
+				if (b != null && b.Length >= 7 && b[4] == 71 && b[5] == 16 && b[6] == 2) saw71_16_2 = true;
+			}
+			Assert(!saw57_9_4 && saw71_16_2, "T241b FlipCard full-bag finish emitted 71,16,2 without premature 57,9,4 reveal");
+			Assert(p1.UserAcc.IM == 500, "T241b FlipCard full-bag finish refunded IM back to 500 (got " + p1.UserAcc.IM + ")");
+			ClearBag(p1);
+
+			// (c) AC75.Buy emits single 75,3 / 75,9 balance pair (no duplicate SendBalance) & RefundImOrLog safety
+			AC75 ac75 = new AC75();
+			List<MallCatalogEntry> catalog = AC75.GetMallCatalogSnapshot();
+			MallCatalogEntry firstItem = (catalog != null && catalog.Count > 0) ? catalog[0] : null;
+			if (firstItem != null && firstItem.Cost > 0 && firstItem.Cost <= p1.UserAcc.IM)
+			{
+				DrainOutgoingPackets(p1);
+				SendPacket rawBuy = new SendPacket(17652);
+				rawBuy.Pack8(75);
+				rawBuy.Pack8(1);
+				rawBuy.Pack8(1);
+				rawBuy.Pack16(firstItem.ItemID);
+				rawBuy.Pack8(firstItem.Category);
+				rawBuy.Pack8(1);
+				rawBuy.Pack16(firstItem.Order);
+				RecievePacket buyPkt = new RecievePacket(rawBuy.Buffer);
+				buyPkt.Unpack8();
+				ac75.ProcessPkt(p1, buyPkt);
+				List<byte[]> buyOut = DrainOutgoingPackets(p1);
+				int cnt75_3 = 0, cnt75_9 = 0;
+				for (int i = 0; i < buyOut.Count; i++)
+				{
+					byte[] b = buyOut[i];
+					if (b != null && b.Length >= 6 && b[4] == 75 && b[5] == 3) cnt75_3++;
+					if (b != null && b.Length >= 6 && b[4] == 75 && b[5] == 9) cnt75_9++;
+				}
+				Assert(cnt75_3 == 1 && cnt75_9 == 1, "T241c AC75.Buy emitted exactly 1x 75,3 and 1x 75,9 (got " + cnt75_3 + "/" + cnt75_9 + ")");
+			}
+			int imBeforeRefund = p1.UserAcc.IM;
+			Assert((bool)miRefundIm.Invoke(null, new object[] { p1, 10, "T241c" }) && p1.UserAcc.IM == imBeforeRefund + 10, "T241c RefundImOrLog restored +10 IM");
+
+			// (d) AC80 sub=3 pet upgrade sends SendPetAllStats & single 75,3/9
+			PetData pet = new PetData();
+			pet.NpcID = 17001;
+			pet.Level = 10;
+			pet.Slot = 1;
+			p1.RemovePet(1, false);
+			Assert(p1.AddPet(pet, false), "T241d Added test pet");
+			p1.SetActivePet(1, false);
+			if (p1.Level < 30) p1.TotalExp = Math.Max(p1.TotalExp, 500000L);
+			DrainOutgoingPackets(p1);
+			AC80 ac80 = new AC80();
+			RecievePacket petUpPkt = MakeClientPacket(new byte[] { 80, 3 });
+			petUpPkt.Unpack8();
+			ac80.ProcessPkt(p1, petUpPkt);
+			List<byte[]> upOut = DrainOutgoingPackets(p1);
+			bool sawPetStat = false;
+			int up75_3 = 0;
+			for (int i = 0; i < upOut.Count; i++)
+			{
+				byte[] b = upOut[i];
+				if (b != null && b.Length >= 7 && b[4] == 8 && b[5] == 2 && b[6] == 4) sawPetStat = true;
+				if (b != null && b.Length >= 6 && b[4] == 75 && b[5] == 3) up75_3++;
+			}
+			Assert(sawPetStat, "T241d AC80,3 emitted SendPetAllStats (AC 8,2,4)");
+			Assert(up75_3 == 1, "T241d AC80,3 emitted exactly 1x 75,3 balance sync (got " + up75_3 + ")");
+			p1.SetActivePet(0, false);
+			p1.RemovePet(1, false);
+		}
+		finally
+		{
+			MethodInfo miClearFlipFin = typeof(AC71).GetMethod("ClearFlipCardSession", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			if (miClearFlipFin != null) miClearFlipFin.Invoke(null, new object[] { p1.CharID });
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
+			ClearBag(p1);
+		}
+
+		Console.WriteLine("  [PASS] T241_PlaygroundMallStore_EconomySyncAudit");
 	}
 }

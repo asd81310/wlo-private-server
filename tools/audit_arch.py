@@ -2,11 +2,12 @@
 """
 WLO Cross-Module Static Architecture Auditor (Zero-DB, Zero-Network).
 
-Catches four recurring architecture bug classes before runtime/live testing:
+Catches five recurring architecture bug classes before runtime/live testing:
   1. session-cleanup            : static (Concurrent)?Dictionary<uint, ...> fields not cleaned in WorldServer.CleanupPlayerSession
   2. missing-client-sync        : direct Player.GainExp(...) without Send8_1 or RebornPetInPlace(...) without RefreshRebornPetClient in the same method
   3. swallow-exception-critical : empty catch { } blocks in ActionCodes / QuestEventEngine / MallBoxHelper wrapping RemoveItem / SavePetsNow / SetGold
   4. duplicate-ac-sub           : duplicate AC<N> class / ID definitions or duplicate `case N:` labels inside the same switch block in AC*.cs
+  5. battle-stat-sync           : direct .CurHP/.CurSP mutations in BattleManager.cs without matching SyncBattleActorHp/SyncBattleActorSp/SyncMobHp/BroadcastBattleStat (+ SendPetStat for pets)
 
 Usage:
   python tools/audit_arch.py --baseline tools/audit_arch.baseline.json
@@ -23,6 +24,7 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 SERVER_SRC = os.path.join(ROOT, 'server_src')
 WORLD_SERVER_REL = 'server_src/WonderlandPrivateServer/Server/WorldServer.cs'
+BATTLE_MANAGER_REL = 'server_src/WonderlandPrivateServer/Server/BattleManager.cs'
 DEFAULT_BASELINE_REL = 'tools/audit_arch.baseline.json'
 
 RULE_ORDER = [
@@ -30,7 +32,22 @@ RULE_ORDER = [
     'missing-client-sync',
     'swallow-exception-critical',
     'duplicate-ac-sub',
+    'battle-stat-sync',
 ]
+
+BATTLE_STAT_SYNC_EXEMPT_METHODS = set([
+    'FinishBattle',
+    'StartWildBattle',
+    'StartWildBattleVariant',
+    'StartEventBattle',
+    'StartPvpBattle',
+    'StartBattle',
+    'ApplyParticipantFleeSuccess',
+    'OnPlayerPetSwitch',
+    'TestRoundMode',
+])
+
+NO_BATTLE_SYNC_RE = re.compile(r'\[\s*NO-BATTLE-SYNC\s*\]', re.IGNORECASE)
 
 NON_CHARID_HINT_RE = re.compile(
     r'\b(?:mapid|itemid|npcid|skillid|questid|warpid|sceneid|trafficid|templateid|mobid|guildid|roomid)\b',
@@ -486,6 +503,99 @@ def audit_rule4_duplicate_ac_sub(cs_files):
     return list(dedup.values())
 
 
+def audit_rule5_battle_stat_sync(cs_files):
+    """Rule 5: direct .CurHP/.CurSP mutations in BattleManager.cs without matching battle stat sync."""
+    bm_abs = os.path.join(ROOT, BATTLE_MANAGER_REL)
+    if not os.path.exists(bm_abs):
+        return []
+
+    raw = read_text(bm_abs)
+    clean = strip_comments_and_strings(raw, keep_strings=False)
+    spans = extract_method_spans(clean)
+    raw_lines = raw.splitlines()
+    clean_lines = clean.splitlines()
+
+    # Precompute byte offset of each line start in clean
+    line_offsets = []
+    off = 0
+    for cl in clean_lines:
+        line_offsets.append(off)
+        off += len(cl) + 1
+
+    mut_re = re.compile(r'([A-Za-z0-9_.\(\)\[\]]+)\.(CurHP|CurSP)\s*(?:(?<![=!<>])=(?!=)|\+=|-=|\+\+|--)')
+    findings = []
+
+    for idx, cline in enumerate(clean_lines):
+        for m in mut_re.finditer(cline):
+            recv = m.group(1)
+            field = m.group(2)
+            abs_pos = line_offsets[idx] + m.start()
+            enc = find_enclosing_method(spans, abs_pos)
+            if enc is None:
+                continue
+            start_off, end_off, method_name = enc
+            if method_name in BATTLE_STAT_SYNC_EXEMPT_METHODS:
+                continue
+
+            # Allow explicit narrow exemption comment on same line or immediately preceding line
+            ctx_start = max(0, idx - 1)
+            ctx_raw = '\n'.join(raw_lines[ctx_start:idx + 1])
+            if NO_BATTLE_SYNC_RE.search(ctx_raw):
+                continue
+
+            method_end_line = clean.count('\n', 0, end_off)
+            win_end = min(method_end_line + 1, idx + 120)
+            window = '\n'.join(clean_lines[idx:win_end])
+
+            last_ident = recv.split('.')[-1].lower()
+            is_pet = ('pet' in last_ident)
+            is_mob = (not is_pet) and (
+                last_ident in ('m', 'mob', 'targetmob', 'mobtarget', 'attackermob', 'ht', 'target')
+                or 'mob' in last_ident
+            )
+
+            synced = False
+            if is_pet:
+                if field == 'CurHP':
+                    synced = bool(
+                        re.search(r'\b(?:SyncBattleActorHp|SyncAllyBattleStats)\s*\(', window)
+                        or (re.search(r'\bBroadcastBattleStat\s*\(', window) and re.search(r'\bSendPetStat\s*\(', window))
+                    )
+                else:
+                    synced = bool(
+                        re.search(r'\b(?:SyncBattleActorSp|SyncAllyBattleStats)\s*\(', window)
+                        or (re.search(r'\bBroadcastBattleStat\s*\(', window) and re.search(r'\bSendPetStat\s*\(', window))
+                    )
+            elif is_mob:
+                if field == 'CurHP':
+                    synced = bool(re.search(r'\b(?:SyncMobHp|BroadcastBattleStat)\s*\(', window))
+                else:
+                    synced = bool(re.search(r'\bBroadcastBattleStat\s*\(', window))
+            else:
+                if field == 'CurHP':
+                    synced = bool(re.search(r'\b(?:SyncBattleActorHp|SyncAllyBattleStats|SyncMobHp|BroadcastBattleStat)\s*\(', window))
+                else:
+                    synced = bool(re.search(r'\b(?:SyncBattleActorSp|SyncAllyBattleStats|BroadcastBattleStat)\s*\(', window))
+
+            if not synced:
+                line_no = idx + 1
+                actor_kind = 'pet' if is_pet else ('mob' if is_mob else 'actor')
+                key = '%s:%s:%s.%s' % (BATTLE_MANAGER_REL, method_name, recv, field)
+                findings.append({
+                    'key': key,
+                    'file': BATTLE_MANAGER_REL,
+                    'line': line_no,
+                    'detail': '%s() mutates %s.%s (%s) without matching battle stat sync helper in following logic block' % (
+                        method_name, recv, field, actor_kind),
+                })
+
+    dedup = {}
+    for f in findings:
+        if f['key'] not in dedup:
+            dedup[f['key']] = f
+    return list(dedup.values())
+
+
 def run_all_rules():
     cs_files = iter_cs_files(SERVER_SRC)
     return {
@@ -493,6 +603,7 @@ def run_all_rules():
         'missing-client-sync': audit_rule2_missing_client_sync(cs_files),
         'swallow-exception-critical': audit_rule3_swallow_exception_critical(cs_files),
         'duplicate-ac-sub': audit_rule4_duplicate_ac_sub(cs_files),
+        'battle-stat-sync': audit_rule5_battle_stat_sync(cs_files),
     }
 
 

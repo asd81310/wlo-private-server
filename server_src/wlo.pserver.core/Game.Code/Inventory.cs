@@ -270,6 +270,11 @@ namespace Game.Code
 
 		public InvItem RemoveItem(byte at, byte ammt, bool senddata = true)
 		{
+			return RemoveItemCore(at, ammt, senddata, true);
+		}
+
+		private InvItem RemoveItemCore(byte at, byte ammt, bool senddata, bool allowDismount)
+		{
 			InvItem invItem = null;
 			bool dismountAfter = false;
 			byte dismountSlot = 0;
@@ -297,7 +302,7 @@ namespace Game.Code
 					int remaining = this[at].Ammt - actual;
 					if (remaining <= 0)
 					{
-						if (senddata && IsMountedVehicleSlot(at))
+						if (allowDismount && senddata && IsMountedVehicleSlot(at))
 						{
 							dismountAfter = true;
 							dismountSlot = at;
@@ -577,7 +582,49 @@ namespace Game.Code
 			owner.Send(Tools.FromFormat("bbbbd", 23, 208, 2, 4, spRefillRem));
 		}
 
-		private void SendAddItemPacket(Item item, byte qty)
+		public static bool IsEnhanceableSaddle(ushort itemId)
+		{
+			return itemId == 25208 || itemId == 25535 || itemId == 25536 ||
+				itemId == 25539 || itemId == 25625 || itemId == 25641;
+		}
+
+		public static byte[] PackItemTail26(ushort itemId, int charge, ushort socketId, byte forge, byte bombId, ushort sewId)
+		{
+			byte[] nVal = new byte[26];
+			uint canUsed = GetCanisterUsedAmount(itemId, charge);
+			if (canUsed > 0u)
+			{
+				nVal[2] = (byte)(canUsed & 0xFF);
+				nVal[3] = (byte)((canUsed >> 8) & 0xFF);
+				nVal[4] = (byte)((canUsed >> 16) & 0xFF);
+				nVal[5] = (byte)((canUsed >> 24) & 0xFF);
+			}
+			nVal[8] = (byte)(socketId & 0xFF);
+			nVal[9] = (byte)(socketId >> 8);
+			bool isSaddle = IsEnhanceableSaddle(itemId);
+			nVal[18] = isSaddle ? (byte)0 : forge;
+			nVal[19] = bombId;
+			nVal[20] = (byte)(sewId & 0xFF);
+			nVal[21] = (byte)(sewId >> 8);
+			nVal[22] = isSaddle ? forge : (byte)0;
+			return nVal;
+		}
+
+		private void MarkOwnerDirty()
+		{
+			if (owner != null && owner.CharID > 0 && Player.OnPlayerDirty != null)
+			{
+				try { Player.OnPlayerDirty(owner.CharID, owner); } catch { }
+			}
+		}
+
+		public void SendRemoveItemPacket(byte slot, byte qty)
+		{
+			if (owner == null || slot < 1 || slot > 50 || qty == 0) return;
+			owner.Send(Tools.FromFormat("bbbb", 23, 9, slot, qty));
+		}
+
+		public void SendAddItemPacket(Item item, byte qty)
 		{
 			if (owner == null || item == null || qty == 0) return;
 			SendPacket sendPacket = new SendPacket(17652);
@@ -598,8 +645,7 @@ namespace Game.Code
 			}
 			extra[10] = (byte)(item.SocketID & 0xFF);
 			extra[11] = (byte)(item.SocketID >> 8);
-			bool isSaddle = (item.ItemID == 25208 || item.ItemID == 25535 || item.ItemID == 25536 ||
-				item.ItemID == 25539 || item.ItemID == 25625 || item.ItemID == 25641);
+			bool isSaddle = IsEnhanceableSaddle(item.ItemID);
 			extra[20] = isSaddle ? (byte)0 : item.Forge;
 			extra[21] = item.BombID;
 			extra[22] = (byte)(item.SewID & 0xFF);
@@ -976,12 +1022,14 @@ namespace Game.Code
 					break;
 				}
 				MoveItem(b6, b8, b7);
+				MarkOwnerDirty();
 				break;
 			}
 			case 15:
 			{
 				if (!HasBytes(p, 3))
 				{
+					if (owner != null) owner.Send(Tools.FromFormat("bb", 23, 15));
 					break;
 				}
 				byte slot = p.Unpack8();
@@ -989,6 +1037,7 @@ namespace Game.Code
 				byte target = p.Unpack8();
 				if (slot < 1 || slot > 50)
 				{
+					if (owner != null) owner.Send(Tools.FromFormat("bb", 23, 15));
 					break;
 				}
 				if (qty == 0) qty = 1;
@@ -1019,6 +1068,7 @@ namespace Game.Code
 			{
 				if (!HasBytes(p, 3))
 				{
+					if (owner != null) owner.Send(Tools.FromFormat("bb", 23, 15));
 					break;
 				}
 				byte b3 = p.Unpack8();
@@ -1026,6 +1076,7 @@ namespace Game.Code
 				byte b5 = p.Unpack8();
 				if (b3 < 1 || b3 > 50 || b4 == 0)
 				{
+					if (owner != null) owner.Send(Tools.FromFormat("bb", 23, 15));
 					break;
 				}
 				byte actual = 0;
@@ -1065,6 +1116,7 @@ namespace Game.Code
 					dropAck.Pack8(1);
 					if (owner != null) owner.Send(dropAck);
 					RemoveItem(b3, actual, true);
+					MarkOwnerDirty();
 				}
 				else if (owner != null)
 				{
@@ -1129,24 +1181,7 @@ namespace Game.Code
 							sendPacket.Pack16(this[b].ItemID);
 							sendPacket.Pack8(this[b].Ammt);
 							sendPacket.Pack8(this[b].Damage);
-							byte[] nVal = new byte[26];
-							uint canUsed = GetCanisterUsedAmount(this[b].ItemID, this[b].Charge);
-							if (canUsed > 0u)
-							{
-								nVal[2] = (byte)(canUsed & 0xFF);
-								nVal[3] = (byte)((canUsed >> 8) & 0xFF);
-								nVal[4] = (byte)((canUsed >> 16) & 0xFF);
-								nVal[5] = (byte)((canUsed >> 24) & 0xFF);
-							}
-							nVal[8] = (byte)(this[b].SocketID & 0xFF);
-							nVal[9] = (byte)(this[b].SocketID >> 8);
-							bool isSaddle = (this[b].ItemID == 25208 || this[b].ItemID == 25535 || this[b].ItemID == 25536 ||
-								this[b].ItemID == 25539 || this[b].ItemID == 25625 || this[b].ItemID == 25641);
-							nVal[18] = isSaddle ? (byte)0 : this[b].Forge;
-							nVal[19] = this[b].BombID;
-							nVal[20] = (byte)(this[b].SewID & 0xFF);
-							nVal[21] = (byte)(this[b].SewID >> 8);
-							nVal[22] = isSaddle ? this[b].Forge : (byte)0;
+							byte[] nVal = PackItemTail26(this[b].ItemID, this[b].Charge, this[b].SocketID, this[b].Forge, this[b].BombID, this[b].SewID);
 							sendPacket.PackArray(nVal);
 						}
 					}
@@ -1157,23 +1192,37 @@ namespace Game.Code
 
 		public byte SendSlotRefresh(byte slot)
 		{
+			return SendSlotRefresh(slot, true);
+		}
+
+		public byte SendSlotRefresh(byte slot, bool keepOriginalSlot)
+		{
 			if (slot < 1 || slot > 50) return slot;
 			lock (mylock)
 			{
 				InvItem item = this[slot];
 				if (item == null || item.ItemID == 0 || item.Ammt == 0) return slot;
-				InvItem removed = RemoveItem(slot, item.Ammt, true);
+				// Preserve mounted vehicle state during in-place attribute refresh
+				InvItem removed = RemoveItemCore(slot, item.Ammt, true, false);
 				if (removed == null || removed.ItemID == 0) return slot;
-				byte targetSlot = slot;
-				for (byte b = 1; b < 51; b++)
+				byte targetSlot = 0;
+				if (keepOriginalSlot && CanPlace(slot, removed))
 				{
-					if (CanPlace(b, removed))
+					targetSlot = slot;
+				}
+				else
+				{
+					for (byte b = 1; b < 51; b++)
 					{
-						targetSlot = b;
-						break;
+						if (CanPlace(b, removed))
+						{
+							targetSlot = b;
+							break;
+						}
 					}
 				}
-				AddItem(removed, 0, true);
+				if (targetSlot == 0) targetSlot = slot;
+				AddItem(removed, targetSlot, true);
 				return targetSlot;
 			}
 		}
@@ -1552,6 +1601,7 @@ namespace Game.Code
 					{
 						owner.Send(new SendPacket(ac23_5));
 					}
+					MarkOwnerDirty();
 				}
 
 				return true;
@@ -1736,6 +1786,7 @@ namespace Game.Code
 					}
 				}
 				owner.Send8_1(false);
+				MarkOwnerDirty();
 			}
 			finally
 			{

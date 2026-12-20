@@ -1081,4 +1081,90 @@ static partial class Phase4Tests
 			&& AC23.GetChaosEnhancerName(61083, "測試用") == "真極限魔導石",
 			"229l Limit Magic Stone stage & enhancer display name fallbacks");
 	}
+
+	public static void T243_AC23_UnsocketSaddleAndRebirthAudit(Phase4Ctx c)
+	{
+		Console.WriteLine("[T243] AC23 Unified Unsocket (34155 Rank<=25), Pet Saddle Stats & Rebirth Unlock");
+		Player p1 = c.P1;
+		AC23 ac23 = new AC23();
+		ClearBag(p1);
+
+		// (a) Both AC 23,14 and AC 23,86 enforce 34155 Rank <= 25 symmetrically on high-rank diamond (61049)
+		{
+			PhxItemInfo eqInfo = c.ItemDat.GetItemByID(10002) ?? new PhxItemInfo { ItemID = 10002, cellwidth = 1, cellheight = 1, Equippos = 3 };
+			p1.Inv[1].CopyFrom(eqInfo);
+			p1.Inv[1].Ammt = 1;
+			p1.Inv[1].SocketID = 61049; // Rank > 25
+			Assert(p1.Inv.AddItem(34155, 1) > 0, "T243a Added 34155 small plier");
+			byte plierSlot = 0;
+			Assert(p1.Inv.ContainsItem(34155, out plierSlot), "T243a Found 34155 at slot " + plierSlot);
+
+			// Entry 1: AC 23,14 compound
+			DrainOutgoingPackets(p1);
+			RecievePacket p14 = MakeClientPacket(new byte[] { 23, 14, 2, 1, plierSlot });
+			p14.Unpack8();
+			ac23.ProcessPkt(p1, p14);
+			List<byte[]> out14 = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[1].SocketID == 61049 && p1.Inv[plierSlot].ItemID == 34155,
+				"T243a AC 23,14 rejected 34155 on Rank>25 diamond 61049 without consuming plier");
+			Assert(CountUnlock23_15(out14) == 1, "T243a AC 23,14 emitted 1x AC 23,15 unlock");
+
+			// Entry 2: AC 23,86 UI unsocket
+			DrainOutgoingPackets(p1);
+			RecievePacket p86 = MakeClientPacket(new byte[] { 23, 86, 1, plierSlot, 0 });
+			p86.Unpack8();
+			ac23.ProcessPkt(p1, p86);
+			List<byte[]> out86 = DrainOutgoingPackets(p1);
+			Assert(p1.Inv[1].SocketID == 61049 && p1.Inv[plierSlot].ItemID == 34155,
+				"T243a AC 23,86 rejected 34155 on Rank>25 diamond 61049 without consuming plier");
+			Assert(CountUnlock23_15(out86) == 1, "T243a AC 23,86 emitted 1x AC 23,15 unlock");
+			ClearBag(p1);
+		}
+
+		// (b) AC 23,136 ProcessEnhancePetSaddle emits SendPetAllStats (AC 8,2,4)
+		{
+			PetData pet = new PetData();
+			pet.NpcID = 17001;
+			pet.Level = 50;
+			pet.Slot = 1;
+			pet.EnsureArrays();
+			pet.EquipIds[5] = 25535;
+			pet.EquipForges[5] = 0;
+			p1.RemovePet(1, false);
+			Assert(p1.AddPet(pet, false), "T243b Added pet with saddle 25535");
+			PhxItemInfo pillInfo = c.ItemDat.GetItemByID(34477) ?? new PhxItemInfo { ItemID = 34477, cellwidth = 1, cellheight = 1 };
+			p1.Inv[1].CopyFrom(pillInfo);
+			p1.Inv[1].Ammt = 1;
+			DrainOutgoingPackets(p1);
+			Assert(AC23.ProcessEnhancePetSaddle(p1, 1, 1), "T243b ProcessEnhancePetSaddle succeeded");
+			List<byte[]> sadOut = DrainOutgoingPackets(p1);
+			bool sawPetStat = false;
+			for (int i = 0; i < sadOut.Count; i++)
+			{
+				byte[] b = sadOut[i];
+				if (b != null && b.Length >= 7 && b[4] == 8 && b[5] == 2 && b[6] == 4) sawPetStat = true;
+			}
+			Assert(sawPetStat, "T243b ProcessEnhancePetSaddle emitted SendPetAllStats (AC 8,2,4)");
+			p1.RemovePet(1, false);
+			ClearBag(p1);
+		}
+
+		// (c) AC 23,135 RecvCompanionRebirthPill guarantees AC 23,211,10 unlock on rejection
+		{
+			DrainOutgoingPackets(p1);
+			RecievePacket p135 = MakeClientPacket(new byte[] { 23, 135, 1, 1 });
+			p135.Unpack8();
+			ac23.ProcessPkt(p1, p135);
+			List<byte[]> out135 = DrainOutgoingPackets(p1);
+			bool saw23_211_10 = false;
+			for (int i = 0; i < out135.Count; i++)
+			{
+				byte[] b = out135[i];
+				if (b != null && b.Length >= 7 && b[4] == 23 && b[5] == 211 && b[6] == 10) saw23_211_10 = true;
+			}
+			Assert(saw23_211_10, "T243c AC 23,135 emitted AC 23,211,10 unlock on rejected slot");
+		}
+
+		Console.WriteLine("  [PASS] T243_AC23_UnsocketSaddleAndRebirthAudit");
+	}
 }

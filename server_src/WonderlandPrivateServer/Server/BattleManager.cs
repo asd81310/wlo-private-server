@@ -1096,7 +1096,7 @@ namespace Server
 						part.Player.CurHP = Math.Max(0, part.Player.CurHP - dmg);
 						if (dmg > 0) RemoveStatusAndSyncVisual(session, part.PlayerStatus, part.GridX, part.GridY, BattleStatusType.Sleep);
 						BroadcastPoisonTick(session, part.GridX, part.GridY, dmg, rem);
-						BroadcastBattleStat(session, part.GridX, part.GridY, EffectCodeHp, Math.Max(0, part.Player.CurHP));
+						SyncBattleActorHp(session, part, false);
 						Log(string.Format("PoisonTick player={0} dmg={1} hp={2}/{3}", part.Player.CharID, dmg, part.Player.CurHP, part.Player.FullHP));
 						if (part.Player.CurHP <= 0)
 						{
@@ -1116,15 +1116,11 @@ namespace Server
 							part.Pet.CurHP = Math.Max(0, part.Pet.CurHP - dmg);
 							if (dmg > 0) RemoveStatusAndSyncVisual(session, part.PetStatus, part.PetGridX, part.PetGridY, BattleStatusType.Sleep);
 							BroadcastPoisonTick(session, part.PetGridX, part.PetGridY, dmg, rem);
-							BroadcastBattleStat(session, part.PetGridX, part.PetGridY, EffectCodeHp, Math.Max(0, part.Pet.CurHP));
+							SyncBattleActorHp(session, part, true);
 							Log(string.Format("PoisonTick pet={0} dmg={1} hp={2}/{3}", part.Pet.NpcID, dmg, part.Pet.CurHP, part.Pet.FullHP));
 							if (part.Pet.CurHP <= 0)
 							{
 								HandlePetDeathInBattle(session, part, petWasAlive);
-							}
-							else
-							{
-								part.Player.SendPetStat(part.Pet.Slot, EffectCodeHp, Math.Max(0, part.Pet.CurHP), 0);
 							}
 						}
 						List<BattleStatusType> petExpired = part.PetStatus.DecrementAll();
@@ -1146,7 +1142,7 @@ namespace Server
 						mob.CurHP = Math.Max(0, mob.CurHP - dmg);
 						if (dmg > 0) RemoveStatusAndSyncVisual(session, ms, mob.GridX, mob.GridY, BattleStatusType.Sleep);
 						BroadcastPoisonTick(session, mob.GridX, mob.GridY, dmg, rem);
-						BroadcastBattleStat(session, mob.GridX, mob.GridY, EffectCodeHp, Math.Max(0, mob.CurHP));
+						SyncMobHp(session, mob);
 						Log(string.Format("PoisonTick mob={0} dmg={1} hp={2}/{3}", mob.ID, dmg, mob.CurHP, mob.MaxHP));
 						if (mob.CurHP <= 0)
 						{
@@ -1359,9 +1355,9 @@ namespace Server
 				if (QuestEventEngine.GetActiveBattleContext(p.CharID, out ctxGroupId, out ctxFlags, out ctxAllies))
 				{
 					session.QuestBattleGroupId = ctxGroupId;
-					session.NoFlee = (ctxFlags & EvBattleGroupEx.FlagNoFlee) != 0u;
-					session.BattleMustLose = (ctxFlags & EvBattleGroupEx.FlagMustLose) != 0u;
-					session.BattleIsBoss = (ctxFlags & EvBattleGroupEx.FlagBoss) != 0u;
+					session.NoFlee = EvBattleGroupEx.IsNoFleeFlags(ctxFlags);
+					session.BattleMustLose = EvBattleGroupEx.IsMustLoseFlags(ctxFlags);
+					session.BattleIsBoss = EvBattleGroupEx.IsBossFlags(ctxFlags);
 					if (ctxAllies != null && ctxAllies.Count > 0)
 					{
 						byte[] qaYs = new byte[] { 0, 4, 1, 3, 2 };
@@ -1708,6 +1704,80 @@ namespace Server
 			pkt.Pack32((uint)Math.Max(0, val));
 			pkt.Pack32(0);
 			BroadcastSession(session, pkt);
+		}
+
+		private static void SyncBattleActorHp(BattleSession session, BattleParticipant part, bool isPet)
+		{
+			if (session == null || part == null) return;
+			if (isPet)
+			{
+				if (part.Pet == null) return;
+				int hp = Math.Max(0, part.Pet.CurHP);
+				BroadcastBattleStat(session, part.PetGridX, part.PetGridY, EffectCodeHp, hp);
+				if (part.Player != null) part.Player.SendPetStat(part.Pet.Slot, EffectCodeHp, hp, 0);
+			}
+			else
+			{
+				if (part.Player == null) return;
+				BroadcastBattleStat(session, part.GridX, part.GridY, EffectCodeHp, Math.Max(0, part.Player.CurHP));
+			}
+		}
+
+		private static void SyncBattleActorSp(BattleSession session, BattleParticipant part, bool isPet)
+		{
+			if (session == null || part == null) return;
+			if (isPet)
+			{
+				if (part.Pet == null) return;
+				int sp = Math.Max(0, part.Pet.CurSP);
+				BroadcastBattleStat(session, part.PetGridX, part.PetGridY, EffectCodeSp, sp);
+				if (part.Player != null) part.Player.SendPetStat(part.Pet.Slot, EffectCodeSp, sp, 0);
+			}
+			else
+			{
+				if (part.Player == null) return;
+				BroadcastBattleStat(session, part.GridX, part.GridY, EffectCodeSp, Math.Max(0, part.Player.CurSP));
+			}
+		}
+
+		private static void SyncMobHp(BattleSession session, MobFighter mob)
+		{
+			if (session == null || mob == null) return;
+			BroadcastBattleStat(session, mob.GridX, mob.GridY, EffectCodeHp, Math.Max(0, mob.CurHP));
+		}
+
+		private static void SyncAttackBlockMobStats(BattleSession session, ComboActionBlock block)
+		{
+			if (session == null || block == null || block.Targets == null || session.Mobs == null) return;
+			for (int i = 0; i < block.Targets.Count; i++)
+			{
+				BattleTargetResult tr = block.Targets[i];
+				if (tr == null || tr.Hit == 0) continue;
+				MobFighter mob = null;
+				for (int mi = 0; mi < session.Mobs.Count; mi++)
+				{
+					MobFighter cand = session.Mobs[mi];
+					if (cand != null && cand.GridX == tr.DstX && cand.GridY == tr.DstY)
+					{
+						mob = cand;
+						break;
+					}
+				}
+				if (mob == null) continue;
+				SyncMobHp(session, mob);
+				if (tr.Effects != null)
+				{
+					for (int ei = 0; ei < tr.Effects.Count; ei++)
+					{
+						BattleEffect ef = tr.Effects[ei];
+						if (ef != null && ef.DmgType == EffectCodeSp && ef.Amount > 0)
+						{
+							BroadcastBattleStat(session, mob.GridX, mob.GridY, EffectCodeSp, Math.Max(0, mob.CurSP));
+							break;
+						}
+					}
+				}
+			}
 		}
 
 		private static void BroadcastBattleStatusVisualSlot(BattleSession session, byte gx, byte gy, byte slotType, ushort skillId)
@@ -3018,7 +3088,7 @@ namespace Server
 					if (dmg > 0) RemoveStatusAndSyncVisual(session, tMs, targetMob.GridX, targetMob.GridY, BattleStatusType.Sleep);
 					if (targetMob.CurHP <= 0) ClearStatusesAndSyncVisual(session, tMs, targetMob.GridX, targetMob.GridY, false, false);
 					BroadcastSingleAction(session, qa.GridX, qa.GridY, targetMob.GridX, targetMob.GridY, 10001, 1, 0, EffectCodeHp, (uint)dmg, 1);
-					BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
+					SyncMobHp(session, targetMob);
 					Log(string.Format("QuestAlly {0} hit mob {1} dmg={2} mobHP={3}/{4}", qa.ID, targetMob.ID, dmg, targetMob.CurHP, targetMob.MaxHP));
 					if (session.Mobs.All(m => m.CurHP <= 0))
 					{
@@ -3535,10 +3605,10 @@ namespace Server
 					if (target.CurSP > 0)
 					{
 						spDrained = Math.Max(1, (int)Math.Round((double)target.CurSP * spDrainWeaponRatio));
-						target.CurSP = Math.Max(0, target.CurSP - spDrained);
+						target.CurSP = Math.Max(0, target.CurSP - spDrained); // [NO-BATTLE-SYNC] synced post-broadcast via SyncAttackBlockMobStats
 					}
 				}
-				target.CurHP = Math.Max(0, target.CurHP - dmg);
+				target.CurHP = Math.Max(0, target.CurHP - dmg); // [NO-BATTLE-SYNC] synced post-broadcast via SyncAttackBlockMobStats
 				if (dmg > 0)
 				{
 					RemoveStatusAndSyncVisual(session, targetStatus, target.GridX, target.GridY, BattleStatusType.Sleep);
@@ -3599,14 +3669,13 @@ namespace Server
 						if (allyPt.Player.CurHP > 0)
 						{
 							allyPt.Player.CurHP = Math.Min(allyPt.Player.FullHP, allyPt.Player.CurHP + healAmt);
-							BroadcastBattleStat(session, allyPt.GridX, allyPt.GridY, EffectCodeHp, Math.Max(0, allyPt.Player.CurHP));
+							SyncBattleActorHp(session, allyPt, false);
 							allyPt.Player.Send8_1(false);
 						}
 						if (allyPt.Pet != null && allyPt.Pet.CurHP > 0)
 						{
 							allyPt.Pet.CurHP = Math.Min(allyPt.Pet.FullHP, allyPt.Pet.CurHP + healAmt);
-							BroadcastBattleStat(session, allyPt.PetGridX, allyPt.PetGridY, EffectCodeHp, Math.Max(0, allyPt.Pet.CurHP));
-							allyPt.Player.SendPetStat(allyPt.Pet.Slot, EffectCodeHp, Math.Max(0, allyPt.Pet.CurHP), 0);
+							SyncBattleActorHp(session, allyPt, true);
 						}
 					}
 					Log(string.Format("{0} 17011 party heal +={1} (20% of {2})", logPrefix, healAmt, totalDmg));
@@ -3679,7 +3748,7 @@ namespace Server
 					else
 					{
 						p.CurSP -= sk.SpCost;
-						BroadcastBattleStat(session, part.GridX, part.GridY, 26, Math.Max(0, p.CurSP));
+						SyncBattleActorSp(session, part, false);
 					}
 				}
 				AwardPlayerSkillExp(p, skillId);
@@ -3739,8 +3808,7 @@ namespace Server
 					else
 					{
 						pet.CurSP -= sk.SpCost;
-						BroadcastBattleStat(session, part.PetGridX, part.PetGridY, 26, Math.Max(0, pet.CurSP));
-						p.SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
+						SyncBattleActorSp(session, part, true);
 					}
 				}
 				AwardPetSkillExp(p, pet, skillId);
@@ -3843,13 +3911,42 @@ namespace Server
 			if (blocks.Count == 1)
 			{
 				BroadcastMultiAction(session, blocks[0].SrcX, blocks[0].SrcY, blocks[0].SkillId, blocks[0].Targets);
+				SyncAttackBlockMobStats(session, blocks[0]);
 			}
 			else
 			{
 				SendPacket comboPkt = BuildComboActionPacket(blocks);
 				if (comboPkt != null)
 				{
+					for (int bi = 0; bi < blocks.Count; bi++)
+					{
+						ComboActionBlock b = blocks[bi];
+						if (b != null)
+						{
+							BroadcastAoePattern(session, b.SrcX, b.SrcY, ResolveClientAoePattern(b.Targets));
+						}
+					}
 					BroadcastSession(session, comboPkt);
+				}
+				List<MobFighter> syncedMobs = new List<MobFighter>();
+				for (int bi = 0; bi < blocks.Count; bi++)
+				{
+					ComboActionBlock cb = blocks[bi];
+					if (cb == null || cb.Targets == null || session.Mobs == null) continue;
+					for (int ti = 0; ti < cb.Targets.Count; ti++)
+					{
+						BattleTargetResult tr = cb.Targets[ti];
+						if (tr == null || tr.Hit == 0) continue;
+						for (int mi = 0; mi < session.Mobs.Count; mi++)
+						{
+							MobFighter cand = session.Mobs[mi];
+							if (cand != null && cand.GridX == tr.DstX && cand.GridY == tr.DstY && !syncedMobs.Contains(cand))
+							{
+								syncedMobs.Add(cand);
+								SyncMobHp(session, cand);
+							}
+						}
+					}
 				}
 				if (lastTarget != null)
 				{
@@ -3864,8 +3961,87 @@ namespace Server
 			return blocks.Count;
 		}
 
+		// Verified against aLogin.exe RE_0078b4f8 (AC 50,6) and FUN_00772424 (actor+0x2784 switch 0..7).
+		public static byte ResolveClientAoePattern(List<BattleTargetResult> targets)
+		{
+			if (targets == null || targets.Count <= 1)
+			{
+				return 0;
+			}
+			byte px = targets[0].DstX;
+			byte py = targets[0].DstY;
+			byte sideMinX = (px <= 2) ? (byte)1 : (byte)3;
+			byte sideMaxX = (px <= 2) ? (byte)2 : (byte)4;
+			byte otherX = (px == sideMinX) ? sideMaxX : sideMinX;
+			for (byte pattern = 1; pattern <= 6; pattern++)
+			{
+				if (IsCoveredByPattern(pattern, px, py, otherX, sideMinX, sideMaxX, targets))
+				{
+					return pattern;
+				}
+			}
+			return 7;
+		}
+
+		private static bool IsCoveredByPattern(byte pattern, byte px, byte py, byte otherX, byte sideMinX, byte sideMaxX, List<BattleTargetResult> targets)
+		{
+			if (pattern == 5 && px != 2 && px != 3)
+			{
+				return false;
+			}
+			for (int i = 0; i < targets.Count; i++)
+			{
+				byte x = targets[i].DstX;
+				byte y = targets[i].DstY;
+				bool ok = false;
+				switch (pattern)
+				{
+					case 1: // front + back pair
+						ok = (y == py && (x == px || x == otherX));
+						break;
+					case 2: // same-row 3-neighbor
+						ok = (x == px && y >= 1 && y <= 4 && Math.Abs((int)y - (int)py) <= 1);
+						break;
+					case 3: // cross (4 tiles)
+						ok = (x == px && y >= 1 && y <= 4 && Math.Abs((int)y - (int)py) <= 1) || (x == otherX && y == py);
+						break;
+					case 4: // entire row (4 tiles)
+						ok = (x == px && y >= 1 && y <= 4);
+						break;
+					case 5: // front + 3 behind (px == 2 or 3)
+						ok = (x == px && y == py) || (x == otherX && y >= 1 && y <= 4 && Math.Abs((int)y - (int)py) <= 1);
+						break;
+					case 6: // 2x3 block (6 tiles)
+						ok = (x == sideMinX || x == sideMaxX) && y >= 1 && y <= 4 && Math.Abs((int)y - (int)py) <= 1;
+						break;
+				}
+				if (!ok)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		private static SendPacket BuildAoePatternPacket(byte srcX, byte srcY, byte pattern)
+		{
+			SendPacket pkt = new SendPacket();
+			pkt.Pack8(50);
+			pkt.Pack8(6);
+			pkt.Pack8(srcX);
+			pkt.Pack8(srcY);
+			pkt.Pack8(pattern);
+			return pkt;
+		}
+
+		private static void BroadcastAoePattern(BattleSession session, byte srcX, byte srcY, byte pattern)
+		{
+			BroadcastSession(session, BuildAoePatternPacket(srcX, srcY, pattern));
+		}
+
 		private static void BroadcastSingleAction(BattleSession session, byte srcX, byte srcY, byte dstX, byte dstY, ushort skillId, byte hit, byte atkType, byte dmgType, uint dmg, byte sign)
 		{
+			BroadcastAoePattern(session, srcX, srcY, 0);
 			SendPacket pkt = new SendPacket();
 			pkt.Pack8(50);
 			pkt.Pack8(1);
@@ -3876,7 +4052,11 @@ namespace Server
 		private static void BroadcastMultiAction(BattleSession session, byte srcX, byte srcY, ushort skillId, List<BattleTargetResult> targets)
 		{
 			SendPacket pkt = BuildMultiActionPacket(srcX, srcY, skillId, targets);
-			if (pkt != null) BroadcastSession(session, pkt);
+			if (pkt != null)
+			{
+				BroadcastAoePattern(session, srcX, srcY, ResolveClientAoePattern(targets));
+				BroadcastSession(session, pkt);
+			}
 		}
 
 		private static void SendParticipantExit(BattleSession session, BattleParticipant part, bool questNotify, bool broadcastMap)
@@ -3936,6 +4116,7 @@ namespace Server
 
 		private static void SendSingleAction(Player p, byte srcX, byte srcY, byte dstX, byte dstY, ushort skillId, byte hit, byte atkType, byte dmgType, uint dmg, byte sign)
 		{
+			p.Send(BuildAoePatternPacket(srcX, srcY, 0));
 			SendPacket pkt = new SendPacket();
 			pkt.Pack8(50);
 			pkt.Pack8(1);
@@ -4508,19 +4689,17 @@ namespace Server
 			if (session == null || tgtPart == null) return;
 			if (tgtIsPet && tgtPart.Pet != null)
 			{
-				BroadcastBattleStat(session, tgtPart.PetGridX, tgtPart.PetGridY, EffectCodeHp, Math.Max(0, tgtPart.Pet.CurHP));
-				BroadcastBattleStat(session, tgtPart.PetGridX, tgtPart.PetGridY, EffectCodeSp, Math.Max(0, tgtPart.Pet.CurSP));
+				SyncBattleActorHp(session, tgtPart, true);
+				SyncBattleActorSp(session, tgtPart, true);
 				if (tgtPart.Player != null)
 				{
-					tgtPart.Player.SendPetStat(tgtPart.Pet.Slot, EffectCodeHp, Math.Max(0, tgtPart.Pet.CurHP), 0);
-					tgtPart.Player.SendPetStat(tgtPart.Pet.Slot, EffectCodeSp, Math.Max(0, tgtPart.Pet.CurSP), 0);
 					tgtPart.Player.SavePetsNow();
 				}
 			}
 			else if (tgtPart.Player != null)
 			{
-				BroadcastBattleStat(session, tgtPart.GridX, tgtPart.GridY, EffectCodeHp, Math.Max(0, tgtPart.Player.CurHP));
-				BroadcastBattleStat(session, tgtPart.GridX, tgtPart.GridY, EffectCodeSp, Math.Max(0, tgtPart.Player.CurSP));
+				SyncBattleActorHp(session, tgtPart, false);
+				SyncBattleActorSp(session, tgtPart, false);
 				tgtPart.Player.Send8_1(false);
 			}
 		}
@@ -4673,7 +4852,7 @@ namespace Server
 						int dealt = m.CurHP;
 						m.CurHP = 0;
 						BroadcastSingleAction(session, actorX, actorY, m.GridX, m.GridY, 10024, 1, 0, EffectCodeHp, (uint)dealt, 1);
-						BroadcastBattleStat(session, m.GridX, m.GridY, EffectCodeHp, 0);
+						SyncMobHp(session, m);
 					}
 				}
 				session.TurnQueue.Clear();
@@ -4901,7 +5080,7 @@ namespace Server
 				List<BattleTargetResult> glList = new List<BattleTargetResult>(1);
 				glList.Add(glRes);
 				BroadcastMultiAction(session, actorX, actorY, 10024, glList);
-				BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
+				SyncMobHp(session, targetMob);
 				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
 				Log(string.Format("Battle glaze item {0} elem={1} char={2} mob={3} mult={4:F2} dmg={5} mobHP={6}/{7}",
 					turn.ItemId, glazeElem, p.CharID, targetMob.ID, elemMult, dmg, targetMob.CurHP, targetMob.MaxHP));
@@ -4943,7 +5122,7 @@ namespace Server
 					List<BattleTargetResult> scList = new List<BattleTargetResult>(1);
 					scList.Add(scRes);
 					BroadcastMultiAction(session, actorX, actorY, 10024, scList);
-					BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
+					SyncMobHp(session, targetMob);
 					CheckAndFlagAllMobsDefeated(session);
 				}
 				else
@@ -4994,7 +5173,7 @@ namespace Server
 				List<BattleTargetResult> shList = new List<BattleTargetResult>(1);
 				shList.Add(shRes);
 				BroadcastMultiAction(session, actorX, actorY, 10024, shList);
-				BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
+				SyncMobHp(session, targetMob);
 				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
 				CheckAndFlagAllMobsDefeated(session);
 				return;
@@ -5171,7 +5350,7 @@ namespace Server
 				List<BattleTargetResult> peelList = new List<BattleTargetResult>(1);
 				peelList.Add(peelRes);
 				BroadcastMultiAction(session, actorX, actorY, 10024, peelList);
-				BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
+				SyncMobHp(session, targetMob);
 				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
 				CheckAndFlagAllMobsDefeated(session);
 				return;
@@ -5235,8 +5414,7 @@ namespace Server
 					BroadcastMultiAction(session, actorX, actorY, 10024, aoeTargets);
 					for (int mi = 0; mi < livingMobs.Count; mi++)
 					{
-						MobFighter m = livingMobs[mi];
-						BroadcastBattleStat(session, m.GridX, m.GridY, EffectCodeHp, Math.Max(0, m.CurHP));
+						SyncMobHp(session, livingMobs[mi]);
 					}
 					if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
 					Log(string.Format("Battle item 33055 AoE char={0} hitCount={1}", p.CharID, livingMobs.Count));
@@ -5296,7 +5474,7 @@ namespace Server
 				List<BattleTargetResult> offTargets = new List<BattleTargetResult>(1);
 				offTargets.Add(offRes);
 				BroadcastMultiAction(session, actorX, actorY, 10024, offTargets);
-				BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
+				SyncMobHp(session, targetMob);
 				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
 				Log(string.Format("Battle item {0} char={1} hit mob={2}({3},{4}) dmg={5} mobHP={6}/{7}",
 					turn.ItemId, p.CharID, targetMob.ID, targetMob.GridX, targetMob.GridY, dmgSingle, targetMob.CurHP, targetMob.MaxHP));
@@ -5440,7 +5618,7 @@ namespace Server
 				List<BattleTargetResult> thrTargets = new List<BattleTargetResult>(1);
 				thrTargets.Add(thrRes);
 				BroadcastMultiAction(session, actorX, actorY, 10024, thrTargets);
-				BroadcastBattleStat(session, targetMob.GridX, targetMob.GridY, EffectCodeHp, Math.Max(0, targetMob.CurHP));
+				SyncMobHp(session, targetMob);
 				if (Player.OnPlayerDirty != null && p.CharID > 0) Player.OnPlayerDirty(p.CharID, p);
 				Log(string.Format("Battle throwable item {0}({1}) char={2} hit mob={3}({4},{5}) dmg={6} debuff={7} mobHP={8}/{9}",
 					turn.ItemId, itemDatName, p.CharID, targetMob.ID, targetMob.GridX, targetMob.GridY, dmg, throwDebuff, targetMob.CurHP, targetMob.MaxHP));
@@ -5594,6 +5772,8 @@ namespace Server
 			byte dstX = srcX;
 			byte dstY = srcY;
 			int dmg = 0;
+			BattleParticipant hitPlayerPart = null;
+			BattleParticipant hitPetPart = null;
 			BattleParticipant deadPetPart = null;
 			bool deadPetWasAlive = false;
 
@@ -5661,6 +5841,7 @@ namespace Server
 					tp.CurHP = Math.Max(0, tp.CurHP - dmg);
 					if (dmg > 0) RemoveStatusAndSyncVisual(session, partTarget.PlayerStatus, partTarget.GridX, partTarget.GridY, BattleStatusType.Sleep);
 					if (tp.CurHP <= 0) ClearStatusesAndSyncVisual(session, partTarget.PlayerStatus, partTarget.GridX, partTarget.GridY, false, false);
+					hitPlayerPart = partTarget;
 					dstX = partTarget.GridX;
 					dstY = partTarget.GridY;
 				}
@@ -5690,6 +5871,7 @@ namespace Server
 						petTarget.CurHP = Math.Max(0, petTarget.CurHP - dmg);
 						if (ownerPart != null)
 						{
+							hitPetPart = ownerPart;
 							if (dmg > 0) RemoveStatusAndSyncVisual(session, ownerPart.PetStatus, ownerPart.PetGridX, ownerPart.PetGridY, BattleStatusType.Sleep);
 							if (petTarget.CurHP <= 0)
 							{
@@ -5712,6 +5894,18 @@ namespace Server
 			List<BattleTargetResult> list = new List<BattleTargetResult>(1);
 			list.Add(tr);
 			BroadcastMultiAction(session, srcX, srcY, (basicSkill == 0) ? (ushort)10001 : basicSkill, list);
+			if (mobTarget != null)
+			{
+				SyncMobHp(session, mobTarget);
+			}
+			else if (hitPlayerPart != null)
+			{
+				SyncBattleActorHp(session, hitPlayerPart, false);
+			}
+			else if (hitPetPart != null)
+			{
+				SyncBattleActorHp(session, hitPetPart, true);
+			}
 			if (deadPetPart != null)
 			{
 				HandlePetDeathInBattle(session, deadPetPart, deadPetWasAlive);
@@ -5832,18 +6026,16 @@ namespace Server
 			for (int i = 0; i < revivedPlayers.Count; i++)
 			{
 				BattleParticipant rp = revivedPlayers[i];
-				BroadcastBattleStat(session, rp.GridX, rp.GridY, EffectCodeHp, Math.Max(0, rp.Player.CurHP));
-				BroadcastBattleStat(session, rp.GridX, rp.GridY, EffectCodeSp, Math.Max(0, rp.Player.CurSP));
+				SyncBattleActorHp(session, rp, false);
+				SyncBattleActorSp(session, rp, false);
 				rp.Player.Send8_1(false);
 				Log(string.Format("{0} revived player={1} hp={2}/{3}", logPrefix, rp.Player.CharID, rp.Player.CurHP, rp.Player.FullHP));
 			}
 			for (int i = 0; i < revivedPets.Count; i++)
 			{
 				BattleParticipant rp = revivedPets[i];
-				BroadcastBattleStat(session, rp.PetGridX, rp.PetGridY, EffectCodeHp, Math.Max(0, rp.Pet.CurHP));
-				BroadcastBattleStat(session, rp.PetGridX, rp.PetGridY, EffectCodeSp, Math.Max(0, rp.Pet.CurSP));
-				rp.Player.SendPetStat(rp.Pet.Slot, EffectCodeHp, Math.Max(0, rp.Pet.CurHP), 0);
-				rp.Player.SendPetStat(rp.Pet.Slot, EffectCodeSp, Math.Max(0, rp.Pet.CurSP), 0);
+				SyncBattleActorHp(session, rp, true);
+				SyncBattleActorSp(session, rp, true);
 				Log(string.Format("{0} revived pet={1} hp={2}/{3}", logPrefix, rp.Pet.NpcID, rp.Pet.CurHP, rp.Pet.FullHP));
 			}
 		}
@@ -6245,14 +6437,13 @@ namespace Server
 				AllyTarget at = targets[i];
 				if (at.IsPet && at.Participant.Pet != null)
 				{
-					int curVal = isSp ? Math.Max(0, at.Participant.Pet.CurSP) : Math.Max(0, at.Participant.Pet.CurHP);
-					BroadcastBattleStat(session, at.GridX, at.GridY, statType, curVal);
-					at.Participant.Player.SendPetStat(at.Participant.Pet.Slot, statType, curVal, 0);
+					if (isSp) SyncBattleActorSp(session, at.Participant, true);
+					else SyncBattleActorHp(session, at.Participant, true);
 				}
 				else if (!at.IsPet && at.Participant.Player != null)
 				{
-					int curVal = isSp ? Math.Max(0, at.Participant.Player.CurSP) : Math.Max(0, at.Participant.Player.CurHP);
-					BroadcastBattleStat(session, at.GridX, at.GridY, statType, curVal);
+					if (isSp) SyncBattleActorSp(session, at.Participant, false);
+					else SyncBattleActorHp(session, at.Participant, false);
 					at.Participant.Player.Send8_1(false);
 				}
 			}
@@ -6774,6 +6965,7 @@ namespace Server
 						}
 					}
 					BroadcastSingleAction(session, srcX, srcY, targetMob.GridX, targetMob.GridY, animSkill, (applied || holyDmg > 0) ? (byte)1 : (byte)0, (holyDmg > 0) ? (byte)0 : (byte)4, EffectCodeHp, (uint)holyDmg, (holyDmg > 0) ? (byte)1 : (byte)0);
+					if (holyDmg > 0) SyncMobHp(session, targetMob);
 					Log(string.Format("{0} 15244 NoRevive mob={1} applied={2} holyDmg={3}", logPrefix, targetMob.ID, applied, holyDmg));
 					return true;
 				}
@@ -6823,7 +7015,7 @@ namespace Server
 				else
 				{
 					p.CurSP -= sk.SpCost;
-					BroadcastBattleStat(session, part.GridX, part.GridY, 26, Math.Max(0, p.CurSP));
+					SyncBattleActorSp(session, part, false);
 				}
 			}
 
@@ -6913,6 +7105,7 @@ namespace Server
 					EquipmentPassiveHelper.ConsumePlayerSpDrainWeaponDurability(p, EquipmentPassiveHelper.SpDrainWeaponAttackWear);
 				}
 				BroadcastMultiAction(session, block.SrcX, block.SrcY, block.SkillId, block.Targets);
+				SyncAttackBlockMobStats(session, block);
 				ApplyLifestealAndManasteal(session, part, false, sk, block);
 				TryTriggerMobCounter(session, part, false, animSkill, sk, block);
 			}
@@ -7031,8 +7224,8 @@ namespace Server
 						for (int ti = 0; ti < healTargets.Count; ti++)
 						{
 							MobFighter ht = healTargets[ti];
-							int curVal = isSpHeal ? Math.Max(0, ht.CurSP) : Math.Max(0, ht.CurHP);
-							BroadcastBattleStat(session, ht.GridX, ht.GridY, statType, curVal);
+							if (isSpHeal) BroadcastBattleStat(session, ht.GridX, ht.GridY, EffectCodeSp, Math.Max(0, ht.CurSP));
+							else SyncMobHp(session, ht);
 						}
 						Log(string.Format("Mob {0} AI heal skill={1} stat={2} +={3} targets={4}", mob.ID, healSkill.SkillID, statType, healAmt, healResults.Count));
 						return healSkill.SkillID;
@@ -7222,12 +7415,11 @@ namespace Server
 							AllyTarget at = playerTargets[ti];
 							if (at.IsPet && at.Participant != null && at.Participant.Pet != null)
 							{
-								BroadcastBattleStat(session, at.GridX, at.GridY, EffectCodeHp, Math.Max(0, at.Participant.Pet.CurHP));
-								if (at.Participant.Player != null) at.Participant.Player.SendPetStat(at.Participant.Pet.Slot, EffectCodeHp, Math.Max(0, at.Participant.Pet.CurHP), 0);
+								SyncBattleActorHp(session, at.Participant, true);
 							}
 							else if (!at.IsPet && at.Participant != null && at.Participant.Player != null)
 							{
-								BroadcastBattleStat(session, at.GridX, at.GridY, EffectCodeHp, Math.Max(0, at.Participant.Player.CurHP));
+								SyncBattleActorHp(session, at.Participant, false);
 							}
 						}
 						if (aoeDeadPets != null)
@@ -7388,15 +7580,14 @@ namespace Server
 					if (mob.CurHP <= 0) ClearStatusesAndSyncVisual(session, mobStatus, mob.GridX, mob.GridY, true, false);
 					BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.PetGridX, targetPart.PetGridY, animSkill, 0, 0, EffectCodeHp, 0, 0);
 					BroadcastSingleAction(session, targetPart.PetGridX, targetPart.PetGridY, mob.GridX, mob.GridY, 15240, 1, 4, EffectCodeHp, (uint)reflectDmg, 1);
-					BroadcastBattleStat(session, mob.GridX, mob.GridY, EffectCodeHp, Math.Max(0, mob.CurHP));
+					SyncMobHp(session, mob);
 					Log(string.Format("Mob {0} magic skill={1} reflected by pet -> reflectDmg={2} mobHP={3}/{4}", mob.ID, animSkill, reflectDmg, mob.CurHP, mob.MaxHP));
 					return animSkill;
 				}
 				targetPart.Pet.CurHP = Math.Max(0, targetPart.Pet.CurHP - dmg);
 				if (dmg > 0) RemoveStatusAndSyncVisual(session, targetPart.PetStatus, targetPart.PetGridX, targetPart.PetGridY, BattleStatusType.Sleep);
 				BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.PetGridX, targetPart.PetGridY, animSkill, 1, 0, 25, (uint)dmg, 1);
-				BroadcastBattleStat(session, targetPart.PetGridX, targetPart.PetGridY, EffectCodeHp, Math.Max(0, targetPart.Pet.CurHP));
-				if (targetPart.Player != null) targetPart.Player.SendPetStat(targetPart.Pet.Slot, EffectCodeHp, Math.Max(0, targetPart.Pet.CurHP), 0);
+				SyncBattleActorHp(session, targetPart, true);
 				if (targetPart.Pet.CurHP <= 0)
 				{
 					HandlePetDeathInBattle(session, targetPart, petWasAlive);
@@ -7429,7 +7620,7 @@ namespace Server
 					if (mob.CurHP <= 0) ClearStatusesAndSyncVisual(session, mobStatus, mob.GridX, mob.GridY, true, false);
 					BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.GridX, targetPart.GridY, animSkill, 0, 0, EffectCodeHp, 0, 0);
 					BroadcastSingleAction(session, targetPart.GridX, targetPart.GridY, mob.GridX, mob.GridY, 15240, 1, 4, EffectCodeHp, (uint)reflectDmg, 1);
-					BroadcastBattleStat(session, mob.GridX, mob.GridY, EffectCodeHp, Math.Max(0, mob.CurHP));
+					SyncMobHp(session, mob);
 					Log(string.Format("Mob {0} magic skill={1} reflected by player {2} -> reflectDmg={3} mobHP={4}/{5}", mob.ID, animSkill, tp.CharID, reflectDmg, mob.CurHP, mob.MaxHP));
 					return animSkill;
 				}
@@ -7437,7 +7628,7 @@ namespace Server
 				if (dmg > 0) RemoveStatusAndSyncVisual(session, targetPart.PlayerStatus, targetPart.GridX, targetPart.GridY, BattleStatusType.Sleep);
 				if (tp.CurHP <= 0) ClearStatusesAndSyncVisual(session, targetPart.PlayerStatus, targetPart.GridX, targetPart.GridY, true, false);
 				BroadcastSingleAction(session, mob.GridX, mob.GridY, targetPart.GridX, targetPart.GridY, animSkill, 1, 0, 25, (uint)dmg, 1);
-				BroadcastBattleStat(session, targetPart.GridX, targetPart.GridY, EffectCodeHp, Math.Max(0, tp.CurHP));
+				SyncBattleActorHp(session, targetPart, false);
 				if (tp.CurHP > 0 && !isMagic)
 				{
 					TryTriggerDefenderCounter(session, mob, targetPart, false);
@@ -7580,13 +7771,14 @@ namespace Server
 					caught.Wis = (ushort)(target.Level + 2);
 					caught.Agi = (ushort)(target.Level * 2 + 2);
 					caught.TotalExp = PetData.ExpForLevel(caught.Level);
-					caught.CurHP = caught.FullHP;
-					caught.CurSP = caught.FullSP;
+					caught.CurHP = caught.FullHP; // [NO-BATTLE-SYNC] newly captured pet init before AddPet
+					caught.CurSP = caught.FullSP; // [NO-BATTLE-SYNC] newly captured pet init before AddPet
 				}
 				if (p.AddPet(caught, true))
 				{
 					target.CurHP = 0;
 					BroadcastSingleAction(session, part.GridX, part.GridY, target.GridX, target.GridY, 10008, 1, 0, 25, 0, 0);
+					SyncMobHp(session, target);
 					Log(string.Format("Capture OK char={0} mob={1} slot={2}", p.CharID, target.ID, caught.Slot));
 					return true;
 				}
@@ -7687,8 +7879,7 @@ namespace Server
 				else
 				{
 					pet.CurSP -= sk.SpCost;
-					BroadcastBattleStat(session, part.PetGridX, part.PetGridY, 26, Math.Max(0, pet.CurSP));
-					p.SendPetStat(pet.Slot, 26, Math.Max(0, pet.CurSP), 0);
+					SyncBattleActorSp(session, part, true);
 				}
 			}
 
@@ -7762,6 +7953,7 @@ namespace Server
 					p.SavePetsNow();
 				}
 				BroadcastMultiAction(session, block.SrcX, block.SrcY, block.SkillId, block.Targets);
+				SyncAttackBlockMobStats(session, block);
 				ApplyLifestealAndManasteal(session, part, true, sk, block);
 				TryTriggerMobCounter(session, part, true, animSkill, sk, block);
 			}
@@ -7947,15 +8139,13 @@ namespace Server
 				{
 					int healHp = Math.Max(1, (int)Math.Round((double)totalDmg * hpRatio));
 					pet.CurHP = Math.Min(pet.FullHP, pet.CurHP + healHp);
-					BroadcastBattleStat(session, part.PetGridX, part.PetGridY, EffectCodeHp, pet.CurHP);
-					if (part.Player != null) part.Player.SendPetStat(pet.Slot, EffectCodeHp, pet.CurHP, 0);
+					SyncBattleActorHp(session, part, true);
 				}
 				if (spRatio > 0.0 && pet.CurSP < pet.FullSP)
 				{
 					int healSp = Math.Max(1, (int)Math.Round((double)totalDmg * spRatio));
 					pet.CurSP = Math.Min(pet.FullSP, pet.CurSP + healSp);
-					BroadcastBattleStat(session, part.PetGridX, part.PetGridY, EffectCodeSp, pet.CurSP);
-					if (part.Player != null) part.Player.SendPetStat(pet.Slot, EffectCodeSp, pet.CurSP, 0);
+					SyncBattleActorSp(session, part, true);
 				}
 			}
 			else
@@ -7966,13 +8156,13 @@ namespace Server
 				{
 					int healHp = Math.Max(1, (int)Math.Round((double)totalDmg * hpRatio));
 					p.CurHP = Math.Min(p.FullHP, p.CurHP + healHp);
-					BroadcastBattleStat(session, part.GridX, part.GridY, EffectCodeHp, p.CurHP);
+					SyncBattleActorHp(session, part, false);
 				}
 				if (spRatio > 0.0 && p.CurSP < p.FullSP)
 				{
 					int healSp = Math.Max(1, (int)Math.Round((double)totalDmg * spRatio));
 					p.CurSP = Math.Min(p.FullSP, p.CurSP + healSp);
-					BroadcastBattleStat(session, part.GridX, part.GridY, EffectCodeSp, p.CurSP);
+					SyncBattleActorSp(session, part, false);
 				}
 			}
 		}
@@ -8055,7 +8245,7 @@ namespace Server
 				EquipmentPassiveHelper.ConsumePlayerMudBodhisattvaOnCounter(defenderPart.Player, EquipmentPassiveHelper.MudBodhisattvaCounterWear);
 			}
 			BroadcastSingleAction(session, srcX, srcY, attackerMob.GridX, attackerMob.GridY, counterSkill, 1, 0, EffectCodeHp, (uint)dmg, 1);
-			BroadcastBattleStat(session, attackerMob.GridX, attackerMob.GridY, EffectCodeHp, Math.Max(0, attackerMob.CurHP));
+			SyncMobHp(session, attackerMob);
 			Log(string.Format("Counter defenderPet={0} skill={1} hit mob {2} dmg={3} mobHP={4}/{5}",
 				defenderIsPet, counterSkill, attackerMob.ID, dmg, attackerMob.CurHP, attackerMob.MaxHP));
 		}
@@ -8089,7 +8279,7 @@ namespace Server
 				attackerPart.Pet.CurHP = Math.Max(0, attackerPart.Pet.CurHP - dmg);
 				if (dmg > 0) RemoveStatusAndSyncVisual(session, attackerPart.PetStatus, attackerPart.PetGridX, attackerPart.PetGridY, BattleStatusType.Sleep);
 				BroadcastSingleAction(session, targetMob.GridX, targetMob.GridY, attackerPart.PetGridX, attackerPart.PetGridY, 10001, 1, 0, EffectCodeHp, (uint)dmg, 1);
-				BroadcastBattleStat(session, attackerPart.PetGridX, attackerPart.PetGridY, EffectCodeHp, Math.Max(0, attackerPart.Pet.CurHP));
+				SyncBattleActorHp(session, attackerPart, true);
 				if (attackerPart.Pet.CurHP <= 0) HandlePetDeathInBattle(session, attackerPart, petWasAlive);
 			}
 			else
@@ -8103,7 +8293,7 @@ namespace Server
 				if (dmg > 0) RemoveStatusAndSyncVisual(session, attackerPart.PlayerStatus, attackerPart.GridX, attackerPart.GridY, BattleStatusType.Sleep);
 				if (tp.CurHP <= 0) ClearStatusesAndSyncVisual(session, attackerPart.PlayerStatus, attackerPart.GridX, attackerPart.GridY, false, false);
 				BroadcastSingleAction(session, targetMob.GridX, targetMob.GridY, attackerPart.GridX, attackerPart.GridY, 10001, 1, 0, EffectCodeHp, (uint)dmg, 1);
-				BroadcastBattleStat(session, attackerPart.GridX, attackerPart.GridY, EffectCodeHp, Math.Max(0, tp.CurHP));
+				SyncBattleActorHp(session, attackerPart, false);
 			}
 		}
 
@@ -8255,6 +8445,7 @@ namespace Server
 		private static void SendMultiAction(Player p, byte srcX, byte srcY, ushort skillId, List<BattleTargetResult> targets)
 		{
 			if (p == null) return;
+			p.Send(BuildAoePatternPacket(srcX, srcY, ResolveClientAoePattern(targets)));
 			p.Send(BuildMultiActionPacket(srcX, srcY, skillId, targets));
 		}
 

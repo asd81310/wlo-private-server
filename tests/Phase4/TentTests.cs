@@ -1326,9 +1326,9 @@ static partial class Phase4Tests
 			List<byte[]> depAPkts = DrainOutgoingPackets(p1);
 			Assert(depAPkts.Exists(delegate(byte[] b)
 			{
-				return b != null && b.Length == 37 && b[4] == 62 && b[5] == 11 && b[6] == 2
-					&& BitConverter.ToUInt16(b, 7) == 32162 && b[9] == 3;
-			}), "149c Deposit to cabinet A emitted S->C 62,11 (31B item block)");
+				return b != null && b.Length == 38 && b[4] == 62 && b[5] == 11
+					&& BitConverter.ToUInt16(b, 6) == 32162 && b[8] == 3 && b[18] == 2;
+			}), "149c Deposit to cabinet A emitted S->C 62,11 (32B client layout, cabSlot at +12)");
 			Assert(p1.Inv[slotA].Ammt == 2, "149c Bag 32162 deducted 5 -> 2");
 
 			// Deposit 46004 x2 into cabinet B slot 2 (same cabSlot, different furnSlot)
@@ -1341,9 +1341,9 @@ static partial class Phase4Tests
 			List<byte[]> depBPkts = DrainOutgoingPackets(p1);
 			Assert(depBPkts.Exists(delegate(byte[] b)
 			{
-				return b != null && b.Length == 37 && b[4] == 62 && b[5] == 11 && b[6] == 2
-					&& BitConverter.ToUInt16(b, 7) == 46004 && b[9] == 2;
-			}), "149d Deposit to cabinet B emitted S->C 62,11");
+				return b != null && b.Length == 38 && b[4] == 62 && b[5] == 11
+					&& BitConverter.ToUInt16(b, 6) == 46004 && b[8] == 2 && b[18] == 2;
+			}), "149d Deposit to cabinet B emitted S->C 62,11 (32B client layout)");
 
 			// Verify complete independence between cabA and cabB
 			InvItem[] slotsA = p1.Tent.GetCabinetSlots(cabA.index);
@@ -2797,4 +2797,85 @@ static partial class Phase4Tests
 		}
 	}
 
+
+	public static void T251_Tent_ExitPreservesPrevMapAndOwnerOccupantSync(Phase4Ctx c)
+	{
+		Console.WriteLine("[T251] Tent Exit preserves PrevMap coordinates & SetFloor/Wall/Locked syncs both occupants and outside owner");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		IMap prevMap1 = p1.CurMap;
+		IMap prevMap2 = p2.CurMap;
+		GenericMap gm12000 = new GenericMap(12000);
+		Action<uint, Tent> origTentDirty = Tent.OnTentDirty;
+		try
+		{
+			gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 4242, DstY_Axis = 3475 }, 0);
+			gm12000.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 4260, DstY_Axis = 3475 }, 0);
+			p1.Tent.Open();
+
+			// 251a. Enter and exit tent must preserve outer PrevMap (12000, 4242, 3475) and never corrupt it with tent MapID or (460, 700)
+			gm12000.onEnterTent(p1.CharID, p1);
+			Assert(p1.CurMap == p1.Tent, "T251a p1 entered tent");
+			p1.Tent.Exit(p1);
+			Assert(p1.CurMap == gm12000, "T251a p1 exited tent back to gm12000");
+			Assert(p1.PrevMap != null && p1.PrevMap.DstMap == 12000 && p1.PrevMap.DstX_Axis == 4242 && p1.PrevMap.DstY_Axis == 3475,
+				"T251a PrevMap preserved outer coordinates (12000, 4242, 3475) after Tent.Exit");
+
+			// 251b. Visitor p2 enters tent while owner p1 stays outside; FloorColor/WallColor/SetLocked syncs BOTH p2 (occupant) and p1 (outside owner)
+			gm12000.onEnterTent(p1.CharID, p2);
+			Assert(p2.CurMap == p1.Tent && p1.CurMap == gm12000, "T251b Visitor p2 inside tent while owner p1 outside");
+			int dirtyCount = 0;
+			Tent.OnTentDirty = delegate(uint cid, Tent t) { if (cid == p1.CharID) dirtyCount++; };
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			p1.Tent.SetFloorColor(3);
+			p1.Tent.SetWallColor(4);
+			p1.Tent.SetLocked(true);
+
+			List<byte[]> p1Pkts = DrainOutgoingPackets(p1);
+			List<byte[]> p2Pkts = DrainOutgoingPackets(p2);
+			bool p1Floor = p1Pkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 14 && BitConverter.ToUInt16(b, 6) == 3; });
+			bool p2Floor = p2Pkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 14 && BitConverter.ToUInt16(b, 6) == 3; });
+			bool p1Wall = p1Pkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 15 && BitConverter.ToUInt16(b, 6) == 4; });
+			bool p2Wall = p2Pkts.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 15 && BitConverter.ToUInt16(b, 6) == 4; });
+			bool p1Lock = p1Pkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 14 && b[6] == 1; });
+			bool p2Lock = p2Pkts.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 65 && b[5] == 14 && b[6] == 1; });
+			Assert(p1Floor && p2Floor && p1Wall && p2Wall && p1Lock && p2Lock && dirtyCount >= 3,
+				"T251b SetFloorColor/SetWallColor/SetLocked synced symmetrically to both inside visitor p2 and outside owner p1 with dirty saves");
+
+			// 251c. AC65 sub=12 enlarge success emits AC 20,8 unlock
+			p1.Tent.SetLocked(false);
+			p1.Tent.SetEnlarged(false);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			PhxItemInfo contractInfo = c.ItemDat.GetItemByID(34133);
+			if (contractInfo == null) { contractInfo = new PhxItemInfo(); contractInfo.ItemID = 34133; }
+			InvItem contractItem = new InvItem();
+			contractItem.CopyFrom(contractInfo);
+			contractItem.Ammt = 1;
+			p1.Inv.AddItem(contractItem, 1, false);
+			DrainOutgoingPackets(p1);
+
+			Wonderland_Private_Server.ActionCodes.AC65 ac65 = new Wonderland_Private_Server.ActionCodes.AC65();
+			RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 65, 12, 1 });
+			rp.Unpack8();
+			ac65.ProcessPkt(p1, rp);
+			List<byte[]> enlargePkts = DrainOutgoingPackets(p1);
+			bool gotUnlock20_8 = enlargePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(p1.Tent.Enlarged && gotUnlock20_8, "T251c AC65 sub=12 enlarge success emitted AC 20,8 dialog unlock");
+		}
+		finally
+		{
+			Tent.OnTentDirty = origTentDirty;
+			p1.Tent.SetLocked(false);
+			p1.Tent.Close();
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			gm12000.RemovePlayer(p1);
+			gm12000.RemovePlayer(p2);
+			p1.CurMap = prevMap1;
+			p2.CurMap = prevMap2;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
 }

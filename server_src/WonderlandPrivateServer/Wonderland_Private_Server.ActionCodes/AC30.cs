@@ -324,11 +324,6 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return false;
 			}
-			if (toMove >= bagItem.Ammt && IsMountedVehicleBagSlot(p, bagSlot))
-			{
-				Log("[ac30] transfer bag->stor dismounting active vehicle slot=" + bagSlot + " itemID=" + bagItem.ItemID);
-				p.DismountVehicle(true, bagSlot);
-			}
 			Log("[ac30] transfer bag->stor slot=" + bagSlot + " invID=" + bagItem.ItemID + " ammt=" + toMove);
 			InvItem invItem = p.Inv.RemoveItem(bagSlot, toMove, true);
 			if (invItem == null || invItem.ItemID == 0 || invItem.Ammt == 0)
@@ -359,6 +354,17 @@ namespace Wonderland_Private_Server.ActionCodes
 			Log("[ac30] transfer stor->bag slot=" + storSlot + " storID=" + storItem.ItemID + " ammt=" + toWithdraw);
 			if (toWithdraw == 0)
 			{
+				return false;
+			}
+			InvItem probe = new InvItem();
+			probe.CopyFrom(storItem);
+			probe.Ammt = toWithdraw;
+			probe.Parent = 0;
+			List<InvItem> probeList = new List<InvItem>(1);
+			probeList.Add(probe);
+			if (!p.Inv.CanAddItems(probeList))
+			{
+				Log("[ac30] transfer stor->bag rejected: bag full");
 				return false;
 			}
 			InvItem invItem = p.Storage.RemoveItem(storSlot, toWithdraw, false);
@@ -475,11 +481,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					return false;
 				}
-				if (toMove >= bagItem.Ammt && IsMountedVehicleBagSlot(p, bagSlot))
-				{
-					Log("[ac30] deposit->slot dismounting active vehicle slot=" + bagSlot + " itemID=" + bagItem.ItemID);
-					p.DismountVehicle(true, bagSlot);
-				}
 				InvItem removed = p.Inv.RemoveItem(bagSlot, toMove, true);
 				if (removed != null && removed.ItemID != 0 && removed.Ammt > 0)
 				{
@@ -495,11 +496,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				byte toMove = (byte)Math.Min((int)bagItem.Ammt, space);
 				if (toMove > 0)
 				{
-					if (toMove >= bagItem.Ammt && IsMountedVehicleBagSlot(p, bagSlot))
-					{
-						Log("[ac30] deposit->stack dismounting active vehicle slot=" + bagSlot + " itemID=" + bagItem.ItemID);
-						p.DismountVehicle(true, bagSlot);
-					}
 					InvItem removed = p.Inv.RemoveItem(bagSlot, toMove, true);
 					if (removed != null && removed.ItemID != 0 && removed.Ammt > 0)
 					{
@@ -658,21 +654,7 @@ namespace Wonderland_Private_Server.ActionCodes
 						sendPacket.Pack16(item.ItemID);
 						sendPacket.Pack8(item.Ammt);
 						sendPacket.Pack8(item.Damage);
-						byte[] nVal = new byte[26];
-						uint canUsed = Game.Code.Inventory.GetCanisterUsedAmount(item.ItemID, item.Charge);
-						if (canUsed > 0u)
-						{
-							nVal[2] = (byte)(canUsed & 0xFF);
-							nVal[3] = (byte)((canUsed >> 8) & 0xFF);
-							nVal[4] = (byte)((canUsed >> 16) & 0xFF);
-							nVal[5] = (byte)((canUsed >> 24) & 0xFF);
-						}
-						nVal[8] = (byte)(item.SocketID & 0xFF);
-						nVal[9] = (byte)(item.SocketID >> 8);
-						nVal[18] = item.Forge;
-						nVal[19] = item.BombID;
-						nVal[20] = (byte)(item.SewID & 0xFF);
-						nVal[21] = (byte)(item.SewID >> 8);
+						byte[] nVal = Game.Code.Inventory.PackItemTail26(item.ItemID, item.Charge, item.SocketID, item.Forge, item.BombID, item.SewID);
 						sendPacket.PackArray(nVal);
 					}
 				}

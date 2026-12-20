@@ -64,7 +64,10 @@ namespace Wonderland_Private_Server.ActionCodes
 							}
 						}
 					}
-					TradeManager.SubmitOffer(r, gold, items, out msg);
+					if (!TradeManager.SubmitOffer(r, gold, items, out msg) && !string.IsNullOrEmpty(msg) && TradeManager.IsInTrade(r.CharID))
+					{
+						TradeManager.SendNotice(r, "[交易] " + msg);
+					}
 					break;
 				}
 				case 3:
@@ -73,7 +76,10 @@ namespace Wonderland_Private_Server.ActionCodes
 					byte flag = (p.GetPtr() + 1 <= p.Count) ? p.Unpack8() : (byte)2;
 					if (flag == 1)
 					{
-						TradeManager.ConfirmTrade(r, out msg);
+						if (!TradeManager.ConfirmTrade(r, out msg) && !string.IsNullOrEmpty(msg) && TradeManager.IsInTrade(r.CharID))
+						{
+							TradeManager.SendNotice(r, "[交易] " + msg);
+						}
 					}
 					else
 					{
@@ -83,7 +89,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				case 4:
 				{
-					TradeManager.ConfirmTrade(r, out msg);
+					if (!TradeManager.ConfirmTrade(r, out msg) && !string.IsNullOrEmpty(msg) && TradeManager.IsInTrade(r.CharID))
+					{
+						TradeManager.SendNotice(r, "[交易] " + msg);
+					}
 					break;
 				}
 				case 10:

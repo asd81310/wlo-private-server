@@ -492,12 +492,27 @@ namespace Game
 			}
 		}
 
+		protected static void AbortTeleport(Player sender)
+		{
+			if (sender == null) return;
+			if (sender.Flags != null)
+			{
+				sender.Flags.Remove(PlayerFlag.Warping);
+				sender.Flags.Add(PlayerFlag.InMap);
+			}
+			try { sender.Send(Tools.FromFormat("bb", 20, 8)); } catch { }
+			try { sender.Send(Tools.FromFormat("bb", 5, 4)); } catch { }
+		}
+
 		public virtual void Warp_Out(byte portalID, Player src, WarpData To, bool toTent = false)
 		{
-			src.PrevMap = new WarpData();
-			src.PrevMap.DstMap = (ushort)MapID;
-			src.PrevMap.DstX_Axis = src.CurX;
-			src.PrevMap.DstY_Axis = src.CurY;
+			if (Type != MapType.Tent && !(this is Tent))
+			{
+				src.PrevMap = new WarpData();
+				src.PrevMap.DstMap = (ushort)MapID;
+				src.PrevMap.DstX_Axis = src.CurX;
+				src.PrevMap.DstY_Axis = src.CurY;
+			}
 			SendAc12(src, portalID, To, toTent);
 			lock (mlock)
 			{
@@ -550,13 +565,7 @@ namespace Game
 					catch
 					{
 					}
-					try
-					{
-						sender.Send(Tools.FromFormat("bb", 20, 8));
-					}
-					catch
-					{
-					}
+					AbortTeleport(sender);
 					return false;
 				}
 				WarpDest warpDest = null;
@@ -573,13 +582,7 @@ namespace Game
 					catch
 					{
 					}
-					try
-					{
-						sender.Send(Tools.FromFormat("bb", 20, 8));
-					}
-					catch
-					{
-					}
+					AbortTeleport(sender);
 					return false;
 				}
 				try
@@ -592,9 +595,7 @@ namespace Game
 				GameMap gameMap = myhost.gMapManager.GetMap((ushort)warpDest.DstID);
 				if (gameMap == null)
 				{
-					sender.Flags.Add(PlayerFlag.InMap);
-					sender.Send(Tools.FromFormat("bb", 20, 8));
-					sender.Send(Tools.FromFormat("bb", 5, 4));
+					AbortTeleport(sender);
 					return false;
 				}
 				if (Type != 0 && portalID == 1)
@@ -610,9 +611,7 @@ namespace Game
 				}
 				if (!Portals.ContainsKey(portalID))
 				{
-					sender.Flags.Add(PlayerFlag.InMap);
-					sender.Send(Tools.FromFormat("bb", 20, 8));
-					sender.Send(Tools.FromFormat("bb", 5, 4));
+					AbortTeleport(sender);
 					return false;
 				}
 				Warp_Out(portalID, sender, new WarpData
@@ -635,7 +634,7 @@ namespace Game
 				uint tentId = (warp != null && warp.DstMap != 0) ? (uint)warp.DstMap : sender.CharID;
 				if (!Tents.TryGetValue(tentId, out targetTent))
 				{
-					sender.Send(Tools.FromFormat("bb", 20, 8));
+					AbortTeleport(sender);
 					return false;
 				}
 				Warp_Out(portalID, sender, warp, true);
@@ -646,9 +645,7 @@ namespace Game
 			{
 				if (warp == null)
 				{
-					sender.Flags.Add(PlayerFlag.InMap);
-					sender.Send(Tools.FromFormat("bb", 20, 8));
-					sender.Send(Tools.FromFormat("bb", 5, 4));
+					AbortTeleport(sender);
 					return false;
 				}
 				GameMap gameMap = null;
@@ -663,9 +660,7 @@ namespace Game
 					}, portalID);
 					break;
 				}
-				sender.Flags.Add(PlayerFlag.InMap);
-				sender.Send(Tools.FromFormat("bb", 20, 8));
-				sender.Send(Tools.FromFormat("bb", 5, 4));
+				AbortTeleport(sender);
 				return false;
 			}
 				case TeleportType.Login:
@@ -817,41 +812,79 @@ namespace Game
 			}
 		}
 
-		public void Broadcast(SendPacket pkt)
+		protected static HashSet<uint> CollectBroadcastTargetIds(object[] targets)
+		{
+			if (targets == null || targets.Length == 0)
+			{
+				return null;
+			}
+			HashSet<uint> ids = new HashSet<uint>();
+			for (int i = 0; i < targets.Length; i++)
+			{
+				object item = targets[i];
+				if (item == null) continue;
+				Player pl = item as Player;
+				if (pl != null)
+				{
+					ids.Add(pl.CharID);
+					continue;
+				}
+				try
+				{
+					ids.Add(Convert.ToUInt32(item));
+				}
+				catch
+				{
+				}
+			}
+			return ids;
+		}
+
+		public virtual void Broadcast(SendPacket pkt)
 		{
 			Broadcast(pkt, "ALL");
 		}
 
-		public void Broadcast(SendPacket pkt, string parameter, params object[] To)
+		public virtual void Broadcast(SendPacket pkt, string parameter, params object[] To)
 		{
-			if (pkt == null) return;
+			if (pkt == null || string.IsNullOrEmpty(parameter)) return;
 			Player[] snapshot = GetPlayersSnapshot();
+			if (snapshot == null || snapshot.Length == 0) return;
 			switch (parameter)
 			{
 			case "ALL":
-				foreach (Player c in snapshot)
+				for (int i = 0; i < snapshot.Length; i++)
 				{
-					if (c != null) c.Send(pkt);
+					Player c = snapshot[i];
+					if (c == null || c.isDisconnected()) continue;
+					try { c.Send(pkt); } catch { }
 				}
 				break;
 			case "Ex":
-				foreach (Player c in snapshot)
+			{
+				HashSet<uint> excluded = CollectBroadcastTargetIds(To);
+				for (int i = 0; i < snapshot.Length; i++)
 				{
-					if (c != null && To.Count((object d) => Convert.ToUInt32(d) == c.CharID) == 0)
-					{
-						c.Send(pkt);
-					}
+					Player c = snapshot[i];
+					if (c == null || c.isDisconnected()) continue;
+					if (excluded != null && excluded.Contains(c.CharID)) continue;
+					try { c.Send(pkt); } catch { }
 				}
 				break;
+			}
 			case "To":
-				foreach (Player c in snapshot)
+			{
+				HashSet<uint> targets = CollectBroadcastTargetIds(To);
+				if (targets == null || targets.Count == 0) return;
+				for (int i = 0; i < snapshot.Length; i++)
 				{
-					if (c != null && To.Count((object d) => Convert.ToUInt32(d) == c.CharID) > 0)
-					{
-						c.Send(pkt);
-					}
+					Player c = snapshot[i];
+					if (c == null || c.isDisconnected()) continue;
+					if (!targets.Contains(c.CharID)) continue;
+					try { c.Send(pkt); } catch { }
 				}
 				break;
+			}
 			}
 		}
 

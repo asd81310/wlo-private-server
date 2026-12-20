@@ -116,6 +116,14 @@ namespace Server
 			}
 		}
 
+		private static void MarkPlayerDirty(Player p)
+		{
+			if (p != null && Player.OnPlayerDirty != null && p.CharID > 0)
+			{
+				try { Player.OnPlayerDirty(p.CharID, p); } catch { }
+			}
+		}
+
 		private static void RecordUnlockIfNeeded(Player p, EventSession session)
 		{
 			if (p == null || session == null || session.Event == null || p.CharID == 0) return;
@@ -329,6 +337,7 @@ namespace Server
 						if (bonusStars > 0 && !BranchGrantsItem(actions, 30025))
 						{
 							int addedStars = p.Inv.AddItem(30025, bonusStars);
+							if (addedStars > 0) MarkPlayerDirty(p);
 							if (addedStars < bonusStars)
 							{
 								Log(string.Format("[WARN] BonusStar partial/failed char={0} flag={1} qty={2} added={3}", p.CharID, ss.d1, bonusStars, addedStars));
@@ -350,6 +359,7 @@ namespace Server
 						{
 							byte qty = (byte)Math.Min(255, delta);
 							int added = p.Inv.AddItem(ss.d3, qty);
+							if (added > 0) MarkPlayerDirty(p);
 							if (added < qty)
 							{
 								Log(string.Format("[WARN] GiveItem partial/failed char={0} d2={1} item={2} qty={3} added={4}", p.CharID, ss.d2, ss.d3, qty, added));
@@ -361,6 +371,7 @@ namespace Server
 						{
 							int take = -delta;
 							RemoveInventoryItem(p, ss.d3, take);
+							MarkPlayerDirty(p);
 							Log(string.Format("TakeItem char={0} d2={1} item={2} qty={3}", p.CharID, ss.d2, ss.d3, take));
 						}
 					}
@@ -371,6 +382,7 @@ namespace Server
 						{
 							p.AddGold(val);
 							p.SendGold();
+							MarkPlayerDirty(p);
 							session.MutatedState = true;
 						}
 						else if (val < 0)
@@ -385,6 +397,7 @@ namespace Server
 								p.TakeGold((int)take);
 							}
 							p.SendGold();
+							MarkPlayerDirty(p);
 							session.MutatedState = true;
 						}
 						Log(string.Format("QuestGold char={0} map={1} click={2} delta={3} gold={4}",
@@ -504,16 +517,7 @@ namespace Server
 						Log(string.Format("PlayerMenu map={0} click={1} group={2}", session.MapId, session.ClickId, ss.d2));
 						return;
 					}
-					p.FillHP();
-					p.FillSP();
-					p.Send8_1(false);
-					PetData act = p.GetActivePet();
-					if (act != null)
-					{
-						act.CurHP = act.FullHP;
-						act.CurSP = act.FullSP;
-						p.SendPetAllStats(act);
-					}
+					p.RestoreFullHpSpAndSync(false);
 					Log(string.Format("FullHeal char={0}", p.CharID));
 					continue;
 				}
@@ -614,6 +618,7 @@ namespace Server
 					if (qty <= 0) qty = 1;
 					qty = Math.Min(255, qty);
 					int added = p.Inv.AddItem(ss.d2, (byte)qty);
+					if (added > 0) MarkPlayerDirty(p);
 					if (added < qty)
 					{
 						Log(string.Format("[WARN] GiveEquip partial/failed char={0} d1={1} item={2} qty={3} added={4}", p.CharID, ss.d1, ss.d2, qty, added));

@@ -1457,7 +1457,7 @@ namespace Game.Code
 							CurHP = (int)item[1];
 							break;
 						case 1L:
-							CurSP = (ushort)item[1];
+							CurSP = (item[1] < 0L) ? 0 : ((item[1] > (long)int.MaxValue) ? int.MaxValue : (int)item[1]);
 							break;
 						case 13L:
 							SkillPoints = (ushort)item[1];
@@ -1623,11 +1623,13 @@ namespace Game.Code
 			{
 				if (p.GetPtr() + 1 > p.Count)
 				{
+					SendUnlock15();
 					break;
 				}
 				byte b4 = p.Unpack8();
 				if (b4 < 1 || b4 > 50)
 				{
+					SendUnlock15();
 					break;
 				}
 				if (onWearEquip == null || onEquip_Remove == null)
@@ -1717,12 +1719,14 @@ namespace Game.Code
 			{
 				if (p.GetPtr() + 2 > p.Count)
 				{
+					SendUnlock15();
 					break;
 				}
 				byte b4 = p.Unpack8();
 				byte b5 = p.Unpack8();
 				if (b4 < 1 || b4 > 6 || b5 < 1 || b5 > 50)
 				{
+					SendUnlock15();
 					break;
 				}
 				if (onEquip_Remove == null)
@@ -1981,11 +1985,11 @@ namespace Game.Code
 				{
 					return false;
 				}
+				gold -= g;
 				if (Send != null)
 				{
 					Send(new SendPacket(Tools.FromFormat("bbd", 26, 2, g)));
 				}
-				gold -= g;
 				return true;
 			}
 		}
@@ -2024,12 +2028,18 @@ namespace Game.Code
 
 		public void FillHP()
 		{
-			m_curhp = FullHP;
+			lock (m_Lock)
+			{
+				m_curhp = FullHP;
+			}
 		}
 
 		public void FillSP()
 		{
-			m_cursp = FullSP;
+			lock (m_Lock)
+			{
+				m_cursp = FullSP;
+			}
 		}
 
 		public bool IsEquipped(ushort src)
@@ -2039,26 +2049,31 @@ namespace Game.Code
 
 		public void SetBaseStat(object stat, object value)
 		{
-			switch (byte.Parse(stat.ToString()))
+			lock (m_Lock)
 			{
-			case 28:
-				baseStr = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
-				break;
-			case 29:
-				baseCon = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
-				break;
-			case 30:
-				baseAgi = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
-				break;
-			case 27:
-				baseInt = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
-				break;
-			case 33:
-				baseWis = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
-				break;
-			case 31:
-			case 32:
-				break;
+				switch (byte.Parse(stat.ToString()))
+				{
+				case 28:
+					baseStr = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+					break;
+				case 29:
+					baseCon = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+					if (m_curhp > FullHP) m_curhp = FullHP;
+					break;
+				case 30:
+					baseAgi = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+					break;
+				case 27:
+					baseInt = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+					break;
+				case 33:
+					baseWis = ((ushort)value > 30000) ? (ushort)2 : (ushort)value;
+					if (m_cursp > FullSP) m_cursp = FullSP;
+					break;
+				case 31:
+				case 32:
+					break;
+				}
 			}
 		}
 

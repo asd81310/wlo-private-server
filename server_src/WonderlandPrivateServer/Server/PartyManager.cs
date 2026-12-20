@@ -497,18 +497,38 @@ namespace Server
 			return true;
 		}
 
-		private static void SendRemovalNotifications(uint charId, List<uint> notifyIds, uint newLeaderId, bool disbanded)
+		private static SendPacket BuildPartyLeavePacket(uint targetCharId)
 		{
 			SendPacket leavePkt = new SendPacket(17652);
 			leavePkt.Pack8(13);
 			leavePkt.Pack8(4);
-			leavePkt.Pack32(charId);
+			leavePkt.Pack32(targetCharId);
+			return leavePkt;
+		}
+
+		private static void SendRemovalNotifications(uint charId, List<uint> notifyIds, uint newLeaderId, bool disbanded)
+		{
+			SendPacket leavePkt = BuildPartyLeavePacket(charId);
 			for (int i = 0; i < notifyIds.Count; i++)
 			{
 				Player m = GetOnline(notifyIds[i]);
 				if (m != null && !m.isDisconnected()) m.Send(leavePkt);
 			}
-			if (!disbanded && newLeaderId > 0)
+			if (disbanded)
+			{
+				for (int j = 0; j < notifyIds.Count; j++)
+				{
+					uint remainId = notifyIds[j];
+					if (remainId == charId) continue;
+					SendPacket remPkt = BuildPartyLeavePacket(remainId);
+					for (int i = 0; i < notifyIds.Count; i++)
+					{
+						Player m = GetOnline(notifyIds[i]);
+						if (m != null && !m.isDisconnected()) m.Send(remPkt);
+					}
+				}
+			}
+			else if (newLeaderId > 0)
 			{
 				SendPacket leadPkt = new SendPacket(17652);
 				leadPkt.Pack8(13);
@@ -582,7 +602,14 @@ namespace Server
 				joinPkt.Pack32(leader.CharID);
 				joinPkt.Pack32(warpedMembers[i].CharID);
 				leader.Send(joinPkt);
-				warpedMembers[i].Send(joinPkt);
+				for (int j = 0; j < warpedMembers.Count; j++)
+				{
+					Player target = warpedMembers[j];
+					if (target != null && !target.isDisconnected())
+					{
+						target.Send(joinPkt);
+					}
+				}
 			}
 		}
 	}

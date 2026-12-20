@@ -8028,4 +8028,590 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	private static int FindAC50Index(List<byte[]> pkts)
+	{
+		if (pkts == null) return -1;
+		return pkts.FindIndex(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 50 && b[5] == 1; });
+	}
+
+	private static int FindAC51StatIndex(List<byte[]> pkts, byte gx, byte gy, byte statType, uint expectedVal)
+	{
+		if (pkts == null) return -1;
+		return pkts.FindIndex(delegate(byte[] b)
+		{
+			return b != null && b.Length >= 13 &&
+				b[4] == 51 && b[5] == 1 &&
+				b[6] == gx && b[7] == gy &&
+				b[8] == statType &&
+				BitConverter.ToUInt32(b, 9) == expectedVal;
+		});
+	}
+
+	private static int FindPetStatIndex(List<byte[]> pkts, byte slot, byte statId, uint expectedVal)
+	{
+		if (pkts == null) return -1;
+		return pkts.FindIndex(delegate(byte[] b)
+		{
+			return b != null && b.Length >= 15 &&
+				b[4] == 8 && b[5] == 2 && b[6] == 4 &&
+				BitConverter.ToUInt16(b, 7) == (ushort)slot &&
+				b[9] == statId &&
+				BitConverter.ToUInt32(b, 11) == expectedVal;
+		});
+	}
+
+	private static int FindPetStatAnyValIndex(List<byte[]> pkts, byte slot, byte statId)
+	{
+		if (pkts == null) return -1;
+		return pkts.FindIndex(delegate(byte[] b)
+		{
+			return b != null && b.Length >= 15 &&
+				b[4] == 8 && b[5] == 2 && b[6] == 4 &&
+				BitConverter.ToUInt16(b, 7) == (ushort)slot &&
+				b[9] == statId;
+		});
+	}
+
+	public static void T234_Battle_ImmediateHpSpSync_MobAndCounter(Phase4Ctx c)
+	{
+		Console.WriteLine("[T234] Immediate AC 51,1 + SendPetStat (AC 8,2) Sync Order: Mob Single/AoE & Counter");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		PetData syncPet = null;
+
+		FieldInfo skDictFi = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skDict = (Dictionary<ushort, SkillInfo>)skDictFi.GetValue(null);
+		const ushort synAoeId = 65234;
+		bool hadPrevAoe = skDict.ContainsKey(synAoeId);
+		SkillInfo prevAoe = hadPrevAoe ? skDict[synAoeId] : null;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			p1.FillHP();
+			p1.FillSP();
+
+			syncPet = PetHelper.CreateByNpcId(14162);
+			syncPet.Level = 30;
+			syncPet.Con = 80;
+			syncPet.FullRestore();
+			syncPet.Amity = 10;
+			p1.AddPet(syncPet, false);
+			p1.SetActivePet(syncPet.Slot, false);
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17250;
+			mobInfo.Name = "SyncTestMob";
+			mobInfo.Level = 30;
+			mobInfo.HP = 50000;
+			mobInfo.SP = 500;
+			mobInfo.STR = 120; mobInfo.CON = 30; mobInfo.INT = 120; mobInfo.WIS = 20; mobInfo.AGI = 20;
+			List<NpcInfo> mobInfos = new List<NpcInfo>();
+			mobInfos.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobInfos, 140), "234: Started wild battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "234: Retrieved session");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			Type partType = part0.GetType();
+			byte pX = (byte)partType.GetField("GridX").GetValue(part0);
+			byte pY = (byte)partType.GetField("GridY").GetValue(part0);
+			byte petX = (byte)partType.GetField("PetGridX").GetValue(part0);
+			byte petY = (byte)partType.GetField("PetGridY").GetValue(part0);
+			object playerStatus = partType.GetField("PlayerStatus").GetValue(part0);
+			System.Collections.IList sessMobs = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
+
+			MethodInfo execMobMi = typeof(BattleManager).GetMethod("ExecuteMobTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo mobCounterMi = typeof(BattleManager).GetMethod("TryTriggerMobCounter", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo getMobStMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(execMobMi != null && mobCounterMi != null && getMobStMi != null, "234: Resolved BattleManager methods");
+
+			// 234a. Mob single-target attack hits pet -> AC 50,1 -> AC 51,1 (pet HP) + SendPetStat (AC 8,2 HP)
+			mob0.SkillIDs = new ushort[0];
+			playerStatus.GetType().GetMethod("ApplyInvisible").Invoke(playerStatus, new object[] { 2 });
+			int petHpBeforeSingle = syncPet.CurHP;
+			DrainOutgoingPackets(p1);
+			execMobMi.Invoke(null, new object[] { sess, mob0 });
+			List<byte[]> singlePkts = DrainOutgoingPackets(p1);
+			playerStatus.GetType().GetMethod("ClearInvisible").Invoke(playerStatus, null);
+
+			Assert(syncPet.CurHP < petHpBeforeSingle, "234a: Mob single hit damaged pet (" + petHpBeforeSingle + " -> " + syncPet.CurHP + ")");
+			int idx50Single = FindAC50Index(singlePkts);
+			int idx51SinglePet = FindAC51StatIndex(singlePkts, petX, petY, BattleManager.EffectCodeHp, (uint)Math.Max(0, syncPet.CurHP));
+			int idxHudSinglePet = FindPetStatIndex(singlePkts, syncPet.Slot, BattleManager.EffectCodeHp, (uint)Math.Max(0, syncPet.CurHP));
+			Assert(idx50Single >= 0 && idx51SinglePet > idx50Single && idxHudSinglePet > idx50Single,
+				"234a: Single mob hit emitted AC 50,1(" + idx50Single + ") -> AC 51,1(" + idx51SinglePet + ") & SendPetStat(" + idxHudSinglePet + ")");
+
+			// 234b. Mob AoE simultaneously kills pet and wounds hero -> AC 50,1 -> AC 51,1 + SendPetStat -> HandlePetDeathInBattle
+			SkillInfo aoeSk = new SkillInfo();
+			aoeSk.SkillID = synAoeId;
+			aoeSk.Name = "SyncTestAoE";
+			aoeSk.EffectType = 1;
+			aoeSk.Power = 40.0;
+			aoeSk.Scale = 1.0;
+			aoeSk.TargetCount = 4;
+			skDict[synAoeId] = aoeSk;
+
+			p1.FillHP();
+			int heroHpBeforeAoe = p1.CurHP;
+			syncPet.CurHP = 1;
+			syncPet.Amity = 10;
+			partType.GetField("PetDeathProcessed").SetValue(part0, false);
+			mob0.SkillIDs = new ushort[] { synAoeId };
+
+			DrainOutgoingPackets(p1);
+			execMobMi.Invoke(null, new object[] { sess, mob0 });
+			List<byte[]> aoePkts = DrainOutgoingPackets(p1);
+
+			Assert(syncPet.CurHP == 0 && p1.CurHP < heroHpBeforeAoe,
+				"234b: Mob AoE killed pet (hp=" + syncPet.CurHP + ") and wounded hero (" + heroHpBeforeAoe + " -> " + p1.CurHP + ")");
+			int idx50Aoe = FindAC50Index(aoePkts);
+			int idx51AoeHero = FindAC51StatIndex(aoePkts, pX, pY, BattleManager.EffectCodeHp, (uint)Math.Max(0, p1.CurHP));
+			int idx51AoePet = FindAC51StatIndex(aoePkts, petX, petY, BattleManager.EffectCodeHp, 0u);
+			int idxHudAoePet = FindPetStatIndex(aoePkts, syncPet.Slot, BattleManager.EffectCodeHp, 0u);
+			int idxDeathAllStats = FindPetStatAnyValIndex(aoePkts, syncPet.Slot, 35); // SendPetAllStats from OnPetDeath
+			Assert(idx50Aoe >= 0 && idx51AoeHero > idx50Aoe && idx51AoePet > idx50Aoe && idxHudAoePet > idx50Aoe,
+				"234b: AoE emitted AC 50,1(" + idx50Aoe + ") before Hero AC 51,1(" + idx51AoeHero + "), Pet AC 51,1(" + idx51AoePet + "), SendPetStat(" + idxHudAoePet + ")");
+			Assert(idxDeathAllStats > idx51AoePet && idxDeathAllStats > idxHudAoePet,
+				"234b: HandlePetDeathInBattle(" + idxDeathAllStats + ") ran strictly after Pet AC 51,1(" + idx51AoePet + ") & SendPetStat(" + idxHudAoePet + ")");
+
+			// 234c. Mob counter (TryTriggerMobCounter) hits pet -> AC 50,1 -> AC 51,1 + SendPetStat
+			p1.RevivePet(syncPet.Slot, syncPet.FullHP, syncPet.FullSP, false, false);
+			partType.GetField("PetDeathProcessed").SetValue(part0, false);
+			object mobSt = getMobStMi.Invoke(null, new object[] { sess, mob0 });
+			mobSt.GetType().GetMethod("ApplyCounter").Invoke(mobSt, new object[] { 3, 1.0 });
+
+			BattleManager.ComboActionBlock counterBlock = new BattleManager.ComboActionBlock();
+			counterBlock.SrcX = petX;
+			counterBlock.SrcY = petY;
+			counterBlock.SkillId = 10001;
+			BattleManager.BattleTargetResult ctr = new BattleManager.BattleTargetResult();
+			ctr.DstX = mob0.GridX;
+			ctr.DstY = mob0.GridY;
+			ctr.Hit = 1;
+			counterBlock.Targets.Add(ctr);
+
+			int petHpBeforeCounter = syncPet.CurHP;
+			DrainOutgoingPackets(p1);
+			mobCounterMi.Invoke(null, new object[] { sess, part0, true, (ushort)10001, null, counterBlock });
+			List<byte[]> counterPkts = DrainOutgoingPackets(p1);
+
+			Assert(syncPet.CurHP < petHpBeforeCounter,
+				"234c: Mob counter damaged pet (" + petHpBeforeCounter + " -> " + syncPet.CurHP + ")");
+			int idx50Ctr = FindAC50Index(counterPkts);
+			int idx51CtrPet = FindAC51StatIndex(counterPkts, petX, petY, BattleManager.EffectCodeHp, (uint)Math.Max(0, syncPet.CurHP));
+			int idxHudCtrPet = FindPetStatIndex(counterPkts, syncPet.Slot, BattleManager.EffectCodeHp, (uint)Math.Max(0, syncPet.CurHP));
+			Assert(idx50Ctr >= 0 && idx51CtrPet > idx50Ctr && idxHudCtrPet > idx50Ctr,
+				"234c: Mob counter emitted AC 50,1(" + idx50Ctr + ") -> AC 51,1(" + idx51CtrPet + ") & SendPetStat(" + idxHudCtrPet + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (hadPrevAoe) skDict[synAoeId] = prevAoe;
+			else skDict.Remove(synAoeId);
+			if (syncPet != null)
+			{
+				p1.RemovePet(syncPet.Slot, false);
+			}
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T235_Battle_ImmediateHpSpSync_ItemConfuseReviveHeal(Phase4Ctx c)
+	{
+		Console.WriteLine("[T235] Immediate AC 51,1 + SendPetStat (AC 8,2) Sync: Item, Confuse, Revive & Ally Heal");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		PetData syncPet = null;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			p1.FillHP();
+			p1.FillSP();
+
+			syncPet = PetHelper.CreateByNpcId(14162);
+			syncPet.Level = 30;
+			syncPet.Con = 80;
+			syncPet.FullRestore();
+			syncPet.Amity = 10;
+			p1.AddPet(syncPet, false);
+			p1.SetActivePet(syncPet.Slot, false);
+
+			NpcInfo mobInfo = new NpcInfo();
+			mobInfo.NpcID = 17251;
+			mobInfo.Name = "SyncTestMob2";
+			mobInfo.Level = 20;
+			mobInfo.HP = 50000;
+			mobInfo.SP = 500;
+			mobInfo.STR = 40; mobInfo.CON = 20; mobInfo.INT = 40; mobInfo.WIS = 10; mobInfo.AGI = 10;
+			List<NpcInfo> mobInfos = new List<NpcInfo>();
+			mobInfos.Add(mobInfo);
+			Assert(BattleManager.StartWildBattle(p1, mobInfos, 140), "235: Started wild battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "235: Retrieved session");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			Type partType = part0.GetType();
+			byte pX = (byte)partType.GetField("GridX").GetValue(part0);
+			byte pY = (byte)partType.GetField("GridY").GetValue(part0);
+			byte petX = (byte)partType.GetField("PetGridX").GetValue(part0);
+			byte petY = (byte)partType.GetField("PetGridY").GetValue(part0);
+			System.Collections.IList sessMobs = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
+
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			MethodInfo execItemMi = typeof(BattleManager).GetMethod("ExecuteParticipantItemTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execConfMi = typeof(BattleManager).GetMethod("ExecuteConfusedTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execRevMi = typeof(BattleManager).GetMethod("ExecuteReviveSkill", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execHealMi = typeof(BattleManager).GetMethod("ExecuteAllyHealSkill", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(execItemMi != null && execConfMi != null && execRevMi != null && execHealMi != null, "235: Resolved BattleManager methods");
+
+			// 235a. ExecuteParticipantItemTurn: heal pet, revive pet, heal hero
+			p1.Inv.AddItem((ushort)33036, 2); // 活力飲料 (+300 HP / +200 SP)
+			p1.Inv.AddItem((ushort)46004, 1); // 鳳凰羽毛 (Revive)
+
+			Action<ushort, byte, byte, byte> invokeItem = delegate(ushort itemId, byte slot, byte dx, byte dy)
+			{
+				object turn = Activator.CreateInstance(pendingTurnType);
+				pendingTurnType.GetField("ActorIndex").SetValue(turn, 0);
+				pendingTurnType.GetField("ParticipantIndex").SetValue(turn, 0);
+				pendingTurnType.GetField("IsItemUse").SetValue(turn, true);
+				pendingTurnType.GetField("ItemId").SetValue(turn, itemId);
+				pendingTurnType.GetField("InvSlot").SetValue(turn, slot);
+				pendingTurnType.GetField("DstX").SetValue(turn, dx);
+				pendingTurnType.GetField("DstY").SetValue(turn, dy);
+				execItemMi.Invoke(null, new object[] { sess, part0, turn });
+			};
+
+			syncPet.CurHP = Math.Max(1, syncPet.FullHP / 2);
+			int petHpBeforeItem = syncPet.CurHP;
+			DrainOutgoingPackets(p1);
+			invokeItem(33036, FindSlot(p1, 33036), petX, petY);
+			List<byte[]> itemPetHealPkts = DrainOutgoingPackets(p1);
+			Assert(syncPet.CurHP > petHpBeforeItem, "235a: Item healed pet (" + petHpBeforeItem + " -> " + syncPet.CurHP + ")");
+			int i50 = FindAC50Index(itemPetHealPkts);
+			int i51 = FindAC51StatIndex(itemPetHealPkts, petX, petY, BattleManager.EffectCodeHp, (uint)syncPet.CurHP);
+			int iHud = FindPetStatIndex(itemPetHealPkts, syncPet.Slot, BattleManager.EffectCodeHp, (uint)syncPet.CurHP);
+			Assert(i50 >= 0 && i51 > i50 && iHud > i50,
+				"235a: Item pet heal emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ") & SendPetStat(" + iHud + ")");
+
+			syncPet.CurHP = 0;
+			DrainOutgoingPackets(p1);
+			invokeItem(46004, FindSlot(p1, 46004), petX, petY);
+			List<byte[]> itemPetRevPkts = DrainOutgoingPackets(p1);
+			Assert(syncPet.CurHP > 0, "235a: Revive item revived pet (hp=" + syncPet.CurHP + ")");
+			i50 = FindAC50Index(itemPetRevPkts);
+			i51 = FindAC51StatIndex(itemPetRevPkts, petX, petY, BattleManager.EffectCodeHp, (uint)syncPet.CurHP);
+			iHud = FindPetStatIndex(itemPetRevPkts, syncPet.Slot, BattleManager.EffectCodeHp, (uint)syncPet.CurHP);
+			Assert(i50 >= 0 && i51 > i50 && iHud > i50,
+				"235a: Item pet revive emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ") & SendPetStat(" + iHud + ")");
+
+			p1.CurHP = Math.Max(1, p1.FullHP / 2);
+			int heroHpBeforeItem = p1.CurHP;
+			DrainOutgoingPackets(p1);
+			invokeItem(33036, FindSlot(p1, 33036), pX, pY);
+			List<byte[]> itemHeroHealPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurHP > heroHpBeforeItem, "235a: Item healed hero (" + heroHpBeforeItem + " -> " + p1.CurHP + ")");
+			i50 = FindAC50Index(itemHeroHealPkts);
+			i51 = FindAC51StatIndex(itemHeroHealPkts, pX, pY, BattleManager.EffectCodeHp, (uint)p1.CurHP);
+			Assert(i50 >= 0 && i51 > i50,
+				"235a: Item hero heal emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ")");
+
+			// 235b. ExecuteConfusedTurn: hit pet, hit hero, hit mob
+			int savedMobHp = mob0.CurHP;
+			mob0.CurHP = 0; // pet is sole non-self living target for hero
+			syncPet.FullRestore();
+			int petHpBeforeConf = syncPet.CurHP;
+			DrainOutgoingPackets(p1);
+			execConfMi.Invoke(null, new object[] { sess, pX, pY, 80, Affinity.Normal, 2, "Player " + cid1, (ushort)10001 });
+			List<byte[]> confPetPkts = DrainOutgoingPackets(p1);
+			Assert(syncPet.CurHP < petHpBeforeConf, "235b: Confused hit damaged pet (" + petHpBeforeConf + " -> " + syncPet.CurHP + ")");
+			i50 = FindAC50Index(confPetPkts);
+			i51 = FindAC51StatIndex(confPetPkts, petX, petY, BattleManager.EffectCodeHp, (uint)Math.Max(0, syncPet.CurHP));
+			iHud = FindPetStatIndex(confPetPkts, syncPet.Slot, BattleManager.EffectCodeHp, (uint)Math.Max(0, syncPet.CurHP));
+			Assert(i50 >= 0 && i51 > i50 && iHud > i50,
+				"235b: Confused pet hit emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ") & SendPetStat(" + iHud + ")");
+
+			// Confused pet hits hero (mob0 still dead, pet is self -> hero is sole non-self target)
+			p1.FillHP();
+			int heroHpBeforeConf = p1.CurHP;
+			DrainOutgoingPackets(p1);
+			execConfMi.Invoke(null, new object[] { sess, petX, petY, 80, Affinity.Normal, 2, "Pet", (ushort)10001 });
+			List<byte[]> confHeroPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurHP < heroHpBeforeConf, "235b: Confused hit damaged hero (" + heroHpBeforeConf + " -> " + p1.CurHP + ")");
+			i50 = FindAC50Index(confHeroPkts);
+			i51 = FindAC51StatIndex(confHeroPkts, pX, pY, BattleManager.EffectCodeHp, (uint)Math.Max(0, p1.CurHP));
+			Assert(i50 >= 0 && i51 > i50,
+				"235b: Confused hero hit emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ")");
+
+			// Confused hero hits mob (pet dead, hero is self -> mob0 is sole non-self target)
+			mob0.CurHP = savedMobHp;
+			syncPet.CurHP = 0;
+			int mobHpBeforeConf = mob0.CurHP;
+			DrainOutgoingPackets(p1);
+			execConfMi.Invoke(null, new object[] { sess, pX, pY, 80, Affinity.Normal, 2, "Player " + cid1, (ushort)10001 });
+			List<byte[]> confMobPkts = DrainOutgoingPackets(p1);
+			Assert(mob0.CurHP < mobHpBeforeConf, "235b: Confused hit damaged mob (" + mobHpBeforeConf + " -> " + mob0.CurHP + ")");
+			i50 = FindAC50Index(confMobPkts);
+			i51 = FindAC51StatIndex(confMobPkts, mob0.GridX, mob0.GridY, BattleManager.EffectCodeHp, (uint)Math.Max(0, mob0.CurHP));
+			Assert(i50 >= 0 && i51 > i50,
+				"235b: Confused mob hit emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ")");
+
+			// 235c. ExecuteReviveSkill & ExecuteAllyHealSkill on pet and hero
+			SkillInfo revSk = new SkillInfo();
+			revSk.SkillID = 11053;
+			revSk.Name = "SyncTestRevive";
+			revSk.EffectType = 8;
+			revSk.Power = 20.0;
+			revSk.TargetCount = 1;
+
+			syncPet.CurHP = 0;
+			partType.GetField("PetDeathProcessed").SetValue(part0, true);
+			DrainOutgoingPackets(p1);
+			execRevMi.Invoke(null, new object[] { sess, pX, pY, petX, petY, (ushort)11053, revSk, 5, "Player " + cid1, RebornJob.none });
+			List<byte[]> revPetPkts = DrainOutgoingPackets(p1);
+			Assert(syncPet.CurHP > 0, "235c: ExecuteReviveSkill revived pet (hp=" + syncPet.CurHP + ")");
+			i50 = FindAC50Index(revPetPkts);
+			i51 = FindAC51StatIndex(revPetPkts, petX, petY, BattleManager.EffectCodeHp, (uint)syncPet.CurHP);
+			iHud = FindPetStatIndex(revPetPkts, syncPet.Slot, BattleManager.EffectCodeHp, (uint)syncPet.CurHP);
+			Assert(i50 >= 0 && i51 > i50 && iHud > i50,
+				"235c: Revive skill on pet emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ") & SendPetStat(" + iHud + ")");
+
+			p1.CurHP = 0;
+			DrainOutgoingPackets(p1);
+			execRevMi.Invoke(null, new object[] { sess, petX, petY, pX, pY, (ushort)11053, revSk, 5, "Pet", RebornJob.none });
+			List<byte[]> revHeroPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurHP > 0, "235c: ExecuteReviveSkill revived hero (hp=" + p1.CurHP + ")");
+			i50 = FindAC50Index(revHeroPkts);
+			i51 = FindAC51StatIndex(revHeroPkts, pX, pY, BattleManager.EffectCodeHp, (uint)p1.CurHP);
+			Assert(i50 >= 0 && i51 > i50,
+				"235c: Revive skill on hero emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ")");
+
+			SkillInfo healSk = new SkillInfo();
+			healSk.SkillID = 11001;
+			healSk.Name = "SyncTestHeal";
+			healSk.EffectType = 7;
+			healSk.Power = 30.0;
+			healSk.TargetCount = 1;
+
+			syncPet.CurHP = Math.Max(1, syncPet.FullHP / 2);
+			int petHpBeforeHeal = syncPet.CurHP;
+			DrainOutgoingPackets(p1);
+			execHealMi.Invoke(null, new object[] { sess, part0, false, petX, petY, (ushort)11001, healSk, 100, 5, RebornJob.none, "Player " + cid1 });
+			List<byte[]> healPetPkts = DrainOutgoingPackets(p1);
+			Assert(syncPet.CurHP > petHpBeforeHeal, "235c: ExecuteAllyHealSkill healed pet (" + petHpBeforeHeal + " -> " + syncPet.CurHP + ")");
+			i50 = FindAC50Index(healPetPkts);
+			i51 = FindAC51StatIndex(healPetPkts, petX, petY, BattleManager.EffectCodeHp, (uint)syncPet.CurHP);
+			iHud = FindPetStatIndex(healPetPkts, syncPet.Slot, BattleManager.EffectCodeHp, (uint)syncPet.CurHP);
+			Assert(i50 >= 0 && i51 > i50 && iHud > i50,
+				"235c: Ally heal on pet emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ") & SendPetStat(" + iHud + ")");
+
+			p1.CurHP = Math.Max(1, p1.FullHP / 2);
+			int heroHpBeforeHeal = p1.CurHP;
+			DrainOutgoingPackets(p1);
+			execHealMi.Invoke(null, new object[] { sess, part0, false, pX, pY, (ushort)11001, healSk, 100, 5, RebornJob.none, "Player " + cid1 });
+			List<byte[]> healHeroPkts = DrainOutgoingPackets(p1);
+			Assert(p1.CurHP > heroHpBeforeHeal, "235c: ExecuteAllyHealSkill healed hero (" + heroHpBeforeHeal + " -> " + p1.CurHP + ")");
+			i50 = FindAC50Index(healHeroPkts);
+			i51 = FindAC51StatIndex(healHeroPkts, pX, pY, BattleManager.EffectCodeHp, (uint)p1.CurHP);
+			Assert(i50 >= 0 && i51 > i50,
+				"235c: Ally heal on hero emitted AC 50,1(" + i50 + ") -> AC 51,1(" + i51 + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (syncPet != null)
+			{
+				p1.RemovePet(syncPet.Slot, false);
+			}
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	private static List<BattleManager.BattleTargetResult> MakeAoeTargets(params byte[] xyPairs)
+	{
+		List<BattleManager.BattleTargetResult> list = new List<BattleManager.BattleTargetResult>();
+		for (int i = 0; i + 1 < xyPairs.Length; i += 2)
+		{
+			BattleManager.BattleTargetResult tr = new BattleManager.BattleTargetResult();
+			tr.DstX = xyPairs[i];
+			tr.DstY = xyPairs[i + 1];
+			tr.Hit = 1;
+			list.Add(tr);
+		}
+		return list;
+	}
+
+	public static void T236_Battle_AoePatternPacketAndEveFlags(Phase4Ctx c)
+	{
+		Console.WriteLine("[T236] Battle AC 50,6 AoE Pattern Sync & EvBattleGroupEx Flags");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		ushort prevAgi = p1.Agi;
+		PetData snowPet = null;
+		const ushort diamondDustId = 25266;
+
+		// 236a. Unit assertions on ResolveClientAoePattern (matching FUN_00772424)
+		Assert(BattleManager.ResolveClientAoePattern(MakeAoeTargets(1, 2)) == 0, "236a: 1 target -> pattern 0");
+		Assert(BattleManager.ResolveClientAoePattern(MakeAoeTargets(1, 2, 2, 2)) == 1, "236a: (1,2)+(2,2) -> pattern 1 (front+back)");
+		Assert(BattleManager.ResolveClientAoePattern(MakeAoeTargets(1, 3, 1, 2)) == 2, "236a: (1,3)+(1,2) -> pattern 2 (same-row 3-neighbor)");
+		Assert(BattleManager.ResolveClientAoePattern(MakeAoeTargets(1, 2, 1, 3, 2, 2)) == 3, "236a: (1,2)+(1,3)+(2,2) -> pattern 3 (cross)");
+		Assert(BattleManager.ResolveClientAoePattern(MakeAoeTargets(1, 1, 1, 4)) == 4, "236a: (1,1)+(1,4) -> pattern 4 (entire row)");
+		Assert(BattleManager.ResolveClientAoePattern(MakeAoeTargets(1, 2, 1, 3, 2, 3)) == 6, "236a: (1,2)+(1,3)+(2,3) -> pattern 6 (2x3 block)");
+		Assert(BattleManager.ResolveClientAoePattern(MakeAoeTargets(1, 1, 2, 4)) == 7, "236a: (1,1)+(2,4) -> pattern 7 (entire side)");
+
+		// 236b. EvBattleGroupEx flag bitmasks & category helpers
+		EvBattleGroupEx bgWild = new EvBattleGroupEx();
+		bgWild.Flags = 0x00000601u;
+		Assert(!bgWild.NoFlee && !bgWild.MustLose && !bgWild.IsBossFlag && bgWild.BattleCategory == 1,
+			"236b: 0x00000601 -> wild (NoFlee=false, MustLose=false, IsBossFlag=false)");
+
+		EvBattleGroupEx bgQuest = new EvBattleGroupEx();
+		bgQuest.Flags = 0x00000102u;
+		Assert(!bgQuest.NoFlee && !bgQuest.MustLose && !bgQuest.IsBossFlag && bgQuest.BattleCategory == 2,
+			"236b: 0x00000102 -> quest (NoFlee=false, MustLose=false, IsBossFlag=false)");
+
+		EvBattleGroupEx bgBoss = new EvBattleGroupEx();
+		bgBoss.Flags = 0x00000103u;
+		Assert(!bgBoss.NoFlee && !bgBoss.MustLose && bgBoss.IsBossFlag && bgBoss.BattleCategory == 3,
+			"236b: 0x00000103 -> major boss (NoFlee=false, MustLose=false, IsBossFlag=true)");
+
+		EvBattleGroupEx bgNoFlee = new EvBattleGroupEx();
+		bgNoFlee.Flags = 0x01000202u;
+		Assert(bgNoFlee.NoFlee && !bgNoFlee.MustLose && !bgNoFlee.IsBossFlag && bgNoFlee.BattleCategory == 2,
+			"236b: 0x01000202 -> NoFlee flag set (NoFlee=true, MustLose=false, IsBossFlag=false)");
+
+		// 236c. Live 2-mob battle: pet casts 25266 at Lv.5 (2 targets) -> AC 50,6 (pattern=2) sent BEFORE AC 50,1 (targetCount=2)
+		FieldInfo skField = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skDict = (Dictionary<ushort, SkillInfo>)skField.GetValue(null);
+		SkillInfo prev25266 = null;
+		bool hadPrev25266 = skDict.TryGetValue(diamondDustId, out prev25266);
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			PartyManager.Leave(p1);
+			p1.CurMap = c.Map;
+			p1.FillHP();
+			p1.FillSP();
+
+			if (!hadPrev25266 || prev25266 == null)
+			{
+				SkillInfo syn = new SkillInfo();
+				syn.SkillID = diamondDustId;
+				syn.Name = "鑽石冰塵";
+				syn.EffectType = 1;
+				syn.SpCost = 20;
+				syn.Power = 60;
+				syn.TargetCount = 1;
+				syn.TargetCounts = new byte[] { 1, 2, 2, 4 };
+				skDict[diamondDustId] = syn;
+			}
+
+			snowPet = PetHelper.CreateByNpcId(14162);
+			snowPet.Level = 50;
+			snowPet.Int = 150;
+			snowPet.Agi = 120;
+			snowPet.SkillIDs = new ushort[] { diamondDustId, 0, 0 };
+			snowPet.SkillLvs = new byte[] { 5, 0, 0 }; // tier 1 -> TargetCounts[1] == 2
+			snowPet.FullRestore();
+			snowPet.CurSP = Math.Max(snowPet.CurSP, 500);
+			p1.AddPet(snowPet, false);
+			p1.SetActivePet(snowPet.Slot, false);
+			p1.SetBaseStat((byte)30, (ushort)10); // pet acts before hero
+
+			List<NpcInfo> twoMobs = new List<NpcInfo>();
+			for (int mi = 0; mi < 2; mi++)
+			{
+				NpcInfo mInfo = new NpcInfo();
+				mInfo.NpcID = (ushort)(17250 + mi);
+				mInfo.Name = "AoePatMob" + mi;
+				mInfo.Level = 10;
+				mInfo.HP = 50000;
+				mInfo.SP = 100;
+				mInfo.STR = 5; mInfo.CON = 5; mInfo.INT = 5; mInfo.WIS = 5; mInfo.AGI = 1;
+				twoMobs.Add(mInfo);
+			}
+			Assert(BattleManager.StartWildBattle(p1, twoMobs, 140), "236c: Started 2-mob battle with Snow Maiden");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "236c: Retrieved session");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			byte pX = (byte)part0.GetType().GetField("GridX").GetValue(part0);
+			byte pY = (byte)part0.GetType().GetField("GridY").GetValue(part0);
+			byte petX = (byte)part0.GetType().GetField("PetGridX").GetValue(part0);
+			byte petY = (byte)part0.GetType().GetField("PetGridY").GetValue(part0);
+			System.Collections.IList sessMobs = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess);
+			Assert(sessMobs.Count == 2, "236c: Session spawned 2 mobs");
+			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
+
+			DrainOutgoingPackets(p1);
+			BattleManager.OnPlayerAction(p1, petX, petY, mob0.GridX, mob0.GridY, diamondDustId);
+			BattleManager.OnPlayerAction(p1, pX, pY, pX, pY, 10001); // player defends/acts after pet
+			List<byte[]> pkts = DrainOutgoingPackets(p1);
+
+			int idx50_6 = -1;
+			int idx50_1 = -1;
+			byte gotPat = 255;
+			byte gotTargetCount = 0;
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] d = pkts[i];
+				if (d != null && d.Length >= 9 && d[4] == 50 && d[5] == 6 && d[6] == petX && d[7] == petY)
+				{
+					idx50_6 = i;
+					gotPat = d[8];
+				}
+				else if (d != null && d.Length >= 14 && d[4] == 50 && d[5] == 1 && d[8] == petX && d[9] == petY)
+				{
+					idx50_1 = i;
+					gotTargetCount = d[13];
+				}
+			}
+			Assert(idx50_6 >= 0 && gotPat == 2, "236c: Sent AC 50,6 with src=(" + petX + "," + petY + ") pattern=2 (got idx=" + idx50_6 + ", pat=" + gotPat + ")");
+			Assert(idx50_1 >= 0 && gotTargetCount == 2, "236c: Sent AC 50,1 with targetCount=2 (got idx=" + idx50_1 + ", tc=" + gotTargetCount + ")");
+			Assert(idx50_6 < idx50_1, "236c: AC 50,6 preceded AC 50,1 (" + idx50_6 + " < " + idx50_1 + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (hadPrev25266) skDict[diamondDustId] = prev25266;
+			else skDict.Remove(diamondDustId);
+			if (snowPet != null)
+			{
+				p1.RemovePet(snowPet.Slot, false);
+			}
+			p1.SetActivePet(prevActivePet, false);
+			p1.SetBaseStat((byte)30, prevAgi);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

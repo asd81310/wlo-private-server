@@ -5,6 +5,7 @@
     "session-cleanup": [],
     "missing-client-sync": [],
     "swallow-exception-critical": [],
-    "duplicate-ac-sub": []
+    "duplicate-ac-sub": [],
+    "battle-stat-sync": []
   }
 }

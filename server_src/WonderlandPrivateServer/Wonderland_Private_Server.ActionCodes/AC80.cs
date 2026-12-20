@@ -237,22 +237,38 @@ namespace Wonderland_Private_Server.ActionCodes
 				return;
 			}
 			byte sub = p.Unpack8();
-			switch (sub)
+			try
 			{
-			case 1:
-				HandlePointShopBuy(r, p);
-				return;
-			case 2:
-				HandleUpgradeConfirm(r, false);
-				return;
-			case 3:
-				HandleUpgradeConfirm(r, true);
-				return;
-			default:
-				PacketTrace.Unhandled(r, p, "AC80 unknown subcode=" + sub);
-				r.Send(Tools.FromFormat("bb", 80, 8));
-				r.Send(Tools.FromFormat("bb", 20, 8));
-				return;
+				switch (sub)
+				{
+				case 1:
+					HandlePointShopBuy(r, p);
+					return;
+				case 2:
+					HandleUpgradeConfirm(r, false);
+					return;
+				case 3:
+					HandleUpgradeConfirm(r, true);
+					return;
+				default:
+					PacketTrace.Unhandled(r, p, "AC80 unknown subcode=" + sub);
+					r.Send(Tools.FromFormat("bb", 80, 8));
+					r.Send(Tools.FromFormat("bb", 20, 8));
+					return;
+				}
+			}
+			catch (Exception ex)
+			{
+				LogDebug(string.Format("AC80 [EX] char={0} sub={1} err={2}", r.CharID, sub, ex.Message));
+				if (sub == 1)
+				{
+					r.Send(Tools.FromFormat("bb", 80, 8));
+				}
+				else
+				{
+					r.Send(Tools.FromFormat("bb", 80, 7));
+					r.Send(Tools.FromFormat("bb", 20, 8));
+				}
 			}
 		}
 
@@ -365,7 +381,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					RemoveAddedRollback(r, granted[gi].Key, granted[gi].Value);
 				}
-				AC75.AddIM(r, (int)totalCost);
+				AC75.RefundImOrLog(r, (int)totalCost, "AC80.PointShopBuy");
 				r.Send(Tools.FromFormat("bb", 80, 8));
 				return;
 			}
@@ -374,7 +390,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				Player.OnPlayerDirty(r.CharID, r);
 			}
-			AC75.SendBalance(r);
+			if (totalCost <= 0L)
+			{
+				AC75.SendBalance(r);
+			}
 			for (int i = 0; i < lines.Count; i++)
 			{
 				BuyLine line = lines[i];
@@ -466,7 +485,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				}
 				r.Send(Tools.FromFormat("bb", 80, 5));
 				r.Send(Tools.FromFormat("bbD", 80, 6, (uint)cost));
-				AC75.SendBalance(r);
 				r.Send(Tools.FromFormat("bb", 20, 8));
 				LogDebug(string.Format("AC80,2 PlayerUpgrade OK char={0} newLv={1} cost={2}", r.CharID, r.Level, cost));
 				return;
@@ -494,13 +512,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				petExpNeeded = 1L;
 			}
 			bool leveled = pet.GainExp(petExpNeeded);
-			if (leveled)
+			r.SendPetAllStats(pet);
+			if (leveled && r.MountedPetSlot == pet.Slot)
 			{
-				r.SendPetAllStats(pet);
-				if (r.MountedPetSlot == pet.Slot)
-				{
-					r.RecalcMountedSaddleBonuses(true);
-				}
+				r.RecalcMountedSaddleBonuses(true);
 			}
 			if (Player.OnPlayerDirty != null && r.CharID > 0)
 			{
@@ -508,7 +523,6 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			r.Send(Tools.FromFormat("bb", 80, 5));
 			r.Send(Tools.FromFormat("bbD", 80, 6, (uint)cost));
-			AC75.SendBalance(r);
 			r.Send(Tools.FromFormat("bb", 20, 8));
 			LogDebug(string.Format("AC80,3 PetUpgrade OK char={0} petSlot={1} newLv={2} cost={3}", r.CharID, pet.Slot, pet.Level, cost));
 		}

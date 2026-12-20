@@ -102,7 +102,7 @@ namespace Server
 			}
 		}
 
-		private static void SendNotice(Player p, string msg)
+		internal static void SendNotice(Player p, string msg)
 		{
 			if (p == null || p.isDisconnected() || string.IsNullOrEmpty(msg)) return;
 			try
@@ -247,6 +247,9 @@ namespace Server
 			List<byte> bombIds = new List<byte>();
 			List<ushort> sewIds = new List<ushort>();
 			Player otherPlayer = null;
+			Player cancelA = null;
+			Player cancelB = null;
+			bool cancelByBattle = false;
 			lock (_sync)
 			{
 				TradeSession sess;
@@ -261,11 +264,17 @@ namespace Server
 					msg = "交易內容已鎖定，無法重複提交";
 					return false;
 				}
-				if (BattleManager.IsInBattle(p.CharID))
+				if (BattleManager.IsInBattle(p.CharID) || (other.Player != null && BattleManager.IsInBattle(other.Player.CharID)))
 				{
+					cancelA = sess.SideA.Player;
+					cancelB = sess.SideB.Player;
+					if (cancelA != null) _active.Remove(cancelA.CharID);
+					if (cancelB != null) _active.Remove(cancelB.CharID);
+					cancelByBattle = true;
 					msg = "戰鬥中無法交易";
-					return false;
 				}
+				if (!cancelByBattle)
+				{
 				if (gold > MaxGold)
 				{
 					msg = "交易金幣超出上限";
@@ -331,6 +340,12 @@ namespace Server
 				mine.Confirmed = false;
 				other.Confirmed = false;
 				otherPlayer = other.Player;
+				}
+			}
+			if (cancelByBattle)
+			{
+				SendCancelPackets(cancelA, cancelB, 8);
+				return false;
 			}
 			if (otherPlayer != null && !otherPlayer.isDisconnected())
 			{
@@ -345,24 +360,7 @@ namespace Server
 					offerPkt.Pack16(validated[i].ItemID);
 					offerPkt.Pack8(validated[i].Qty);
 					offerPkt.Pack8(damages[i]);
-					// 26B tail matching Inventory.GetAC23_5: [2..5]=CanisterUsed, [8..9]=SocketID, [18]=Forge, [19]=BombID, [20..21]=SewID
-					byte[] tail = new byte[26];
-					uint canUsed = Game.Code.Inventory.GetCanisterUsedAmount(validated[i].ItemID, charges[i]);
-					if (canUsed > 0u)
-					{
-						tail[2] = (byte)(canUsed & 0xFF);
-						tail[3] = (byte)((canUsed >> 8) & 0xFF);
-						tail[4] = (byte)((canUsed >> 16) & 0xFF);
-						tail[5] = (byte)((canUsed >> 24) & 0xFF);
-					}
-					ushort sock = socketIds[i];
-					tail[8] = (byte)(sock & 0xFF);
-					tail[9] = (byte)((sock >> 8) & 0xFF);
-					tail[18] = forges[i];
-					tail[19] = bombIds[i];
-					ushort sew = sewIds[i];
-					tail[20] = (byte)(sew & 0xFF);
-					tail[21] = (byte)((sew >> 8) & 0xFF);
+					byte[] tail = Game.Code.Inventory.PackItemTail26(validated[i].ItemID, charges[i], socketIds[i], forges[i], bombIds[i], sewIds[i]);
 					offerPkt.PackArray(tail);
 				}
 				otherPlayer.Send(offerPkt);
@@ -632,7 +630,7 @@ namespace Server
 			}
 		}
 
-		private static void RollbackAddedSlots(Inventory inv, ushort[] beforeIds, byte[] beforeAmts)
+		private static void RollbackAddedSlots(Inventory inv, ushort[] beforeIds, byte[] beforeAmts, bool sendData)
 		{
 			if (inv == null || beforeIds == null || beforeAmts == null) return;
 			for (byte slot = 1; slot <= 50; slot++)
@@ -641,11 +639,11 @@ namespace Server
 				if (ii == null || ii.ItemID == 0 || ii.Ammt == 0) continue;
 				if (beforeIds[slot] == 0)
 				{
-					inv.RemoveItem(slot, ii.Ammt, true);
+					inv.RemoveItem(slot, ii.Ammt, sendData);
 				}
 				else if (beforeIds[slot] == ii.ItemID && ii.Ammt > beforeAmts[slot])
 				{
-					inv.RemoveItem(slot, (byte)(ii.Ammt - beforeAmts[slot]), true);
+					inv.RemoveItem(slot, (byte)(ii.Ammt - beforeAmts[slot]), sendData);
 				}
 			}
 		}
@@ -680,17 +678,65 @@ namespace Server
 			return true;
 		}
 
-		private static void RemovePetByRef(Player p, PetData target)
+		private static void RemovePetByRef(Player p, PetData target, bool notifyClient)
 		{
 			if (p == null || target == null) return;
 			for (byte s = 4; s >= 1; s--)
 			{
 				if (object.ReferenceEquals(p.GetPet(s), target))
 				{
-					p.RemovePet(s, true);
+					p.RemovePet(s, notifyClient);
 					return;
 				}
 			}
+		}
+
+		private static void CommitTradeSideSync(Player p, List<KeyValuePair<byte, byte>> removedItems, List<InvItem> addedItems, List<byte> removedPetSlots, List<PetData> addedPets)
+		{
+			if (p == null || p.isDisconnected()) return;
+			if (p.Inv != null)
+			{
+				if (removedItems != null)
+				{
+					for (int i = 0; i < removedItems.Count; i++)
+					{
+						p.Inv.SendRemoveItemPacket(removedItems[i].Key, removedItems[i].Value);
+					}
+				}
+				if (addedItems != null)
+				{
+					for (int i = 0; i < addedItems.Count; i++)
+					{
+						InvItem it = addedItems[i];
+						if (it != null && it.ItemID > 0 && it.Ammt > 0)
+						{
+							p.Inv.SendAddItemPacket(it, it.Ammt);
+						}
+					}
+				}
+			}
+			if (removedPetSlots != null)
+			{
+				for (int i = 0; i < removedPetSlots.Count; i++)
+				{
+					p.SendPetRemove(removedPetSlots[i]);
+				}
+			}
+			if (addedPets != null)
+			{
+				for (int i = 0; i < addedPets.Count; i++)
+				{
+					PetData pd = addedPets[i];
+					if (pd != null)
+					{
+						p.SendPetAdd(pd);
+						p.SendPetAllStats(pd);
+						p.SendPetEquipList(pd);
+						p.SendPetSkills(pd);
+					}
+				}
+			}
+			p.SendGold();
 		}
 
 		private static void SendCancelPackets(Player a, Player b, byte statusCode)
@@ -726,6 +772,14 @@ namespace Server
 			Player doneA = null;
 			Player doneB = null;
 			bool tradeDone = false;
+			List<KeyValuePair<byte, byte>> commitRemovedA = null;
+			List<KeyValuePair<byte, byte>> commitRemovedB = null;
+			List<InvItem> commitAddedToA = null;
+			List<InvItem> commitAddedToB = null;
+			List<byte> commitRemovedPetSlotsA = null;
+			List<byte> commitRemovedPetSlotsB = null;
+			List<PetData> commitAddedPetsToA = null;
+			List<PetData> commitAddedPetsToB = null;
 			lock (_sync)
 			{
 				TradeSession sess;
@@ -822,41 +876,69 @@ namespace Server
 						uint origAGold = a.Player.Gold;
 						uint origBGold = b.Player.Gold;
 						List<InvItem> removedFromA = new List<InvItem>();
+						List<byte> removedFromASlots = new List<byte>();
+						List<KeyValuePair<byte, byte>> removedSpecsA = new List<KeyValuePair<byte, byte>>();
 						List<InvItem> removedFromB = new List<InvItem>();
+						List<byte> removedFromBSlots = new List<byte>();
+						List<KeyValuePair<byte, byte>> removedSpecsB = new List<KeyValuePair<byte, byte>>();
 						bool removeFailed = false;
 
 						for (int i = 0; i < a.Items.Count; i++)
 						{
 							TradeOfferItem it = a.Items[i];
-							InvItem rem = a.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
+							InvItem rem = a.Player.Inv.RemoveItem(it.InvSlot, it.Qty, false);
 							if (rem == null || rem.ItemID != it.ItemID || rem.Ammt < it.Qty)
 							{
-								if (rem != null && rem.ItemID > 0) removedFromA.Add(rem);
+								if (rem != null && rem.ItemID > 0)
+								{
+									removedFromA.Add(rem);
+									removedFromASlots.Add(it.InvSlot);
+								}
 								removeFailed = true;
 								break;
 							}
 							removedFromA.Add(rem);
+							removedFromASlots.Add(it.InvSlot);
+							removedSpecsA.Add(new KeyValuePair<byte, byte>(it.InvSlot, rem.Ammt));
 						}
 						if (!removeFailed)
 						{
 							for (int i = 0; i < b.Items.Count; i++)
 							{
 								TradeOfferItem it = b.Items[i];
-								InvItem rem = b.Player.Inv.RemoveItem(it.InvSlot, it.Qty, true);
+								InvItem rem = b.Player.Inv.RemoveItem(it.InvSlot, it.Qty, false);
 								if (rem == null || rem.ItemID != it.ItemID || rem.Ammt < it.Qty)
 								{
-									if (rem != null && rem.ItemID > 0) removedFromB.Add(rem);
+									if (rem != null && rem.ItemID > 0)
+									{
+										removedFromB.Add(rem);
+										removedFromBSlots.Add(it.InvSlot);
+									}
 									removeFailed = true;
 									break;
 								}
 								removedFromB.Add(rem);
+								removedFromBSlots.Add(it.InvSlot);
+								removedSpecsB.Add(new KeyValuePair<byte, byte>(it.InvSlot, rem.Ammt));
 							}
 						}
 
 						if (removeFailed)
 						{
-							for (int i = 0; i < removedFromA.Count; i++) a.Player.Inv.AddItem(removedFromA[i], 0, true);
-							for (int i = 0; i < removedFromB.Count; i++) b.Player.Inv.AddItem(removedFromB[i], 0, true);
+							for (int i = 0; i < removedFromA.Count; i++)
+							{
+								if (a.Player.Inv.AddItem(removedFromA[i], removedFromASlots[i], false) < removedFromA[i].Ammt)
+								{
+									a.Player.Inv.AddItem(removedFromA[i], 0, false);
+								}
+							}
+							for (int i = 0; i < removedFromB.Count; i++)
+							{
+								if (b.Player.Inv.AddItem(removedFromB[i], removedFromBSlots[i], false) < removedFromB[i].Ammt)
+								{
+									b.Player.Inv.AddItem(removedFromB[i], 0, false);
+								}
+							}
 							needCancel = true;
 							cancelStatus = 3;
 							msg = "交易失敗：物品已異動";
@@ -879,7 +961,7 @@ namespace Server
 								for (int i = 0; i < removedFromA.Count; i++)
 								{
 									InvItem rem = removedFromA[i];
-									int added = b.Player.Inv.AddItem(rem, 0, true);
+									int added = b.Player.Inv.AddItem(rem, 0, false);
 									if (added < rem.Ammt)
 									{
 										addFailed = true;
@@ -892,7 +974,7 @@ namespace Server
 								for (int i = 0; i < removedFromB.Count; i++)
 								{
 									InvItem rem = removedFromB[i];
-									int added = a.Player.Inv.AddItem(rem, 0, true);
+									int added = a.Player.Inv.AddItem(rem, 0, false);
 									if (added < rem.Ammt)
 									{
 										addFailed = true;
@@ -903,7 +985,9 @@ namespace Server
 
 							// Atomic pet swap (fixed 4-slot sparse model: RemovePet clears only the target slot)
 							List<PetData> removedPetsFromA = new List<PetData>();
+							List<byte> removedPetSlotsA = new List<byte>();
 							List<PetData> removedPetsFromB = new List<PetData>();
+							List<byte> removedPetSlotsB = new List<byte>();
 							List<PetData> addedPetsToB = new List<PetData>();
 							List<PetData> addedPetsToA = new List<PetData>();
 							bool petFailed = false;
@@ -922,31 +1006,33 @@ namespace Server
 								for (int i = 0; i < aPetSlots.Count; i++)
 								{
 									PetData pd = a.Player.GetPet(aPetSlots[i]);
-									if (pd == null || !a.Player.RemovePet(aPetSlots[i], true))
+									if (pd == null || !a.Player.RemovePet(aPetSlots[i], false))
 									{
 										petFailed = true;
 										break;
 									}
 									removedPetsFromA.Add(pd);
+									removedPetSlotsA.Add(aPetSlots[i]);
 								}
 								if (!petFailed)
 								{
 									for (int i = 0; i < bPetSlots.Count; i++)
 									{
 										PetData pd = b.Player.GetPet(bPetSlots[i]);
-										if (pd == null || !b.Player.RemovePet(bPetSlots[i], true))
+										if (pd == null || !b.Player.RemovePet(bPetSlots[i], false))
 										{
 											petFailed = true;
 											break;
 										}
 										removedPetsFromB.Add(pd);
+										removedPetSlotsB.Add(bPetSlots[i]);
 									}
 								}
 								if (!petFailed)
 								{
 									for (int i = 0; i < removedPetsFromA.Count; i++)
 									{
-										if (!b.Player.AddPet(removedPetsFromA[i], true))
+										if (!b.Player.AddPet(removedPetsFromA[i], false))
 										{
 											petFailed = true;
 											break;
@@ -958,7 +1044,7 @@ namespace Server
 								{
 									for (int i = 0; i < removedPetsFromB.Count; i++)
 									{
-										if (!a.Player.AddPet(removedPetsFromB[i], true))
+										if (!a.Player.AddPet(removedPetsFromB[i], false))
 										{
 											petFailed = true;
 											break;
@@ -970,15 +1056,27 @@ namespace Server
 
 							if (addFailed || petFailed)
 							{
-								for (int i = 0; i < addedPetsToB.Count; i++) RemovePetByRef(b.Player, addedPetsToB[i]);
-								for (int i = 0; i < addedPetsToA.Count; i++) RemovePetByRef(a.Player, addedPetsToA[i]);
-								for (int i = 0; i < removedPetsFromA.Count; i++) a.Player.AddPet(removedPetsFromA[i], true);
-								for (int i = 0; i < removedPetsFromB.Count; i++) b.Player.AddPet(removedPetsFromB[i], true);
+								for (int i = 0; i < addedPetsToB.Count; i++) RemovePetByRef(b.Player, addedPetsToB[i], false);
+								for (int i = 0; i < addedPetsToA.Count; i++) RemovePetByRef(a.Player, addedPetsToA[i], false);
+								for (int i = 0; i < removedPetsFromA.Count; i++) a.Player.AddPet(removedPetsFromA[i], false);
+								for (int i = 0; i < removedPetsFromB.Count; i++) b.Player.AddPet(removedPetsFromB[i], false);
 
-								RollbackAddedSlots(b.Player.Inv, beforeBIds, beforeBAmts);
-								RollbackAddedSlots(a.Player.Inv, beforeAIds, beforeAAmts);
-								for (int i = 0; i < removedFromA.Count; i++) a.Player.Inv.AddItem(removedFromA[i], 0, true);
-								for (int i = 0; i < removedFromB.Count; i++) b.Player.Inv.AddItem(removedFromB[i], 0, true);
+								RollbackAddedSlots(b.Player.Inv, beforeBIds, beforeBAmts, false);
+								RollbackAddedSlots(a.Player.Inv, beforeAIds, beforeAAmts, false);
+								for (int i = 0; i < removedFromA.Count; i++)
+								{
+									if (a.Player.Inv.AddItem(removedFromA[i], removedFromASlots[i], false) < removedFromA[i].Ammt)
+									{
+										a.Player.Inv.AddItem(removedFromA[i], 0, false);
+									}
+								}
+								for (int i = 0; i < removedFromB.Count; i++)
+								{
+									if (b.Player.Inv.AddItem(removedFromB[i], removedFromBSlots[i], false) < removedFromB[i].Ammt)
+									{
+										b.Player.Inv.AddItem(removedFromB[i], 0, false);
+									}
+								}
 								a.Player.SetGold((int)origAGold);
 								b.Player.SetGold((int)origBGold);
 								needCancel = true;
@@ -989,10 +1087,16 @@ namespace Server
 							{
 								a.Player.SetGold((int)aFinalGold);
 								b.Player.SetGold((int)bFinalGold);
-								a.Player.SendGold();
-								b.Player.SendGold();
 								doneA = a.Player;
 								doneB = b.Player;
+								commitRemovedA = removedSpecsA;
+								commitRemovedB = removedSpecsB;
+								commitAddedToA = removedFromB;
+								commitAddedToB = removedFromA;
+								commitRemovedPetSlotsA = removedPetSlotsA;
+								commitRemovedPetSlotsB = removedPetSlotsB;
+								commitAddedPetsToA = addedPetsToA;
+								commitAddedPetsToB = addedPetsToB;
 								tradeDone = true;
 								msg = "交易完成";
 							}
@@ -1008,6 +1112,8 @@ namespace Server
 			}
 			if (tradeDone)
 			{
+				CommitTradeSideSync(doneA, commitRemovedA, commitAddedToA, commitRemovedPetSlotsA, commitAddedPetsToA);
+				CommitTradeSideSync(doneB, commitRemovedB, commitAddedToB, commitRemovedPetSlotsB, commitAddedPetsToB);
 				if (cGlobal.gCharacterDataBase != null)
 				{
 					if (doneA != null && doneA.CharID > 0) { try { cGlobal.gCharacterDataBase.WritePlayer(doneA.CharID, doneA); } catch { } }

@@ -62,18 +62,25 @@ namespace Wonderland_Private_Server.ActionCodes
 				r.Send(Tools.FromFormat("bb", 20, 8));
 				return;
 			}
-			switch (p.Unpack8())
+			try
 			{
-			case 1:
-				Buy(r, p);
-				break;
-			case 2:
-				Sell(r, p);
-				break;
+				switch (p.Unpack8())
+				{
+				case 1:
+					Buy(r, p);
+					break;
+				case 2:
+					Sell(r, p);
+					break;
 				default:
 					PacketTrace.Unhandled(r, p, "AC27 switch has no case for this sub");
 					r.Send(Tools.FromFormat("bb", 20, 8));
 					break;
+				}
+			}
+			catch
+			{
+				r.Send(Tools.FromFormat("bb", 20, 8));
 			}
 		}
 
@@ -501,20 +508,29 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return 1;
 			}
-			if (!p.AddGold((int)totalGain))
-			{
-				return 1;
-			}
-			p.SendGold();
+			long actualGain = 0L;
 			for (int i = 0; i < entries.Count; i++)
 			{
 				SellEntry entry = entries[i];
 				InvItem toRem = p.Inv[entry.slot];
 				if (toRem != null && toRem.ItemID == entry.itemID && toRem.Ammt >= entry.qty && entry.qty > 0)
 				{
-					p.Inv.RemoveItem(entry.slot, entry.qty);
+					InvItem removed = p.Inv.RemoveItem(entry.slot, entry.qty);
+					if (removed != null && removed.ItemID == entry.itemID && removed.Ammt > 0)
+					{
+						actualGain += (long)entry.unitPrice * (long)removed.Ammt;
+					}
 				}
 			}
+			if (actualGain <= 0L || actualGain > MaxPocketGold || curGold + actualGain > MaxPocketGold)
+			{
+				return 1;
+			}
+			if (!p.AddGold((int)actualGain))
+			{
+				return 1;
+			}
+			p.SendGold();
 			if (Game.Player.OnPlayerDirty != null && p.CharID > 0)
 			{
 				Game.Player.OnPlayerDirty(p.CharID, p);

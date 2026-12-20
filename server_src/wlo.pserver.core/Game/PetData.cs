@@ -268,6 +268,20 @@ namespace Game
 
 			if (itemDat != null && itemDat.Count > 0 && EquipIds != null)
 			{
+				Func<ushort, PhxItemInfo> itemResolver = delegate(ushort id)
+				{
+					return itemDat.GetItemByID(id);
+				};
+				Func<ushort, byte> spResolver = delegate(ushort id)
+				{
+					byte s = itemDat.GetSpecialStatus(id);
+					if (s == 0 && Game.Code.Item.SpecialStatusResolver != null)
+					{
+						s = Game.Code.Item.SpecialStatusResolver(id);
+					}
+					return s;
+				};
+
 				int equipCount = Math.Min(EquipSlotCount, EquipIds.Length);
 				for (int i = 0; i < equipCount; i++)
 				{
@@ -277,161 +291,23 @@ namespace Game
 					if (info == null || info.ItemID == 0 || info.StatusType == null || info.StatusUp == null) continue;
 
 					byte forge = (EquipForges != null && i < EquipForges.Length) ? EquipForges[i] : (byte)0;
+					byte bombId = (EquipBombIds != null && i < EquipBombIds.Length) ? EquipBombIds[i] : (byte)0;
 					ushort socketId = (EquipSockets != null && i < EquipSockets.Length) ? EquipSockets[i] : (ushort)0;
+					int socketMult = (setBonus.DoubleSocketStats && GetEquipDamage(i) < 100 && setBonus.IsDoubleSocketItem(iid)) ? 2 : 1;
 
-					int posStatSlots = 0;
-					int stLen = Math.Min(info.StatusType.Length, info.StatusUp.Length);
-					for (int j = 0; j < stLen; j++)
-					{
-						ushort st = info.StatusType[j];
-						if ((st == 207 || st == 208 || st == 210 || st == 211 || st == 214 || st == 215 || st == 216) && info.StatusUp[j] > 100)
-						{
-							posStatSlots++;
-						}
-					}
-					int forgePerStat = (forge > 0) ? ((posStatSlots <= 1) ? ((int)forge * 2) : (int)forge) : 0;
+					// Unified single-source-of-truth stat math shared with Player Equip (includes raw, forge, passives, socket, and Chaos/Limit BombID)
+					hp += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 207, itemResolver, spResolver);
+					sp += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 208, itemResolver, spResolver);
+					atk += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 210, itemResolver, spResolver);
+					def += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 211, itemResolver, spResolver);
+					spd += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 214, itemResolver, spResolver);
+					matk += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 215, itemResolver, spResolver);
+					mdef += (long)Game.Code.Equip.ComputeStatBonus(info, iid, forge, bombId, socketId, socketMult, 216, itemResolver, spResolver);
 
-					for (int j = 0; j < 2 && j < stLen; j++)
+					// Pet-specific Friendship/Cute/Naughty/Kind Brooch bonus (136: MaxHP +30/forge when undamaged)
+					if (forge > 0 && GetEquipDamage(i) < 100 && GetFriendshipBroochItemBonusPct(iid, spResolver(iid)) > 0)
 					{
-						if (info.StatusUp[j] <= 0) continue;
-						long bonus = (long)info.StatusUp[j] - 100L;
-						if (forgePerStat > 0 && bonus > 0L)
-						{
-							bonus += (long)forgePerStat;
-						}
-						switch (info.StatusType[j])
-						{
-							case 207: hp += bonus; break;
-							case 208: sp += bonus; break;
-							case 210: atk += bonus; break;
-							case 211: def += bonus; break;
-							case 214: spd += bonus; break;
-							case 215: matk += bonus; break;
-							case 216: mdef += bonus; break;
-						}
-					}
-
-					// Forge passive bonuses (136: Friendship/Cute/Naughty/Kind Brooch MaxHP +30/forge when undamaged;
-					// 182: MaxHP +2/forge cap 200; 172: SPD +1/2forge cap 50; 184: non-zero native stats +1/2forge cap 50)
-					if (forge > 0)
-					{
-						byte spStatus = itemDat.GetSpecialStatus(iid);
-						if (spStatus == 0 && Game.Code.Item.SpecialStatusResolver != null)
-						{
-							spStatus = Game.Code.Item.SpecialStatusResolver(iid);
-						}
-						if (GetEquipDamage(i) < 100 && GetFriendshipBroochItemBonusPct(iid, spStatus) > 0)
-						{
-							hp += (long)forge * 30L;
-						}
-						if (spStatus == 182)
-						{
-							hp += Math.Min(200, (int)forge * 2);
-						}
-						else if (spStatus == 172)
-						{
-							spd += Math.Min(50, (int)forge / 2);
-						}
-						else if (spStatus == 184)
-						{
-							int extra = Math.Min(50, (int)forge / 2);
-							if (extra > 0)
-							{
-								bool addHp = false, addSp = false, addAtk = false, addDef = false, addSpd = false, addMatk = false, addMdef = false;
-								for (int j = 0; j < stLen; j++)
-								{
-									if (info.StatusUp[j] == 0 || info.StatusUp[j] == 100) continue;
-									switch (info.StatusType[j])
-									{
-										case 207: addHp = true; break;
-										case 208: addSp = true; break;
-										case 210: addAtk = true; break;
-										case 211: addDef = true; break;
-										case 214: addSpd = true; break;
-										case 215: addMatk = true; break;
-										case 216: addMdef = true; break;
-									}
-								}
-								if (addHp) hp += extra;
-								if (addSp) sp += extra;
-								if (addAtk) atk += extra;
-								if (addDef) def += extra;
-								if (addSpd) spd += extra;
-								if (addMatk) matk += extra;
-								if (addMdef) mdef += extra;
-							}
-						}
-					}
-
-					if (socketId != 0)
-					{
-						PhxItemInfo jewel = itemDat.GetItemByID(socketId);
-						if (jewel != null && jewel.StatusType != null && jewel.StatusUp != null)
-						{
-							int socketMult = (setBonus.DoubleSocketStats && GetEquipDamage(i) < 100 && setBonus.IsDoubleSocketItem(iid)) ? 2 : 1;
-							bool appliedDirect = false;
-							int jLen = Math.Min(jewel.StatusType.Length, jewel.StatusUp.Length);
-							for (int j = 0; j < jLen; j++)
-							{
-								if (jewel.StatusUp[j] > 100)
-								{
-									long jBonus = ((long)jewel.StatusUp[j] - 100L) * (long)socketMult;
-									switch (jewel.StatusType[j])
-									{
-										case 207: hp += jBonus; appliedDirect = true; break;
-										case 208: sp += jBonus; appliedDirect = true; break;
-										case 210: atk += jBonus; appliedDirect = true; break;
-										case 211: def += jBonus; appliedDirect = true; break;
-										case 214: spd += jBonus; appliedDirect = true; break;
-										case 215: matk += jBonus; appliedDirect = true; break;
-										case 216: mdef += jBonus; appliedDirect = true; break;
-									}
-								}
-							}
-							if (!appliedDirect && jewel.ItemType == 52)
-							{
-								byte[] combatStats = new byte[5] { 210, 211, 214, 215, 216 };
-								int posCount = 0;
-								int firstPosIdx = -1;
-								bool[] hasPos = new bool[5];
-								for (int ci = 0; ci < combatStats.Length; ci++)
-								{
-									for (int j = 0; j < stLen; j++)
-									{
-										if (info.StatusType[j] == combatStats[ci] && info.StatusUp[j] > 100)
-										{
-											hasPos[ci] = true;
-											if (firstPosIdx < 0) firstPosIdx = ci;
-											posCount++;
-											break;
-										}
-									}
-								}
-								int totalPts = Math.Max(1, (int)jewel.rank) * 2 * socketMult;
-								if (posCount > 0)
-								{
-									int per = totalPts / posCount;
-									int rem = totalPts % posCount;
-									for (int ci = 0; ci < combatStats.Length; ci++)
-									{
-										if (!hasPos[ci]) continue;
-										int add = per + ((ci == firstPosIdx) ? rem : 0);
-										switch (combatStats[ci])
-										{
-											case 210: atk += add; break;
-											case 211: def += add; break;
-											case 214: spd += add; break;
-											case 215: matk += add; break;
-											case 216: mdef += add; break;
-										}
-									}
-								}
-								else
-								{
-									atk += totalPts;
-								}
-							}
-						}
+						hp += (long)forge * 30L;
 					}
 				}
 			}

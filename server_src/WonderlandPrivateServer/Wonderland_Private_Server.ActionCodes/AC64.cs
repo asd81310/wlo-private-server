@@ -215,6 +215,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					pauseAck.Pack8(3);
 					pauseAck.Pack8(slot);
 					r.Send(pauseAck);
+					SendUnlock(r);
 					break;
 				}
 				case 4:
@@ -226,6 +227,7 @@ namespace Wonderland_Private_Server.ActionCodes
 					cancelAck.Pack8(5);
 					cancelAck.Pack8(slot);
 					r.Send(cancelAck);
+					SendUnlock(r);
 					break;
 				}
 				default:
@@ -543,6 +545,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			ItemPriceInfo outInfo = ItemDatLoader.Get(rec.OutputItemID);
 			string outName = (outInfo != null && !string.IsNullOrEmpty(outInfo.Name)) ? outInfo.Name : rec.OutputItemID.ToString();
 			SendNotice(r, string.Format("[工作台] 製作完成: {0}({1}) x{2}", outName, rec.OutputItemID, added));
+			SendUnlock(r);
 		}
 	}
 }

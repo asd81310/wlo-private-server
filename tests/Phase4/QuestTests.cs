@@ -4058,4 +4058,82 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T253_Quest_MapBroadcastPolymorphismAbortTeleportAndDirtySync(Phase4Ctx c)
+	{
+		Console.WriteLine("[T253] IMap.Broadcast polymorphism/offline safety, Teleport failure AbortTeleport (AC 20,8 + AC 5,4), and OpenShop inn persistence");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		IMap prevMap1 = p1.CurMap;
+		IMap prevMap2 = p2.CurMap;
+		GenericMap gm = new GenericMap(12000);
+		Action<uint, List<PetData>> origPetsSaved = Player.OnPetsSaved;
+		Action<uint, Player> origPlayerDirty = Player.OnPlayerDirty;
+		try
+		{
+			// 253a. Calling Broadcast via IMap interface uses virtual GameMap.Broadcast (handles Player object in Ex/To, null To, and offline skip)
+			gm.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+			gm.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 520, DstY_Axis = 500 }, 0);
+			Player offline = CreateTestPlayer(9999993u, "TestOfflinePoly", c.ItemDat);
+			gm.Warp_In(TeleportType.Login, offline, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 540, DstY_Axis = 500 }, 0);
+			offline.Disconnect();
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+			DrainOutgoingPackets(offline);
+
+			IMap imap = gm;
+			imap.Broadcast(Tools.FromFormat("bb", 2, 2), "Ex", p1);
+			Assert(DrainOutgoingPackets(p1).Count == 0 && DrainOutgoingPackets(p2).Count == 1 && DrainOutgoingPackets(offline).Count == 0,
+				"T253a IMap.Broadcast Ex with Player instance excluded p1, delivered to p2, and skipped disconnected player");
+
+			imap.Broadcast(Tools.FromFormat("bb", 2, 2), "Ex", (object[])null);
+			Assert(DrainOutgoingPackets(p1).Count == 1 && DrainOutgoingPackets(p2).Count == 1 && DrainOutgoingPackets(offline).Count == 0,
+				"T253a IMap.Broadcast Ex with null To delivered safely without NullReferenceException");
+
+			// 253b. Teleport failure invokes AbortTeleport: clears Warping, restores InMap, emits AC 20,8 AND AC 5,4
+			p1.Flags.Add(PlayerFlag.Warping);
+			DrainOutgoingPackets(p1);
+			bool ok = gm.Teleport(TeleportType.Regular, p1, 250, null);
+			List<byte[]> abortPkts = DrainOutgoingPackets(p1);
+			bool got20_8 = abortPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			bool got5_4 = abortPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 5 && b[5] == 4; });
+			Assert(!ok && !p1.Flags.HasFlag(PlayerFlag.Warping) && p1.Flags.HasFlag(PlayerFlag.InMap) && got20_8 && got5_4,
+				"T253b Failed Teleport restored PlayerFlag.InMap, cleared Warping, and sent both AC 20,8 and AC 5,4");
+
+			// 253c. AC20.OpenShop d1=7 (inn rest) persists healed pets via SavePetsNow + OnPlayerDirty + emits AC 20,8
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			PetData pet = PetHelper.CreateByNpcId(14162, 5);
+			Assert(p1.AddPet(pet, false), "T253c Added pet for inn rest check");
+			pet.CurHP = 1;
+			pet.CurSP = 1;
+			int petSaves = 0;
+			int dirtySaves = 0;
+			Player.OnPetsSaved = delegate(uint cid, List<PetData> list) { if (cid == p1.CharID) petSaves++; };
+			Player.OnPlayerDirty = delegate(uint cid, Player pl) { if (cid == p1.CharID) dirtySaves++; };
+			DrainOutgoingPackets(p1);
+
+			MethodInfo miOpenShop = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetMethod("OpenShop", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(miOpenShop != null, "T253c Found AC20.OpenShop via reflection");
+			EvSubSub innSs = new EvSubSub();
+			innSs.dialogPtr = 7;
+			innSs.d1 = 7;
+			miOpenShop.Invoke(null, new object[] { p1, innSs });
+			List<byte[]> innPkts = DrainOutgoingPackets(p1);
+			bool inn20_8 = innPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(pet.CurHP == pet.FullHP && pet.CurSP == pet.FullSP && petSaves == 1 && dirtySaves == 1 && inn20_8,
+				"T253c AC20.OpenShop d1=7 healed pet, persisted via OnPetsSaved + OnPlayerDirty, and emitted AC 20,8");
+		}
+		finally
+		{
+			Player.OnPetsSaved = origPetsSaved;
+			Player.OnPlayerDirty = origPlayerDirty;
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			gm.RemovePlayer(p1);
+			gm.RemovePlayer(p2);
+			p1.CurMap = prevMap1;
+			p2.CurMap = prevMap2;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
 }

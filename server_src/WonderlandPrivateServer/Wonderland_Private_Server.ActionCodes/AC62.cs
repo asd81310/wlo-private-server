@@ -999,6 +999,11 @@ namespace Wonderland_Private_Server.ActionCodes
 						}
 						SendUnlock(r);
 					}
+					else
+					{
+						MarkPlayerDirty(r);
+						SendUnlock(r);
+					}
 					break;
 				}
 				case 20:
@@ -1016,6 +1021,11 @@ namespace Wonderland_Private_Server.ActionCodes
 						{
 							SendNotice(r, "[小屋] 尚未擴建二樓，無法更換二樓壁紙");
 						}
+						SendUnlock(r);
+					}
+					else
+					{
+						MarkPlayerDirty(r);
 						SendUnlock(r);
 					}
 					break;
@@ -1246,6 +1256,9 @@ namespace Wonderland_Private_Server.ActionCodes
 					else
 					{
 						r.AddPet(pet, true);
+						r.SendPetAllStats(pet);
+						r.SendPetEquipList(pet);
+						r.SendPetSkills(pet);
 						SendNotice(r, "[小屋] 寵物家具或小屋夥伴欄位已滿，無法放入夥伴");
 						SendUnlock(r);
 					}
