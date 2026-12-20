@@ -128,6 +128,7 @@ class TestPhase3D
 		EvNpc lokaNpc = EveEventLoader.GetNpc(12001, 1);
 		Assert(lokaNpc != null, "Loaded Loka EvNpc (map 12001 click 1)");
 		Assert(QuestEventEngine.StartNpcInteraction(pQ, 12001, 1, lokaNpc), "StartNpcInteraction(Loka)");
+		Assert(QuestEventEngine.OnDialogNext(pQ), "EventLock AC 20,7 ACK");
 		Assert(QuestEventEngine.OnDialogNext(pQ), "Dialog #1");
 		Assert(QuestEventEngine.OnDialogNext(pQ), "Dialog #2 -> menu");
 		Assert(QuestEventEngine.OnMenuChoice(pQ, 30), "Accept quest -> entered SUB#5");

@@ -86,6 +86,8 @@ namespace Server
 			public ushort PendingMenuGroupId;
 			public bool WaitingDialog;
 			public bool WaitingMenu;
+			public bool EventLockSent;
+			public bool WaitingLockAck;
 			public bool WaitingBattle;
 			public bool WaitingMiniGame;
 			public byte MiniGameType;
@@ -543,6 +545,9 @@ namespace Server
 				ActionIndex = 0,
 				WaitingDialog = true,
 				WaitingMenu = false,
+				// Teleport fade-in flush already locked the client via AC 20,7; direct map entry sends styPkt immediately.
+				EventLockSent = true,
+				WaitingLockAck = false,
 				ShowedInteraction = true,
 				UpdatedAt = DateTime.Now
 			};
@@ -787,6 +792,14 @@ namespace Server
 				if (session.WaitingBattle || session.WaitingMiniGame)
 				{
 					return false;
+				}
+				if (session.WaitingLockAck)
+				{
+					session.WaitingLockAck = false;
+					session.WaitingDialog = false;
+					session.UpdatedAt = DateTime.Now;
+					AdvanceSession(p, session);
+					return true;
 				}
 				if (!session.WaitingDialog)
 				{
@@ -1106,6 +1119,8 @@ namespace Server
 				session.WaitingBattle = false;
 				session.WaitingDialog = false;
 				session.WaitingMenu = false;
+				session.EventLockSent = false;
+				session.WaitingLockAck = false;
 				session.UpdatedAt = DateTime.Now;
 
 				EvBranch resultBranch = FindMatchingBattleResultBranch(p, session.Branches, won);

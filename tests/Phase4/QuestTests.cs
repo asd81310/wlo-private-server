@@ -105,6 +105,7 @@ static partial class Phase4Tests
 			Assert(door12003_2 != null && door12003_2.ev.Count > 0 && door12003_2.ev[0] == 4, "Loaded map 12003 door #2 -> ev=4");
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12003, 2, door12003_2), "Started map 12003 door #2 interaction");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T12 EventLock AC 20,7 ACK");
 			bool wDlg12, wMenu12; int actIdx12;
 			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg12, out wMenu12, out actIdx12) && wDlg12, "Session paused waiting for .sty cutscene 11003");
 			Assert(!p1.Inv.ContainsItem(36002), "Tent (36002) not yet granted before cutscene ends");
@@ -149,6 +150,7 @@ static partial class Phase4Tests
 			Assert(npc11016_1 != null && npc11016_1.ev.Count > 0 && npc11016_1.ev[0] == 1, "Loaded map 11016 NPC #1 -> ev=1");
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 11016, 1, npc11016_1), "Started map 11016 NPC #1 interaction");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T17 EventLock AC 20,7 ACK");
 			bool wDlg17, wMenu17; int actIdx17;
 			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg17, out wMenu17, out actIdx17) && wDlg17, "Session paused on first .sty cutscene 12000");
 			List<byte[]> styOut17_1 = DrainOutgoingPackets(p1);
@@ -215,6 +217,7 @@ static partial class Phase4Tests
 			Assert(npc12002_4 != null && npc12002_4.ev.Count > 0 && npc12002_4.ev[0] == 5, "Loaded map 12002 NPC #4 -> ev=5");
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12002, 4, npc12002_4), "Started Xiao Lan robber interaction (12002 EV#5)");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T18 EventLock AC 20,7 ACK");
 			for (int d = 0; d < 3; d++)
 			{
 				Assert(QuestEventEngine.OnDialogNext(p1), "Xiao Lan dialog next #" + (d + 1));
@@ -330,6 +333,7 @@ static partial class Phase4Tests
 			p1.CurMap = gm12002_test18;
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12002, 4, npc12002_4), "Started Xiao Lan 12002 EV#5 for Star test");
+			Assert(QuestEventEngine.OnDialogNext(p1), "Xiao Lan Star test EventLock AC 20,7 ACK");
 			for (int d = 0; d < 4; d++) Assert(QuestEventEngine.OnDialogNext(p1), "Xiao Lan pre-menu dialog #" + (d + 1));
 			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "Selected fight robber (choice=30)");
 			Assert(QuestEventEngine.OnDialogNext(p1), "Choice dialog #1");
@@ -1034,6 +1038,7 @@ static partial class Phase4Tests
 			// Invalid menu choice byte (99) while WaitingMenu -> safely clears session and sends AC 20,8
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 65506, 1, menuNpc), "Started synthetic menu interaction");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T72 menu #1 EventLock AC 20,7 ACK");
 			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wMenu && !wDlg,
 				"Session entered WaitingMenu state");
 			DrainOutgoingPackets(p1);
@@ -1043,6 +1048,7 @@ static partial class Phase4Tests
 
 			// Unexpected OnDialogNext while WaitingMenu -> safely clears session and sends AC 20,8
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 65506, 1, menuNpc), "Restarted menu interaction");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T72 menu #2 EventLock AC 20,7 ACK");
 			DrainOutgoingPackets(p1);
 			Assert(!QuestEventEngine.OnDialogNext(p1), "OnDialogNext while WaitingMenu returns false");
 			Assert(hasAc20_8(DrainOutgoingPackets(p1)), "OnDialogNext while WaitingMenu emitted AC 20,8 unlock");
@@ -2510,6 +2516,7 @@ static partial class Phase4Tests
 			// 1. 多爾 (map 12000 click=12 ev=14): accept choice (1, 30) sets 12018=1 (SUB#3) and MUST chain forward to SUB#5 dialog 20228
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 12, npcDor), "193a Started 多爾 (click=12)");
+			Assert(QuestEventEngine.OnDialogNext(p1), "193a EventLock AC 20,7 ACK");
 			for (int step = 0; step < 5; step++) QuestEventEngine.OnDialogNext(p1);
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "193a Picked Yes (30) on 多爾 menu");
@@ -2524,6 +2531,7 @@ static partial class Phase4Tests
 			p1.SetQuestFlag(12042, 2); // stale quiz score before retry
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 11, npcAmy), "193b Started 艾密 (click=11)");
+			Assert(QuestEventEngine.OnDialogNext(p1), "193b EventLock AC 20,7 ACK");
 			List<byte[]> amyStartPkts = DrainOutgoingPackets(p1);
 			Assert(p1.GetQuestFlag(12042) == 0, "193b SUB#9 reset stale quiz score 12042 to 0");
 			Assert(amyStartPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
@@ -2552,6 +2560,7 @@ static partial class Phase4Tests
 			// 2b. Correct answers path: click 艾密 -> SUB#9->SUB#10 -> Q1=31 (12042=2) -> automatic AC 20,6 ACK -> Q2=31 (SUB#16: 12042=3) -> MUST chain forward to SUB#21 (NOT back to SUB#9!)
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 11, npcAmy), "193d Restarted 艾密 for correct-answer pass");
+			Assert(QuestEventEngine.OnDialogNext(p1), "193d EventLock AC 20,7 ACK");
 			for (int step = 0; step < 4; step++) QuestEventEngine.OnDialogNext(p1);
 			Assert(QuestEventEngine.OnMenuChoice(p1, 31), "193d Picked correct Q1 choice 31");
 			Assert(p1.GetQuestFlag(12042) == 2, "193d Q1 correct incremented 12042 to 2");
@@ -2573,6 +2582,7 @@ static partial class Phase4Tests
 			p1.SetQuestFlag(12042, 0);
 			QuestEventEngine.ClearSession(cid1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 11, npcAmy), "193e Started 艾密 for cancel(40) test");
+			Assert(QuestEventEngine.OnDialogNext(p1), "193e EventLock AC 20,7 ACK");
 			for (int step = 0; step < 4; step++) QuestEventEngine.OnDialogNext(p1);
 			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "193e Opened menu 11");
 			Assert(QuestEventEngine.OnDialogNext(p1), "193e Absorbed menu-transition AC 20,6");
@@ -2625,6 +2635,7 @@ static partial class Phase4Tests
 			Assert(npcDole != null, "200c Loaded Map 12000 click=12 多爾");
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12000, 12, npcDole), "200c Started 多爾 turn-in dialog");
+			Assert(QuestEventEngine.OnDialogNext(p1), "200c EventLock AC 20,7 ACK");
 			// SUB#10 has 6 dialog steps (20233..20238) then removes 30028, grants 34076, clears 12018, sets 12019=1
 			for (int step = 0; step < 6; step++)
 			{
@@ -3765,6 +3776,8 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.StartDoorInteraction(p1, 12052, 2), "219b: Map 12052 door click=2 (ev=6 SUB#12) started cleanly");
 			List<byte[]> doorPkts = DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnDialogNext(p1), "219b: EventLock AC 20,7 ACK");
+			doorPkts.AddRange(DrainOutgoingPackets(p1));
 			bool openedWarehouse = doorPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 29 && b[5] == 6; });
 			bool sentCutscene = doorPkts.Exists(delegate(byte[] b) { return b.Length >= 12 && b[4] == 20 && b[10] == 5; });
 			Assert(!openedWarehouse, "219b: dp=10,d1=1 did NOT mistakenly open warehouse (AC 29,6)");
@@ -4162,6 +4175,7 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12050, 38, guard), "T257a Started guard interaction (Lv.10)");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T257a EventLock AC 20,7 ACK");
 			List<byte[]> startLowPkts = DrainOutgoingPackets(p1);
 			Assert(startLowPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
 				"T257a Guard opened menu dialog (AC 20,1)");
@@ -4183,6 +4197,7 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 12050, 38, guard), "T257b Started guard interaction (Lv.58)");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T257b EventLock AC 20,7 ACK");
 			DrainOutgoingPackets(p1);
 			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T257b Chose 願意 (30) on Lv.58");
 			List<byte[]> hiChoicePkts = DrainOutgoingPackets(p1);
@@ -4279,7 +4294,7 @@ static partial class Phase4Tests
 
 			List<byte[]> allPkts = new List<byte[]>();
 			allPkts.AddRange(DrainOutgoingPackets(p1));
-			for (int step = 0; step < 16 && p1.GetQuestFlag(13099) != 1; step++)
+			for (int step = 0; step < 20 && p1.GetQuestFlag(13099) != 1; step++)
 			{
 				QuestEventEngine.OnDialogNext(p1);
 				allPkts.AddRange(DrainOutgoingPackets(p1));
@@ -4576,6 +4591,205 @@ static partial class Phase4Tests
 			p1.SetQuestFlag(13208, orig13208);
 			QuestEventEngine.ClearPlayerState(cid1);
 			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T263_Quest_EventLockHandshakeAc20_7AndAc06Block(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 263] Official RECV AC 20,7 -> AC 20,6 -> AC 20,1 Handshake & AC06 Movement Block During Active Session");
+
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert(fiMaps != null, "T263 Found EveEventLoader._maps via reflection");
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		Assert(mapsDict != null, "T263 Loaded EveEventLoader._maps dictionary");
+
+		Game.IMap origMap1 = p1.CurMap;
+		Game.IMap origMap2 = p2.CurMap;
+		ushort origX1 = p1.CurX, origY1 = p1.CurY;
+		ushort origX2 = p2.CurX, origY2 = p2.CurY;
+
+		Func<List<byte[]>, byte, int> countAc20Sub = delegate(List<byte[]> pkts, byte sub)
+		{
+			int cnt = 0;
+			if (pkts == null) return 0;
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				if (b != null && b.Length >= 6 && b[4] == 20 && b[5] == sub) cnt++;
+			}
+			return cnt;
+		};
+
+		Func<byte, ushort, ushort, RecievePacket> buildAc06Move = delegate(byte dir, ushort x, ushort y)
+		{
+			RecievePacket rp = new RecievePacket(new byte[]
+			{
+				244, 68, 7, 0,
+				6, 1, dir,
+				(byte)(x & 0xFF), (byte)((x >> 8) & 0xFF),
+				(byte)(y & 0xFF), (byte)((y >> 8) & 0xFF)
+			});
+			rp.Unpack8();
+			return rp;
+		};
+
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			BattleManager.ForceClear(cid1);
+
+			// Build synthetic map 65534 with:
+			// ev=1: 2-page interactive dialog
+			// ev=2: pure portal (dp=1 d1=3 d2=1)
+			// ev=3: pre-battle dialog -> dp=4 battle -> post-battle win dialog
+			EvMap synMap = new EvMap();
+
+			EvEvent evDlg = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub subDlg = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subDlg.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 0, d3 = 20001 });
+			subDlg.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 2, d1 = 1, d2 = 0, d3 = 20002 });
+			evDlg.subs.Add(subDlg);
+			synMap.events[1] = evDlg;
+
+			EvEvent evPortal = new EvEvent { clickID = 2, ubyte1 = 1 };
+			EvSub subPortal = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subPortal.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 3, d2 = 1 });
+			evPortal.subs.Add(subPortal);
+			synMap.events[2] = evPortal;
+
+			EvBattleGroupEx synBg = new EvBattleGroupEx();
+			synBg.groupId = 1;
+			synBg.mobNpcIds.Add(17001);
+			synMap.battleGroups[1] = synBg;
+
+			EvEvent evBattle = new EvEvent { clickID = 3, ubyte1 = 1 };
+			EvSub subPreBattle = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subPreBattle.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 3, d2 = 0, d3 = 20004 });
+			subPreBattle.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 4, d1 = 1, d2 = 1 });
+			evBattle.subs.Add(subPreBattle);
+			EvSub subWin = new EvSub { subIndex = 2, words = new ushort[6] { 1, 1, 0, 0, 0, (ushort)(1 << 8) } };
+			subWin.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 3, d2 = 0, d3 = 20005 });
+			evBattle.subs.Add(subWin);
+			synMap.events[3] = evBattle;
+
+			mapsDict[65534] = synMap;
+
+			EvNpc dlgNpc = new EvNpc { clickId = 1, npcId = 14003 };
+			dlgNpc.ev.Add((byte)1);
+			EvNpc battleNpc = new EvNpc { clickId = 3, npcId = 17001 };
+			battleNpc.ev.Add((byte)3);
+
+			// (a) First interactive event sends AC 20,7 (no AC 20,1 yet); one OnDialogNext sends first AC 20,1
+			GenericMap moveMap = new GenericMap(12000);
+			moveMap.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+			moveMap.Warp_In(TeleportType.Login, p2, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 520, DstY_Axis = 500 }, 0);
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65534, 1, dlgNpc), "T263a Started interactive dialog session");
+			List<byte[]> lockPkts = DrainOutgoingPackets(p1);
+			Assert(countAc20Sub(lockPkts, 7) == 1 && countAc20Sub(lockPkts, 1) == 0,
+				"T263a First interactive action sent AC 20,7 only (no AC 20,1 before client ACK)");
+			Assert(QuestEventEngine.HasActiveSession(cid1), "T263a HasActiveSession is true while awaiting AC 20,6 lock ACK");
+
+			// (c-1) While HasActiveSession is true (WaitingLockAck), AC06.Recv1 must ignore movement
+			Network.ActionCodes.AC06 ac06 = new Network.ActionCodes.AC06();
+			DrainOutgoingPackets(p2);
+			ac06.ProcessPkt(p1, buildAc06Move(3, 612, 734));
+			Assert(p1.CurX == 500 && p1.CurY == 500 && DrainOutgoingPackets(p2).Count == 0 && !BattleManager.IsInBattle(cid1),
+				"T263c AC06 blocked movement during WaitingLockAck (coords unchanged, no broadcast, no encounter)");
+
+			// Client AC 20,6 ACK -> server now emits first AC 20,1 dialog
+			Assert(QuestEventEngine.OnDialogNext(p1), "T263a First OnDialogNext (AC 20,6 lock ACK) succeeded");
+			List<byte[]> firstDlgPkts = DrainOutgoingPackets(p1);
+			Assert(countAc20Sub(firstDlgPkts, 7) == 0 && countAc20Sub(firstDlgPkts, 1) == 1,
+				"T263a After lock ACK, server emitted first AC 20,1 without duplicate AC 20,7");
+
+			// (c-2) While HasActiveSession is true (WaitingDialog), AC06.Recv1 must still ignore movement
+			DrainOutgoingPackets(p2);
+			ac06.ProcessPkt(p1, buildAc06Move(3, 620, 740));
+			Assert(p1.CurX == 500 && p1.CurY == 500 && DrainOutgoingPackets(p2).Count == 0 && !BattleManager.IsInBattle(cid1),
+				"T263c AC06 blocked movement during active dialog (coords unchanged, no broadcast, no encounter)");
+
+			// Second dialog page does NOT re-send AC 20,7
+			Assert(QuestEventEngine.OnDialogNext(p1), "T263a Advanced to second dialog page");
+			List<byte[]> secondDlgPkts = DrainOutgoingPackets(p1);
+			Assert(countAc20Sub(secondDlgPkts, 7) == 0 && countAc20Sub(secondDlgPkts, 1) == 1,
+				"T263a Subsequent dialog page emitted AC 20,1 directly without re-sending AC 20,7");
+
+			// End dialog -> AC 20,8 unlock
+			Assert(QuestEventEngine.OnDialogNext(p1), "T263a Final OnDialogNext closed session");
+			List<byte[]> endPkts = DrainOutgoingPackets(p1);
+			Assert(countAc20Sub(endPkts, 8) >= 1 && !QuestEventEngine.HasActiveSession(cid1),
+				"T263a Session ended with AC 20,8 and HasActiveSession=false");
+
+			// (c-3) After AC 20,8 unlock, AC06 movement resumes normally
+			DrainOutgoingPackets(p2);
+			ac06.ProcessPkt(p1, buildAc06Move(3, 612, 734));
+			Assert(p1.CurX == 612 && p1.CurY == 734, "T263c After AC 20,8 unlock, AC06 updated p1 coords to (612, 734)");
+			List<byte[]> p2AfterUnlock = DrainOutgoingPackets(p2);
+			bool p2GotMove = p2AfterUnlock.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 15 && b[4] == 6 && b[5] == 1
+					&& BitConverter.ToUInt32(b, 6) == cid1
+					&& b[10] == 3
+					&& BitConverter.ToUInt16(b, 11) == 612
+					&& BitConverter.ToUInt16(b, 13) == 734;
+			});
+			Assert(p2GotMove, "T263c After AC 20,8 unlock, AC06 broadcast AC 6,1 to p2");
+
+			// (b) Pure portal (dp=1 d1=3) must NOT send an extra AC 20,7 before Teleport
+			EvNpc portalDoor = EveEventLoader.GetDoor(12000, 1);
+			Assert(portalDoor != null, "T263b Loaded pure portal door (map 12000 click=1)");
+			p1.CurMap = moveMap;
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartDoorInteraction(p1, 12000, 1), "T263b Pure portal StartDoorInteraction ran cleanly");
+			List<byte[]> portalPkts = DrainOutgoingPackets(p1);
+			int portalAc20_7 = countAc20Sub(portalPkts, 7);
+			Assert(portalAc20_7 <= 1 && !QuestEventEngine.HasActiveSession(cid1),
+				"T263b Pure portal (dp=1 d1=3) did NOT emit extra AC 20,7 or pause waiting for lock ACK (count=" + portalAc20_7 + ")");
+
+			// (d) Post-battle story (OnBattleResult) re-sends AC 20,7 before post-battle AC 20,1
+			p1.CurMap = moveMap;
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65534, 3, battleNpc), "T263d Started pre-battle event");
+			Assert(countAc20Sub(DrainOutgoingPackets(p1), 7) == 1, "T263d Pre-battle dialog sent initial AC 20,7");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T263d Pre-battle lock ACK -> pre-battle AC 20,1");
+			Assert(countAc20Sub(DrainOutgoingPackets(p1), 1) == 1, "T263d Pre-battle dialog emitted AC 20,1");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T263d Pre-battle dialog next -> entered battle");
+			Assert(BattleManager.IsInBattle(cid1), "T263d Entered scripted battle");
+
+			DrainOutgoingPackets(p1);
+			QuestEventEngine.OnBattleResult(p1, true);
+			BattleManager.ForceClear(cid1);
+			List<byte[]> postBattleLockPkts = DrainOutgoingPackets(p1);
+			Assert(countAc20Sub(postBattleLockPkts, 7) == 1 && countAc20Sub(postBattleLockPkts, 1) == 0,
+				"T263d OnBattleResult re-sent AC 20,7 before post-battle AC 20,1");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T263d Post-battle lock ACK -> post-battle AC 20,1");
+			List<byte[]> postBattleDlgPkts = DrainOutgoingPackets(p1);
+			Assert(countAc20Sub(postBattleDlgPkts, 7) == 0 && countAc20Sub(postBattleDlgPkts, 1) == 1,
+				"T263d After post-battle lock ACK, emitted post-battle AC 20,1");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T263d Finished post-battle dialog");
+			Assert(countAc20Sub(DrainOutgoingPackets(p1), 8) >= 1 && !QuestEventEngine.HasActiveSession(cid1),
+				"T263d Post-battle session closed cleanly with AC 20,8");
+		}
+		finally
+		{
+			mapsDict.Remove(65534);
+			BattleManager.ForceClear(cid1);
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.CurMap = origMap1;
+			p2.CurMap = origMap2;
+			p1.CurX = origX1;
+			p1.CurY = origY1;
+			p2.CurX = origX2;
+			p2.CurY = origY2;
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
 		}
 	}
 }

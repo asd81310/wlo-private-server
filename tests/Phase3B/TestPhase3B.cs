@@ -170,6 +170,7 @@ class TestPhase3B
         bool wDlg, wMenu;
         int actIdx;
         Assert(QuestEventEngine.StartNpcInteraction(pStep, 12001, 1, lokaNpc), "StartNpcInteraction(Loka) started");
+        Assert(QuestEventEngine.OnDialogNext(pStep), "EventLock AC 20,7 ACK");
         Assert(QuestEventEngine.GetSessionState(pStep.CharID, out wDlg, out wMenu, out actIdx) && wDlg && !wMenu && actIdx == 1,
             "Stopped at dialog #1 (WaitingDialog=true, ActionIndex=1)");
         Assert(QuestEventEngine.OnDialogNext(pStep), "OnDialogNext #1");
@@ -195,6 +196,7 @@ class TestPhase3B
         // Verify AC 20,9,40 fallback when WaitingDialog==true and WaitingMenu==false
         pStep.SetQuestFlag(13044, 0);
         Assert(QuestEventEngine.StartNpcInteraction(pStep, 12001, 1, lokaNpc), "Restart Loka for choice=40 test");
+        Assert(QuestEventEngine.OnDialogNext(pStep), "EventLock AC 20,7 ACK (choice=40 test)");
         Assert(QuestEventEngine.OnMenuChoice(pStep, 40), "OnMenuChoice(40) while WaitingDialog advances to dialog #2");
         Assert(QuestEventEngine.GetSessionState(pStep.CharID, out wDlg, out wMenu, out actIdx) && wDlg && actIdx == 2,
             "choice=40 advanced ActionIndex to 2");

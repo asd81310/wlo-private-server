@@ -33,6 +33,7 @@ static partial class Phase4Tests
 			Assert(capNpc != null && capNpc.npcId == 14003, "Found Captain NPC 14003 on map 10001");
 			p1.CurMap = new GenericMap(10001);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 10001, 10, capNpc), "Captain StartNpcInteraction started");
+			Assert(QuestEventEngine.OnDialogNext(p1), "Captain EventLock AC 20,7 ACK");
 			bool wd, wm;
 			int actIdx;
 			Assert(QuestEventEngine.GetSessionState(cid1, out wd, out wm, out actIdx) && wd && actIdx == 1,
@@ -46,6 +47,7 @@ static partial class Phase4Tests
 			p1.CurMap = gm10003;
 			p1.SetQuestFlag(12040, 0);
 			Assert(QuestEventEngine.StartNpcInteraction(p1, 10003, 1, robNpc), "Robinson StartNpcInteraction started");
+			Assert(QuestEventEngine.OnDialogNext(p1), "Robinson EventLock AC 20,7 ACK");
 			Assert(QuestEventEngine.GetSessionState(cid1, out wd, out wm, out actIdx) && wd && actIdx == 1,
 				"Robinson stopped at dialog #1 instead of instant-warping");
 			QuestEventEngine.ClearSession(cid1);

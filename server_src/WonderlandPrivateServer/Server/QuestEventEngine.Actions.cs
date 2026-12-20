@@ -455,6 +455,26 @@ namespace Server
 			return false;
 		}
 
+		private static bool EnsureEventLockBeforeInteractive(Player p, EventSession session, int rollbackIndex)
+		{
+			if (p == null || session == null || session.EventLockSent)
+			{
+				return false;
+			}
+			session.ActionIndex = (rollbackIndex >= 0) ? rollbackIndex : Math.Max(0, session.ActionIndex - 1);
+			session.EventLockSent = true;
+			session.WaitingLockAck = true;
+			session.WaitingDialog = true;
+			session.WaitingMenu = false;
+			session.ShowedInteraction = true;
+			session.UpdatedAt = DateTime.Now;
+			p.Send(Tools.FromFormat("bb", 20, 7));
+			AC32._lastDialog[p.CharID] = DateTime.Now;
+			Log(string.Format("EventLockSent char={0} map={1} click={2} actionIdx={3}",
+				p.CharID, session.MapId, session.ClickId, session.ActionIndex));
+			return true;
+		}
+
 		private static void AdvanceSession(Player p, EventSession session)
 		{
 			if (p == null) return;
@@ -490,6 +510,7 @@ namespace Server
 			}
 			while (session.ActionIndex < actions.Count)
 			{
+				int actionStartIndex = session.ActionIndex;
 				EvSubSub ss = actions[session.ActionIndex];
 				session.ActionIndex++;
 				if (ss == null) continue;
@@ -702,6 +723,10 @@ namespace Server
 						{
 							Log(string.Format("PlayerMenuSkip (null pkt/event) map={0} click={1} group={2}", session.MapId, session.ClickId, ss.d2));
 							continue;
+						}
+						if (EnsureEventLockBeforeInteractive(p, session, actionStartIndex))
+						{
+							return;
 						}
 						UpdateShopTracking(p, session.MapId, ss.d2);
 						p.Send(menuPkt);
@@ -954,6 +979,10 @@ namespace Server
 						Log(string.Format("NpcMenuSkip (null pkt/event) map={0} click={1} group={2}", session.MapId, session.ClickId, ss.d3));
 						continue;
 					}
+					if (EnsureEventLockBeforeInteractive(p, session, actionStartIndex))
+					{
+						return;
+					}
 					UpdateShopTracking(p, session.MapId, ss.d3);
 					p.Send(menuPkt);
 					AC32._lastDialog[p.CharID] = DateTime.Now;
@@ -1163,6 +1192,10 @@ namespace Server
 						SendPacket movePkt = AC20.BuildDialog(session.Event, ss);
 						if (movePkt != null)
 						{
+							if (EnsureEventLockBeforeInteractive(p, session, actionStartIndex))
+							{
+								return;
+							}
 							p.Send(movePkt);
 							session.WaitingDialog = true;
 							session.WaitingMenu = false;
@@ -1201,6 +1234,10 @@ namespace Server
 					SendPacket styPkt = AC20.BuildDialog(session.Event, ss);
 					if (styPkt != null)
 					{
+						if (EnsureEventLockBeforeInteractive(p, session, actionStartIndex))
+						{
+							return;
+						}
 						p.Send(styPkt);
 						session.WaitingDialog = true;
 						session.WaitingMenu = false;
@@ -1328,6 +1365,10 @@ namespace Server
 					SendPacket dlgPkt = AC20.BuildDialog(session.Event, ss);
 					if (dlgPkt != null)
 					{
+						if (EnsureEventLockBeforeInteractive(p, session, actionStartIndex))
+						{
+							return;
+						}
 						p.Send(dlgPkt);
 						session.WaitingDialog = true;
 						session.WaitingMenu = false;

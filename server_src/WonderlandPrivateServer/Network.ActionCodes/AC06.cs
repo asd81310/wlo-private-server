@@ -47,6 +47,10 @@ namespace Network.ActionCodes
 			{
 				return;
 			}
+			if (Server.QuestEventEngine.HasActiveSession(p.CharID))
+			{
+				return;
+			}
 			if (g.Count < 11 || g.Buffer.Length - g.GetPtr() < 5)
 			{
 				return;
