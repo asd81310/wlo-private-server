@@ -72,7 +72,56 @@ namespace Game.Code
 			// Socketed gem / diamond bonus
 			num += GetSocketStatBonus(statType);
 
+			// Plan B dual-layer Chaos Crystal bonus (BombID stores stage 1..16 -> 61063..61078, +6 total stats/stage, max +96)
+			num += GetChaosCrystalBonus(statType);
+
 			return num;
+		}
+
+		public int GetChaosCrystalBonus(byte statType)
+		{
+			if (base.BombID == 0)
+			{
+				return 0;
+			}
+			int stage = (base.BombID > 16) ? 16 : (int)base.BombID;
+			int totalPts = stage * 6;
+			return DistributeCombatStatBonus(base.RawData, statType, totalPts);
+		}
+
+		private static int DistributeCombatStatBonus(PhxItemInfo d, byte statType, int totalPts)
+		{
+			if (totalPts <= 0)
+			{
+				return 0;
+			}
+			byte[] combatStats = new byte[5] { 210, 211, 214, 215, 216 };
+			int isCombatIdx = -1;
+			int posCount = 0;
+			int firstPosIdx = -1;
+			for (int i = 0; i < combatStats.Length; i++)
+			{
+				if (combatStats[i] == statType) isCombatIdx = i;
+				if (GetRawStatBonus(d, combatStats[i]) > 0)
+				{
+					if (firstPosIdx < 0) firstPosIdx = i;
+					posCount++;
+				}
+			}
+			if (isCombatIdx >= 0)
+			{
+				if (posCount > 0 && GetRawStatBonus(d, statType) > 0)
+				{
+					int add = totalPts / posCount;
+					if (isCombatIdx == firstPosIdx) add += totalPts % posCount;
+					return add;
+				}
+				else if (posCount == 0 && statType == 210)
+				{
+					return totalPts;
+				}
+			}
+			return 0;
 		}
 
 		public int GetSocketStatBonus(byte statType)
@@ -93,35 +142,9 @@ namespace Game.Code
 			}
 			if (jewel.ItemType == 52)
 			{
-				PhxItemInfo d = base.RawData;
 				// 彩鑽: total attribute bonus = Rank * 2, distributed across positive combat stats
-				byte[] combatStats = new byte[5] { 210, 211, 214, 215, 216 };
-				int isCombatIdx = -1;
-				int posCount = 0;
-				int firstPosIdx = -1;
-				for (int i = 0; i < combatStats.Length; i++)
-				{
-					if (combatStats[i] == statType) isCombatIdx = i;
-					if (GetRawStatBonus(d, combatStats[i]) > 0)
-					{
-						if (firstPosIdx < 0) firstPosIdx = i;
-						posCount++;
-					}
-				}
-				if (isCombatIdx >= 0)
-				{
-					int totalPts = Math.Max(1, (int)jewel.rank) * 2;
-					if (posCount > 0 && GetRawStatBonus(d, statType) > 0)
-					{
-						int add = totalPts / posCount;
-						if (isCombatIdx == firstPosIdx) add += totalPts % posCount;
-						return add;
-					}
-					else if (posCount == 0 && statType == 210)
-					{
-						return totalPts;
-					}
-				}
+				int totalPts = Math.Max(1, (int)jewel.rank) * 2;
+				return DistributeCombatStatBonus(base.RawData, statType, totalPts);
 			}
 			return 0;
 		}

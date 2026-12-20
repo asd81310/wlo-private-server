@@ -141,6 +141,7 @@
   - `23, 6`（29B，`FUN_007ca060`）：`+4 Damage(1)`、`+7..+10`（`extra[4..7]`）`InvItem+0x20`（補血／補魔罐已使用容量）、`+13..+14`（`extra[10..11]`）`SocketID(2)`、`+23`（`extra[20]`）`Forge(1)`、`+24`（`extra[21]`）`BombID(1)`、`+25..+26`（`extra[22..23]`）`SewID(2)`、`+27`（`extra[24]`）`SaddleEnhance(1, +0x1c)`。
   - `23, 24`（28B，`0x006d9bda` → `FUN_0082b908` → `FUN_0082a388`，寵物裝備同步）：`[6]=petSlot, [7..8]=itemId(+4), [9]=damage(+6), [12..13]=socketId(+0xc), [22]=equipForge(+0x18), [23]=bombId(+0x19), [24..25]=sewId(+0x1a), [26]=saddleEnhance(+0x1c, 0..80), [27]=0(+0x1d)`。
   - `23, 11`（**21B/件**，`FUN_007f659c` 實際呼叫 11 次 `FUN_00504f14`）：`ItemID(2), Damage(1), obj[0..1](2), SocketID(2), obj[4..11](8), Forge(1), BombID(1), SewID(2), SaddleEnhance(1, +0x1c), unk(1, +0x1d)`（`obj` 必須為 **18B**；舊版誤用 `17B` 會導致第 2 件以後每件位移 +1B，重登後 `+200`／寶石顯示遺失）。
+- `C→S 23, 127`（`0x7f`，`FUN_00579fb4` → `0x006c21a0`）：`23, 127, eqSlot(1), crystalSlot(1)` — 混沌結晶（`61062` 失敗降 1 階 / `61079` 失敗不降階 / `61080` 100% 升階；1..5 階 70%、6..10 階 50%、11..16 階 30%）；本服採雙層並存設計，階級 `1..16`（對應 `61063..61078`，每階總屬性 `+6`、滿階 `+96`）存於 `BombID`，與 `SocketID`（彩鑽／爆擊鑽）獨立並存。
 - **S→C `sub = 208`（`0xD0`, `0x006dc6be` → `FUN_008458f8`，補血／補魔罐與填充瓶容量同步）**：
   - `"bbbbd", 23, 208, 1, bagSlot(1..50), deltaUsed(4 LE)`：累加已使用容量至 `BagUI[slot]+0xe0` 與 `InvItem[slot]+0x20` 並播 `wav0152`、清 `Player+0x5638=0`。
   - `"bbbbd", 23, 208, 3, bagSlot(1..50), totalUsed(4 LE)`：直接設定一般補血／補魔罐已使用容量 `maxCharge - remainingCharge`（客戶端 `FUN_0066b818` 顯示 `(maxCharge - totalUsed)/maxCharge`）。

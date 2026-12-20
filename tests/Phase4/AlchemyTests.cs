@@ -871,4 +871,61 @@ static partial class Phase4Tests
 		Assert(pet.FullAtk == baseAtk && pet.FullSpd == baseSpd,
 			"110d Pet stats returned to exact base values after unequip");
 	}
+
+	public static void T227_Alchemy_ChaosCrystalDualLayerAC23_127(Phase4Ctx c)
+	{
+		Console.WriteLine("[T227] Chaos Crystal Dual-Layer (BombID 1..16 + SocketID Coexistence, AC 23,127)");
+		Player p1 = c.P1;
+		AC23 ac23 = new AC23();
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+		// 1. Put 10002 (ATK+1, DEF+1) in slot 1 with SocketID=61044 (+50 split -> +25 ATK, +25 DEF)
+		Assert(p1.Inv.AddItem((ushort)10002, 1) > 0, "227a Added 10002");
+		p1.Inv[1].SocketID = 61044;
+		// Put 61080 (真混沌結晶, 100% +1 stage) in slot 2
+		Assert(p1.Inv.AddItem((ushort)61080, 1) > 0, "227a Added 61080");
+		DrainOutgoingPackets(p1);
+
+		RecievePacket pkt = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 127, 1, 2 });
+		pkt.Unpack8();
+		ac23.ProcessPkt(p1, pkt);
+		Assert(p1.Inv[1].SocketID == 61044 && p1.Inv[1].BombID == 1 && p1.Inv[2].ItemID == 0,
+			"227b AC 23,127 with 61080 upgraded BombID 0->1 while preserving SocketID=61044");
+
+		// 2. Equip and confirm BOTH SocketID (+25/+25) and BombID=1 (+3/+3) stack!
+		Item eqItem = new Item(p1.Inv[1]);
+		p1.Wear(3, eqItem);
+		Assert(p1[3].ATK == 1 + 25 + 3 && p1[3].DEF == 1 + 25 + 3,
+			"227c Equipped 10002 stacks SocketID (+25/+25) and BombID=1 (+3/+3) -> ATK=" + p1[3].ATK + " DEF=" + p1[3].DEF);
+
+		// 3. Verify AC 23,11 encodes BombID=1 at +16 (obj[13])
+		byte[] ac23_11 = p1._23_11Data;
+		Assert(ac23_11[6 + 3 + 13] == 1, "227c AC 23,11 encodes BombID=1 at obj[13]");
+		p1.unWear(3);
+
+		// 4. Verify 61078 (stage crystal) is rejected from direct normal socketing
+		p1.Inv[1].SocketID = 0;
+		p1.Inv[2].Clear();
+		Assert(p1.Inv.AddItem((ushort)61078, 1) > 0, "227d Added 61078 stage crystal");
+		RecievePacket badSock = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 14, 2, 1, 2 });
+		badSock.Unpack8();
+		ac23.ProcessPkt(p1, badSock);
+		Assert(p1.Inv[1].SocketID == 0 && p1.Inv[2].ItemID == 61078,
+			"227d Direct normal socketing rejected stage crystal 61078 without consuming it");
+
+		// 5. Verify BombID capped at 16 (+96 total -> +48/+48 on 10002)
+		p1.Inv[1].BombID = 16;
+		Equip maxEq = new Equip();
+		maxEq.CopyFrom(c.ItemDat.GetItemByID(10002));
+		maxEq.BombID = 16;
+		Assert(maxEq.ATK == 1 + 48 && maxEq.DEF == 1 + 48,
+			"227e BombID=16 adds +96 total (+48/+48 on 10002) -> ATK=" + maxEq.ATK + " DEF=" + maxEq.DEF);
+
+		// 6. Verify tiered rates
+		Assert(AC23.GetChaosSuccessRatePct(0, 61080) == 100
+			&& AC23.GetChaosSuccessRatePct(0, 61062) == 70
+			&& AC23.GetChaosSuccessRatePct(5, 61079) == 50
+			&& AC23.GetChaosSuccessRatePct(10, 61062) == 30,
+			"227f Tiered Chaos Crystal success rates (70%/50%/30%, 61080=100%)");
+	}
 }

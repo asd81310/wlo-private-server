@@ -303,6 +303,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			case 130:
 				RecvUsePotentialPill(r, p);
 				break;
+			case 127:
+				RecvChaosCrystal(r, p);
+				break;
 			case 133:
 				RecvChoiceCard(r, p);
 				break;
@@ -553,9 +556,39 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		public static bool IsChaosCrystalEnhancer(ushort itemId)
+		{
+			return itemId == 61062 || itemId == 61079 || itemId == 61080;
+		}
+
+		public static bool IsChaosStageCrystal(ushort itemId)
+		{
+			return itemId >= 61063 && itemId <= 61078;
+		}
+
+		public static int GetChaosSuccessRatePct(byte currentStage, ushort crystalItemId)
+		{
+			if (crystalItemId == 61080) return 100; // 真混沌結晶: 100%
+			if (currentStage < 5) return 70;        // 1..5 階: 70%
+			if (currentStage < 10) return 50;       // 6..10 階: 50%
+			return 30;                              // 11..16 階: 30%
+		}
+
+		private static string GetChaosStageName(byte stage)
+		{
+			if (stage < 1 || stage > 16) return "無";
+			ushort stageItemId = (ushort)(61062 + stage);
+			ItemPriceInfo info = ItemDatLoader.Loaded ? ItemDatLoader.Get(stageItemId) : null;
+			return (info != null && !string.IsNullOrEmpty(info.Name)) ? info.Name : stageItemId.ToString();
+		}
+
 		private static bool IsGemOrDiamond(InvItem it)
 		{
 			if (it == null || it.ItemID == 0) return false;
+			if (IsChaosCrystalEnhancer(it.ItemID) || IsChaosStageCrystal(it.ItemID) || (it.ItemID >= 61081 && it.ItemID <= 61083))
+			{
+				return false;
+			}
 			byte t = (byte)it.Type;
 			if (t == 52 || t == 54) return true;
 			return it.ItemID >= 61001 && it.ItemID <= 62999;
@@ -589,6 +622,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					SendCompoundReject(p, true);
 					SendChatNotice(p, "[煉金] 請放入已鑲嵌寶石的裝備與拆卸鉗子／拆卸小鉗子");
+					return true;
+				}
+				if (IsChaosStageCrystal(eq.SocketID))
+				{
+					SendCompoundReject(p, true);
+					SendChatNotice(p, "[煉金] 混沌結晶無法使用鉗子拆卸！");
 					return true;
 				}
 				List<KeyValuePair<ushort, int>> gemBatch = new List<KeyValuePair<ushort, int>>(1);
@@ -629,6 +668,24 @@ namespace Wonderland_Private_Server.ActionCodes
 			// 2. Diamond / Jewel Socketing: Equipment (Wear_At != 0) + Gem (Type 52/54)
 			bool aEq = ((byte)a.Wear_At >= 1 && (byte)a.Wear_At <= 6);
 			bool bEq = ((byte)b.Wear_At >= 1 && (byte)b.Wear_At <= 6);
+			// 2a. Chaos Crystal (61062/61079/61080): independent BombID layer (coexists with SocketID)
+			bool aChaos = IsChaosCrystalEnhancer(a.ItemID);
+			bool bChaos = IsChaosCrystalEnhancer(b.ItemID);
+			if ((aEq && bChaos) || (bEq && aChaos))
+			{
+				byte eqSlot = aEq ? slotA : slotB;
+				byte crySlot = aEq ? slotB : slotA;
+				return TryApplyChaosCrystal(p, eqSlot, crySlot, true);
+			}
+			// 2a2. Reject stage crystals (61063..61078) from direct normal socketing
+			bool aChaosStage = IsChaosStageCrystal(a.ItemID);
+			bool bChaosStage = IsChaosStageCrystal(b.ItemID);
+			if ((aEq && bChaosStage) || (bEq && aChaosStage))
+			{
+				SendCompoundReject(p, true);
+				SendChatNotice(p, "[混沌結晶] 階段結晶（61063～61078）無法直接鑲嵌，請改用混沌／影混沌／真混沌結晶升階！");
+				return true;
+			}
 			bool aGem = IsGemOrDiamond(a);
 			bool bGem = IsGemOrDiamond(b);
 			if ((aEq && bGem) || (bEq && aGem))
@@ -1685,6 +1742,12 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendChatNotice(r, "[拆卸] 請放入已鑲嵌寶石的裝備與拆卸鉗子／拆卸小鉗子！");
 				return;
 			}
+			if (IsChaosStageCrystal(eq.SocketID))
+			{
+				SendUnlock15(r);
+				SendChatNotice(r, "[拆卸] 混沌結晶無法使用鉗子拆卸！");
+				return;
+			}
 			if (plier.ItemID == 34155 || mode == 2)
 			{
 				ItemPriceInfo gemChk = ItemDatLoader.Loaded ? ItemDatLoader.Get(eq.SocketID) : null;
@@ -2652,6 +2715,109 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendUnlock15(r);
 				Log(string.Format("[{0}] RecvMiscBagOpen EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
 			}
+		}
+
+		// C->S AC 23, 127 (0x7f): FUN_00579fb4 -> 0x006c21a0: [23, 127, eqSlot, crystalSlot]
+		// Plan B dual-layer Chaos Crystal: stores stage 1..16 (61063..61078, +6 total stats/stage, max +96) in BombID,
+		// coexisting independently with SocketID (normal gem / rainbow diamond / crit diamond).
+		private static void RecvChaosCrystal(Player p, RecievePacket r)
+		{
+			try
+			{
+				if (p == null || p.Inv == null || r == null || IsPlayerBusy(p) || !HasBytes(r, 2))
+				{
+					SendUnlock15(p);
+					return;
+				}
+				byte eqSlot = ResolveAnchorSlot(p.Inv, r.Unpack8());
+				byte crySlot = ResolveAnchorSlot(p.Inv, r.Unpack8());
+				TryApplyChaosCrystal(p, eqSlot, crySlot, false);
+			}
+			catch (Exception ex)
+			{
+				SendUnlock15(p);
+				Log(string.Format("[{0}] RecvChaosCrystal EX: {1}", DateTime.Now.ToString("HH:mm:ss"), ex.Message));
+			}
+		}
+
+		private static bool TryApplyChaosCrystal(Player p, byte eqSlot, byte crySlot, bool fromCompound)
+		{
+			if (p == null || p.Inv == null || eqSlot == crySlot || eqSlot < 1 || eqSlot > 50 || crySlot < 1 || crySlot > 50)
+			{
+				if (fromCompound) SendCompoundReject(p, true); else SendUnlock15(p);
+				return true;
+			}
+			InvItem eq = p.Inv[eqSlot];
+			InvItem cry = p.Inv[crySlot];
+			if (eq == null || cry == null || eq.ItemID == 0 || cry.ItemID == 0 || eq.Ammt == 0 || cry.Ammt == 0 ||
+				(byte)eq.Wear_At < 1 || (byte)eq.Wear_At > 6 || !IsChaosCrystalEnhancer(cry.ItemID))
+			{
+				if (fromCompound) SendCompoundReject(p, true); else SendUnlock15(p);
+				SendChatNotice(p, "[混沌結晶] 請放入可穿戴裝備與混沌／影混沌／真混沌結晶！");
+				return true;
+			}
+			if (eq.BombID >= 16)
+			{
+				if (fromCompound) SendCompoundReject(p, true); else SendUnlock15(p);
+				SendChatNotice(p, "[混沌結晶] 該裝備混沌結晶已達最高階（16/16，+96 屬性）！");
+				return true;
+			}
+			byte beforeStage = eq.BombID;
+			ushort eqItemId = eq.ItemID;
+			ushort cryItemId = cry.ItemID;
+			string eqName = !string.IsNullOrEmpty(eq.Name) ? eq.Name : eqItemId.ToString();
+			string cryName = !string.IsNullOrEmpty(cry.Name) ? cry.Name : cryItemId.ToString();
+			int ratePct = GetChaosSuccessRatePct(beforeStage, cryItemId);
+
+			InvItem removedCry = p.Inv.RemoveItem(crySlot, 1, true);
+			if (removedCry == null || removedCry.ItemID == 0)
+			{
+				if (fromCompound) SendCompoundReject(p, true); else SendUnlock15(p);
+				return true;
+			}
+			int roll;
+			lock (_rngLock)
+			{
+				roll = _rng.Next(0, 100);
+			}
+			bool ok = (roll < ratePct);
+			byte afterStage = beforeStage;
+			if (ok)
+			{
+				afterStage = (byte)(beforeStage + 1);
+			}
+			else if (cryItemId == 61062 && beforeStage > 0)
+			{
+				// 61062 混沌結晶: fail downgrades 1 stage (倒扣); 61079 影混沌結晶 keeps stage
+				afterStage = (byte)(beforeStage - 1);
+			}
+			eq.BombID = afterStage;
+			byte newEqSlot = p.Inv.SendSlotRefresh(eqSlot);
+			if (fromCompound)
+			{
+				p.Send(Tools.FromFormat("bbWbb", 23, 13, eqItemId, (byte)1, newEqSlot));
+			}
+			else
+			{
+				SendUnlock15(p);
+			}
+			PersistPlayer(p);
+			string stageLabel = GetChaosStageName(afterStage);
+			if (ok)
+			{
+				SendChatNotice(p, string.Format("[混沌結晶] 成功！{0} 混沌階級提升至 {1}/16（{2}，總屬性 +{3}）", eqName, afterStage, stageLabel, afterStage * 6));
+			}
+			else if (cryItemId == 61062 && afterStage < beforeStage)
+			{
+				SendChatNotice(p, string.Format("[混沌結晶] {0} 失敗倒扣！{1} 降至 {2}/16（{3}，總屬性 +{4}）", cryName, eqName, afterStage, stageLabel, afterStage * 6));
+			}
+			else
+			{
+				SendChatNotice(p, string.Format("[混沌結晶] {0} 失敗（未降階）！{1} 維持 {2}/16（{3}，總屬性 +{4}）", cryName, eqName, afterStage, stageLabel, afterStage * 6));
+			}
+			Log(string.Format("[{0}] ChaosCrystal {1} char={2} eq={3} cry={4} stage={5}->{6} rate={7}%",
+				DateTime.Now.ToString("HH:mm:ss"), ok ? "OK" : "FAIL", p.CharID, eqItemId, cryItemId, beforeStage, afterStage, ratePct));
+			return true;
 		}
 
 		private static void SendChatNotice(Player p, string msg)
