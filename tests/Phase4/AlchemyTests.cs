@@ -928,4 +928,157 @@ static partial class Phase4Tests
 			&& AC23.GetChaosSuccessRatePct(10, 61062) == 30,
 			"227f Tiered Chaos Crystal success rates (70%/50%/30%, 61080=100%)");
 	}
+
+	public static void T229_Alchemy_LimitMagicStoneDualLayer(Phase4Ctx c)
+	{
+		Console.WriteLine("[T229] Limit Magic Stone Dual-Layer (61081..61083, BombID 17..32, +102..+192, AC 23,127)");
+		Player p1 = c.P1;
+		AC23 ac23 = new AC23();
+		for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+		// 1. Setup 10002 (ATK+1, DEF+1) in slot 1 with SocketID=61044 (+25 ATK, +25 DEF)
+		Assert(p1.Inv.AddItem((ushort)10002, 1) > 0, "229a Added 10002");
+		p1.Inv[1].SocketID = 61044;
+		p1.Inv[1].BombID = 15;
+
+		// 2. BombID < 16 must reject 61081/61082/61083 without consuming item
+		ushort[] limitIds = new ushort[] { 61081, 61082, 61083 };
+		for (int i = 0; i < limitIds.Length; i++)
+		{
+			p1.Inv[2].Clear();
+			Assert(p1.Inv.AddItem(limitIds[i], 1) > 0, "229b Added " + limitIds[i]);
+			DrainOutgoingPackets(p1);
+			RecievePacket rej = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 127, 1, 2 });
+			rej.Unpack8();
+			ac23.ProcessPkt(p1, rej);
+			Assert(p1.Inv[1].BombID == 15 && p1.Inv[2].ItemID == limitIds[i] && p1.Inv[2].Ammt == 1,
+				"229b BombID=15 rejected " + limitIds[i] + " without consuming it");
+		}
+
+		// 3. BombID == 16 must reject 61062/61079/61080 without consuming item
+		p1.Inv[1].BombID = 16;
+		ushort[] chaosIds = new ushort[] { 61062, 61079, 61080 };
+		for (int i = 0; i < chaosIds.Length; i++)
+		{
+			p1.Inv[2].Clear();
+			Assert(p1.Inv.AddItem(chaosIds[i], 1) > 0, "229c Added " + chaosIds[i]);
+			DrainOutgoingPackets(p1);
+			RecievePacket rej = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 127, 1, 2 });
+			rej.Unpack8();
+			ac23.ProcessPkt(p1, rej);
+			Assert(p1.Inv[1].BombID == 16 && p1.Inv[2].ItemID == chaosIds[i] && p1.Inv[2].Ammt == 1,
+				"229c BombID=16 rejected " + chaosIds[i] + " without consuming it");
+		}
+
+		// 4. BombID == 16 with 61081 (first Limit Magic Stone) is guaranteed 100% success (16 -> 17)
+		p1.Inv[2].Clear();
+		Assert(p1.Inv.AddItem((ushort)61081, 1) > 0, "229d Added 61081");
+		DrainOutgoingPackets(p1);
+		RecievePacket firstLim = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 127, 1, 2 });
+		firstLim.Unpack8();
+		ac23.ProcessPkt(p1, firstLim);
+		Assert(p1.Inv[1].BombID == 17 && p1.Inv[1].SocketID == 61044 && p1.Inv[2].ItemID == 0,
+			"229d First 61081 at BombID=16 succeeded 100% -> BombID=17 while preserving SocketID=61044");
+
+		// 5. Upgrade from 17 -> 32 consecutively using 61083 (100% success)
+		for (int target = 18; target <= 32; target++)
+		{
+			p1.Inv[2].Clear();
+			Assert(p1.Inv.AddItem((ushort)61083, 1) > 0, "229e Added 61083 for stage " + target);
+			RecievePacket up = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 127, 1, 2 });
+			up.Unpack8();
+			ac23.ProcessPkt(p1, up);
+			Assert(p1.Inv[1].BombID == (byte)target && p1.Inv[2].ItemID == 0,
+				"229e 61083 upgraded BombID to " + target);
+		}
+
+		// 6. BombID == 32 rejects further 61083 without consuming it
+		p1.Inv[2].Clear();
+		Assert(p1.Inv.AddItem((ushort)61083, 1) > 0, "229f Added 61083 at cap");
+		RecievePacket atCap = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 127, 1, 2 });
+		atCap.Unpack8();
+		ac23.ProcessPkt(p1, atCap);
+		Assert(p1.Inv[1].BombID == 32 && p1.Inv[2].ItemID == 61083 && p1.Inv[2].Ammt == 1,
+			"229f BombID=32 rejected 61083 without consuming it");
+
+		// 7. Verify BombID=32 adds +192 total (+96/+96 on 10002) and stacks independently with SocketID=61044 (+25/+25)
+		Equip maxEq = new Equip();
+		maxEq.CopyFrom(c.ItemDat.GetItemByID(10002));
+		maxEq.SocketID = 61044;
+		maxEq.BombID = 32;
+		Assert(maxEq.ATK == 1 + 25 + 96 && maxEq.DEF == 1 + 25 + 96,
+			"229g BombID=32 (+96/+96) stacks independently with SocketID=61044 (+25/+25) -> ATK=" + maxEq.ATK + " DEF=" + maxEq.DEF);
+
+		// 8. Verify 61081 failure downgrades at most to 16 (never below 16)
+		bool saw61081DowngradeTo16 = false;
+		for (int trial = 0; trial < 40; trial++)
+		{
+			p1.Inv[1].BombID = 17;
+			p1.Inv[2].Clear();
+			Assert(p1.Inv.AddItem((ushort)61081, 1) > 0, "229h Added 61081 trial " + trial);
+			RecievePacket pFail = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 127, 1, 2 });
+			pFail.Unpack8();
+			ac23.ProcessPkt(p1, pFail);
+			Assert(p1.Inv[1].BombID >= 16 && p1.Inv[1].BombID <= 18,
+				"229h 61081 at BombID=17 never drops below 16 (got " + p1.Inv[1].BombID + ")");
+			if (p1.Inv[1].BombID == 16)
+			{
+				saw61081DowngradeTo16 = true;
+				break;
+			}
+		}
+		Assert(saw61081DowngradeTo16, "229h Observed 61081 failure downgrade 17->16");
+
+		// 9. Verify 61082 failure never downgrades
+		bool saw61082KeepStage = false;
+		for (int trial = 0; trial < 30; trial++)
+		{
+			p1.Inv[1].BombID = 27; // 20% success, 80% fail
+			p1.Inv[2].Clear();
+			Assert(p1.Inv.AddItem((ushort)61082, 1) > 0, "229i Added 61082 trial " + trial);
+			RecievePacket pShadow = new RecievePacket(new byte[] { 244, 68, 4, 0, 23, 127, 1, 2 });
+			pShadow.Unpack8();
+			ac23.ProcessPkt(p1, pShadow);
+			Assert(p1.Inv[1].BombID >= 27 && p1.Inv[1].BombID <= 28,
+				"229i 61082 at BombID=27 never downgrades (got " + p1.Inv[1].BombID + ")");
+			if (p1.Inv[1].BombID == 27)
+			{
+				saw61082KeepStage = true;
+				break;
+			}
+		}
+		Assert(saw61082KeepStage, "229i Observed 61082 failure keeping stage 27");
+
+		// 10. Verify 61084..61099 cannot be directly socketed as normal gems
+		p1.Inv[1].SocketID = 0;
+		ushort[] limitStageSamples = new ushort[] { 61084, 61099 };
+		for (int i = 0; i < limitStageSamples.Length; i++)
+		{
+			p1.Inv[2].Clear();
+			Assert(p1.Inv.AddItem(limitStageSamples[i], 1) > 0, "229j Added stage sample " + limitStageSamples[i]);
+			RecievePacket badSock = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 14, 2, 1, 2 });
+			badSock.Unpack8();
+			ac23.ProcessPkt(p1, badSock);
+			Assert(p1.Inv[1].SocketID == 0 && p1.Inv[2].ItemID == limitStageSamples[i],
+				"229j Direct normal socketing rejected " + limitStageSamples[i] + " without consuming it");
+		}
+
+		// 11. Verify tiered rates & stage/enhancer display names
+		Assert(AC23.GetChaosSuccessRatePct(16, 61081) == 100
+			&& AC23.GetChaosSuccessRatePct(16, 61082) == 100
+			&& AC23.GetChaosSuccessRatePct(17, 61081) == 50
+			&& AC23.GetChaosSuccessRatePct(21, 61082) == 50
+			&& AC23.GetChaosSuccessRatePct(22, 61081) == 35
+			&& AC23.GetChaosSuccessRatePct(26, 61082) == 35
+			&& AC23.GetChaosSuccessRatePct(27, 61081) == 20
+			&& AC23.GetChaosSuccessRatePct(31, 61082) == 20
+			&& AC23.GetChaosSuccessRatePct(31, 61083) == 100,
+			"229k Tiered Limit Magic Stone success rates (100%/50%/35%/20%, 61083=100%)");
+		Assert(AC23.GetChaosStageName(17) == "晨星魔導石"
+			&& AC23.GetChaosStageName(32) == "恆彩魔導石"
+			&& AC23.GetChaosEnhancerName(61081, "測試用") == "極限魔導石"
+			&& AC23.GetChaosEnhancerName(61082, "") == "影極限魔導石"
+			&& AC23.GetChaosEnhancerName(61083, "測試用") == "真極限魔導石",
+			"229l Limit Magic Stone stage & enhancer display name fallbacks");
+	}
 }

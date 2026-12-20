@@ -481,9 +481,10 @@ static partial class Phase4Tests
 				"SendPetStorageOpen emitted 31,6 batch + 31,7 + 31,12 + 20,8 when storage non-empty");
 			byte[] batch = openPkts[0];
 			Assert(batch[6] == 1 && BitConverter.ToUInt16(batch, 7) == 14162 && batch[13] == 35
+				&& batch[6 + 24] == 88 && batch[6 + 26] == 1
 				&& batch[6 + 29] == 8 && batch[6 + 30 + 8 + 15 + 12] == 1 && batch[6 + 30 + 8 + 15 + 12 + 1] == (byte)RebornJob.Warrior
 				&& batch[6 + 30 + 8 + 15 + 12 + 2] == 7,
-				"S->C 31,6 batch packet matched FUN_007a7cbc offsets (slot/npcId/level/nameLen/reborn/job/potential)");
+				"S->C 31,6 batch packet matched FUN_007a7cbc offsets (slot/npcId/level/amity/canDeposit=1/nameLen/reborn/job/potential)");
 
 			DrainOutgoingPackets(p1);
 			ac31.ProcessPkt(p1, BuildAc31ClientPacket(1));

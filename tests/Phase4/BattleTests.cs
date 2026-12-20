@@ -822,9 +822,9 @@ static partial class Phase4Tests
 			Assert(fleeFast > fleeSlow, "Higher player SPD increases flee chance (" + fleeSlow + "% -> " + fleeFast + "%)");
 			int fleeHigh = BattleManager.CalcFleeChance(99, 500, 1, 1);
 			int fleeLow = BattleManager.CalcFleeChance(1, 1, 99, 500);
-			Assert(fleeHigh <= 95 && fleeLow >= 10, "Flee chance bounded in [10, 95] (min=" + fleeLow + ", max=" + fleeHigh + ")");
+			Assert(fleeHigh <= 95 && fleeLow >= 40, "Flee chance bounded in [40, 95] (min=" + fleeLow + ", max=" + fleeHigh + ")");
 			int fleeZero = BattleManager.CalcFleeChance(10, 0, 10, 0);
-			Assert(fleeZero >= 10 && fleeZero <= 95, "CalcFleeChance handles zero speeds without division by zero (got " + fleeZero + ")");
+			Assert(fleeZero >= 40 && fleeZero <= 95, "CalcFleeChance handles zero speeds without division by zero (got " + fleeZero + ")");
 
 			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
 			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
@@ -7607,4 +7607,425 @@ static partial class Phase4Tests
 		}
 	}
 
+
+	public static void T231_Battle_FleeFormulaAndPetFleeFlow(Phase4Ctx c)
+	{
+		Console.WriteLine("[T231] Battle Flee Formula Floor/Monotonicity & Pet 60041 Flee Flow (Normal + NoFlee + Dead Hero)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		PetData addedPet = null;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			p1.FillHP();
+			p1.FillSP();
+
+			// 231a. CalcFleeChance cross-level negative diff floor (>= 40), speed monotonicity, and equipBonus
+			int crossLvBase = BattleManager.CalcFleeChance(40, 50, 175, 200, 0);
+			Assert(crossLvBase >= 40 && crossLvBase <= 95,
+				"231a: Cross-level flee (Lv.40 vs Lv.175) maintains >= 40% floor (got " + crossLvBase + "%)");
+			int crossLvSlow = BattleManager.CalcFleeChance(40, 50, 175, 300, 0);
+			int crossLvFast = BattleManager.CalcFleeChance(40, 300, 175, 100, 0);
+			Assert(crossLvFast > crossLvSlow,
+				"231a: Higher SPD raises flee chance under negative level diff (" + crossLvSlow + "% -> " + crossLvFast + "%)");
+			int crossLvBoost = BattleManager.CalcFleeChance(40, 50, 175, 200, 50);
+			int crossLvCap = BattleManager.CalcFleeChance(40, 300, 175, 100, 80);
+			Assert(crossLvBoost > crossLvBase && crossLvCap == 100,
+				"231a: equipBonus raises flee chance and caps at 100% (base=" + crossLvBase + "%, boost=" + crossLvBoost + "%, cap=" + crossLvCap + "%)");
+
+			addedPet = PetHelper.CreateByNpcId(14162);
+			addedPet.Level = 50;
+			addedPet.Agi = 200;
+			addedPet.FullRestore();
+			p1.AddPet(addedPet, false);
+			p1.SetActivePet(addedPet.Slot, false);
+
+			// 231b. NoFlee battle blocks pet 60041 flee without deducting SP or falling into Buff branch
+			NpcInfo mobNoFlee = new NpcInfo();
+			mobNoFlee.NpcID = 17231; mobNoFlee.Name = "NoFleeDummy"; mobNoFlee.Level = 1;
+			mobNoFlee.HP = 5000; mobNoFlee.SP = 50; mobNoFlee.STR = 1; mobNoFlee.CON = 1; mobNoFlee.AGI = 1;
+			List<NpcInfo> nfList = new List<NpcInfo>();
+			nfList.Add(mobNoFlee);
+			Assert(BattleManager.StartWildBattle(p1, nfList, 140), "231b: Started NoFlee test battle");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			MethodInfo tryGetMi = sessDict.GetType().GetMethod("TryGetValue");
+			object[] nfArgs = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, nfArgs) && nfArgs[1] != null, "231b: Retrieved NoFlee session");
+			object nfSess = nfArgs[1];
+			Type sessType = nfSess.GetType();
+			sessType.GetField("NoFlee").SetValue(nfSess, true);
+			System.Collections.IList nfParts = (System.Collections.IList)sessType.GetField("Participants").GetValue(nfSess);
+			object nfPart0 = nfParts[0];
+			byte petX = (byte)nfPart0.GetType().GetField("PetGridX").GetValue(nfPart0);
+			byte petY = (byte)nfPart0.GetType().GetField("PetGridY").GetValue(nfPart0);
+
+			p1.CurHP = 0; // Hero dead, only pet alive
+			int petSpBefore = addedPet.CurSP;
+			DrainOutgoingPackets(p1);
+			BattleManager.OnPlayerAction(p1, petX, petY, petX, petY, 60041);
+			List<byte[]> nfPkts = DrainOutgoingPackets(p1);
+			ushort skOut; byte hitOut, atkTypeOut, dmgTypeOut, signOut; uint amtOut; int blkCnt;
+			bool foundNfFlee = FindAC50ActionBlock(nfPkts, petX, petY, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt);
+			Assert(foundNfFlee && skOut == 60041 && hitOut == 0 && atkTypeOut == 17,
+				"231b: NoFlee blocked pet 60041 with flee action (sk=" + skOut + ", hit=" + hitOut + ", atkType=" + atkTypeOut + ")");
+			Assert(addedPet.CurSP == petSpBefore, "231b: Pet flee did not deduct SP (" + addedPet.CurSP + "/" + petSpBefore + ")");
+			Assert(!(bool)sessType.GetField("PendingEnd").GetValue(nfSess) && BattleManager.IsInBattle(cid1),
+				"231b: NoFlee battle remained active after blocked pet flee");
+			BattleManager.ForceClear(cid1);
+
+			// 231c. Normal battle with dead hero & living pet: pet 60041 flees and ends battle cleanly
+			p1.FillHP();
+			p1.FillSP();
+			addedPet.FullRestore();
+			NpcInfo mobFlee = new NpcInfo();
+			mobFlee.NpcID = 17232; mobFlee.Name = "FleeDummy"; mobFlee.Level = 1;
+			mobFlee.HP = 5000; mobFlee.SP = 50; mobFlee.STR = 1; mobFlee.CON = 1; mobFlee.AGI = 1;
+			List<NpcInfo> fList = new List<NpcInfo>();
+			fList.Add(mobFlee);
+			Assert(BattleManager.StartWildBattle(p1, fList, 140), "231c: Started normal flee battle");
+
+			object[] fArgs = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, fArgs) && fArgs[1] != null, "231c: Retrieved normal flee session");
+			object fSess = fArgs[1];
+			System.Collections.IList fParts = (System.Collections.IList)sessType.GetField("Participants").GetValue(fSess);
+			object fPart0 = fParts[0];
+			petX = (byte)fPart0.GetType().GetField("PetGridX").GetValue(fPart0);
+			petY = (byte)fPart0.GetType().GetField("PetGridY").GetValue(fPart0);
+
+			p1.CurHP = 0; // Hero dead, only pet alive
+			petSpBefore = addedPet.CurSP;
+			bool petFledOk = false;
+			bool sawFleeAtkType = false;
+			for (int attempt = 0; attempt < 15 && !petFledOk; attempt++)
+			{
+				DrainOutgoingPackets(p1);
+				BattleManager.OnPlayerAction(p1, petX, petY, petX, petY, 60041);
+				List<byte[]> fPkts = DrainOutgoingPackets(p1);
+				if (FindAC50ActionBlock(fPkts, petX, petY, out skOut, out hitOut, out atkTypeOut, out dmgTypeOut, out amtOut, out signOut, out blkCnt) &&
+					skOut == 60041 && atkTypeOut == 17)
+				{
+					sawFleeAtkType = true;
+				}
+				bool pendEnd = (bool)sessType.GetField("PendingEnd").GetValue(fSess);
+				bool pendFlee = (bool)sessType.GetField("PendingFlee").GetValue(fSess);
+				if (pendEnd && pendFlee)
+				{
+					petFledOk = true;
+					int guard = 6;
+					AdvanceBattleQueueToAction(fSess, p1, ref guard);
+					if ((bool)sessType.GetField("WaitingForAnim").GetValue(fSess))
+					{
+						sessType.GetField("LastActionSentAt").SetValue(fSess, DateTime.Now.AddSeconds(-5));
+						BattleManager.OnClientAnimDone(p1);
+					}
+					break;
+				}
+				int guardNext = 6;
+				AdvanceBattleQueueToAction(fSess, p1, ref guardNext);
+				if ((bool)sessType.GetField("WaitingForAnim").GetValue(fSess))
+				{
+					sessType.GetField("LastActionSentAt").SetValue(fSess, DateTime.Now.AddSeconds(-5));
+					BattleManager.OnClientAnimDone(p1);
+				}
+			}
+			Assert(sawFleeAtkType, "231c: Pet 60041 routed through flee path (atkType=17), not buff branch");
+			Assert(addedPet.CurSP == petSpBefore, "231c: Pet 60041 flee did not consume SP");
+			Assert(petFledOk && !BattleManager.IsInBattle(cid1), "231c: Pet flee with dead hero set PendingFlee and exited battle cleanly");
+			Assert(p1.CurHP >= 1, "231c: Dead hero restored to at least 1 HP after pet carried them out of battle (hp=" + p1.CurHP + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (addedPet != null)
+			{
+				p1.RemovePet(addedPet.Slot, false);
+			}
+			p1.SetActivePet(prevActivePet, false);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T232_Battle_DeadHeroAlivePetAndPartySurvival(Phase4Ctx c)
+	{
+		Console.WriteLine("[T232] Full-Party Survival Boundary: Dead Hero + Alive Pet & Dead Leader + Alive Teammate");
+		Player p1 = c.P1;
+		Player p2 = c.P2;
+		uint cid1 = c.Cid1;
+		uint cid2 = c.Cid2;
+		byte prevPet1 = p1.ActivePetSlot;
+		byte prevPet2 = p2.ActivePetSlot;
+		PetData addedPet = null;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			p1.CurMap = c.Map;
+			p2.CurMap = c.Map;
+			p1.FillHP(); p1.FillSP();
+			p2.FillHP(); p2.FillSP();
+			p2.SetActivePet(0, false);
+
+			MethodInfo anyAliveMi = typeof(BattleManager).GetMethod("AnyParticipantAlive", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo allReadyMi = typeof(BattleManager).GetMethod("AllParticipantsReady", BindingFlags.NonPublic | BindingFlags.Static);
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			MethodInfo tryGetMi = sessDict.GetType().GetMethod("TryGetValue");
+
+			// 232a. Solo + Pet: Hero HP=0, Pet alive -> battle NOT defeat, next round advances with only pet command
+			addedPet = PetHelper.CreateByNpcId(14162);
+			addedPet.Level = 25;
+			addedPet.FullRestore();
+			p1.AddPet(addedPet, false);
+			p1.SetActivePet(addedPet.Slot, false);
+
+			NpcInfo mob1 = new NpcInfo();
+			mob1.NpcID = 17233; mob1.Name = "SurvivePetDummy"; mob1.Level = 1;
+			mob1.HP = 5000; mob1.SP = 50; mob1.STR = 1; mob1.CON = 1; mob1.AGI = 1;
+			List<NpcInfo> mobs1 = new List<NpcInfo>();
+			mobs1.Add(mob1);
+			Assert(BattleManager.StartWildBattle(p1, mobs1, 140), "232a: Started solo+pet battle");
+
+			object[] a1 = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, a1) && a1[1] != null, "232a: Retrieved solo+pet session");
+			object sess1 = a1[1];
+			Type sessType = sess1.GetType();
+			System.Collections.IList parts1 = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess1);
+			object part1 = parts1[0];
+			byte petX = (byte)part1.GetType().GetField("PetGridX").GetValue(part1);
+			byte petY = (byte)part1.GetType().GetField("PetGridY").GetValue(part1);
+			System.Collections.IList sessMobs1 = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess1);
+			Game.Battle.MobFighter mf1 = (Game.Battle.MobFighter)sessMobs1[0];
+
+			p1.CurHP = 0;
+			Assert((bool)anyAliveMi.Invoke(null, new object[] { sess1 }), "232a: AnyParticipantAlive is true when hero HP=0 and pet alive");
+			Assert(!(bool)allReadyMi.Invoke(null, new object[] { sess1 }), "232a: AllParticipantsReady waits for living pet before input");
+
+			int hpBefore1 = mf1.CurHP;
+			BattleManager.OnPlayerAction(p1, petX, petY, mf1.GridX, mf1.GridY, 10001);
+			int guard1 = 6;
+			AdvanceBattleQueueToAction(sess1, p1, ref guard1);
+			if ((bool)sessType.GetField("WaitingForAnim").GetValue(sess1))
+			{
+				sessType.GetField("LastActionSentAt").SetValue(sess1, DateTime.Now.AddSeconds(-5));
+				BattleManager.OnClientAnimDone(p1);
+			}
+			Assert(BattleManager.IsInBattle(cid1), "232a: Battle did not end in defeat while pet remained alive");
+			Assert(mf1.CurHP < hpBefore1, "232a: Round progressed on pet command alone without stalling for dead hero");
+			Assert((bool)sessType.GetField("WaitingForAction").GetValue(sess1), "232a: Entered next round WaitingForAction cleanly");
+			BattleManager.ForceClear(cid1);
+
+			// 232b. Party co-op: Leader HP=0, Teammate alive -> battle NOT defeat, teammate command advances round
+			p1.SetActivePet(0, false);
+			p1.FillHP(); p1.FillSP();
+			p2.FillHP(); p2.FillSP();
+			string partyMsg;
+			Assert(PartyManager.Invite(p1, p2, out partyMsg) && PartyManager.AcceptInvite(p2, cid1, out partyMsg),
+				"232b: Formed 2-player party");
+
+			NpcInfo mob2 = new NpcInfo();
+			mob2.NpcID = 17234; mob2.Name = "SurvivePartyDummy"; mob2.Level = 1;
+			mob2.HP = 5000; mob2.SP = 50; mob2.STR = 1; mob2.CON = 1; mob2.AGI = 1;
+			List<NpcInfo> mobs2 = new List<NpcInfo>();
+			mobs2.Add(mob2);
+			Assert(BattleManager.StartWildBattle(p1, mobs2, 140), "232b: Started party battle");
+
+			object[] a2 = new object[] { cid1, null };
+			Assert((bool)tryGetMi.Invoke(sessDict, a2) && a2[1] != null, "232b: Retrieved party session");
+			object sess2 = a2[1];
+			System.Collections.IList parts2 = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess2);
+			Assert(parts2.Count == 2, "232b: Party session has 2 participants");
+			object partMate = parts2[1];
+			byte mateX = (byte)partMate.GetType().GetField("GridX").GetValue(partMate);
+			byte mateY = (byte)partMate.GetType().GetField("GridY").GetValue(partMate);
+			System.Collections.IList sessMobs2 = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess2);
+			Game.Battle.MobFighter mf2 = (Game.Battle.MobFighter)sessMobs2[0];
+
+			p1.CurHP = 0; // Leader dead, teammate alive
+			Assert((bool)anyAliveMi.Invoke(null, new object[] { sess2 }), "232b: AnyParticipantAlive is true when leader HP=0 and teammate alive");
+			Assert(!(bool)allReadyMi.Invoke(null, new object[] { sess2 }), "232b: AllParticipantsReady waits for living teammate");
+
+			int hpBefore2 = mf2.CurHP;
+			BattleManager.OnPlayerAction(p2, mateX, mateY, mf2.GridX, mf2.GridY, 10001);
+			int guard2 = 6;
+			AdvanceBattleQueueToAction(sess2, p2, ref guard2);
+			Assert(BattleManager.IsInBattle(cid1) && BattleManager.IsInBattle(cid2),
+				"232b: Party battle did not end in defeat while teammate remained alive");
+			Assert(mf2.CurHP < hpBefore2, "232b: Teammate command advanced round without waiting for dead leader");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			BattleManager.ForceClear(cid2);
+			PartyManager.Leave(p2);
+			PartyManager.Leave(p1);
+			if (addedPet != null)
+			{
+				p1.RemovePet(addedPet.Slot, false);
+			}
+			p1.SetActivePet(prevPet1, false);
+			p2.SetActivePet(prevPet2, false);
+			p1.FillHP(); p1.FillSP();
+			p2.FillHP(); p2.FillSP();
+			DrainOutgoingPackets(p1);
+			DrainOutgoingPackets(p2);
+		}
+	}
+
+	public static void T233_Battle_ScalingTargetCountAndComboExclusion(Phase4Ctx c)
+	{
+		Console.WriteLine("[T233] Skill.dat +109..+112 Level-Scaling TargetCount & Multi-Target Combo Exclusion (25266)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		byte prevActivePet = p1.ActivePetSlot;
+		ushort prevAgi = p1.Agi;
+		PetData snowPet = null;
+
+		FieldInfo skDictFi = typeof(SkillDatLoader).GetField("_skills", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, SkillInfo> skDict = (Dictionary<ushort, SkillInfo>)skDictFi.GetValue(null);
+		const ushort diamondDustId = 25266;
+		bool hadPrev25266 = skDict.ContainsKey(diamondDustId);
+		SkillInfo prev25266 = hadPrev25266 ? skDict[diamondDustId] : null;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = c.Map;
+			p1.FillHP();
+			p1.FillSP();
+
+			// 233a. Unit verification of SkillInfo.GetTargetCountForLevel
+			SkillInfo synDiamond = new SkillInfo();
+			synDiamond.SkillID = diamondDustId;
+			synDiamond.Name = "鑽石冰塵";
+			synDiamond.EffectType = 2;
+			synDiamond.Power = 12.0;
+			synDiamond.Scale = 1.0;
+			synDiamond.SpCost = 20;
+			synDiamond.TargetCount = 1;
+			synDiamond.TargetCounts = new byte[] { 1, 2, 2, 4 };
+
+			Assert(synDiamond.GetTargetCountForLevel(1) == 1, "233a: 25266 Lv.1 -> 1 target");
+			Assert(synDiamond.GetTargetCountForLevel(3) == 1, "233a: 25266 Lv.3 -> 1 target");
+			Assert(synDiamond.GetTargetCountForLevel(4) == 2, "233a: 25266 Lv.4 -> 2 targets");
+			Assert(synDiamond.GetTargetCountForLevel(9) == 2, "233a: 25266 Lv.9 -> 2 targets");
+			Assert(synDiamond.GetTargetCountForLevel(10) == 4, "233a: 25266 Lv.10 -> 4 targets");
+			Assert(synDiamond.GetTargetCountForLevel(12) == 4, "233a: 25266 Lv.12 -> 4 targets");
+
+			SkillInfo legacySk = new SkillInfo();
+			legacySk.TargetCount = 3;
+			Assert(legacySk.GetTargetCountForLevel(1) == 3 && legacySk.GetTargetCountForLevel(10) == 3,
+				"233a: Legacy SkillInfo without TargetCounts falls back to TargetCount=3");
+
+			if (prev25266 != null)
+			{
+				Assert(prev25266.GetTargetCountForLevel(1) == 1 &&
+					prev25266.GetTargetCountForLevel(4) == 2 &&
+					prev25266.GetTargetCountForLevel(10) == 4,
+					"233a: Loaded Skill.dat 25266 TargetCounts match [1,2,2,4] (lv1=" +
+					prev25266.GetTargetCountForLevel(1) + ", lv4=" +
+					prev25266.GetTargetCountForLevel(4) + ", lv10=" +
+					prev25266.GetTargetCountForLevel(10) + ")");
+			}
+			else
+			{
+				skDict[diamondDustId] = synDiamond;
+			}
+
+			// 233b. Live battle: Snow Maiden casts Lv.10 25266 (4 targets) while hero attacks same primary target -> NOT merged into single-target combo; all 4 mobs take damage
+			snowPet = PetHelper.CreateByNpcId(14162);
+			snowPet.Level = 50;
+			snowPet.Int = 150;
+			snowPet.Agi = 80;
+			snowPet.SkillIDs = new ushort[] { diamondDustId, 0, 0 };
+			snowPet.SkillLvs = new byte[] { 10, 0, 0 };
+			snowPet.FullRestore();
+			snowPet.CurSP = Math.Max(snowPet.CurSP, 500);
+			p1.AddPet(snowPet, false);
+			p1.SetActivePet(snowPet.Slot, false);
+			p1.SetBaseStat((byte)30, (ushort)80); // Match SPD with pet so combo would trigger if eligible
+
+			List<NpcInfo> fourMobs = new List<NpcInfo>();
+			for (int mi = 0; mi < 4; mi++)
+			{
+				NpcInfo mInfo = new NpcInfo();
+				mInfo.NpcID = (ushort)(17240 + mi);
+				mInfo.Name = "IceDustMob" + mi;
+				mInfo.Level = 10;
+				mInfo.HP = 50000;
+				mInfo.SP = 100;
+				mInfo.STR = 5; mInfo.CON = 5; mInfo.INT = 5; mInfo.WIS = 5; mInfo.AGI = 1;
+				fourMobs.Add(mInfo);
+			}
+			Assert(BattleManager.StartWildBattle(p1, fourMobs, 140), "233b: Started 4-mob battle with Snow Maiden");
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "233b: Retrieved session");
+			object sess = tArgs[1];
+			Type sessType = sess.GetType();
+			System.Collections.IList parts = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			byte pX = (byte)part0.GetType().GetField("GridX").GetValue(part0);
+			byte pY = (byte)part0.GetType().GetField("GridY").GetValue(part0);
+			byte petX = (byte)part0.GetType().GetField("PetGridX").GetValue(part0);
+			byte petY = (byte)part0.GetType().GetField("PetGridY").GetValue(part0);
+			System.Collections.IList sessMobs = (System.Collections.IList)sessType.GetField("Mobs").GetValue(sess);
+			Assert(sessMobs.Count == 4, "233b: Session spawned 4 mobs");
+			Game.Battle.MobFighter mob0 = (Game.Battle.MobFighter)sessMobs[0];
+
+			// Verify IsComboEligible excludes Lv.10 25266 (targetCount=4 > 1)
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			MethodInfo isComboMi = typeof(BattleManager).GetMethod("IsComboEligible", BindingFlags.NonPublic | BindingFlags.Static);
+			object petTurnProbe = Activator.CreateInstance(pendingTurnType);
+			pendingTurnType.GetField("ActorIndex").SetValue(petTurnProbe, -1);
+			pendingTurnType.GetField("ParticipantIndex").SetValue(petTurnProbe, 0);
+			pendingTurnType.GetField("DstX").SetValue(petTurnProbe, mob0.GridX);
+			pendingTurnType.GetField("DstY").SetValue(petTurnProbe, mob0.GridY);
+			pendingTurnType.GetField("SkillId").SetValue(petTurnProbe, diamondDustId);
+			Assert(!(bool)isComboMi.Invoke(null, new object[] { sess, petTurnProbe }),
+				"233b: IsComboEligible returns false for Lv.10 25266 (4 targets)");
+
+			// Both hero (10001) and pet (Lv.10 25266) target mob0 in the same round
+			DrainOutgoingPackets(p1);
+			BattleManager.OnPlayerAction(p1, pX, pY, mob0.GridX, mob0.GridY, 10001);
+			BattleManager.OnPlayerAction(p1, petX, petY, mob0.GridX, mob0.GridY, diamondDustId);
+			int guard = 10;
+			AdvanceBattleQueueToAction(sess, p1, ref guard);
+
+			int damagedCount = 0;
+			for (int mi = 0; mi < sessMobs.Count; mi++)
+			{
+				Game.Battle.MobFighter mf = (Game.Battle.MobFighter)sessMobs[mi];
+				if (mf.CurHP < 50000)
+				{
+					damagedCount++;
+				}
+			}
+			Assert(damagedCount == 4,
+				"233b: Lv.10 25266 hit all 4 mobs despite hero attacking same primary target (damaged=" + damagedCount + "/4)");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			if (hadPrev25266) skDict[diamondDustId] = prev25266;
+			else skDict.Remove(diamondDustId);
+			if (snowPet != null)
+			{
+				p1.RemovePet(snowPet.Slot, false);
+			}
+			p1.SetActivePet(prevActivePet, false);
+			p1.SetBaseStat((byte)30, prevAgi);
+			p1.FillHP();
+			p1.FillSP();
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

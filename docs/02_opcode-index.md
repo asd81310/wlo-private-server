@@ -46,6 +46,7 @@
 | **64** | `0x40` | C↔S | 工作台製作（`Compound2.dat` 依 1-based record index 製造：`sub 1..4` / `S→C 1..5, 11`） | `0x006e140b` | `0x006cce7b` | `ActionCodes/AC64.cs`、`Compound2DatLoader.cs` |
 | **65** | `0x41` | C↔S | 帳篷/小屋進出、收起、外觀與擴充（C→S：`1`進入、`2`收起 `65,2,invSlot`、`3`開啟、`4`關閉、`5`離開、`11`同步、`12`外觀變更 `styleId,bagSlot,mode` 或舊版擴充、`14`上鎖；S→C：`4`通知收起、`12` 帳篷擴充 `"bbbb", 65, 12, sizeLevel(1..3), floor(0|1)`） | `0x006e141f` | `0x006cd1e4` | `ActionCodes/AC65.cs`、`Tent.cs` |
 | **71** | `0x47` | C↔S | **遊樂場機台抽獎（13 台全實裝）**（`6`轉蛋1代、`7`夾娃娃、`8`彩鑽拉霸、`9`拳擊、`10`爆鑽拉霸、`11`經驗藥水小瑪莉、`12`彩鑽小瑪莉、`14`爆鑽裝備小瑪莉、`16`翻翻樂、`19`藥水拉霸、`20`戳戳樂、`21`轉轉樂、`22`轉蛋2代；Client 預設忽略：`13,15,17,18`；支援 `payMode=0/1`點數與 `2`代幣 `34007/34008/34157`） | `0x006e1ad8` | `0x006cdc35` | `ActionCodes/AC71.cs` |
+| **74** | `0x4a` | C→S | **衛星定位器／定位儀**（`34006`/`34195`/`34373`，`FUN_007e9390` → UI `0x0052fed4`；`sub 1/2` 附目標玩家名、`sub 3` 參數、`sub 4` 確認／關閉；查線上目標並回報地圖座標，全分支送 `AC 23,15` 解鎖且不誤扣道具） | - | `0x006ce724` | `ActionCodes/AC74.cs` |
 | **75** | `0x4b` | C↔S | **點數商城**（C→S：`1/5`購買、`2/4`目錄與餘額、`3`餘額；S→C：`1`目錄 10B/筆、`3/9`餘額、`4`購買回執、`7`開放狀態） | `0x006e2215` | `0x006ce8e2` | `ActionCodes/AC75.cs` |
 | **80** | `0x50` | C↔S | **便利商店點數貨架與等級升級服務**（`OpenShop d1=13/21/23`；S→C `1`開貨架、`2/7/8`失敗解鎖、`3`購成、`4`開升級確認、`5/6`升級扣點；C→S `1`購買、`2`人物升級、`3`寵物升級） | `0x006e2406` | `0x006cefcf` | `ActionCodes/AC80.cs`、`AC20.cs` |
 | **86** | `0x56` | C↔S | **失物招領員**（`OpenShop d1=24`；S→C `86,3,2`「目前沒有失蹤物品可領取」+ `20,8`；C→S `1/2`安全解鎖） | `0x006e2c64` | `0x006d0499` | `ActionCodes/AC86.cs`、`AC20.cs` |
@@ -54,6 +55,7 @@
 | **92** | `0x5c` | C↔S | **客戶端布林旗標同步**（C→S 固定 2B `[92, flag(0\|1)]` 對應 `Player+0x2164`，登入送 `5c 01` 無等待鎖；S→C 轉交 `[0x008b45bc]->0x008406e4` 未反編譯，單機靜默消費） | `0x006e3167` | `0x006d095e` | `ActionCodes/AC92.cs` |
 | **104** | `0x68` | C↔S | **活動領獎清單／網頁儲值跳轉**（C→S `104, 1` 查詢獎勵、`104, 2` 開啟外部儲值頁；S→C `104, 1, 1, flag(1), count(1), [itemId(2 LE), qty(1)]*N` → `RE_0054a3c8`；`104, 2` 呼叫 `ShellExecuteA("http://rhodestory.com/pay...")`；單機安全消費） | `0x006e317b` | `0x006d09b5` | `ActionCodes/AC104.cs` |
 | **183** | `0xb7` | C↔S | **跨服／PVP 自動搓合配對**（C→S `1/2, charId(4)` 報名/取消、`7/8/9` 刷新查詢、`11/12/17` 配對操作；S→C `183, 29 (0x1d)` 顯示「伺服器忙碌中, 請稍候再試」並清除客戶端配對鎖 `0x00547794/774/784`） | `0x006e3211` | `0x006d0b27` | `ActionCodes/AC183.cs` |
+| **184** | `0xb8` | C→S | **能力提升丸**（`34445..34450`，`FUN_007e9d34` → UI `0x00548a58`；`sub 1` 固定 3B `[184, 1, bagSlot(1..50)]`，轉交 `MallBoxHelper.TryUseFunctionalItem` 處理上限 200、`AC 8,1` 同步與單次 `AC 23,15` 解鎖） | - | `0x006d0d48` | `ActionCodes/AC184.cs`、`MallBoxHelper.cs` |
 | **195** | `0xc3` | S→C | 登入驗證初始封包 | - | - | `Network.ActionCodes/AC195.cs` |
 
 ---
@@ -111,8 +113,13 @@
   - 以上皆轉交 `MallBoxHelper.TryOpenBox(..., allowFallback: false)`，依序走 `_fixedBoxes`/`_randomBags`/`TryResolveDynamicBoxRewards`，回覆 `23, 9` + `23, 6` + `23, 15`。
 - **C→S `sub = 76` (`0x4C`, `SEND 0x006be630`, `34058 遙控器` / `34128 電子遙控器` `spec=105`)**：`23, 76, bagSlot(1)` — `FUN_00751ab4` → `FUN_007e60f4` 雙擊遙控器時發送；伺服端驗證道具為 `34058`/`34128`（`spec=105`），未啟動時回應遙控器開啟／提示並送 `AC 23, 15` 解鎖（搭配 `AC 23, 78/79` 啟停遙控器）。
 - **C→S `sub = 82` (`0x52`, `SEND 0x006beac5`, `FUN_007cbef8` `param_4 != 0` 快捷／交替使用道具)**：`23, 82, bagSlot(1), qty(1), target(1), extra(1)` — 與 `AC 23, 15` 結構一致，轉交一般使用／功能道具流程並確保發送 `AC 23, 15` 解鎖。
+- **C→S `sub = 83` (`0x53`, `SEND 0x006bec1b`, caller `0x0074d240`) 與 `sub = 85` (`0x55`, `SEND 0x006bee58`, caller `0x00755211`, UI `0x00755218..0x007556f8`)（遺忘捲軸／遺忘之卷／遺忘寵卷／回點寵卷／重置寵卷洗點介面）**：
+  - `sub = 83`（6B）：`23, 83, bagSlot(1), modeOrQty(1), targetSlot(1), minusStat(1)` — 單減點介面（主角 `34089/34122` 扣指定屬性 1 點轉為 `SkillPoints`；寵物捲扣指定屬性後依道具語意分配）。
+  - `sub = 85`（7B）：`23, 85, bagSlot(1), modeOrQty(1), targetSlot(1), minusStat(1), plusStat(1)` — 指定減一項、加一項介面（`targetSlot`: `1..4` 為寵物槽、`0` 或 `5` 為主角；`minusStat`/`plusStat`: `1=STR, 2=CON, 3=INT, 4=WIS, 5=AGI`，`minusStat==0` 回退自動選點）。
+  - 伺服端由 `AC23.RecvStatResetScroll` 轉交單一入口 `MallBoxHelper.TryUseStatResetScroll`（與 `AC 23, 15/82` 共用 `TryUseStatResetScrollCore`），驗證 `1 + GetPotentialCumulativePoints(Potential)` 下限與寵物 `Lv.20` 門檻、重算 HP/SP 上限並截斷當前值、重算寵物裝備與騎乘馬鞍加成、同步 `Send8_1(false)` / `SendPetAllStats` + `SavePetsNow()`，且所有成功／拒絕路徑統一回送 `AC 23, 15` 解鎖。
 - **C→S `sub = 89`**（`神行卷軸 34163` 傳送）：`23, 89, slot(1), destId(1), extra(1)` — `AC23.RecvTeleportScroll` 轉交 `MallBoxHelper.TryUseTeleportScroll` 依 `aLogin.exe` `0x008a192c` 目的地索引 `1..19` 扣次並傳送至對應村莊。
 - **C→S `sub = 109` (`0x6D`, `SEND 0x006c0f2f`, `34169 竹蜻蜓` / `34332 神奇竹蜻蜓`)**：`23, 109, payload(...)` — `FUN_007cbef8` → `FUN_007e9778` → `FUN_005f7b60(..., 2)` 確認後於 `0x005f8d30` 送出（附帶輸入框目標玩家名稱或目的地字串）；伺服端依線上角色名稱（或好友／目的地）消耗 1 次傳送並送 `AC 23, 15`（查無線上目標／不可傳送時提示不扣次並送 `AC 23, 15`）。
+- **C→S `sub = 111` (`0x6F`, `SEND 0x006c1075`, caller `0x00845886`)**：`23, 111, paramByte(1)`（3B，如 `param=2`，旁有「擺攤中,取消操作」、「搭乘交通工具中,取消操作」、「所在場景無法使用該功能」）— `AC23.RecvSub111` 安全讀取 `paramByte`、寫入 `_ac23_debug.log`、依戰鬥／交易／載具／單機場景送出友善取消提示並回送 `AC 23, 15` 解鎖。
 - **C→S `sub = 91` (`0x5B`, `SEND 0x006bf6d9`, `34017 狗骨頭`)**：`23, 91`（0B payload，由 `FUN_005eabdc`/`FUN_005ead88` 送出）— 消耗背包 `34017` 觸發效果／聊天提示並送 `AC 23, 15`。
 - **C→S `sub = 94` / `92` / `93` (`0x5E / 0x5C / 0x5D`, `SEND 0x006bf849 / 0x006bf743 / 0x006bf7c6`, `34022 帳篷調色盤` / `34160 造型黏土` / `34455 海賊忠犬屋`)**：
   - `sub = 94`：`23, 94, bagSlot(1), mode(1)`（`mode=1` `34022`、`mode=2` `34160`、`mode=3` `34455`）— `FUN_007cbef8` → `FUN_005ed1a0` 雙擊道具送出；可與 `AC 23, 92/93`（`23, 92|93, slotIdx(1), param(1), itemId(2 LE)`，`FUN_005eda98` 確認送出）配合更新帳篷外觀／配色、消耗道具並回送 `AC 23, 15` 解鎖。
@@ -141,7 +148,7 @@
   - `23, 6`（29B，`FUN_007ca060`）：`+4 Damage(1)`、`+7..+10`（`extra[4..7]`）`InvItem+0x20`（補血／補魔罐已使用容量）、`+13..+14`（`extra[10..11]`）`SocketID(2)`、`+23`（`extra[20]`）`Forge(1)`、`+24`（`extra[21]`）`BombID(1)`、`+25..+26`（`extra[22..23]`）`SewID(2)`、`+27`（`extra[24]`）`SaddleEnhance(1, +0x1c)`。
   - `23, 24`（28B，`0x006d9bda` → `FUN_0082b908` → `FUN_0082a388`，寵物裝備同步）：`[6]=petSlot, [7..8]=itemId(+4), [9]=damage(+6), [12..13]=socketId(+0xc), [22]=equipForge(+0x18), [23]=bombId(+0x19), [24..25]=sewId(+0x1a), [26]=saddleEnhance(+0x1c, 0..80), [27]=0(+0x1d)`。
   - `23, 11`（**21B/件**，`FUN_007f659c` 實際呼叫 11 次 `FUN_00504f14`）：`ItemID(2), Damage(1), obj[0..1](2), SocketID(2), obj[4..11](8), Forge(1), BombID(1), SewID(2), SaddleEnhance(1, +0x1c), unk(1, +0x1d)`（`obj` 必須為 **18B**；舊版誤用 `17B` 會導致第 2 件以後每件位移 +1B，重登後 `+200`／寶石顯示遺失）。
-- `C→S 23, 127`（`0x7f`，`FUN_00579fb4` → `0x006c21a0`）：`23, 127, eqSlot(1), crystalSlot(1)` — 混沌結晶（`61062` 失敗降 1 階 / `61079` 失敗不降階 / `61080` 100% 升階；1..5 階 70%、6..10 階 50%、11..16 階 30%）；本服採雙層並存設計，階級 `1..16`（對應 `61063..61078`，每階總屬性 `+6`、滿階 `+96`）存於 `BombID`，與 `SocketID`（彩鑽／爆擊鑽）獨立並存。
+- `C→S 23, 127`（`0x7f`，`FUN_00579fb4` → `0x006c21a0`）：`23, 127, eqSlot(1), crystalSlot(1)` — 混沌結晶（`61062` 失敗降 1 階保底 0 / `61079` 失敗不降階 / `61080` 100% 升階；0..4→1..5 階 70%、5..9→6..10 階 50%、10..15→11..16 階 30%）與極限魔導石（`61081` 失敗降 1 階保底 16 / `61082` 失敗不降階 / `61083` 100% 升階；16→17 首顆 100%、17..21→18..22 階 50%、22..26→23..27 階 35%、27..31→28..32 階 20%）；本服採雙層並存設計，階級 `1..16`（對應 `61063..61078`，`+6..+96`）與 `17..32`（對應 `61084..61099`，`+102..+192`）存於 `BombID`，與 `SocketID`（彩鑽／爆擊鑽）獨立並存。
 - **S→C `sub = 208`（`0xD0`, `0x006dc6be` → `FUN_008458f8`，補血／補魔罐與填充瓶容量同步）**：
   - `"bbbbd", 23, 208, 1, bagSlot(1..50), deltaUsed(4 LE)`：累加已使用容量至 `BagUI[slot]+0xe0` 與 `InvItem[slot]+0x20` 並播 `wav0152`、清 `Player+0x5638=0`。
   - `"bbbbd", 23, 208, 3, bagSlot(1..50), totalUsed(4 LE)`：直接設定一般補血／補魔罐已使用容量 `maxCharge - remainingCharge`（客戶端 `FUN_0066b818` 顯示 `(maxCharge - totalUsed)/maxCharge`）。

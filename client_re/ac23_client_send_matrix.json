@@ -2511,6 +2511,76 @@
         }
       ],
       "notes": "34106 super handbag -> C->S AC 62, 50 (0x3e, 0x32)"
+    },
+    {
+      "id": "bag_stat_reset_scrolls_ac23_83_85",
+      "source_func": "FUN_007cbef8",
+      "classifier": "FUN_007e9314",
+      "match": {
+        "item_ids": [
+          34089,
+          34122,
+          34137,
+          34139,
+          34514
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 23,
+          "sub": 83
+        },
+        {
+          "ac": 23,
+          "sub": 85
+        }
+      ],
+      "notes": "Stat reset/reallocation scrolls (34089/34122/34137/34139/34514) classified by FUN_007e9314 -> C->S AC 23, 83 / 85"
+    },
+    {
+      "id": "bag_satellite_locator_ac74",
+      "source_func": "FUN_007cbef8",
+      "classifier": "FUN_007e9390",
+      "match": {
+        "item_ids": [
+          34006,
+          34195,
+          34373
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 74,
+          "sub": 1
+        },
+        {
+          "ac": 74,
+          "sub": 4
+        }
+      ],
+      "notes": "Satellite locators (34006/34195/34373) classified by FUN_007e9390 -> UI 0x0052fed4 -> C->S AC 74, 1 / 4"
+    },
+    {
+      "id": "bag_stat_boost_pills_ac184",
+      "source_func": "FUN_007cbef8",
+      "classifier": "FUN_007e9d34",
+      "match": {
+        "item_ids": [
+          34445,
+          34446,
+          34447,
+          34448,
+          34449,
+          34450
+        ]
+      },
+      "client_sends": [
+        {
+          "ac": 184,
+          "sub": 1
+        }
+      ],
+      "notes": "Stat boost pills (34445..34450) classified by FUN_007e9d34 -> UI 0x00548a58 -> C->S AC 184, 1"
     }
   ]
 }

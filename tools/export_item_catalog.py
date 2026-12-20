@@ -38,6 +38,24 @@ JUNK_NAME_KEYWORDS = (
     "問號", "測試用", "(測)", "GM專用", "日本測試",
 )
 
+CUSTOM_ITEM_OVERRIDES = {
+    61081: {
+        "name": "極限魔導石",
+        "stats": "混沌17~32階強化 (+102~+192)",
+        "desc": "限已達16階(恆彩結晶)裝備使用，可強化至17~32階，失敗倒扣1階(最低16階)",
+    },
+    61082: {
+        "name": "影極限魔導石",
+        "stats": "混沌17~32階強化 (+102~+192)",
+        "desc": "限已達16階(恆彩結晶)裝備使用，可強化至17~32階，失敗不倒扣",
+    },
+    61083: {
+        "name": "真極限魔導石",
+        "stats": "混沌17~32階強化 (+102~+192)",
+        "desc": "限已達16階(恆彩結晶)裝備使用，100%成功率強化至17~32階",
+    },
+}
+
 FORGE_ITEM_IDS = {
     30101, 34152, 34155, 34167, 34170, 34179, 34198,
     34238, 34239, 34243, 34244, 34245, 34246, 34247, 34477,
@@ -424,6 +442,8 @@ def format_item_stats(it):
 
 
 def is_junk_item(it, has_explicit_source):
+    if it["id"] in CUSTOM_ITEM_OVERRIDES:
+        return False
     name = it["name"].strip()
     if not name:
         return True
@@ -648,6 +668,11 @@ def main():
         name = it["name"].strip()
         desc = it["desc"].strip()
         stats_str = format_item_stats(it)
+        override = CUSTOM_ITEM_OVERRIDES.get(iid)
+        if override:
+            name = override.get("name", name)
+            desc = override.get("desc", desc)
+            stats_str = override.get("stats", stats_str)
         is_pet_gear = (
             cat == 1 and (
                 it["exclusive_npc"] > 0

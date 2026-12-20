@@ -2799,6 +2799,310 @@ namespace Server
 			return true;
 		}
 
+		public static bool TryUseStatResetScroll(Player r, byte slot, byte targetSlot, byte minusStat, byte plusStat)
+		{
+			return RunWithSingleUnlock(r, "TryUseStatResetScroll", delegate(out bool suppressUnlock)
+			{
+				return TryUseStatResetScrollCore(r, slot, targetSlot, minusStat, plusStat, out suppressUnlock);
+			});
+		}
+
+		private static bool TryUseStatResetScrollCore(Player r, byte slot, byte targetSlot, byte minusStat, byte plusStat, out bool suppressUnlock)
+		{
+			suppressUnlock = false;
+			if (r == null || r.Inv == null || slot < 1 || slot > 50)
+			{
+				return false;
+			}
+			InvItem src = r.Inv[slot];
+			if (src == null || src.ItemID == 0 || src.Ammt == 0)
+			{
+				return false;
+			}
+			ushort iid = src.ItemID;
+			bool isPlayerScroll = (iid == 34089 || iid == 34122);
+			bool isPetScroll = (iid == 34137 || iid == 34139 || iid == 34514);
+			if (!isPlayerScroll && !isPetScroll)
+			{
+				return false;
+			}
+			if (RejectIfBusy(r, "[道具]"))
+			{
+				return true;
+			}
+			if (minusStat > 5 || plusStat > 5)
+			{
+				SendChatNotice(r, "[洗點] 指定屬性無效，未消耗捲軸！");
+				return true;
+			}
+
+			// Client stat index 1..5 -> STR(28), CON(29), INT(27), WIS(33), AGI(30)
+			byte[] statIds = new byte[5] { 28, 29, 27, 33, 30 };
+			string[] statNames = new string[5] { "STR", "CON", "INT", "WIS", "AGI" };
+
+			if (isPlayerScroll)
+			{
+				if (targetSlot >= 1 && targetSlot <= 4)
+				{
+					SendChatNotice(r, "[洗點] 該捲軸僅能對主角使用！");
+					return true;
+				}
+				ushort[] baseVals = new ushort[5];
+				List<long[]> stats = r.Stat_toSave;
+				for (int i = 0; i < stats.Count; i++)
+				{
+					long sid = stats[i][0];
+					long val = stats[i][1];
+					ushort uval = (val < 0L) ? (ushort)0 : ((val > 65535L) ? (ushort)65535 : (ushort)val);
+					for (int j = 0; j < statIds.Length; j++)
+					{
+						if (sid == statIds[j])
+						{
+							baseVals[j] = uval;
+							break;
+						}
+					}
+				}
+				int minBase = 1 + GetPotentialCumulativePoints(r.Potential);
+				int srcIdx = -1;
+				if (minusStat >= 1 && minusStat <= 5)
+				{
+					srcIdx = (int)minusStat - 1;
+					if ((int)baseVals[srcIdx] <= minBase)
+					{
+						SendChatNotice(r, string.Format("[洗點] 主角的 {0} 已達屬性下限（{1}），無法再扣減！", statNames[srcIdx], minBase));
+						return true;
+					}
+				}
+				else
+				{
+					int bestVal = minBase;
+					for (int i = 0; i < baseVals.Length; i++)
+					{
+						if ((int)baseVals[i] > bestVal)
+						{
+							bestVal = (int)baseVals[i];
+							srcIdx = i;
+						}
+					}
+					if (srcIdx < 0)
+					{
+						SendChatNotice(r, "[洗點] 主角目前沒有可回收的屬性點數！");
+						return true;
+					}
+				}
+
+				int dstIdx = -1;
+				if (plusStat >= 1 && plusStat <= 5)
+				{
+					dstIdx = (int)plusStat - 1;
+					if (dstIdx == srcIdx)
+					{
+						SendChatNotice(r, "[洗點] 扣減與增加的屬性不可相同！");
+						return true;
+					}
+					if (baseVals[dstIdx] >= 30000)
+					{
+						SendChatNotice(r, string.Format("[洗點] 主角的 {0} 已達上限！", statNames[dstIdx]));
+						return true;
+					}
+				}
+
+				if (r.Inv.RemoveItem(slot, 1, true) == null) { return true; }
+				r.SetBaseStat(statIds[srcIdx], (ushort)(baseVals[srcIdx] - 1));
+				if (dstIdx >= 0)
+				{
+					r.SetBaseStat(statIds[dstIdx], (ushort)(baseVals[dstIdx] + 1));
+				}
+				else
+				{
+					int nextSp = (int)r.SkillPoints + 1;
+					r.SkillPoints = (nextSp > (int)ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
+				}
+				if (r.CurHP > r.FullHP) r.CurHP = r.FullHP;
+				if (r.CurSP > r.FullSP) r.CurSP = r.FullSP;
+				r.Send8_1(false);
+				if (dstIdx >= 0)
+				{
+					SendChatNotice(r, string.Format("[洗點] 使用 {0}，主角的 {1} -1、{2} +1！",
+						ResolveItemName(iid), statNames[srcIdx], statNames[dstIdx]));
+				}
+				else
+				{
+					SendChatNotice(r, string.Format("[洗點] 使用 {0}，從 {1} 回收 1 點轉為可用配點（目前可用配點：{2}）！",
+						ResolveItemName(iid), statNames[srcIdx], r.SkillPoints));
+				}
+				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+				return true;
+			}
+
+			// Pet scrolls: 34137 遺忘寵卷, 34139 回點寵卷, 34514 重置寵卷
+			PetData pet = (targetSlot >= 1 && targetSlot <= 4)
+				? r.GetPet(targetSlot)
+				: ((r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4) ? r.GetPet(r.ActivePetSlot) : null);
+			if (pet == null || pet.NpcID == 0)
+			{
+				SendChatNotice(r, (targetSlot >= 1 && targetSlot <= 4) ? "[洗點] 找不到指定的夥伴！" : "[洗點] 請先設定出戰夥伴！");
+				return true;
+			}
+			if (pet.Level < 20)
+			{
+				SendChatNotice(r, string.Format("[洗點] {0} 等級須達 Lv.20（含）以上才能使用 {1}！", pet.Name, ResolveItemName(iid)));
+				return true;
+			}
+			ushort[] vals = new ushort[5] { pet.Str, pet.Con, pet.Int, pet.Wis, pet.Agi };
+			int petMinBase = 1 + GetPotentialCumulativePoints(pet.Potential);
+			int petSrcIdx = -1;
+			int petDstIdx = -1;
+			if (minusStat >= 1 && minusStat <= 5)
+			{
+				petSrcIdx = (int)minusStat - 1;
+				if ((int)vals[petSrcIdx] <= petMinBase)
+				{
+					SendChatNotice(r, string.Format("[洗點] {0} 的 {1} 已達屬性下限（{2}），無法再扣減！", pet.Name, statNames[petSrcIdx], petMinBase));
+					return true;
+				}
+				if (plusStat >= 1 && plusStat <= 5)
+				{
+					petDstIdx = (int)plusStat - 1;
+					if (petDstIdx == petSrcIdx)
+					{
+						SendChatNotice(r, "[洗點] 扣減與增加的屬性不可相同！");
+						return true;
+					}
+					if (vals[petDstIdx] >= 30000)
+					{
+						SendChatNotice(r, string.Format("[洗點] {0} 的 {1} 已達上限！", pet.Name, statNames[petDstIdx]));
+						return true;
+					}
+				}
+				else if (iid == 34139)
+				{
+					int mainIdx = (pet.Int > pet.Str) ? 2 : 0;
+					if (mainIdx != petSrcIdx && vals[mainIdx] < 30000)
+					{
+						petDstIdx = mainIdx;
+					}
+					else
+					{
+						for (int i = 0; i < vals.Length; i++)
+						{
+							if (i != petSrcIdx && vals[i] < 30000) { petDstIdx = i; break; }
+						}
+					}
+					if (petDstIdx < 0)
+					{
+						SendChatNotice(r, "[洗點] 夥伴沒有可分配的目標屬性！");
+						return true;
+					}
+				}
+				else
+				{
+					List<int> weaker = new List<int>(4);
+					List<int> other = new List<int>(4);
+					for (int i = 0; i < vals.Length; i++)
+					{
+						if (i == petSrcIdx || vals[i] >= 30000) continue;
+						other.Add(i);
+						if (vals[i] < vals[petSrcIdx]) weaker.Add(i);
+					}
+					List<int> pool = (weaker.Count > 0) ? weaker : other;
+					if (pool.Count == 0)
+					{
+						SendChatNotice(r, "[洗點] 夥伴沒有可分配的目標屬性！");
+						return true;
+					}
+					lock (_rngLock)
+					{
+						petDstIdx = pool[_rng.Next(pool.Count)];
+					}
+				}
+			}
+			else
+			{
+				// Auto-pick fallback (minusStat == 0, compatible with AC 23, 15 / 82)
+				if (iid == 34137 || iid == 34514)
+				{
+					int maxVal = petMinBase;
+					for (int i = 0; i < vals.Length; i++)
+					{
+						if ((int)vals[i] > maxVal)
+						{
+							maxVal = (int)vals[i];
+							petSrcIdx = i;
+						}
+					}
+					if (petSrcIdx < 0)
+					{
+						SendChatNotice(r, "[洗點] 出戰夥伴目前沒有可回收的屬性點數！");
+						return true;
+					}
+					List<int> weaker = new List<int>(4);
+					List<int> other = new List<int>(4);
+					for (int i = 0; i < vals.Length; i++)
+					{
+						if (i == petSrcIdx || vals[i] >= 30000) continue;
+						other.Add(i);
+						if (vals[i] < vals[petSrcIdx]) weaker.Add(i);
+					}
+					List<int> pool = (weaker.Count > 0) ? weaker : other;
+					if (pool.Count == 0)
+					{
+						SendChatNotice(r, "[洗點] 出戰夥伴沒有可分配的目標屬性！");
+						return true;
+					}
+					lock (_rngLock)
+					{
+						petDstIdx = pool[_rng.Next(pool.Count)];
+					}
+				}
+				else
+				{
+					// 34139 回點寵卷: transfer 1 point from lowest non-main stat (> minBase) to main stat (STR or INT)
+					petDstIdx = (pet.Int > pet.Str) ? 2 : 0;
+					if (vals[petDstIdx] >= 30000)
+					{
+						SendChatNotice(r, "[洗點] 出戰夥伴主屬性已達上限！");
+						return true;
+					}
+					int minNonMain = int.MaxValue;
+					for (int i = 0; i < vals.Length; i++)
+					{
+						if (i == petDstIdx) continue;
+						if ((int)vals[i] > petMinBase && (int)vals[i] < minNonMain)
+						{
+							minNonMain = (int)vals[i];
+							petSrcIdx = i;
+						}
+					}
+					if (petSrcIdx < 0)
+					{
+						SendChatNotice(r, "[洗點] 出戰夥伴沒有可轉移的非主屬性點數！");
+						return true;
+					}
+				}
+			}
+
+			if (r.Inv.RemoveItem(slot, 1, true) == null) { return true; }
+			vals[petSrcIdx]--;
+			vals[petDstIdx]++;
+			pet.Str = vals[0];
+			pet.Con = vals[1];
+			pet.Int = vals[2];
+			pet.Wis = vals[3];
+			pet.Agi = vals[4];
+			PetHelper.RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
+			if (pet.CurHP > pet.FullHP) pet.CurHP = pet.FullHP;
+			if (pet.CurSP > pet.FullSP) pet.CurSP = pet.FullSP;
+			if (r.MountedPetSlot == pet.Slot) r.RecalcMountedSaddleBonuses(true);
+			r.SendPetAllStats(pet);
+			r.SavePetsNow();
+			SendChatNotice(r, string.Format("[洗點] 使用 {0}，{1} 的 {2} -1、{3} +1！",
+				ResolveItemName(iid), pet.Name, statNames[petSrcIdx], statNames[petDstIdx]));
+			if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
+			return true;
+		}
+
 		public static bool TryUseFunctionalItem(Player r, byte slot, ushort expectedItemId)
 		{
 			return TryUseFunctionalItem(r, slot, expectedItemId, 0);
@@ -2834,152 +3138,10 @@ namespace Server
 				return true;
 			}
 
-			// 0. Stat Reset / Reallocation Scrolls (34089 遺忘捲軸, 34122 遺忘之卷, 34137 遺忘寵卷, 34139 回點寵卷)
-			if (iid == 34089 || iid == 34122)
+			// 0. Stat Reset / Reallocation Scrolls (34089 遺忘捲軸, 34122 遺忘之卷, 34137 遺忘寵卷, 34139 回點寵卷, 34514 重置寵卷)
+			if (iid == 34089 || iid == 34122 || iid == 34137 || iid == 34139 || iid == 34514)
 			{
-				byte[] statIds = new byte[5] { 28, 29, 27, 33, 30 };
-				string[] statNames = new string[5] { "STR", "CON", "INT", "WIS", "AGI" };
-				ushort[] baseVals = new ushort[5];
-				List<long[]> stats = r.Stat_toSave;
-				for (int i = 0; i < stats.Count; i++)
-				{
-					long sid = stats[i][0];
-					long val = stats[i][1];
-					ushort uval = (val < 0L) ? (ushort)0 : ((val > 65535L) ? (ushort)65535 : (ushort)val);
-					for (int j = 0; j < statIds.Length; j++)
-					{
-						if (sid == statIds[j])
-						{
-							baseVals[j] = uval;
-							break;
-						}
-					}
-				}
-				int minBase = 1 + GetPotentialCumulativePoints(r.Potential);
-				int bestIdx = -1;
-				int bestVal = minBase;
-				for (int i = 0; i < baseVals.Length; i++)
-				{
-					if ((int)baseVals[i] > bestVal)
-					{
-						bestVal = (int)baseVals[i];
-						bestIdx = i;
-					}
-				}
-				if (bestIdx < 0)
-				{
-					SendChatNotice(r, "[洗點] 主角目前沒有可回收的屬性點數！");
-					return true;
-				}
-				if (r.Inv.RemoveItem(slot, 1, true) == null) { return true; }
-				int take = 1;
-				r.SetBaseStat(statIds[bestIdx], (ushort)(bestVal - take));
-				int nextSp = (int)r.SkillPoints + take;
-				r.SkillPoints = (nextSp > (int)ushort.MaxValue) ? ushort.MaxValue : (ushort)nextSp;
-				if (r.CurHP > r.FullHP) r.CurHP = r.FullHP;
-				if (r.CurSP > r.FullSP) r.CurSP = r.FullSP;
-				r.Send8_1(false);
-				SendChatNotice(r, string.Format("[洗點] 使用 {0}，從 {1} 回收 {2} 點轉為可用配點（目前可用配點：{3}）！",
-					ResolveItemName(iid), statNames[bestIdx], take, r.SkillPoints));
-				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
-				return true;
-			}
-			if (iid == 34137 || iid == 34139 || iid == 34514)
-			{
-				PetData pet = (useTarget >= 1 && useTarget <= 4)
-					? r.GetPet(useTarget)
-					: ((r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4) ? r.GetPet(r.ActivePetSlot) : null);
-				if (pet == null || pet.NpcID == 0)
-				{
-					SendChatNotice(r, (useTarget >= 1 && useTarget <= 4) ? "[洗點] 找不到指定的夥伴！" : "[洗點] 請先設定出戰夥伴！");
-					return true;
-				}
-				if (pet.Level < 20)
-				{
-					SendChatNotice(r, string.Format("[洗點] {0} 等級須達 Lv.20（含）以上才能使用 {1}！", pet.Name, ResolveItemName(iid)));
-					return true;
-				}
-				string[] statNames = new string[5] { "STR", "CON", "INT", "WIS", "AGI" };
-				ushort[] vals = new ushort[5] { pet.Str, pet.Con, pet.Int, pet.Wis, pet.Agi };
-				int minBase = 1 + GetPotentialCumulativePoints(pet.Potential);
-				int srcIdx = -1;
-				int dstIdx = -1;
-				if (iid == 34137 || iid == 34514)
-				{
-					int maxVal = minBase;
-					for (int i = 0; i < vals.Length; i++)
-					{
-						if ((int)vals[i] > maxVal)
-						{
-							maxVal = (int)vals[i];
-							srcIdx = i;
-						}
-					}
-					if (srcIdx < 0)
-					{
-						SendChatNotice(r, "[洗點] 出戰夥伴目前沒有可回收的屬性點數！");
-						return true;
-					}
-					List<int> weaker = new List<int>(4);
-					List<int> other = new List<int>(4);
-					for (int i = 0; i < vals.Length; i++)
-					{
-						if (i == srcIdx || vals[i] >= 30000) continue;
-						other.Add(i);
-						if (vals[i] < vals[srcIdx]) weaker.Add(i);
-					}
-					List<int> pool = (weaker.Count > 0) ? weaker : other;
-					if (pool.Count == 0)
-					{
-						SendChatNotice(r, "[洗點] 出戰夥伴沒有可分配的目標屬性！");
-						return true;
-					}
-					lock (_rngLock)
-					{
-						dstIdx = pool[_rng.Next(pool.Count)];
-					}
-				}
-				else
-				{
-					// 34139 回點寵卷: transfer 1 point from lowest non-main stat (> minBase) to main stat (STR or INT)
-					dstIdx = (pet.Int > pet.Str) ? 2 : 0;
-					if (vals[dstIdx] >= 30000)
-					{
-						SendChatNotice(r, "[洗點] 出戰夥伴主屬性已達上限！");
-						return true;
-					}
-					int minNonMain = int.MaxValue;
-					for (int i = 0; i < vals.Length; i++)
-					{
-						if (i == dstIdx) continue;
-						if ((int)vals[i] > minBase && (int)vals[i] < minNonMain)
-						{
-							minNonMain = (int)vals[i];
-							srcIdx = i;
-						}
-					}
-					if (srcIdx < 0)
-					{
-						SendChatNotice(r, "[洗點] 出戰夥伴沒有可轉移的非主屬性點數！");
-						return true;
-					}
-				}
-				if (r.Inv.RemoveItem(slot, 1, true) == null) { return true; }
-				vals[srcIdx]--;
-				vals[dstIdx]++;
-				pet.Str = vals[0];
-				pet.Con = vals[1];
-				pet.Int = vals[2];
-				pet.Wis = vals[3];
-				pet.Agi = vals[4];
-				PetHelper.RecalcPetEquipBonuses(pet, global::System.cGlobal.ItemDatManager);
-				if (r.MountedPetSlot == pet.Slot) r.RecalcMountedSaddleBonuses(true);
-				r.SendPetAllStats(pet);
-				r.SavePetsNow();
-				SendChatNotice(r, string.Format("[洗點] 使用 {0}，{1} 的 {2} -1、{3} +1！",
-					ResolveItemName(iid), pet.Name, statNames[srcIdx], statNames[dstIdx]));
-				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
-				return true;
+				return TryUseStatResetScrollCore(r, slot, useTarget, 0, 0, out suppressUnlock);
 			}
 
 			// 0b. Companion Enhancement Snacks (Type == 20: 27000..27022, 27025)

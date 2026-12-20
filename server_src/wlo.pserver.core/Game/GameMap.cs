@@ -639,11 +639,6 @@ namespace Game
 					return false;
 				}
 				Warp_Out(portalID, sender, warp, true);
-				if (warp != null)
-				{
-					sender.CurX = warp.DstX_Axis;
-					sender.CurY = warp.DstY_Axis;
-				}
 				targetTent.Warp_In(TeleportType.Tent, sender, warp, 0);
 				break;
 			}
@@ -798,8 +793,6 @@ namespace Game
 			warpData.DstY_Axis = 700;
 			p.Flags.Add(PlayerFlag.Warping);
 			Warp_Out(0, p, warpData, true);
-			p.CurX = warpData.DstX_Axis;
-			p.CurY = warpData.DstY_Axis;
 			targetTent.Warp_In(TeleportType.Tent, p, warpData, 0);
 		}
 

@@ -72,7 +72,8 @@ namespace Game.Code
 			// Socketed gem / diamond bonus
 			num += GetSocketStatBonus(statType);
 
-			// Plan B dual-layer Chaos Crystal bonus (BombID stores stage 1..16 -> 61063..61078, +6 total stats/stage, max +96)
+			// Plan B dual-layer Chaos Crystal / Limit Magic Stone bonus
+			// (BombID stores stage 1..16 -> 61063..61078 [+6..+96], 17..32 -> 61084..61099 [+102..+192])
 			num += GetChaosCrystalBonus(statType);
 
 			return num;
@@ -84,7 +85,7 @@ namespace Game.Code
 			{
 				return 0;
 			}
-			int stage = (base.BombID > 16) ? 16 : (int)base.BombID;
+			int stage = (base.BombID > 32) ? 32 : (int)base.BombID;
 			int totalPts = stage * 6;
 			return DistributeCombatStatBonus(base.RawData, statType, totalPts);
 		}

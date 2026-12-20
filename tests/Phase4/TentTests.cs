@@ -2772,4 +2772,29 @@ static partial class Phase4Tests
 		}
 	}
 
+	public static void T228_Tent_EnterPreservesPrevMapCoordinates(Phase4Ctx c)
+	{
+		Console.WriteLine("[T228] GameMap.onEnterTent preserves PrevMap outer-map coordinates (no 460,700 ocean bug)");
+		Player p1 = c.P1;
+		IMap prevMap = p1.CurMap;
+		GenericMap gm12000 = new GenericMap(12000);
+		try
+		{
+			gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 4242, DstY_Axis = 3475 }, 0);
+			p1.Tent.Open();
+			gm12000.onEnterTent(p1.CharID, p1);
+			Assert(p1.CurMap == p1.Tent, "T228 Entered tent map");
+			Assert(p1.CurX == 460 && p1.CurY == 700, "T228 Inside tent CurX/CurY = (460, 700)");
+			Assert(p1.PrevMap != null && p1.PrevMap.DstMap == 12000 && p1.PrevMap.DstX_Axis == 4242 && p1.PrevMap.DstY_Axis == 3475,
+				"T228 PrevMap preserved outer coordinates (12000, 4242, 3475) instead of (460, 700)");
+		}
+		finally
+		{
+			p1.Tent.Close();
+			gm12000.RemovePlayer(p1);
+			p1.CurMap = prevMap;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
 }

@@ -44,6 +44,7 @@ namespace DataFiles
 		public bool IsAllyTarget;
 		public byte MaxLevel;
 		public byte TargetCount;
+		public byte[] TargetCounts;
 		public byte StatusCodeRaw;
 		public BattleStatusType StatusType;
 		public byte StatusTurns;
@@ -111,6 +112,20 @@ namespace DataFiles
 				case 4: return Affinity.Wind;
 				default: return Affinity.Normal;
 			}
+		}
+
+		public int GetTargetCountForLevel(int skillLv)
+		{
+			int safeLv = (skillLv < 1) ? 1 : skillLv;
+			if (TargetCounts != null && TargetCounts.Length >= 4)
+			{
+				int tier = (safeLv - 1) / 3;
+				if (tier < 0) tier = 0;
+				if (tier > 3) tier = 3;
+				byte tc = TargetCounts[tier];
+				if (tc > 0) return (int)tc;
+			}
+			return (TargetCount > 0) ? (int)TargetCount : 1;
 		}
 	}
 
@@ -209,8 +224,19 @@ namespace DataFiles
 					info.IsAllyTarget = DecodeByte(data[off + 99]) != 0;
 					info.StatusCodeRaw = DecodeByte(data[off + 102]);
 					info.MaxLevel = DecodeByte(data[off + 105]);
-					byte tc = DecodeByte(data[off + 109]);
-					info.TargetCount = (tc == 0) ? (byte)1 : tc;
+					info.TargetCounts = new byte[4];
+					byte prevTc = 1;
+					for (int ti = 0; ti < 4; ti++)
+					{
+						byte rawTc = DecodeByte(data[off + 109 + ti]);
+						if (rawTc == 0)
+						{
+							rawTc = prevTc;
+						}
+						info.TargetCounts[ti] = rawTc;
+						prevTc = rawTc;
+					}
+					info.TargetCount = info.TargetCounts[0];
 					PopulateStatusMetadata(info);
 
 					if (!dict.ContainsKey(skillId))

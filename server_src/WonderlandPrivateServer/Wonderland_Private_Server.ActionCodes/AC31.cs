@@ -496,7 +496,7 @@ namespace Wonderland_Private_Server.ActionCodes
 				pkt.Pack16(pet.Wis);
 				pkt.Pack8(pet.Amity);
 				pkt.Pack8(0);
-				pkt.Pack8(0);
+				pkt.Pack8(1); // 1 = normal depositable companion (0x2a70 -> pet+0x21c6); 0 triggers "該Npc不得寄放"
 				pkt.Pack16(pet.SkillPoints);
 
 				byte[] nameBytes = string.IsNullOrEmpty(pet.Name) ? new byte[0] : Big5.GetBytes(pet.Name);
