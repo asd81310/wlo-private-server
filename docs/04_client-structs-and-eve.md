@@ -153,7 +153,11 @@
 | `2` | `clickId` | `5` | `state = (d4 >> 8) & 0xFF` | 設定物件影格狀態並送 `AC 22, 1 (clickId, state)` |
 | `2` | `clickId` | `6` | `d3=groupId` | 開啟對話選單或商店群組 |
 | `2` | `clickId` | `9` | `d3=1/2/3`, `wp=(d4>>8)&0xFF` | **NPC 路徑點移動／開船退場**（1,484 筆）：下發 `AC 20, 1`（`MODE=4, TARGET=3, SUB=d3, PARAM=wp` → `FUN_006f9558 case 4`；`d3=1` 走路、`2` 瞬移、`3` 走完呼叫 `FUN_0080a0a8(npc, 0x03e7fc18)` 永久隱藏）並設 `WaitingDialog=true` 等待 `C→S AC 20, 6` 續跑 |
-| `2` | `clickId` | `4`/`7`/`8`/`10`/`11` | - | **待逆向驗證**（共 2,750 筆：`d2=4` 723、`d2=7` 405、`d2=8` 553、`d2=10` 1,024、`d2=11` 45；`client_re/` 尚缺 `FUN_006f9558`／`AC 22` 對應函式實證），目前安全略過並記錄 `NpcCutsceneSkipPendingRe` |
+| `2` | `clickId` | `4` | `d3=actionByte` | **NPC 單參數動作／姿勢**（1,005 筆：`ev` 723 + `pe` 282）：由 `ApplyNpcVisualAction` 下發 `AC 22, 8`（`0x00834dec`，null-safe、fire-and-forget，`AdvanceSession` 與 `ApplyPreEvents` 共用） |
+| `2` | `clickId` | `7` | `d3=actionByte`, `param=(d4>>8)&0xFF` | **NPC 帶參數動作／姿勢**（719 筆：`ev` 405 + `pe` 314；如 `d3=26, param=1` 為倒地躺下）：由 `ApplyNpcVisualAction` 下發 `AC 22, 9`（`0x00837a60`，null-safe、fire-and-forget，`AdvanceSession` 與 `ApplyPreEvents` 共用） |
+| `2` | `clickId` | `8` | `d3=emoteByte` | **NPC 表情氣泡**（553 筆）：由 `ApplyNpcVisualAction` 下發 `AC 22, 7`（`0x00834d54`，null-safe、fire-and-forget，`AdvanceSession` 與 `ApplyPreEvents` 共用） |
+| `2` | `clickId` | `10` | `d3=1/2/3`, `dw2=targetOrDir` | **NPC 轉向／面對目標**（1,147 筆：`ev` 1,024 + `pe` 123）：下發 `AC 20, 1`（`MODE=11`，`FUN_006f9558 case 0xb`；`d3=1` 面對玩家、`2` 面對 NPC 需先檢查目標存在防 crash、`3` 面對方向 `1..8`）；僅於 `AdvanceSession` 走鎖定握手與等待 `AC 20, 6`，`ApplyPreEvents` 不發送 |
+| `2` | `clickId` | `11` | `d3=1`, `d4hi=1..23` | **未映射**（45 筆）：無對應 `RECV AC 22` / `FUN_006f9558` 安全入口，安全略過並記錄 `NpcCutsceneDp2D11Skip` |
 | `3` | `1`/`3`/`2`/`4`/`5` | `npcId` | `d4hi=delta` | 夥伴入隊(`1`/`3`，如 `13118` 魚人 `30178`) / 離隊(`2`/`4`) / 好感度(`5`) |
 | `4` | `*` | `groupId` | - | 觸發任務戰鬥（戰後回呼 `QuestEventEngine.OnBattleResult`） |
 | `5` | `flagId` | `0`/`1`/`2`/`3` | `d2=2`清0、`d2=1`加 `d4>>8`、`d2=3`位元遮罩(`d3=1..30`, `d4>>8`設/清) | 讀寫任務旗標並持久化至 MariaDB `charquest`（`d2=3` 38 筆用於 `11154`/`11155` 機關旗標 `10040` 8-bit 組合 `255`） |

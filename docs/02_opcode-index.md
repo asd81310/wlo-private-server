@@ -168,6 +168,10 @@
   - **Wire Format（22 bytes 含 4B 封包頭，payload 18B）**：`AC=20`, `sub=1`, `b1(1)`, `evId(2 LE)`, `subsubIndex(1)`, `MODE=4(1)`, `TARGET=3(1)`, `clickId(2 LE = ss.d1)`, `SUB(1 = (byte)ss.d3)`, `PARAM(4 LE = (uint)((ss.d4 >> 8) & 0xFF))`, `pad(2 = 0)`, `ev.ubyte1(1)`。
   - **行為（`FUN_006f9558 case 4` + `FUN_006fb888`）**：`SUB=1` 走至路徑點 `PARAM`、`SUB=2` 瞬移至路徑點、`SUB=3` 走至路徑點後自動呼叫 `FUN_0080a0a8(npc, 0x03e7fc18)` 永久隱藏消失。動畫播完（或 NPC／路徑點不存在時於下一幀）由 `FUN_006fb888` 自動回送 `C→S AC 20, 6`；伺服端發送後須設 `WaitingDialog=true` 暫停並等待 `AC 20, 6` 推進下一筆動作。
 
+- **`RECV AC 20, 1` — NPC 轉向／面對目標（`0x006d788a` → `FUN_006f9558 case 0xb`，`MODE = 11`，對應 `eve.Emg` `dp=2, d2=10`）**：
+  - **Wire Format（22 bytes 含 4B 封包頭，payload 18B）**：`AC=20`, `sub=1`, `b1(1)`, `evId(2 LE)`, `subsubIndex(1)`, `MODE=11(1)`, `clickId(1 = (byte)ss.d1)`, `pad(2 = 0)`, `SUB(1 = (byte)ss.d3)`, `PARAM(4 LE = ss.dw2)`, `pad(2 = 0)`, `ev.ubyte1(1)`。
+  - **行為（`FUN_006f9558 case 0xb`）**：`SUB=1` 面向玩家、`SUB=2` 面向另一 NPC（`PARAM=targetClickId`，**客戶端未對目標 NPC 做 null-check，伺服端須先驗證目標存在**）、`SUB=3` 面向方向（`PARAM=1..8`）。設 `+0x7108=1` 下一幀自動回送 `C→S AC 20, 6`；伺服端須走 `EnsureEventLockBeforeInteractive` 並設 `WaitingDialog=true`（不可於 `ApplyPreEvents` 下發）。
+
 ### `RECV AC = 22`（`0x006d91a0` 跳表 `0x006d91b7`，地圖物件/NPC 控制）
 | Sub | Client 位址 / 函式 | Wire Format（`Tools.FromFormat`） | 行為 |
 | :-: | :--- | :--- | :--- |
@@ -176,6 +180,9 @@
 | `4` | `0x006d939a` → `FUN_00781344` | 14B/筆：`clickId(2), state(1), pad(1), x(2), y(2), vis(1), timer(4), dir(1)` | 批次初始化地圖 NPC 狀態（`FUN_00872bcc` 為真時套用 `+0x11f`） |
 | `5` | `0x006d93ae` → `FUN_008150c8` | `"bbWWW", 22, 5, clickId, x, y` | 瞬移 NPC 座標 |
 | `6` | `0x006d9462` | `"bbWb", 22, 6, clickId, val` | 直接寫入 `npc[clickId]+0x1eec = val`（`1`顯示、`2`隱藏） |
+| `7` | `0x006d94bd` → `FUN_00834d54` | `"bbWb", 22, 7, clickId, emoteByte` | NPC 表情氣泡（`FUN_00821ee0(npc, emoteByte+100)`，含 null-check，對應 `eve.Emg` `dp=2, d2=8`；fire-and-forget） |
+| `8` | `0x006d94d1` → `FUN_00834dec` | `"bbWb", 22, 8, clickId, actionByte` | NPC 單參數動作／姿勢（`FUN_00822770(npc, actionByte, 0xFF, 0xFF)`，含 null-check，對應 `eve.Emg` `dp=2, d2=4`；fire-and-forget） |
+| `9` | `0x006d94e5` → `FUN_00837a60` | `"bbWbb", 22, 9, clickId, actionByte, paramByte` | NPC 帶參數動作／姿勢（`FUN_00822770(npc, actionByte, paramByte, 0xFF)`，含 null-check，對應 `eve.Emg` `dp=2, d2=7`，如 `action=26, param=1` 倒地；fire-and-forget） |
 | `10` | `0x006d94f9` → `FUN_0080a0a8` | `"bbWW", 22, 10, clickId, sec` | 隱藏物件 `sec` 秒（`sec = 0xFFFF` 時 `0xFFFF*1000 = 0x03E7FC18` → 永久隱藏 `+0x1eec=2`） |
 | `11` | `0x006d957d` → `FUN_0080a0f8` | `"bbWW", 22, 11, clickId, sec` | 顯示物件 `sec` 秒（`sec = 0xFFFF` → 永久顯示 `+0x1eec=1`） |
 

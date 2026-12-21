@@ -3666,6 +3666,7 @@ namespace Server
 			else if (effectiveSkillId == 15166) atkElem = Affinity.Wind;
 
 			double skillPower = CalcOfficialSkillPower(sk, skillLv);
+			double skillLvDmgMult = CalcSkillLevelDamageMultiplier(sk, skillLv);
 			int rangedFixedDmg = ResolveRangedFixedDamageForAttack(weaponItemId, animSkill, sk);
 
 			ComboActionBlock block = new ComboActionBlock();
@@ -3693,7 +3694,7 @@ namespace Server
 				bool mobShielded = !ignoreShield && !targetGaia && HasMobShield(session, target);
 				int effTargetDef = target.FullDef;
 				int effTargetMdef = target.FullMdef;
-				double perTargetExtraMult = extraMult;
+				double perTargetExtraMult = extraMult * skillLvDmgMult;
 
 				if (effectiveSkillId == 15241)
 				{
@@ -7973,7 +7974,7 @@ namespace Server
 			ExecuteParticipantPetTurn(session, EnsureParticipantForLegacy(session, p), pet, turn);
 		}
 
-		private const uint SkillExpGainPerCast = 5u;
+		private const uint SkillExpGainPerCast = 25u;
 
 		private static void AwardPlayerSkillExp(Player p, ushort skillId)
 		{
@@ -8687,6 +8688,17 @@ namespace Server
 			if (sk.SkillID == 17011 && effPower < 12.55) effPower = 12.55;
 			else if (sk.SkillID == 17019 && effPower < 14.90) effPower = 14.90;
 			return effPower * 18.0 * (1.0 + (double)lvOffset * 0.05);
+		}
+
+		public const double SkillLevelTotalDamageBonusPerLevel = 0.025;
+
+		public static double CalcSkillLevelDamageMultiplier(SkillInfo sk, int skillLv)
+		{
+			if (sk == null || SkillDatLoader.IsBasicAttackSkill(sk.SkillID) || sk.SpCost == 0 || skillLv <= 1)
+			{
+				return 1.0;
+			}
+			return 1.0 + (double)(skillLv - 1) * SkillLevelTotalDamageBonusPerLevel;
 		}
 
 		public static double CalcSkillDamageMultiplier(SkillInfo sk, int skillLv)

@@ -74,12 +74,21 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			try
 			{
-				p.Send(Tools.FromFormat("bb", 20, 8));
 				if (p.Flags != null)
 				{
+					p.Flags.Remove(PlayerFlag.Warping);
 					p.Flags.Add(PlayerFlag.InMap);
 				}
 				p.Send(Tools.FromFormat("bb", 5, 4));
+				if (Server.QuestEventEngine.TryResumeAfterWarp(p))
+				{
+					return;
+				}
+				if (Server.QuestEventEngine.TryFlushPendingPreEventCutscene(p))
+				{
+					return;
+				}
+				p.Send(Tools.FromFormat("bb", 20, 8));
 				p.ContinueInteraction();
 			}
 			catch (Exception ex)

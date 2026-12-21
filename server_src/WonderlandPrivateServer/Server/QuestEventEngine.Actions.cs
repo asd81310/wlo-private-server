@@ -81,6 +81,37 @@ namespace Server
 			}
 		}
 
+		private static bool ApplyNpcVisualAction(Player p, ushort mapId, EvSubSub ss, string logPrefix)
+		{
+			if (p == null || ss == null || ss.dialogPtr != 2 || ss.d1 == 0)
+			{
+				return false;
+			}
+			if (ss.d2 == 4)
+			{
+				// Verified via aLogin.exe RECV AC 22, 8 (0x00834dec): null-safe NPC pose/anim, fire-and-forget.
+				p.Send(Tools.FromFormat("bbWb", 22, 8, ss.d1, (byte)ss.d3));
+				Log(string.Format("{0}Pose map={1} click={2} action={3}", logPrefix, mapId, ss.d1, (byte)ss.d3));
+				return true;
+			}
+			if (ss.d2 == 7)
+			{
+				// Verified via aLogin.exe RECV AC 22, 9 (0x00837a60): null-safe NPC pose/anim with paramByte, fire-and-forget.
+				byte paramByte = (byte)((ss.d4 >> 8) & 0xFF);
+				p.Send(Tools.FromFormat("bbWbb", 22, 9, ss.d1, (byte)ss.d3, paramByte));
+				Log(string.Format("{0}PoseParam map={1} click={2} action={3} param={4}", logPrefix, mapId, ss.d1, (byte)ss.d3, paramByte));
+				return true;
+			}
+			if (ss.d2 == 8)
+			{
+				// Verified via aLogin.exe RECV AC 22, 7 (0x00834d54): null-safe NPC emote bubble, fire-and-forget.
+				p.Send(Tools.FromFormat("bbWb", 22, 7, ss.d1, (byte)ss.d3));
+				Log(string.Format("{0}Emote map={1} click={2} emote={3}", logPrefix, mapId, ss.d1, (byte)ss.d3));
+				return true;
+			}
+			return false;
+		}
+
 		private static bool IsBuyStoreGroup(ushort mapId, ushort groupId)
 		{
 			if (groupId == 0) return false;
@@ -284,10 +315,17 @@ namespace Server
 					if (a.d2 == 2) newVal = 0;
 					else if (a.d2 == 1)
 					{
-						int step = ((short)a.d4) >> 8;
-						if (step == 0) step = 1;
-						long sum = (long)p.GetQuestFlag(a.d1) + (long)step;
-						newVal = (sum < 0) ? 0 : ((sum > int.MaxValue) ? int.MaxValue : (int)sum);
+						if (a.d4 == 0 && (a.d1 % 2 == 1))
+						{
+							newVal = 0;
+						}
+						else
+						{
+							int step = ((short)a.d4) >> 8;
+							if (step == 0) step = 1;
+							long sum = (long)p.GetQuestFlag(a.d1) + (long)step;
+							newVal = (sum < 0) ? 0 : ((sum > int.MaxValue) ? int.MaxValue : (int)sum);
+						}
 					}
 					else if (a.d2 == 3)
 					{
@@ -347,12 +385,19 @@ namespace Server
 			}
 			else if (ss.d2 == 1)
 			{
-				int step = ((short)ss.d4) >> 8;
-				if (step == 0) step = 1;
-				long sum = (long)p.GetQuestFlag(ss.d1) + (long)step;
-				if (sum < 0) newVal = 0;
-				else if (sum > int.MaxValue) newVal = int.MaxValue;
-				else newVal = (int)sum;
+				if (ss.d4 == 0 && (ss.d1 % 2 == 1))
+				{
+					newVal = 0;
+				}
+				else
+				{
+					int step = ((short)ss.d4) >> 8;
+					if (step == 0) step = 1;
+					long sum = (long)p.GetQuestFlag(ss.d1) + (long)step;
+					if (sum < 0) newVal = 0;
+					else if (sum > int.MaxValue) newVal = int.MaxValue;
+					else newVal = (int)sum;
+				}
 			}
 			else if (ss.d2 == 3)
 			{
@@ -373,6 +418,11 @@ namespace Server
 				newVal = (ss.d3 > 0) ? ss.d3 : 1;
 			}
 			prevVal = p.GetQuestFlag(ss.d1);
+			if (prevVal != newVal)
+			{
+				ushort cpMap = (p.CurMap != null && p.CurMap.MapID > 0 && p.CurMap.MapID <= ushort.MaxValue) ? (ushort)p.CurMap.MapID : (ushort)0;
+				RecordCheckpointIfNeeded(p, cpMap, string.Format("{0} flag={1}", logPrefix, ss.d1));
+			}
 			p.SetQuestFlag(ss.d1, newVal);
 			if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
 			{
@@ -389,6 +439,7 @@ namespace Server
 			{
 				if (!p.HasPet(ss.d2) && p.FreePetSlots > 0)
 				{
+					RecordCheckpointIfNeeded(p, mapId, string.Format("{0}Join npc={1}", logPrefix, ss.d2));
 					// Official WLO: story/quest companions join at their Npc.dat starting level (e.g. Loka Lv.12, Niss Lv.10, Fred Lv.79)
 					PetData pet = PetHelper.CreateByNpcId(ss.d2);
 					if (pet != null && p.AddPet(pet, true))
@@ -406,8 +457,16 @@ namespace Server
 			if ((ss.d1 == 2 || ss.d1 == 4) && ss.d2 > 0)
 			{
 				PetData leavingPet = p.GetPetByNpcId(ss.d2);
+				if (leavingPet != null)
+				{
+					RecordCheckpointIfNeeded(p, mapId, string.Format("{0}Leave npc={1}", logPrefix, ss.d2));
+				}
 				byte leavingSlot = (leavingPet != null) ? leavingPet.Slot : (byte)0;
 				bool removed = p.RemovePetByNpcId(ss.d2, true);
+				if (removed && leavingPet != null)
+				{
+					RecordRemovedPetInCheckpoint(p.CharID, leavingPet);
+				}
 				Log(string.Format("{0}Leave map={1} d1={2} npc={3} slot={4} ok={5}", logPrefix, mapId, ss.d1, ss.d2, leavingSlot, removed));
 				return removed;
 			}
@@ -421,6 +480,64 @@ namespace Server
 			}
 			Log(string.Format("{0}Other dp=3 d1={1} d2={2} d3={3} d4={4}", logPrefix, ss.d1, ss.d2, ss.d3, ss.d4));
 			return false;
+		}
+
+		internal static void ApplyItemGrantOrTakeAction(Player p, ushort mapId, EvSubSub ss, string logPrefix)
+		{
+			if (p == null || ss == null || p.Inv == null) return;
+			int delta = ((short)ss.d4) >> 8;
+			if (ss.d2 == 1 && delta == 0) delta = 1;
+			if (delta > 0 && ss.d3 > 0)
+			{
+				RecordCheckpointIfNeeded(p, mapId, string.Format("{0}Give item={1}", logPrefix, ss.d3));
+				byte qty = (byte)Math.Min(255, delta);
+				int added = p.Inv.AddItem(ss.d3, qty);
+				if (added > 0)
+				{
+					MarkPlayerDirty(p);
+					RecordQuestItemDelta(p.CharID, ss.d3, added);
+				}
+				if (added < qty)
+				{
+					Log(string.Format("[WARN] {0}Give partial/failed char={1} map={2} d2={3} item={4} qty={5} added={6}",
+						logPrefix, p.CharID, mapId, ss.d2, ss.d3, qty, added));
+				}
+				Log(string.Format("{0}Give char={1} map={2} d2={3} item={4} qty={5} added={6}",
+					logPrefix, p.CharID, mapId, ss.d2, ss.d3, qty, added));
+			}
+			else if (delta < 0 && ss.d3 > 0)
+			{
+				RecordCheckpointIfNeeded(p, mapId, string.Format("{0}Take item={1}", logPrefix, ss.d3));
+				int take = -delta;
+				RemoveInventoryItem(p, ss.d3, take);
+				RecordQuestItemDelta(p.CharID, ss.d3, -take);
+				MarkPlayerDirty(p);
+				Log(string.Format("{0}Take char={1} map={2} d2={3} item={4} qty={5}",
+					logPrefix, p.CharID, mapId, ss.d2, ss.d3, take));
+			}
+		}
+
+		internal static bool ApplyDisguiseAction(Player p, ushort mapId, ushort clickId, EvSubSub ss, string logPrefix)
+		{
+			if (p == null || ss == null) return false;
+			bool mutated = false;
+			if (ss.d1 == 2 && ss.d2 > 0)
+			{
+				p.SetTransformNpc(ss.d2, true);
+				mutated = true;
+				NpcInfo disqNpc = NpcDatLoader.Get(ss.d2);
+				string disqName = (disqNpc != null && !string.IsNullOrEmpty(disqNpc.Name)) ? disqNpc.Name : ss.d2.ToString();
+				SendQuestChatNotice(p, string.Format("[任務] 外觀變身為：{0}（輸入 :解除變身 可隨時還原）", disqName));
+			}
+			else if (ss.d1 == 3)
+			{
+				p.SetTransformNpc(0, true);
+				mutated = true;
+				SendQuestChatNotice(p, "[任務] 已解除外觀變身。");
+			}
+			Log(string.Format("{0} dp=12 char={1} map={2} click={3} d1={4} d2={5} d3={6} d4={7}",
+				logPrefix, p.CharID, mapId, clickId, ss.d1, ss.d2, ss.d3, ss.d4));
+			return mutated;
 		}
 
 		internal static bool ApplyDungeonVarAction(Player p, ushort mapId, EvSubSub ss, ushort clickId)
@@ -577,26 +694,12 @@ namespace Server
 				{
 					if (ss.d2 == 1 || ss.d2 == 7)
 					{
-						int delta = ((short)ss.d4) >> 8;
-						if (ss.d2 == 1 && delta == 0) delta = 1;
-						if (delta > 0 && ss.d3 > 0 && p.Inv != null)
+						ApplyItemGrantOrTakeAction(p, session.MapId, ss, "QuestItem");
+						int deltaCheck = ((short)ss.d4) >> 8;
+						if (ss.d2 == 1 && deltaCheck == 0) deltaCheck = 1;
+						if (deltaCheck > 0 && ss.d3 > 0 && p.Inv != null)
 						{
-							byte qty = (byte)Math.Min(255, delta);
-							int added = p.Inv.AddItem(ss.d3, qty);
-							if (added > 0) MarkPlayerDirty(p);
-							if (added < qty)
-							{
-								Log(string.Format("[WARN] GiveItem partial/failed char={0} d2={1} item={2} qty={3} added={4}", p.CharID, ss.d2, ss.d3, qty, added));
-							}
 							RecordUnlockIfNeeded(p, session);
-							Log(string.Format("GiveItem char={0} d2={1} item={2} qty={3} added={4}", p.CharID, ss.d2, ss.d3, qty, added));
-						}
-						else if (delta < 0 && ss.d3 > 0 && p.Inv != null)
-						{
-							int take = -delta;
-							RemoveInventoryItem(p, ss.d3, take);
-							MarkPlayerDirty(p);
-							Log(string.Format("TakeItem char={0} d2={1} item={2} qty={3}", p.CharID, ss.d2, ss.d3, take));
 						}
 					}
 					else if (ss.d2 == 2)
@@ -845,8 +948,13 @@ namespace Server
 					int qty = ((short)ss.d4) >> 8;
 					if (qty <= 0) qty = 1;
 					qty = Math.Min(255, qty);
+					RecordCheckpointIfNeeded(p, session.MapId, string.Format("GiveEquip item={0}", ss.d2));
 					int added = p.Inv.AddItem(ss.d2, (byte)qty);
-					if (added > 0) MarkPlayerDirty(p);
+					if (added > 0)
+					{
+						MarkPlayerDirty(p);
+						RecordQuestItemDelta(p.CharID, ss.d2, added);
+					}
 					if (added < qty)
 					{
 						Log(string.Format("[WARN] GiveEquip partial/failed char={0} d1={1} item={2} qty={3} added={4}", p.CharID, ss.d1, ss.d2, qty, added));
@@ -863,18 +971,66 @@ namespace Server
 					bool hasDirectPortal = (gm != null && ss.d2 <= 255 && gm.HasPortal((byte)ss.d2));
 					if (gm != null && (eveWarp != null || hasDirectPortal))
 					{
+						int resumeIdx = session.ActionIndex;
+						while (resumeIdx < actions.Count)
+						{
+							EvSubSub nextAct = actions[resumeIdx];
+							if (nextAct == null || (nextAct.dialogPtr == 1 && nextAct.d1 == 3))
+							{
+								resumeIdx++;
+								continue;
+							}
+							break;
+						}
+						bool hasPostWarpActions = (resumeIdx < actions.Count);
+						byte pid = (ss.d2 <= 255) ? (byte)ss.d2 : (byte)0;
+
+						if (hasPostWarpActions)
+						{
+							ushort dstMap = (eveWarp != null && eveWarp.DstMap > 0) ? eveWarp.DstMap : session.MapId;
+							session.MapId = dstMap;
+							session.ActionIndex = resumeIdx;
+							session.WaitingWarpResume = true;
+							session.WaitingDialog = true;
+							session.WaitingMenu = false;
+							session.EventLockSent = true;
+							session.WaitingLockAck = false;
+							session.ShowedInteraction = true;
+							session.UpdatedAt = DateTime.Now;
+							bool warped = (eveWarp != null)
+								? gm.Teleport(TeleportType.CmD, p, pid, eveWarp)
+								: gm.Teleport(TeleportType.Regular, p, pid, null);
+							if (warped)
+							{
+								AC23._lastTeleport[p.CharID] = DateTime.Now;
+								if (p.CurMap != null && p.CurMap.MapID > 0 && p.CurMap.MapID <= ushort.MaxValue)
+								{
+									session.MapId = (ushort)p.CurMap.MapID;
+								}
+							}
+							else
+							{
+								session.WaitingWarpResume = false;
+								session.WaitingDialog = false;
+								ClearSession(p.CharID);
+								p.Send(Tools.FromFormat("bb", 20, 8));
+							}
+							Log(string.Format("QuestWarp(Resume) map={0} portal={1} dst={2} resumeIdx={3} ok={4}",
+								session.MapId, ss.d2, eveWarp != null ? eveWarp.DstMap : (ushort)0, resumeIdx, warped));
+							return;
+						}
+
 						p.Send(Tools.FromFormat("bb", 20, 8));
 						AC32._lastDialog[p.CharID] = DateTime.Now;
-						byte pid = (ss.d2 <= 255) ? (byte)ss.d2 : (byte)0;
-						bool warped = (eveWarp != null)
+						bool warpedSimple = (eveWarp != null)
 							? gm.Teleport(TeleportType.CmD, p, pid, eveWarp)
 							: gm.Teleport(TeleportType.Regular, p, pid, null);
-						if (warped)
+						if (warpedSimple)
 						{
 							AC23._lastTeleport[p.CharID] = DateTime.Now;
 						}
 						Log(string.Format("QuestWarp map={0} portal={1} dst={2} ok={3}",
-							session.MapId, ss.d2, eveWarp != null ? eveWarp.DstMap : (ushort)0, warped));
+							session.MapId, ss.d2, eveWarp != null ? eveWarp.DstMap : (ushort)0, warpedSimple));
 						session.ShowedInteraction = true;
 						ClearSession(p.CharID);
 						return;
@@ -1211,11 +1367,52 @@ namespace Server
 					continue;
 				}
 
-				if (ss.dialogPtr == 2 && (ss.d2 == 4 || ss.d2 == 7 || ss.d2 == 8 || ss.d2 == 10 || ss.d2 == 11))
+				if (ss.dialogPtr == 2 && (ss.d2 == 4 || ss.d2 == 7 || ss.d2 == 8))
 				{
-					// Pending client RE verification (FUN_006f9558 / AC 22 FUN_00781344 / FUN_00834d54); safely skip.
-					Log(string.Format("NpcCutsceneSkipPendingRe char={0} map={1} click={2} d1={3} d2={4} d3={5} d4={6}",
-						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ss.d3, ss.d4));
+					ApplyNpcVisualAction(p, session.MapId, ss, "NpcVisual");
+					continue;
+				}
+
+				if (ss.dialogPtr == 2 && ss.d2 == 10)
+				{
+					bool validFace = (ss.d1 >= 1 && ss.d1 <= 255 && ss.d3 >= 1 && ss.d3 <= 3 && session.Event != null);
+					if (validFace && ss.d3 == 2)
+					{
+						// Prevent client null-deref in FUN_006f9558 case 0xb when target NPC pointer is missing.
+						validFace = (ss.dw2 >= 1 && ss.dw2 <= ushort.MaxValue && EveEventLoader.GetNpc(session.MapId, (ushort)ss.dw2) != null);
+					}
+					else if (validFace && ss.d3 == 3)
+					{
+						validFace = (ss.dw2 >= 1 && ss.dw2 <= 8);
+					}
+					if (validFace)
+					{
+						SendPacket facePkt = AC20.BuildDialog(session.Event, ss);
+						if (facePkt != null)
+						{
+							if (EnsureEventLockBeforeInteractive(p, session, actionStartIndex))
+							{
+								return;
+							}
+							p.Send(facePkt);
+							session.WaitingDialog = true;
+							session.WaitingMenu = false;
+							session.ShowedInteraction = true;
+							AC32._lastDialog[p.CharID] = DateTime.Now;
+							Log(string.Format("NpcCutsceneFace char={0} map={1} click={2} targetNpc={3} sub={4} param={5}",
+								p.CharID, session.MapId, session.ClickId, ss.d1, ss.d3, ss.dw2));
+							return;
+						}
+					}
+					Log(string.Format("NpcCutsceneFaceSkip char={0} map={1} click={2} d1={3} d3={4} dw2={5}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d3, ss.dw2));
+					continue;
+				}
+
+				if (ss.dialogPtr == 2 && ss.d2 == 11)
+				{
+					Log(string.Format("NpcCutsceneDp2D11Skip char={0} map={1} click={2} d1={3} d3={4} d4={5}",
+						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d3, ss.d4));
 					continue;
 				}
 
@@ -1307,22 +1504,10 @@ namespace Server
 				if (ss.dialogPtr == 12)
 				{
 					// Verified across 1,107 eve.Emg maps (37 entries): appearance disguise/transform (d1=2,d2=NpcID; d1=3 clear; d1=1,d2=13 hide)
-					if (ss.d1 == 2 && ss.d2 > 0)
+					if (ApplyDisguiseAction(p, session.MapId, session.ClickId, ss, "AppearanceDisguise"))
 					{
-						p.SetTransformNpc(ss.d2, true);
 						session.MutatedState = true;
-						NpcInfo disqNpc = NpcDatLoader.Get(ss.d2);
-						string disqName = (disqNpc != null && !string.IsNullOrEmpty(disqNpc.Name)) ? disqNpc.Name : ss.d2.ToString();
-						SendQuestChatNotice(p, string.Format("[任務] 外觀變身為：{0}（輸入 :解除變身 可隨時還原）", disqName));
 					}
-					else if (ss.d1 == 3)
-					{
-						p.SetTransformNpc(0, true);
-						session.MutatedState = true;
-						SendQuestChatNotice(p, "[任務] 已解除外觀變身。");
-					}
-					Log(string.Format("AppearanceDisguise dp=12 char={0} map={1} click={2} d1={3} d2={4} d3={5} d4={6}",
-						p.CharID, session.MapId, session.ClickId, ss.d1, ss.d2, ss.d3, ss.d4));
 					continue;
 				}
 

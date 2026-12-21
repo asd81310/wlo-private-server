@@ -1065,12 +1065,13 @@ static partial class Phase4Tests
 			BattleManager.OnPlayerAction(p1, petGx, petGy, mob0.GridX, mob0.GridY, 11016);
 			List<byte[]> petSkillPkts = DrainOutgoingPackets(p1);
 			Assert(mob0.CurHP < mobHpBeforePetSkill, "Revived pet1 acted and damaged Boss (" + mobHpBeforePetSkill + " -> " + mob0.CurHP + ")");
-			Assert(pet1.SkillExps[0] == 5u && pet1.SkillLvs[0] == 1, "Pet skill 11016 gained 5 EXP (exp=" + pet1.SkillExps[0] + ", lv=" + pet1.SkillLvs[0] + ")");
-			Assert(HasPetStatPacket(petSkillPkts, pet1.Slot, 111, 5u, 11016u), "Pet skill cast emitted AC 8,2 statId=111 (EXP=5, skill=11016)");
+			Assert(pet1.SkillExps[0] == 25u && pet1.SkillLvs[0] >= 2, "Pet skill 11016 gained 25 EXP (exp=" + pet1.SkillExps[0] + ", lv=" + pet1.SkillLvs[0] + ")");
+			Assert(HasPetStatPacket(petSkillPkts, pet1.Slot, 111, 25u, 11016u), "Pet skill cast emitted AC 8,2 statId=111 (EXP=25, skill=11016)");
 
-			// Skill level-up via delegated Player.AddPetSkillExp -> emits both statId=110 (Lv2) and statId=111 (EXP=14)
-			uint reqLv2 = SkillDatLoader.CumulativeExpForLevel(2);
-			pet1.SkillExps[0] = (reqLv2 > 5u) ? (reqLv2 - 5u) : 0u;
+			// Skill level-up via delegated Player.AddPetSkillExp -> emits both statId=110 (targetLv) and statId=111 (EXP=reqNext)
+			byte targetLv = (byte)(pet1.SkillLvs[0] + 1);
+			uint reqNext = SkillDatLoader.CumulativeExpForLevel(targetLv);
+			pet1.SkillExps[0] = (reqNext > 25u) ? (reqNext - 25u) : 0u;
 			pet1.CurSP = pet1.FullSP;
 			object petLvUpTurn = Activator.CreateInstance(pendingTurnType);
 			pendingTurnType.GetField("ActorIndex").SetValue(petLvUpTurn, -1);
@@ -1081,10 +1082,10 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 			execPetMi.Invoke(null, new object[] { sess, part0, pet1, petLvUpTurn });
 			List<byte[]> petLvUpPkts = DrainOutgoingPackets(p1);
-			Assert(pet1.SkillLvs[0] == 2 && pet1.SkillExps[0] == reqLv2,
-				"Pet skill 11016 leveled up to Lv2 with cumulative EXP=" + pet1.SkillExps[0]);
-			Assert(HasPetStatPacket(petLvUpPkts, pet1.Slot, 110, 2u, 11016u) && HasPetStatPacket(petLvUpPkts, pet1.Slot, 111, reqLv2, 11016u),
-				"Pet skill level-up emitted AC 8,2 statId=110 (Lv2) & statId=111 (EXP=" + reqLv2 + ")");
+			Assert(pet1.SkillLvs[0] == targetLv && pet1.SkillExps[0] == reqNext,
+				"Pet skill 11016 leveled up to Lv" + targetLv + " with cumulative EXP=" + pet1.SkillExps[0]);
+			Assert(HasPetStatPacket(petLvUpPkts, pet1.Slot, 110, (uint)targetLv, 11016u) && HasPetStatPacket(petLvUpPkts, pet1.Slot, 111, reqNext, 11016u),
+				"Pet skill level-up emitted AC 8,2 statId=110 (Lv" + targetLv + ") & statId=111 (EXP=" + reqNext + ")");
 
 			BattleManager.ForceClear(cid1);
 			BattleManager.ForceClear(cid2);
@@ -8886,6 +8887,67 @@ static partial class Phase4Tests
 			p1.CurX = prevX;
 			p1.CurY = prevY;
 			p1.PeaceRamenUntilUtc = prevPeace;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T268_Battle_SkillLevelTotalDamageMultiplier(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 268] Skill Level Total Damage Multiplier (+2.5% per level)");
+
+		SkillInfo basic = SkillDatLoader.Get(10001);
+		SkillInfo ice = SkillDatLoader.Get(25266);
+		Assert(ice != null, "T268 Loaded skill 25266 (鑽石冰塵)");
+		Assert(Math.Abs(BattleManager.CalcSkillLevelDamageMultiplier(basic, 10) - 1.0) < 0.0001,
+			"T268 Basic attack 10001 stays at 1.0x regardless of level");
+		Assert(Math.Abs(BattleManager.CalcSkillLevelDamageMultiplier(ice, 1) - 1.0) < 0.0001, "T268 25266 Lv.1 == 1.0x");
+		Assert(Math.Abs(BattleManager.CalcSkillLevelDamageMultiplier(ice, 8) - 1.175) < 0.0001, "T268 25266 Lv.8 == 1.175x");
+		Assert(Math.Abs(BattleManager.CalcSkillLevelDamageMultiplier(ice, 10) - 1.225) < 0.0001, "T268 25266 Lv.10 == 1.225x");
+		Assert(Math.Abs(BattleManager.CalcSkillLevelDamageMultiplier(ice, 12) - 1.275) < 0.0001, "T268 25266 Lv.12 == 1.275x");
+
+		try
+		{
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(new NpcInfo { NpcID = 65520, Name = "DummyLv", Level = 1, HP = 50000, SP = 0, Element = 1, CON = 0, WIS = 0 });
+			BattleManager.StartWildBattle(p1, mobs, 140, null, eBattleType.normal);
+			FieldInfo fiSess = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			System.Collections.IDictionary sd = (System.Collections.IDictionary)fiSess.GetValue(null);
+			object sess = sd[cid1];
+			Assert(sess != null, "T268 Created battle session");
+
+			IList<Game.Battle.MobFighter> mobList = (IList<Game.Battle.MobFighter>)sess.GetType().GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter dummy = mobList[0];
+			dummy.CurHP = 50000;
+
+			MethodInfo miCore = typeof(BattleManager).GetMethod("BuildOffensiveAttackBlock", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(miCore != null, "T268 Found BuildOffensiveAttackBlock via reflection");
+
+			int hpBefore1 = dummy.CurHP;
+			miCore.Invoke(null, new object[] {
+				sess, (byte)4, (byte)2, dummy.GridX, dummy.GridY, (ushort)25266,
+				0, 2000, Affinity.Water, ice, 1, 1.0, null, "T268Lv1", RebornJob.none,
+				0.0, 1.0, 0.0, 0, false, false, 0.0
+			});
+			int dmgLv1 = hpBefore1 - dummy.CurHP;
+
+			dummy.CurHP = 50000;
+			int hpBefore10 = dummy.CurHP;
+			miCore.Invoke(null, new object[] {
+				sess, (byte)4, (byte)2, dummy.GridX, dummy.GridY, (ushort)25266,
+				0, 2000, Affinity.Water, ice, 10, 1.0, null, "T268Lv10", RebornJob.none,
+				0.0, 1.0, 0.0, 0, false, false, 0.0
+			});
+			int dmgLv10 = hpBefore10 - dummy.CurHP;
+
+			double ratio = (dmgLv1 > 0) ? ((double)dmgLv10 / (double)dmgLv1) : 0.0;
+			Assert(dmgLv1 > 0 && dmgLv10 > dmgLv1 && ratio >= 1.15 && ratio <= 1.38,
+				"T268 Lv.10 dmg (" + dmgLv10 + ") vs Lv.1 dmg (" + dmgLv1 + ") ratio=" + ratio.ToString("0.000"));
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
 			DrainOutgoingPackets(p1);
 		}
 	}

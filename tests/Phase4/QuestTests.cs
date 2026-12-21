@@ -4792,4 +4792,405 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p2);
 		}
 	}
+
+	public static void T264_Quest_PostWarpAndPostBattleSameBranchResume(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 264] Post-Warp (dp=1 d1=3) & Post-Battle (dp=4) Same-Branch Resume");
+
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert(fiMaps != null, "T264 Found EveEventLoader._maps via reflection");
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		Assert(mapsDict != null, "T264 Loaded EveEventLoader._maps dictionary");
+
+		FieldInfo fiSessions = typeof(QuestEventEngine).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert(fiSessions != null, "T264 Found QuestEventEngine._sessions via reflection");
+		global::System.Collections.Concurrent.ConcurrentDictionary<uint, QuestEventEngine.EventSession> sessions =
+			(global::System.Collections.Concurrent.ConcurrentDictionary<uint, QuestEventEngine.EventSession>)fiSessions.GetValue(null);
+
+		Game.IMap origMap = p1.CurMap;
+		ushort origX = p1.CurX, origY = p1.CurY;
+		int origFlag = p1.GetQuestFlag(19002);
+		ushort rewardItemId = 34163;
+
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			BattleManager.ForceClear(cid1);
+			p1.SetQuestFlag(19002, 0);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 264a. Synthetic Warp -> Flag -> Dialog resume via TryResumeAfterWarp (and AC20 Recv6 Warping flow)
+			EvMap synMap = new EvMap();
+			EvEvent evWarp = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub subWarp = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subWarp.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 3, d2 = 1 });
+			subWarp.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 5, d1 = 19002, d2 = 1, d3 = 0, d4 = 256 });
+			subWarp.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 2, d1 = 1, d2 = 0, d3 = 20001 });
+			evWarp.subs.Add(subWarp);
+			synMap.events[1] = evWarp;
+
+			// 264b. Synthetic Battle -> same-branch reward (no separate post-battle win branch)
+			EvBattleGroupEx synBg = new EvBattleGroupEx();
+			synBg.groupId = 1;
+			synBg.mobNpcIds.Add(17001);
+			synMap.battleGroups[1] = synBg;
+
+			EvEvent evBattle = new EvEvent { clickID = 2, ubyte1 = 1 };
+			EvSub subBattle = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subBattle.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 4, d1 = 1, d2 = 1 });
+			subBattle.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 1, d2 = 1, d3 = rewardItemId, d4 = 256 });
+			evBattle.subs.Add(subBattle);
+			synMap.events[2] = evBattle;
+
+			mapsDict[65533] = synMap;
+
+			GenericMap srcMap = new GenericMap(12000);
+			srcMap.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 500, DstY_Axis = 500 }, 0);
+			DrainOutgoingPackets(p1);
+
+			QuestEventEngine.EvBranch brWarp = new QuestEventEngine.EvBranch();
+			brWarp.Head = subWarp;
+			brWarp.Actions = subWarp.items;
+			QuestEventEngine.EventSession sessWarp = new QuestEventEngine.EventSession();
+			sessWarp.MapId = 65533;
+			sessWarp.ClickId = 1;
+			sessWarp.Event = evWarp;
+			sessWarp.Branches = new List<QuestEventEngine.EvBranch> { brWarp };
+			sessWarp.ActiveBranch = brWarp;
+			sessWarp.ActionIndex = 1;
+			sessWarp.WaitingWarpResume = true;
+			sessWarp.WaitingDialog = true;
+			sessWarp.EventLockSent = true;
+			sessWarp.WaitingLockAck = false;
+			sessWarp.UpdatedAt = DateTime.Now;
+			sessions[cid1] = sessWarp;
+
+			// While WaitingWarpResume is true, OnDialogNext must return false so AC20.Recv6 handles Warping fade-in first
+			Assert(!QuestEventEngine.OnDialogNext(p1), "T264a OnDialogNext returns false while WaitingWarpResume is true");
+			Assert(QuestEventEngine.TryResumeAfterWarp(p1), "T264a TryResumeAfterWarp resumed session cleanly");
+			Assert(p1.GetQuestFlag(19002) == 1, "T264a Post-warp flag 19002 incremented to 1");
+			List<byte[]> postWarpLockPkts = DrainOutgoingPackets(p1);
+			bool gotPostWarpLock = postWarpLockPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 7; });
+			Assert(gotPostWarpLock, "T264a Post-warp re-locked client with AC 20,7 (since GameMap.SendMapInfo sent AC 20,8 during Warp_In)");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T264a Client AC 20,6 lock ACK after post-warp AC 20,7");
+			List<byte[]> postWarpPkts = DrainOutgoingPackets(p1);
+			bool gotDialog = postWarpPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			Assert(gotDialog, "T264a Post-warp dialog emitted AC 20,1 after re-lock ACK");
+
+			// 264b. Post-battle win with no separate win branch resumes same branch and grants item reward
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+			EvNpc battleNpc = new EvNpc { clickId = 2, npcId = 17001 };
+			battleNpc.ev.Add((byte)2);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 65533, 2, battleNpc), "T264b Started battle event");
+			Assert(BattleManager.IsInBattle(cid1), "T264b Entered battle");
+
+			// Pitfall #5: call OnBattleResult(true) BEFORE BattleManager.ForceClear
+			QuestEventEngine.OnBattleResult(p1, true);
+			BattleManager.ForceClear(cid1);
+
+			int rewardCount = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s] != null && p1.Inv[s].ItemID == rewardItemId)
+				{
+					rewardCount += p1.Inv[s].Ammt;
+				}
+			}
+			Assert(rewardCount == 1, "T264b Same-branch post-battle reward granted 1x item " + rewardItemId + " (got " + rewardCount + ")");
+		}
+		finally
+		{
+			mapsDict.Remove(65533);
+			BattleManager.ForceClear(cid1);
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.SetQuestFlag(19002, origFlag);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.CurMap = origMap;
+			p1.CurX = origX;
+			p1.CurY = origY;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T265_Quest_OddFlagClearDp5D4ZeroAndPreEventConvergence(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 265] dp=5 d2=1 d4=0 Odd Flag Clear & PreEvent dp=12 Disguise Convergence");
+
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert(fiMaps != null, "T265 Found EveEventLoader._maps via reflection");
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		Assert(mapsDict != null, "T265 Loaded EveEventLoader._maps dictionary");
+
+		int origOdd = p1.GetQuestFlag(19001);
+		int origEven = p1.GetQuestFlag(19002);
+		ushort origTr = p1.TransformNpcId;
+
+		try
+		{
+			MethodInfo miApplyFlag = typeof(QuestEventEngine).GetMethod("ApplyQuestFlagAction", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(miApplyFlag != null, "T265 Found QuestEventEngine.ApplyQuestFlagAction via reflection");
+			QuestEventEngine.ClearPlayerState(cid1);
+			// Odd flag with d2=1, d4=0 must clear to 0
+			p1.SetQuestFlag(19001, 5);
+			EvSubSub oddClear = new EvSubSub { dialogPtr = 5, d1 = 19001, d2 = 1, d3 = 0, d4 = 0 };
+			object[] oddArgs = new object[] { p1, oddClear, "T265Odd", 0, 0 };
+			miApplyFlag.Invoke(null, oddArgs);
+			int prevOdd = (int)oddArgs[3];
+			int newOdd = (int)oddArgs[4];
+			Assert(prevOdd == 5 && newOdd == 0 && p1.GetQuestFlag(19001) == 0,
+				"T265 Odd flag (19001) with dp=5 d2=1 d4=0 cleared to 0 (got " + newOdd + ")");
+
+			// Even flag with d2=1, d4=0 must still increment by +1
+			p1.SetQuestFlag(19002, 2);
+			EvSubSub evenInc = new EvSubSub { dialogPtr = 5, d1 = 19002, d2 = 1, d3 = 0, d4 = 0 };
+			object[] evenArgs = new object[] { p1, evenInc, "T265Even", 0, 0 };
+			miApplyFlag.Invoke(null, evenArgs);
+			int prevEven = (int)evenArgs[3];
+			int newEven = (int)evenArgs[4];
+			Assert(prevEven == 2 && newEven == 3 && p1.GetQuestFlag(19002) == 3,
+				"T265 Even flag (19002) with dp=5 d2=1 d4=0 incremented to 3 (got " + newEven + ")");
+
+			// ApplyPreEvents dp=12 disguise apply (d1=2) and clear (d1=3)
+			EvMap synMap = new EvMap();
+			EvEvent preApply = new EvEvent { clickID = 1, ubyte1 = 1 };
+			EvSub subApply = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			subApply.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 12, d1 = 2, d2 = 14001 });
+			preApply.subs.Add(subApply);
+			synMap.preEvents.Add(preApply);
+			mapsDict[65532] = synMap;
+
+			QuestEventEngine.ApplyPreEvents(p1, 65532);
+			Assert(p1.TransformNpcId == 14001, "T265 ApplyPreEvents dp=12 d1=2 transformed player to NPC 14001");
+
+			subApply.items.Clear();
+			subApply.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 12, d1 = 3, d2 = 0 });
+			QuestEventEngine.ApplyPreEvents(p1, 65532);
+			Assert(p1.TransformNpcId == 0, "T265 ApplyPreEvents dp=12 d1=3 cleared player transform");
+		}
+		finally
+		{
+			mapsDict.Remove(65532);
+			p1.SetQuestFlag(19001, origOdd);
+			p1.SetQuestFlag(19002, origEven);
+			p1.SetTransformNpc(origTr, true);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T266_Quest_CheckpointAutoSnapshotAndRollback(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 266] Automatic Quest Checkpoint Snapshot & :qback Rollback");
+
+		int orig19010 = p1.GetQuestFlag(19010);
+		int orig19011 = p1.GetQuestFlag(19011);
+		bool hadPet14001 = p1.HasPet(14001);
+
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.SetQuestFlag(19010, 2);
+			p1.SetQuestFlag(19011, 0);
+			long expectedExp = 0L;
+			if (!hadPet14001 && p1.FreePetSlots > 0)
+			{
+				PetData seedPet = PetHelper.CreateByNpcId(14001);
+				if (seedPet != null)
+				{
+					seedPet.Amity = 88;
+					p1.AddPet(seedPet, false);
+					expectedExp = seedPet.TotalExp;
+				}
+			}
+			bool petSeeded = p1.HasPet(14001);
+			Func<ushort, int> countItem = delegate(ushort id)
+			{
+				int total = 0;
+				for (byte s = 1; s <= 50; s++)
+				{
+					InvItem it = p1.Inv[s];
+					if (it != null && it.ItemID == id) total += it.Ammt;
+				}
+				return total;
+			};
+			p1.Inv.AddItem(41001, 1);
+
+			MethodInfo miApplyFlag = typeof(QuestEventEngine).GetMethod("ApplyQuestFlagAction", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo miApplyCompanion = typeof(QuestEventEngine).GetMethod("ApplyCompanionAction", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo miApplyItem = typeof(QuestEventEngine).GetMethod("ApplyItemGrantOrTakeAction", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(miApplyFlag != null && miApplyCompanion != null && miApplyItem != null, "T266 Found QuestEventEngine internal helpers via reflection");
+
+			// Record initial checkpoint via ApplyQuestFlagAction (mutates 19010 from 2 -> 5)
+			EvSubSub flagMut = new EvSubSub { dialogPtr = 5, d1 = 19010, d2 = 0, d3 = 5 };
+			miApplyFlag.Invoke(null, new object[] { p1, flagMut, "T266Flag", 0, 0 });
+			Assert(p1.GetQuestFlag(19010) == 5, "T266 Flag 19010 mutated to 5 after checkpoint");
+
+			// Also add a new flag (19011), remove companion 14001 via ApplyCompanionAction (backs up exact PetData),
+			// take item 41001 and grant item 41002 via ApplyItemGrantOrTakeAction
+			p1.SetQuestFlag(19011, 1);
+			if (petSeeded)
+			{
+				EvSubSub leaveAct = new EvSubSub { dialogPtr = 3, d1 = 2, d2 = 14001 };
+				miApplyCompanion.Invoke(null, new object[] { p1, (ushort)12055, leaveAct, "T266Companion" });
+			}
+			EvSubSub takeAct = new EvSubSub { dialogPtr = 1, d1 = 1, d2 = 1, d3 = 41001, d4 = unchecked((ushort)((-1) << 8)) };
+			miApplyItem.Invoke(null, new object[] { p1, (ushort)12055, takeAct, "T266Item" });
+			EvSubSub giveAct = new EvSubSub { dialogPtr = 1, d1 = 1, d2 = 1, d3 = 41002, d4 = (ushort)(1 << 8) };
+			miApplyItem.Invoke(null, new object[] { p1, (ushort)12055, giveAct, "T266Item" });
+
+			Assert(p1.GetQuestFlag(19011) == 1, "T266 Added new flag 19011=1");
+			if (petSeeded) Assert(!p1.HasPet(14001), "T266 Removed companion 14001 before rollback");
+			Assert(countItem(41001) == 0 && countItem(41002) == 1, "T266 Item delta applied (took 41001, gave 41002)");
+
+			// Verify FormatCheckpoints reports the recorded snapshot
+			string listText = QuestEventEngine.FormatCheckpoints(p1);
+			Assert(!string.IsNullOrEmpty(listText) && listText.Contains("#1"), "T266 FormatCheckpoints lists #1 snapshot");
+
+			// Roll back 1 step
+			string msg;
+			bool ok = QuestEventEngine.RollbackLastQuestCheckpoint(p1, 1, out msg);
+			Assert(ok, "T266 RollbackLastQuestCheckpoint returned true: " + msg);
+			Assert(p1.GetQuestFlag(19010) == 2, "T266 Restored flag 19010 back to 2 (got " + p1.GetQuestFlag(19010) + ")");
+			Assert(p1.GetQuestFlag(19011) == 0, "T266 Zeroed newly added flag 19011 back to 0 (got " + p1.GetQuestFlag(19011) + ")");
+			if (petSeeded)
+			{
+				PetData restoredPet = p1.GetPetByNpcId(14001);
+				Assert(restoredPet != null, "T266 Restored missing companion 14001");
+				Assert(restoredPet.Amity == 88 && restoredPet.TotalExp == expectedExp,
+					"T266 Restored exact PetData (amity=" + restoredPet.Amity + ", exp=" + restoredPet.TotalExp + ")");
+			}
+			Assert(countItem(41001) == 1 && countItem(41002) == 0,
+				"T266 Reverted quest item deltas (41001 restored=" + countItem(41001) + ", 41002 reclaimed=" + countItem(41002) + ")");
+
+			// Second rollback should fail because the snapshot was consumed
+			string msg2;
+			Assert(!QuestEventEngine.RollbackLastQuestCheckpoint(p1, 1, out msg2), "T266 Consumed snapshot cannot be rolled back twice");
+		}
+		finally
+		{
+			p1.SetQuestFlag(19010, orig19010);
+			p1.SetQuestFlag(19011, orig19011);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			if (!hadPet14001 && p1.HasPet(14001)) p1.RemovePetByNpcId(14001, false);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T267_Quest_Dp2NpcPoseAndEmoteActions(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 267] dp=2 NPC Pose/Emote (AC 22,7/8/9) & Facing (AC 20,1 MODE=11)");
+
+		int orig13098 = p1.GetQuestFlag(13098);
+		int orig13099 = p1.GetQuestFlag(13099);
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		const ushort synMapId = 65533;
+
+		try
+		{
+			// 1. Verify map 12055 pe=1 (13098 == 4, 13099 == 0) emits AC 22,9 (click=4/5/6, action=26, param=1)
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.SetQuestFlag(13098, 4);
+			p1.SetQuestFlag(13099, 0);
+			DrainOutgoingPackets(p1);
+			QuestEventEngine.ApplyPreEvents(p1, 12055);
+			List<byte[]> preOut = DrainOutgoingPackets(p1);
+			bool gotPose4 = false, gotPose5 = false, gotPose6 = false;
+			for (int i = 0; i < preOut.Count; i++)
+			{
+				byte[] b = preOut[i];
+				if (b.Length >= 10 && b[4] == 22 && b[5] == 9 && b[8] == 26 && b[9] == 1)
+				{
+					ushort clickId = BitConverter.ToUInt16(b, 6);
+					if (clickId == 4) gotPose4 = true;
+					else if (clickId == 5) gotPose5 = true;
+					else if (clickId == 6) gotPose6 = true;
+				}
+			}
+			Assert(gotPose4 && gotPose5 && gotPose6,
+				"T267 map=12055 pe=1 emitted AC 22,9 action=26 param=1 for clicks 4,5,6 (got " + gotPose4 + "," + gotPose5 + "," + gotPose6 + ")");
+
+			// 2. Verify AdvanceSession dp=2 d2=4/7/8 (fire-and-forget) & d2=10 (locked MODE=11 + missing target guard)
+			QuestEventEngine.ClearPlayerState(cid1);
+			EvMap synMap = new EvMap();
+			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 0 };
+			EvSub synSub = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, (ushort)(1 << 8) } };
+			synSub.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 4, d2 = 4, d3 = 16, d4 = 0 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 2, d1 = 5, d2 = 7, d3 = 26, d4 = 256 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 2, d1 = 6, d2 = 8, d3 = 3, d4 = 0 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 4, dialogPtr = 2, d1 = 4, d2 = 10, d3 = 2, d4 = 0, dw2 = 999 });
+			synSub.items.Add(new EvSubSub { subsubIndex = 5, dialogPtr = 2, d1 = 4, d2 = 10, d3 = 3, d4 = 0, dw2 = 6 });
+			synEv.subs.Add(synSub);
+			synMap.events[1] = synEv;
+			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 9999 };
+			synNpc.ev.Add(1);
+			mapsDict[synMapId] = synMap;
+
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, synMapId, 1, synNpc), "T267 Started synthetic dp=2 interaction");
+			List<byte[]> firstOut = DrainOutgoingPackets(p1);
+			bool gotAc22_8 = false, gotAc22_9 = false, gotAc22_7 = false, gotLock = false, gotUnexpectedMode11 = false;
+			for (int i = 0; i < firstOut.Count; i++)
+			{
+				byte[] b = firstOut[i];
+				if (b.Length >= 9 && b[4] == 22 && b[5] == 8 && BitConverter.ToUInt16(b, 6) == 4 && b[8] == 16) gotAc22_8 = true;
+				if (b.Length >= 10 && b[4] == 22 && b[5] == 9 && BitConverter.ToUInt16(b, 6) == 5 && b[8] == 26 && b[9] == 1) gotAc22_9 = true;
+				if (b.Length >= 9 && b[4] == 22 && b[5] == 7 && BitConverter.ToUInt16(b, 6) == 6 && b[8] == 3) gotAc22_7 = true;
+				if (b.Length >= 6 && b[4] == 20 && b[5] == 7) gotLock = true;
+				if (b.Length >= 19 && b[4] == 20 && b[5] == 1 && b[10] == 11) gotUnexpectedMode11 = true;
+			}
+			Assert(gotAc22_8 && gotAc22_9 && gotAc22_7,
+				"T267 Emitted fire-and-forget AC 22,8 / 22,9 / 22,7 (" + gotAc22_8 + "," + gotAc22_9 + "," + gotAc22_7 + ")");
+			Assert(gotLock && !gotUnexpectedMode11,
+				"T267 Skipped missing-NPC d2=10 d3=2 and sent AC 20,7 lock before valid d2=10 d3=3");
+
+			// ACK event lock -> should emit AC 20,1 MODE=11 (click=4, sub=3, param=6) and wait for AC 20,6
+			Assert(QuestEventEngine.OnDialogNext(p1), "T267 EventLock AC 20,7 ACK");
+			bool wDlg, wMenu;
+			int actIdx;
+			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wDlg,
+				"T267 Session paused WaitingDialog=true after AC 20,1 MODE=11");
+			List<byte[]> faceOut = DrainOutgoingPackets(p1);
+			bool gotMode11 = false;
+			for (int i = 0; i < faceOut.Count; i++)
+			{
+				byte[] b = faceOut[i];
+				if (b.Length >= 19 && b[4] == 20 && b[5] == 1 && b[10] == 11 && b[11] == 4 && b[14] == 3 && BitConverter.ToUInt32(b, 15) == 6u)
+				{
+					gotMode11 = true;
+				}
+			}
+			Assert(gotMode11, "T267 Emitted AC 20,1 MODE=11 (click=4, sub=3, param=6)");
+
+			// Next ACK finishes the session and sends AC 20,8
+			Assert(QuestEventEngine.OnDialogNext(p1), "T267 AC 20,6 after MODE=11 completed session");
+			List<byte[]> endOut = DrainOutgoingPackets(p1);
+			bool gotEnd = false;
+			for (int i = 0; i < endOut.Count; i++)
+			{
+				byte[] b = endOut[i];
+				if (b.Length >= 6 && b[4] == 20 && b[5] == 8) gotEnd = true;
+			}
+			Assert(gotEnd, "T267 Emitted AC 20,8 unlock after MODE=11 completed");
+		}
+		finally
+		{
+			mapsDict.Remove(synMapId);
+			p1.SetQuestFlag(13098, orig13098);
+			p1.SetQuestFlag(13099, orig13099);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

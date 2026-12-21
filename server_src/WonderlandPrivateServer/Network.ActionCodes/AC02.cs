@@ -367,6 +367,29 @@ namespace Network.ActionCodes
 					}
 					break;
 				}
+				case ":qback":
+				case ":任務回溯":
+				{
+					int stepsBack = 1;
+					if (array.Length >= 2)
+					{
+						int parsedSteps;
+						if (int.TryParse(array[1], out parsedSteps) && parsedSteps >= 1)
+						{
+							stepsBack = parsedSteps;
+						}
+					}
+					string qMsg;
+					Server.QuestEventEngine.RollbackLastQuestCheckpoint(p, stepsBack, out qMsg);
+					SendLocalNotice(p, qMsg);
+					break;
+				}
+				case ":qlist":
+				case ":任務紀錄":
+				{
+					SendLocalNotice(p, Server.QuestEventEngine.FormatCheckpoints(p));
+					break;
+				}
 				case ":sort":
 				case ":整理":
 				{

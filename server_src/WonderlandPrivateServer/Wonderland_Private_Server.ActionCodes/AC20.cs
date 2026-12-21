@@ -217,6 +217,10 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendUnlock(p);
 				return;
 			}
+			if (QuestEventEngine.HasActiveSession(p.CharID) || QuestEventEngine.HasPendingPostWarpWork(p.CharID))
+			{
+				return;
+			}
 			if (p.CurMap is Game.Code.Tent)
 			{
 				((Game.Code.Tent)p.CurMap).Exit(p);
@@ -274,6 +278,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (p.CurMap == null || p.CurMap.MapID > ushort.MaxValue)
 			{
 				SendUnlock(p);
+				return;
+			}
+			if (QuestEventEngine.HasPendingPostWarpWork(p.CharID))
+			{
 				return;
 			}
 			ushort num2 = (ushort)p.CurMap.MapID;
@@ -415,6 +423,19 @@ namespace Wonderland_Private_Server.ActionCodes
 					sendPacket.Pack8(ev.ubyte1);
 					break;
 				}
+				if (ss.d2 == 10)
+				{
+					// Verified via aLogin.exe FUN_006f9558 case 0xb (MODE=11):
+					// +0x7114(u8)=clickId, +0x7117(u8)=sub(1=face player, 2=face NPC, 3=face dir 1..8), +0x7118(u32)=param(targetClickId or dir)
+					sendPacket.Pack8(11);
+					sendPacket.Pack8((byte)ss.d1);
+					sendPacket.Pack16(0);
+					sendPacket.Pack8((byte)ss.d3);
+					sendPacket.Pack32(ss.dw2);
+					sendPacket.Pack16(0);
+					sendPacket.Pack8(ev.ubyte1);
+					break;
+				}
 				sendPacket.Pack8((byte)ss.d2);
 				sendPacket.Pack8(3);
 				sendPacket.Pack16(ss.d1);
@@ -469,15 +490,15 @@ namespace Wonderland_Private_Server.ActionCodes
 			catch
 			{
 			}
+			if (QuestEventEngine.HasPendingPostWarpWork(p.CharID))
+			{
+				return;
+			}
 			if (p.Flags != null && p.Flags.HasFlag(PlayerFlag.Warping))
 			{
 				p.Flags.Remove(PlayerFlag.Warping);
 				p.Flags.Add(PlayerFlag.InMap);
 				p.Send(Tools.FromFormat("bb", 5, 4));
-			}
-			if (QuestEventEngine.TryFlushPendingPreEventCutscene(p))
-			{
-				return;
 			}
 			SendUnlock(p);
 			p.ContinueInteraction();
@@ -676,6 +697,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			if (p.CurMap == null)
 			{
 				SendUnlock(p);
+				return;
+			}
+			if (QuestEventEngine.HasActiveSession(p.CharID) || QuestEventEngine.HasPendingPostWarpWork(p.CharID))
+			{
 				return;
 			}
 			if (p.CurMap is Game.Code.Tent)

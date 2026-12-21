@@ -301,6 +301,20 @@
       "map=60010:ev=82:SUB#4->SUB#5",
       "map=60010:ev=85:SUB#1->SUB#5",
       "map=60010:ev=86:SUB#11->SUB#15"
+    ],
+    "pre-event-unhandled": [
+      "pre:dp=10:d1=1:d2=0",
+      "pre:dp=13",
+      "pre:dp=15:d1=1:d2=1",
+      "pre:dp=18",
+      "pre:dp=1:d1=2",
+      "pre:dp=2:d1=12:d2=9",
+      "pre:dp=2:d1=13:d2=9",
+      "pre:dp=2:d1=14:d2=9",
+      "pre:dp=2:d1=15:d2=9",
+      "pre:dp=2:d1=3:d2=1",
+      "pre:dp=2:d1=3:d2=9",
+      "pre:dp=2:d2=10"
     ]
   }
 }

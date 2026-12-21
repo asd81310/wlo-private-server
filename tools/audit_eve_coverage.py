@@ -39,6 +39,7 @@ RULE_ORDER = [
     "unknown-condition",
     "unknown-action",
     "shadowed-branch",
+    "pre-event-unhandled",
 ]
 
 # QuestEventEngine.AdvanceSession handled dialogPtr values (dp=6 is not handled)
@@ -310,6 +311,36 @@ def is_known_condition(cond, map_id, branch, cond_idx, has_battle, mg_mask):
 # ---------------------------------------------------------------------------
 # Rule 2: unknown-action
 # ---------------------------------------------------------------------------
+def classify_pre_event_unhandled(act):
+    """Return None if action is handled by QuestEventEngine.ApplyPreEvents, else (key, reason)."""
+    dp = act.get("dp", 0)
+    d1 = act.get("d1", 0)
+    d2 = act.get("d2", 0)
+
+    if dp == 2 and d2 in (2, 3, 4, 5, 7, 8):
+        return None
+    if dp in (3, 5, 17):
+        return None
+    if dp == 8 and 1 <= d1 <= 4:
+        return None
+    if dp == 12 and d1 in (2, 3):
+        return None
+    if dp == 1 and d1 == 1 and d2 in (1, 7):
+        return None
+    if dp == 1 and d1 == 3:
+        return None
+
+    if dp == 13:
+        return ("pre:dp=13", "unhandled pre-event dp=13 (cutscene/preload trigger, pending RE)")
+    if dp == 18:
+        return ("pre:dp=18", "unhandled pre-event dp=18 (dungeon objective metadata, pending RE)")
+    if dp == 2 and d2 == 10:
+        return ("pre:dp=2:d2=10", "pre-event dp=2 d2=10 (NPC facing via AC 20,1 MODE=11 requires active lock session, skipped in pre-events)")
+    if dp == 1:
+        return ("pre:dp=1:d1=%d" % d1, "unhandled pre-event dp=1 d1=%d (d2=%d)" % (d1, d2))
+    return ("pre:dp=%d:d1=%d:d2=%d" % (dp, d1, d2), "unhandled pre-event dp=%d (d1=%d, d2=%d)" % (dp, d1, d2))
+
+
 def classify_unknown_action(act):
     """Return None if action is handled by QuestEventEngine.AdvanceSession, else (key, reason)."""
     dp = act.get("dp", 0)
@@ -770,6 +801,7 @@ def extra_condition_categories(prof_a, prof_b):
 def audit_maps(maps):
     unknown_conds = collections.defaultdict(lambda: {"count": 0, "samples": []})
     unknown_acts = collections.defaultdict(lambda: {"count": 0, "samples": [], "reason": ""})
+    pre_unhandled = collections.defaultdict(lambda: {"count": 0, "samples": [], "reason": ""})
     shadowed_findings = []
 
     overlap_stats = {
@@ -838,6 +870,16 @@ def audit_maps(maps):
                                 rec["reason"] = reason
                             if len(rec["samples"]) < 5 and loc not in rec["samples"]:
                                 rec["samples"].append(loc)
+                        if is_pre:
+                            pre_res = classify_pre_event_unhandled(act)
+                            if pre_res is not None:
+                                pkey, preason = pre_res
+                                prec = pre_unhandled[pkey]
+                                prec["count"] += 1
+                                if not prec["reason"]:
+                                    prec["reason"] = preason
+                                if len(prec["samples"]) < 5 and loc not in prec["samples"]:
+                                    prec["samples"].append(loc)
 
                 # Rule 3: shadowed-branch (click-triggered sec[4] events only)
                 if is_pre:
@@ -929,10 +971,20 @@ def audit_maps(maps):
             shadow_dedup[item["key"]] = item
     shadow_items = sorted(shadow_dedup.values(), key=lambda x: x["key"])
 
+    pre_items = []
+    for key in sorted(pre_unhandled.keys()):
+        rec = pre_unhandled[key]
+        pre_items.append({
+            "key": key,
+            "count": rec["count"],
+            "detail": "%s | count=%d samples=[%s]" % (rec["reason"], rec["count"], ", ".join(rec["samples"])),
+        })
+
     results = {
         "unknown-condition": cond_items,
         "unknown-action": act_items,
         "shadowed-branch": shadow_items,
+        "pre-event-unhandled": pre_items,
     }
     return results, stats, overlap_stats
 
@@ -1102,11 +1154,28 @@ def run_self_test():
         ],
     }
 
+    pre_ev_test = {
+        "click_id": 1,
+        "ubyte1": 0,
+        "subs": [
+            _mk_sub(1, [0, 0, 0, 0, 0, 1 << 8], [
+                _mk_act(12, 2, 14001),       # handled: disguise
+                _mk_act(12, 3, 0),           # handled: clear disguise
+                _mk_act(1, 1, 1, 30028, 256),# handled: give item
+                _mk_act(1, 3, 1),            # handled: warp kick
+                _mk_act(13, 1, 0),           # unhandled (baseline)
+                _mk_act(18, 1, 1, 10001, 256), # unhandled (baseline)
+                _mk_act(2, 1, 4, 0, 0),      # unhandled (baseline)
+                _mk_act(15, 1, 2),           # unhandled (new)
+            ]),
+        ],
+    }
+
     synthetic_maps = [
         {
             "map_id": 12000,
             "events": [ev_conds, ev_mg, ev_acts, ev_shadow, ev_active_lt, ev_setup_chain, ev_pet_mutex, ev_choice_nonhead],
-            "pre_events": [],
+            "pre_events": [pre_ev_test],
         },
         {
             "map_id": 30000,
@@ -1135,6 +1204,10 @@ def run_self_test():
     expected_shadows = {"map=12000:ev=4:SUB#1->SUB#2"}
     check(shadow_keys == expected_shadows, "Rule 3 mismatch: got %s, expected %s" % (sorted(shadow_keys), sorted(expected_shadows)))
 
+    pre_keys = {x["key"] for x in results["pre-event-unhandled"]}
+    expected_pre = {"pre:dp=13", "pre:dp=18", "pre:dp=2:d2=4", "pre:dp=15:d1=1:d2=2"}
+    check(pre_keys == expected_pre, "Rule 4 mismatch: got %s, expected %s" % (sorted(pre_keys), sorted(expected_pre)))
+
     # Isolated check of specificity-rescued overlap stats on ev_shadow
     _, _, shadow_ov = audit_maps([{"map_id": 12000, "events": [ev_shadow], "pre_events": []}])
     check(
@@ -1156,6 +1229,7 @@ def run_self_test():
     print("  [PASS] unknown-condition : detected %d synthetic unknown(s), 0 false positives" % len(cond_keys))
     print("  [PASS] unknown-action    : detected %d synthetic unknown(s), 0 false positives" % len(act_keys))
     print("  [PASS] shadowed-branch   : detected SUB#1->SUB#2, rescued SUB#3 (spec=2), ignored mutex/setup-chain")
+    print("  [PASS] pre-event-unhandled: detected %d unhandled pre-event action(s), 0 false positives" % len(pre_keys))
     print("SELF-TEST PASS.")
     return 0
 

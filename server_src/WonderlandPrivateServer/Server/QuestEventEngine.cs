@@ -88,6 +88,7 @@ namespace Server
 			public bool WaitingMenu;
 			public bool EventLockSent;
 			public bool WaitingLockAck;
+			public bool WaitingWarpResume;
 			public bool WaitingBattle;
 			public bool WaitingMiniGame;
 			public byte MiniGameType;
@@ -113,6 +114,21 @@ namespace Server
 			public uint StyId;
 		}
 
+		public sealed class QuestCheckpoint
+		{
+			public DateTime Timestamp;
+			public ushort MapId;
+			public ushort X;
+			public ushort Y;
+			public string Label;
+			public Dictionary<ushort, int> FlagSnapshot;
+			public List<ushort> CompanionNpcIds;
+			public Dictionary<ushort, PetData> RemovedPets = new Dictionary<ushort, PetData>();
+			public Dictionary<ushort, int> ItemDeltas = new Dictionary<ushort, int>();
+		}
+
+		private const int MaxCheckpointsPerPlayer = 10;
+		private static readonly ConcurrentDictionary<uint, List<QuestCheckpoint>> _checkpoints = new ConcurrentDictionary<uint, List<QuestCheckpoint>>();
 		private static readonly ConcurrentDictionary<uint, EventSession> _sessions = new ConcurrentDictionary<uint, EventSession>();
 		private static readonly ConcurrentDictionary<uint, PendingPreEventCutscene> _pendingPreEventCutscenes = new ConcurrentDictionary<uint, PendingPreEventCutscene>();
 		private static readonly ConcurrentDictionary<string, byte> _propStates = new ConcurrentDictionary<string, byte>();
@@ -379,6 +395,8 @@ namespace Server
 			ClearSession(charId);
 			ClearDungeonVars(charId);
 			ClearGatherCooldowns(charId);
+			List<QuestCheckpoint> dummyCheckpoints;
+			_checkpoints.TryRemove(charId, out dummyCheckpoints);
 			uint dummyFx;
 			_lastSceneEffects.TryRemove(charId, out dummyFx);
 			PendingPreEventCutscene dummyPreCutscene;
@@ -557,6 +575,14 @@ namespace Server
 			return true;
 		}
 
+		public static bool HasPendingPostWarpWork(uint charId)
+		{
+			if (charId == 0) return false;
+			if (_pendingPreEventCutscenes.ContainsKey(charId)) return true;
+			EventSession session;
+			return _sessions.TryGetValue(charId, out session) && session != null && session.WaitingWarpResume;
+		}
+
 		public static bool TryFlushPendingPreEventCutscene(Player p)
 		{
 			if (p == null) return false;
@@ -566,6 +592,335 @@ namespace Server
 				return false;
 			}
 			return SendPreEventCutscene(p, pending);
+		}
+
+		public static bool TryResumeAfterWarp(Player p)
+		{
+			if (p == null) return false;
+			EventSession session;
+			if (!_sessions.TryGetValue(p.CharID, out session) || session == null || !session.WaitingWarpResume)
+			{
+				return false;
+			}
+			session.WaitingWarpResume = false;
+			session.WaitingDialog = false;
+			session.WaitingMenu = false;
+			// GameMap.SendMapInfo sends AC 20,8 during Warp_In, clearing client +0x710b before AC 12,1 arrives.
+			// Reset EventLockSent so post-warp interactive actions cleanly re-lock via AC 20,7 -> AC 20,6 -> AC 20,1.
+			session.EventLockSent = false;
+			session.WaitingLockAck = false;
+			session.UpdatedAt = DateTime.Now;
+			if (p.CurMap != null && p.CurMap.MapID > 0 && p.CurMap.MapID <= ushort.MaxValue)
+			{
+				session.MapId = (ushort)p.CurMap.MapID;
+			}
+			Log(string.Format("ResumeAfterWarp char={0} map={1} click={2} actionIdx={3}",
+				p.CharID, session.MapId, session.ClickId, session.ActionIndex));
+			AdvanceSession(p, session);
+			return true;
+		}
+
+		private static bool BranchHasCheckpointMutation(EvBranch b)
+		{
+			if (b == null || b.Actions == null) return false;
+			for (int i = 0; i < b.Actions.Count; i++)
+			{
+				EvSubSub a = b.Actions[i];
+				if (a != null && (a.dialogPtr == 5 || a.dialogPtr == 3))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public static void RecordCheckpointIfNeeded(Player p, ushort mapId, string label)
+		{
+			if (p == null || p.CharID == 0) return;
+			List<QuestCheckpoint> list = _checkpoints.GetOrAdd(p.CharID, delegate(uint k) { return new List<QuestCheckpoint>(); });
+			lock (list)
+			{
+				DateTime now = DateTime.UtcNow;
+				if (list.Count > 0)
+				{
+					QuestCheckpoint last = list[list.Count - 1];
+					if (last != null && (now - last.Timestamp).TotalSeconds < 2.0)
+					{
+						return;
+					}
+				}
+				Dictionary<ushort, int> flagSnap = new Dictionary<ushort, int>();
+				List<KeyValuePair<ushort, int>> curFlags = p.GetQuestFlagsSnapshot();
+				if (curFlags != null)
+				{
+					for (int i = 0; i < curFlags.Count; i++)
+					{
+						if (curFlags[i].Value != 0)
+						{
+							flagSnap[curFlags[i].Key] = curFlags[i].Value;
+						}
+					}
+				}
+				List<ushort> companions = new List<ushort>();
+				List<PetData> pets = p.GetPetsSnapshot();
+				if (pets != null)
+				{
+					for (int i = 0; i < pets.Count; i++)
+					{
+						if (pets[i] != null && pets[i].NpcID > 0 && !companions.Contains(pets[i].NpcID))
+						{
+							companions.Add(pets[i].NpcID);
+						}
+					}
+				}
+				ushort snapMap = mapId;
+				if (snapMap == 0 && p.CurMap != null && p.CurMap.MapID > 0 && p.CurMap.MapID <= ushort.MaxValue)
+				{
+					snapMap = (ushort)p.CurMap.MapID;
+				}
+				QuestCheckpoint cp = new QuestCheckpoint();
+				cp.Timestamp = now;
+				cp.MapId = snapMap;
+				cp.X = p.CurX;
+				cp.Y = p.CurY;
+				cp.Label = string.IsNullOrEmpty(label) ? ("map=" + snapMap) : label;
+				cp.FlagSnapshot = flagSnap;
+				cp.CompanionNpcIds = companions;
+				list.Add(cp);
+				while (list.Count > MaxCheckpointsPerPlayer)
+				{
+					list.RemoveAt(0);
+				}
+			}
+		}
+
+		internal static void RecordRemovedPetInCheckpoint(uint charId, PetData pet)
+		{
+			if (charId == 0 || pet == null || pet.NpcID == 0) return;
+			List<QuestCheckpoint> list;
+			if (!_checkpoints.TryGetValue(charId, out list) || list == null) return;
+			lock (list)
+			{
+				if (list.Count == 0) return;
+				QuestCheckpoint latest = list[list.Count - 1];
+				if (latest.RemovedPets == null) latest.RemovedPets = new Dictionary<ushort, PetData>();
+				if (!latest.RemovedPets.ContainsKey(pet.NpcID))
+				{
+					latest.RemovedPets[pet.NpcID] = pet;
+				}
+			}
+		}
+
+		internal static void RecordQuestItemDelta(uint charId, ushort itemId, int delta)
+		{
+			if (charId == 0 || itemId == 0 || delta == 0) return;
+			List<QuestCheckpoint> list;
+			if (!_checkpoints.TryGetValue(charId, out list) || list == null) return;
+			lock (list)
+			{
+				if (list.Count == 0) return;
+				QuestCheckpoint latest = list[list.Count - 1];
+				if (latest.ItemDeltas == null) latest.ItemDeltas = new Dictionary<ushort, int>();
+				int cur;
+				latest.ItemDeltas.TryGetValue(itemId, out cur);
+				latest.ItemDeltas[itemId] = cur + delta;
+			}
+		}
+
+		public static bool RollbackLastQuestCheckpoint(Player p, int stepsBack, out string message)
+		{
+			message = "";
+			if (p == null || p.CharID == 0)
+			{
+				message = "[任務回溯] 角色尚未就緒。";
+				return false;
+			}
+			if (stepsBack < 1) stepsBack = 1;
+
+			QuestCheckpoint cp = null;
+			Dictionary<ushort, PetData> backedUpPets = new Dictionary<ushort, PetData>();
+			Dictionary<ushort, int> netItemDeltas = new Dictionary<ushort, int>();
+			List<QuestCheckpoint> list;
+			if (!_checkpoints.TryGetValue(p.CharID, out list) || list == null)
+			{
+				message = "[任務回溯] 目前沒有可用的任務快照紀錄。";
+				return false;
+			}
+			lock (list)
+			{
+				if (list.Count == 0)
+				{
+					message = "[任務回溯] 目前沒有可用的任務快照紀錄。";
+					return false;
+				}
+				int idx = list.Count - stepsBack;
+				if (idx < 0) idx = 0;
+				cp = list[idx];
+				// Merge RemovedPets (earliest backup per NpcID wins) and ItemDeltas across all rolled-back checkpoints
+				for (int i = idx; i < list.Count; i++)
+				{
+					QuestCheckpoint stepCp = list[i];
+					if (stepCp == null) continue;
+					if (stepCp.RemovedPets != null)
+					{
+						foreach (KeyValuePair<ushort, PetData> kv in stepCp.RemovedPets)
+						{
+							if (kv.Value != null && !backedUpPets.ContainsKey(kv.Key))
+							{
+								backedUpPets[kv.Key] = kv.Value;
+							}
+						}
+					}
+					if (stepCp.ItemDeltas != null)
+					{
+						foreach (KeyValuePair<ushort, int> kv in stepCp.ItemDeltas)
+						{
+							if (kv.Key == 0 || kv.Value == 0) continue;
+							int cur;
+							netItemDeltas.TryGetValue(kv.Key, out cur);
+							netItemDeltas[kv.Key] = cur + kv.Value;
+						}
+					}
+				}
+				list.RemoveRange(idx, list.Count - idx);
+			}
+
+			SafeUnlockDialog(p);
+
+			Dictionary<ushort, int> targetFlags = (cp.FlagSnapshot != null) ? cp.FlagSnapshot : new Dictionary<ushort, int>();
+			Dictionary<ushort, int> currentFlags = new Dictionary<ushort, int>();
+			List<KeyValuePair<ushort, int>> curList = p.GetQuestFlagsSnapshot();
+			if (curList != null)
+			{
+				for (int i = 0; i < curList.Count; i++)
+				{
+					currentFlags[curList[i].Key] = curList[i].Value;
+				}
+			}
+			HashSet<ushort> allFlagIds = new HashSet<ushort>(currentFlags.Keys);
+			foreach (ushort k in targetFlags.Keys)
+			{
+				allFlagIds.Add(k);
+			}
+			int flagsRestored = 0;
+			foreach (ushort flagId in allFlagIds)
+			{
+				int curVal;
+				currentFlags.TryGetValue(flagId, out curVal);
+				int targetVal;
+				targetFlags.TryGetValue(flagId, out targetVal);
+				if (curVal != targetVal)
+				{
+					p.SetQuestFlag(flagId, targetVal);
+					if (cGlobal.gCharacterDataBase != null && p.CharID > 0)
+					{
+						try { cGlobal.gCharacterDataBase.SaveQuestFlag(p.CharID, flagId, targetVal); }
+						catch (Exception dbEx) { Log("Rollback SaveQuestFlag error: " + dbEx.Message); }
+					}
+					flagsRestored++;
+				}
+			}
+
+			int petsRestored = 0;
+			if (cp.CompanionNpcIds != null)
+			{
+				for (int i = 0; i < cp.CompanionNpcIds.Count; i++)
+				{
+					ushort npcId = cp.CompanionNpcIds[i];
+					if (npcId == 0 || p.HasPet(npcId)) continue;
+					if (p.FreePetSlots <= 0) break;
+					PetData pet;
+					if (!backedUpPets.TryGetValue(npcId, out pet) || pet == null)
+					{
+						pet = PetHelper.CreateByNpcId(npcId);
+					}
+					if (pet != null && p.AddPet(pet, true))
+					{
+						if (p.ActivePetSlot == 0)
+						{
+							p.SetActivePet(pet.Slot, true);
+						}
+						petsRestored++;
+					}
+				}
+			}
+
+			int itemsAdjusted = 0;
+			if (p.Inv != null && netItemDeltas.Count > 0)
+			{
+				bool invDirty = false;
+				foreach (KeyValuePair<ushort, int> kv in netItemDeltas)
+				{
+					if (kv.Key == 0 || kv.Value == 0) continue;
+					if (kv.Value < 0)
+					{
+						// Quest took items -> restore them
+						byte qty = (byte)Math.Min(255, -kv.Value);
+						int added = p.Inv.AddItem(kv.Key, qty);
+						if (added > 0)
+						{
+							invDirty = true;
+							itemsAdjusted++;
+						}
+					}
+					else
+					{
+						// Quest granted items -> reclaim them
+						RemoveInventoryItem(p, kv.Key, kv.Value);
+						invDirty = true;
+						itemsAdjusted++;
+					}
+				}
+				if (invDirty) MarkPlayerDirty(p);
+			}
+
+			bool warpedBack = false;
+			if (cp.MapId > 0 && p.CurMap is GameMap && cGlobal.gWorld != null && p.CurMap.MapID != (uint)cp.MapId)
+			{
+				WarpData wd = new WarpData();
+				wd.DstMap = cp.MapId;
+				wd.DstX_Axis = cp.X;
+				wd.DstY_Axis = cp.Y;
+				warpedBack = ((GameMap)p.CurMap).Teleport(TeleportType.CmD, p, 0, wd);
+				if (warpedBack)
+				{
+					AC23._lastTeleport[p.CharID] = DateTime.Now;
+				}
+			}
+
+			Log(string.Format("RollbackCheckpoint char={0} steps={1} label={2} map={3}({4},{5}) flags={6} pets={7} items={8} warped={9}",
+				p.CharID, stepsBack, cp.Label, cp.MapId, cp.X, cp.Y, flagsRestored, petsRestored, itemsAdjusted, warpedBack));
+			message = string.Format("[任務回溯] 已還原至快照「{0}」（還原旗標 {1} 筆、補回夥伴 {2} 隻、還原道具 {3} 項，目標地圖 {4}）。",
+				cp.Label, flagsRestored, petsRestored, itemsAdjusted, cp.MapId);
+			return true;
+		}
+
+		public static string FormatCheckpoints(Player p)
+		{
+			if (p == null || p.CharID == 0) return "[任務紀錄] 角色尚未就緒。";
+			List<QuestCheckpoint> list;
+			if (!_checkpoints.TryGetValue(p.CharID, out list) || list == null)
+			{
+				return "[任務紀錄] 目前沒有任何任務快照。";
+			}
+			lock (list)
+			{
+				if (list.Count == 0)
+				{
+					return "[任務紀錄] 目前沒有任何任務快照。";
+				}
+				global::System.Text.StringBuilder sb = new global::System.Text.StringBuilder();
+				sb.Append(string.Format("[任務紀錄] 共 {0} 筆快照（由新到舊）：", list.Count));
+				for (int i = list.Count - 1, step = 1; i >= 0; i--, step++)
+				{
+					QuestCheckpoint cp = list[i];
+					sb.Append(string.Format(" #{0}[{1}] map={2} ({3},{4}) {5}",
+						step,
+						cp.Timestamp.ToLocalTime().ToString("HH:mm:ss"),
+						cp.MapId, cp.X, cp.Y, cp.Label));
+				}
+				return sb.ToString();
+			}
 		}
 
 		public static void ApplyPreEvents(Player p, ushort mapId)
@@ -605,6 +960,10 @@ namespace Server
 									SetPropState(p, mapId, ss.d1, propState);
 									SendPropState(p, ss.d1, propState);
 								}
+								else if (ss.dialogPtr == 2 && (ss.d2 == 4 || ss.d2 == 7 || ss.d2 == 8) && ss.d1 > 0)
+								{
+									ApplyNpcVisualAction(p, mapId, ss, "PreEventNpcVisual");
+								}
 								else if (ss.dialogPtr == 5)
 								{
 									int prevVal;
@@ -618,6 +977,37 @@ namespace Server
 								else if (ss.dialogPtr == 17)
 								{
 									ApplyDungeonVarAction(p, mapId, ss, 0);
+								}
+								else if (ss.dialogPtr == 12)
+								{
+									ApplyDisguiseAction(p, mapId, 0, ss, "PreEventDisguise");
+								}
+								else if (ss.dialogPtr == 1 && ss.d1 == 1 && (ss.d2 == 1 || ss.d2 == 7))
+								{
+									ApplyItemGrantOrTakeAction(p, mapId, ss, "PreEventItem");
+								}
+								else if (ss.dialogPtr == 1 && ss.d1 == 3)
+								{
+									GameMap gm = p.CurMap as GameMap;
+									if (gm != null && cGlobal.gWorld != null)
+									{
+										WarpData eveWarp = EveWarpLoader.GetWarp(mapId, ss.d2);
+										bool hasDirectPortal = (ss.d2 <= 255 && gm.HasPortal((byte)ss.d2));
+										if (eveWarp != null || hasDirectPortal)
+										{
+											byte pid = (ss.d2 <= 255) ? (byte)ss.d2 : (byte)0;
+											bool warped = (eveWarp != null)
+												? gm.Teleport(TeleportType.CmD, p, pid, eveWarp)
+												: gm.Teleport(TeleportType.Regular, p, pid, null);
+											if (warped)
+											{
+												AC23._lastTeleport[p.CharID] = DateTime.Now;
+											}
+											Log(string.Format("PreEventWarp char={0} map={1} portal={2} dst={3} ok={4}",
+												p.CharID, mapId, ss.d2, eveWarp != null ? eveWarp.DstMap : (ushort)0, warped));
+											if (warped) return;
+										}
+									}
 								}
 								else if (ss.dialogPtr == 8)
 								{
@@ -667,6 +1057,11 @@ namespace Server
 				{
 					Log(string.Format("StartDoor blocked (in battle) char={0} map={1} door={2}", p.CharID, mapId, doorId));
 					SafeUnlockDialogPreservingBattle(p);
+					return false;
+				}
+				if (HasActiveSession(p.CharID))
+				{
+					Log(string.Format("StartDoor blocked (active session) char={0} map={1} door={2}", p.CharID, mapId, doorId));
 					return false;
 				}
 				if (mapId == 0 || doorId == 0)
@@ -767,6 +1162,11 @@ namespace Server
 					chosenBranch.Head != null ? chosenBranch.Head.subIndex : 0,
 					chosenBranch.Actions.Count));
 
+				if (BranchHasCheckpointMutation(chosenBranch))
+				{
+					RecordCheckpointIfNeeded(p, mapId, string.Format("map={0} ev={1}", mapId, chosenEvent != null ? chosenEvent.clickID : (ushort)0));
+				}
+
 				AdvanceSession(p, session);
 				return true;
 			}
@@ -789,7 +1189,7 @@ namespace Server
 					SafeUnlockDialog(p);
 					return false;
 				}
-				if (session.WaitingBattle || session.WaitingMiniGame)
+				if (session.WaitingBattle || session.WaitingMiniGame || session.WaitingWarpResume)
 				{
 					return false;
 				}
@@ -832,7 +1232,7 @@ namespace Server
 		{
 			EventSession session;
 			return _sessions.TryGetValue(charId, out session) && session != null
-				&& (session.WaitingDialog || session.WaitingMenu || session.WaitingBattle || session.WaitingMiniGame);
+				&& (session.WaitingDialog || session.WaitingMenu || session.WaitingBattle || session.WaitingMiniGame || session.WaitingWarpResume);
 		}
 
 		public static bool GetSessionState(uint charId, out bool waitingDialog, out bool waitingMenu, out int actionIndex)
@@ -1004,7 +1404,7 @@ namespace Server
 					SafeUnlockDialog(p);
 					return false;
 				}
-				if (session.WaitingBattle || session.WaitingMiniGame)
+				if (session.WaitingBattle || session.WaitingMiniGame || session.WaitingWarpResume)
 				{
 					return false;
 				}
@@ -1143,6 +1543,35 @@ namespace Server
 				}
 				if (resultBranch == null || resultBranch.Actions == null || resultBranch.Actions.Count == 0)
 				{
+					if (won && session.ActiveBranch != null && session.ActiveBranch.Actions != null
+						&& session.ActionIndex < session.ActiveBranch.Actions.Count)
+					{
+						int resumeIdx = session.ActionIndex;
+						while (resumeIdx < session.ActiveBranch.Actions.Count)
+						{
+							EvSubSub nextAct = session.ActiveBranch.Actions[resumeIdx];
+							if (nextAct == null || nextAct.dialogPtr == 4)
+							{
+								resumeIdx++;
+								continue;
+							}
+							break;
+						}
+						if (resumeIdx < session.ActiveBranch.Actions.Count)
+						{
+							session.ActionIndex = resumeIdx;
+							session.WaitingBattle = false;
+							session.WaitingDialog = false;
+							session.WaitingMenu = false;
+							session.EventLockSent = false;
+							session.WaitingLockAck = false;
+							session.UpdatedAt = DateTime.Now;
+							Log(string.Format("BattleResult(SameBranchResume) map={0} click={1} grp={2} won=True -> resumeIdx={3}/{4}",
+								session.MapId, session.ClickId, session.BattleGroupId, resumeIdx, session.ActiveBranch.Actions.Count));
+							AdvanceSession(p, session);
+							return;
+						}
+					}
 					Log(string.Format("BattleResult map={0} click={1} grp={2} flags=0x{3:X8} won={4} -> no matching branch",
 						session.MapId, session.ClickId, session.BattleGroupId, session.BattleFlags, won));
 					ClearSession(p.CharID);
