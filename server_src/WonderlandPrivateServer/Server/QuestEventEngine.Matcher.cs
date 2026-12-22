@@ -208,13 +208,19 @@ namespace Server
 						if (op == 5 || op == 0) return hasVeh;
 						return CompareOp(hasVeh ? 1 : 0, op, target);
 					}
-					if (w1 == 5 && w2 >= 10000)
+					if (w1 == 5)
 					{
-						// Q-02: equipped specific item check
-						bool isEquipped = (p.Eqs != null) && p.Eqs.IsEquipped(w2);
-						if (op == 6) return !isEquipped;
-						if (op == 5 || op == 0) return isEquipped;
-						return CompareOp(isEquipped ? 1 : 0, op, target);
+						if (w2 >= 10000)
+						{
+							// Q-02: equipped specific item check
+							bool isEquipped = (p.Eqs != null) && p.Eqs.IsEquipped(w2);
+							if (op == 6) return !isEquipped;
+							if (op == 5 || op == 0) return isEquipped;
+							return CompareOp(isEquipped ? 1 : 0, op, target);
+						}
+						if (op == 0) return true;
+						int tempVal = GetPlayerTempVar(p.CharID);
+						return CompareOp(tempVal, op, target);
 					}
 					if (w1 == 6)
 					{
@@ -332,6 +338,23 @@ namespace Server
 						PetData targetPet = (w2 >= 10000) ? p.GetPetByNpcId(w2) : p.GetActivePet();
 						int amity = (targetPet != null) ? (int)targetPet.Amity : 0;
 						return CompareOp(amity, op, target);
+					}
+					if (w1 == 8 && w2 > 0)
+					{
+						bool hasPet8 = p.HasPet(w2);
+						if (op == 0) return hasPet8;
+						return CompareOp(hasPet8 ? 1 : 0, op, target);
+					}
+					if (w1 == 11)
+					{
+						PetData ap = p.GetActivePet();
+						if (ap == null) return false;
+						if (op == 0) return true;
+						return CompareOp((int)ap.Level, op, target);
+					}
+					if (w1 >= 1000 && w2 == 0 && w3 == 0)
+					{
+						return (p.Inv != null && p.Inv.unFilledCount >= 1);
 					}
 					if (w1 == 9)
 					{

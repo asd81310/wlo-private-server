@@ -3,32 +3,20 @@
   "description": "Baseline for tools/audit_eve_coverage.py. Only NEW violations outside this baseline fail the check.",
   "rules": {
     "unknown-condition": [
-      "cond:w0=1:w1=5:op=5",
       "cond:w0=2:w1=0:op=0",
       "cond:w0=2:w1=0:op=5",
       "cond:w0=2:w1=0:op=6",
       "cond:w0=2:w1=10:op=2",
-      "cond:w0=2:w1=11:op=1",
-      "cond:w0=2:w1=11:op=2",
       "cond:w0=2:w1=22211:op=5",
       "cond:w0=2:w1=22211:op=6",
-      "cond:w0=2:w1=30025:op=0",
-      "cond:w0=2:w1=30059:op=0",
-      "cond:w0=2:w1=48007:op=0",
-      "cond:w0=2:w1=48008:op=0",
-      "cond:w0=2:w1=48009:op=0",
-      "cond:w0=2:w1=48012:op=0",
-      "cond:w0=2:w1=48013:op=0",
-      "cond:w0=2:w1=4:op=0",
-      "cond:w0=2:w1=8:op=0"
+      "cond:w0=2:w1=4:op=0"
     ],
     "unknown-action": [
       "act:dp=10:d1=5",
       "act:dp=10:d1=8",
       "act:dp=10:d1=9",
       "act:dp=1:d1=1:d2=3",
-      "act:dp=1:d1=1:d2=4",
-      "act:dp=1:d1=8:d2=2"
+      "act:dp=1:d1=1:d2=4"
     ],
     "shadowed-branch": [
       "map=10065:ev=2:SUB#1->SUB#3",

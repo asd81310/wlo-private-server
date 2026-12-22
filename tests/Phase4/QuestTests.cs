@@ -5980,17 +5980,18 @@ static partial class Phase4Tests
 			ac57.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 57, 1, 0 }));
 			List<byte[]> cFailOut = DrainOutgoingPackets(p1);
 			bool gotClose57 = cFailOut.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 57 && b[5] == 2; });
-			bool gotFailDlg = cFailOut.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			bool gotLock20_7 = cFailOut.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 7; });
 			QuestEventEngine.EventSession sessC = null;
-			Assert(gotClose57 && gotFailDlg && sessions.TryGetValue(cid1, out sessC) && sessC != null
-				&& sessC.WaitState == QuestEventEngine.QuestWaitState.Dialog && sessC.IgnoreNextMenuCloseAck,
-				"T275c MiniGame cancel closed 57,2, showed fail dialog, armed IgnoreNextMenuCloseAck");
+			Assert(gotClose57 && gotLock20_7 && sessions.TryGetValue(cid1, out sessC) && sessC != null
+				&& sessC.WaitState == QuestEventEngine.QuestWaitState.LockAck,
+				"T275c MiniGame cancel closed 57,2 and sent AC 20,7 lock before fail dialog");
 
-			// Trailing AC 20,6 after AC 57,2 must be absorbed without skipping fail dialog
-			Assert(QuestEventEngine.OnDialogNext(p1), "T275c Trailing AC 20,6 after AC 57,2 absorbed");
-			List<byte[]> cAbsorb = DrainOutgoingPackets(p1);
-			Assert(cAbsorb.Count == 0 && sessC.WaitState == QuestEventEngine.QuestWaitState.Dialog && !sessC.IgnoreNextMenuCloseAck,
-				"T275c Trailing AC 20,6 did not skip fail dialog");
+			// Client AC 20,6 lock ACK -> shows fail dialog
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275c Lock ACK -> fail dialog");
+			List<byte[]> cFailDlg = DrainOutgoingPackets(p1);
+			bool gotFailDlg = cFailDlg.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			Assert(gotFailDlg && sessC.WaitState == QuestEventEngine.QuestWaitState.Dialog,
+				"T275c Fail dialog emitted AC 20,1 and entered WaitState=Dialog");
 
 			// Player closes fail dialog -> AC 20,8 and NO AutoPropBreak (MutatedState==false)
 			Assert(QuestEventEngine.OnDialogNext(p1), "T275c Fail dialog ACK -> finish");
@@ -6139,6 +6140,92 @@ static partial class Phase4Tests
 		{
 			QuestEventEngine.ClearPlayerState(cid1);
 			p1.CurMap = origMap;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T278_Quest_DecodedEveConditionsAndDp1D8D2TempVar(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 278] Decoded eve.Emg Conditions (2,8 / 2,11 / 2,>=1000 / 1,5) & dp=1,d1=8,d2=2");
+
+		PetData origPet1 = p1.GetPet(1);
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 1. (w0=2, w1=8, w2=14162, op=0) -> HasPet(14162)
+			EvSub condHasPet8 = new EvSub { words = new ushort[] { 2, 8, 14162, 0, 0, 0 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condHasPet8), "T278 (2,8,14162) false without Loka");
+			PetData loka = PetHelper.CreateByNpcId(14162, 12);
+			Assert(loka != null && p1.AddPet(loka, false), "T278 Added Loka Lv.12");
+			p1.SetActivePet(1, false);
+			Assert(QuestEventEngine.EvaluateCondition(p1, condHasPet8), "T278 (2,8,14162) true with Loka");
+
+			// 2. (w0=2, w1=11, op=1(<)/2(>)) -> ActivePet.Level
+			EvSub condPetLvLt10 = new EvSub { words = new ushort[] { 2, 11, 0, (ushort)((10 << 8) | 1), 0, 0 } };
+			EvSub condPetLvGt49 = new EvSub { words = new ushort[] { 2, 11, 0, (ushort)((49 << 8) | 2), 0, 0 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condPetLvLt10), "T278 (2,11) Lv.12 < 10 is false");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condPetLvGt49), "T278 (2,11) Lv.12 > 49 is false");
+			loka.Level = 9;
+			Assert(QuestEventEngine.EvaluateCondition(p1, condPetLvLt10), "T278 (2,11) Lv.9 < 10 is true");
+			loka.Level = 50;
+			Assert(QuestEventEngine.EvaluateCondition(p1, condPetLvGt49), "T278 (2,11) Lv.50 > 49 is true");
+
+			// 3. (w0=2, w1=48013, op=0) -> free bag slot check
+			EvSub condBag48013 = new EvSub { words = new ushort[] { 2, 48013, 0, 0, 0, 0 } };
+			Assert(QuestEventEngine.EvaluateCondition(p1, condBag48013), "T278 (2,48013) true when bag has free slot");
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem filler = new InvItem();
+				filler.CopyFrom(new PhxItemInfo { ItemID = 41001 });
+				filler.Ammt = 1;
+				p1.Inv.AddItem(filler, s, false);
+			}
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condBag48013), "T278 (2,48013) false when bag is 50/50 full");
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 4. (w0=1, w1=5, op=5) + dp=1, d1=8, d2=2 temp var setter
+			EvSub condTemp10 = new EvSub { words = new ushort[] { 1, 5, 0, (ushort)((10 << 8) | 5), 0, 0 } };
+			EvSub condTemp20 = new EvSub { words = new ushort[] { 1, 5, 0, (ushort)((20 << 8) | 5), 0, 0 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condTemp10), "T278 (1,5==10) false initially");
+			QuestEventEngine.SetPlayerTempVar(cid1, 10);
+			Assert(QuestEventEngine.EvaluateCondition(p1, condTemp10) && !QuestEventEngine.EvaluateCondition(p1, condTemp20),
+				"T278 SetPlayerTempVar(10) matches (1,5==10) only");
+			QuestEventEngine.ClearPlayerState(cid1);
+			Assert(QuestEventEngine.GetPlayerTempVar(cid1) == 0, "T278 ClearPlayerState cleared temp var");
+
+			// Execute map=12063 ev=7 synthetic dp=1,d1=8,d2=2 action via AdvanceSession
+			EvEvent evTemp = new EvEvent { clickID = 7, ubyte1 = 1 };
+			EvSub sAct = new EvSub { subIndex = 1, words = new ushort[] { 0, 0, 0, 0, 0, 256 } };
+			sAct.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 8, d2 = 2, d3 = 0, d4 = 5120 }); // 20 << 8
+			evTemp.subs.Add(sAct);
+			QuestEventEngine.EvBranch br = new QuestEventEngine.EvBranch { Head = sAct, Actions = sAct.items };
+			QuestEventEngine.EventSession sess = new QuestEventEngine.EventSession
+			{
+				MapId = 12063,
+				ClickId = 7,
+				Event = evTemp,
+				Branches = new List<QuestEventEngine.EvBranch> { br },
+				ActiveBranch = br,
+				ActionIndex = 0,
+				UpdatedAt = DateTime.Now
+			};
+			MethodInfo miAdvance = typeof(QuestEventEngine).GetMethod("AdvanceSession", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(miAdvance != null, "T278 Found AdvanceSession via reflection");
+			miAdvance.Invoke(null, new object[] { p1, sess });
+			Assert(QuestEventEngine.GetPlayerTempVar(cid1) == 20 && sess.MutatedState,
+				"T278 dp=1,d1=8,d2=2 set player temp var to 20 and MutatedState=true");
+		}
+		finally
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			if (origPet1 != null) p1.AddPet(origPet1, false);
 			DrainOutgoingPackets(p1);
 		}
 	}

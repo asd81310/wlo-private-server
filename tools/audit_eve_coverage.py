@@ -53,7 +53,7 @@ HANDLED_DP17_D2 = frozenset({1, 2, 3})
 
 # QuestEventEngine.EvaluateCondition whitelists
 W0_1_HANDLED_W1 = frozenset({0, 1, 2, 4, 5, 6, 7, 8, 9, 10})
-W0_2_HANDLED_W1 = frozenset({1, 2, 5, 6, 7, 9})
+W0_2_HANDLED_W1 = frozenset({1, 2, 5, 6, 7, 8, 9, 11})
 
 
 def to_posix_rel(abs_path):
@@ -293,12 +293,16 @@ def is_known_condition(cond, map_id, branch, cond_idx, has_battle, mg_mask):
     if w0 == 1:
         if w1 == 0:
             return w2 == 0
-        if w1 in (4, 5):
+        if w1 == 4:
             return w2 >= 10000
+        if w1 == 5:
+            return True
         return w1 in W0_1_HANDLED_W1
 
     # 8. Companion / pet conditions (w0 == 2)
     if w0 == 2:
+        if w1 >= 1000 and w2 == 0 and w3 == 0:
+            return True
         return w1 in W0_2_HANDLED_W1
 
     # 9. Q-01 dungeon counter condition (w0=3..999, w1!=3)
@@ -364,7 +368,7 @@ def classify_unknown_action(act):
                 "act:dp=1:d1=1:d2=%d" % d2,
                 "unhandled dp=1,d1=1 subcode d2=%d" % d2,
             )
-        if d1 == 8 and d2 != 1:
+        if d1 == 8 and d2 not in (1, 2):
             return (
                 "act:dp=1:d1=8:d2=%d" % d2,
                 "unhandled dp=1,d1=8 subcode d2=%d" % d2,
@@ -1053,8 +1057,8 @@ def run_self_test():
             _mk_sub(8, [5, 1, 0, (1 << 8) | 5, 0, 1 << 8], [_mk_act(1, 2, 104)]),
             # Unknown player condition w0=1, w1=99, op=5
             _mk_sub(9, [1, 99, 0, (1 << 8) | 5, 0, 1 << 8], [_mk_act(1, 2, 105)]),
-            # Unknown pet condition w0=2, w1=8, op=5
-            _mk_sub(10, [2, 8, 0, (1 << 8) | 5, 0, 1 << 8], [_mk_act(1, 2, 106)]),
+            # Unknown pet condition w0=2, w1=99, op=5
+            _mk_sub(10, [2, 99, 0, (1 << 8) | 5, 0, 1 << 8], [_mk_act(1, 2, 106)]),
         ],
     }
 
@@ -1187,7 +1191,7 @@ def run_self_test():
     results, _, _ = audit_maps(synthetic_maps)
 
     cond_keys = {x["key"] for x in results["unknown-condition"]}
-    expected_conds = {"cond:w0=1:w1=99:op=5", "cond:w0=2:w1=8:op=5"}
+    expected_conds = {"cond:w0=1:w1=99:op=5", "cond:w0=2:w1=99:op=5"}
     check(cond_keys == expected_conds, "Rule 1 mismatch: got %s, expected %s" % (sorted(cond_keys), sorted(expected_conds)))
 
     act_keys = {x["key"] for x in results["unknown-action"]}

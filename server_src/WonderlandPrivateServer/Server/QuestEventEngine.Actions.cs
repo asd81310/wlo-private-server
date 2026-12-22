@@ -961,6 +961,14 @@ namespace Server
 						Log(string.Format("ShrineLottery char={0} map={1} click={2} poolCount={3} chosen={4} added={5}",
 							p.CharID, session.MapId, session.ClickId, lotteryPool.Count, chosenId, added));
 					}
+					else if (ss.d2 == 2)
+					{
+						int val = (ss.d4 >> 8) & 0xFF;
+						SetPlayerTempVar(p.CharID, val);
+						session.MutatedState = true;
+						Log(string.Format("PlayerTempVar char={0} map={1} click={2} val={3}",
+							p.CharID, session.MapId, session.ClickId, val));
+					}
 					else
 					{
 						Log(string.Format("QuestActionDp1D8Skip char={0} map={1} click={2} d2={3} d3={4} d4={5}",

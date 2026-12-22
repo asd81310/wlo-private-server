@@ -389,6 +389,21 @@ namespace Server
 			return true;
 		}
 
+		private static readonly ConcurrentDictionary<uint, int> _playerTempVars = new ConcurrentDictionary<uint, int>();
+
+		public static int GetPlayerTempVar(uint charId)
+		{
+			if (charId == 0) return 0;
+			int val;
+			return _playerTempVars.TryGetValue(charId, out val) ? val : 0;
+		}
+
+		public static void SetPlayerTempVar(uint charId, int val)
+		{
+			if (charId == 0) return;
+			_playerTempVars[charId] = val;
+		}
+
 		private static int MakeDungeonVarKey(ushort mapId, int varId)
 		{
 			return (((int)mapId) << 16) | (varId & 0xFFFF);
@@ -515,6 +530,8 @@ namespace Server
 			_checkpoints.TryRemove(charId, out dummyCheckpoints);
 			uint dummyFx;
 			_lastSceneEffects.TryRemove(charId, out dummyFx);
+			int dummyTempVar;
+			_playerTempVars.TryRemove(charId, out dummyTempVar);
 			PendingPreEventCutscene dummyPreCutscene;
 			_pendingPreEventCutscenes.TryRemove(charId, out dummyPreCutscene);
 			string prefix = charId + ":";
