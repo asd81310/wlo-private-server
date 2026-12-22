@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using Game;
 using RCLibrary.Core;
 
 namespace DataBase
@@ -88,6 +89,43 @@ namespace DataBase
 			{
 			}
 			return result;
+		}
+
+		public bool SaveSavedWarp(uint charID, ushort mapId, ushort x, ushort y)
+		{
+			if (charID == 0) return false;
+			if (mapId == 0)
+			{
+				return DeleteCharState(charID, "saved_warp");
+			}
+			return SaveCharState(charID, "saved_warp", string.Format("{0},{1},{2}", mapId, x, y));
+		}
+
+		public void LoadSavedWarp(uint charID, Player t)
+		{
+			if (charID == 0 || t == null) return;
+			t.SavedWarpMapId = 0;
+			t.SavedWarpX = 0;
+			t.SavedWarpY = 0;
+			Dictionary<string, string> states = LoadCharStates(charID);
+			string raw;
+			if (states == null || !states.TryGetValue("saved_warp", out raw) || string.IsNullOrEmpty(raw))
+			{
+				return;
+			}
+			string[] parts = raw.Split(',');
+			if (parts.Length >= 3)
+			{
+				ushort mapId, x, y;
+				if (ushort.TryParse(parts[0], out mapId) && mapId > 0
+					&& ushort.TryParse(parts[1], out x)
+					&& ushort.TryParse(parts[2], out y))
+				{
+					t.SavedWarpMapId = mapId;
+					t.SavedWarpX = x;
+					t.SavedWarpY = y;
+				}
+			}
 		}
 	}
 }

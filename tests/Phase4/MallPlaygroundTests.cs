@@ -6344,4 +6344,64 @@ static partial class Phase4Tests
 		}
 		Console.WriteLine("  [PASS] T275_MallBox_AC23_AuditFixes_34477_34269_34017_SnackCap");
 	}
+
+	public static void T279_MallBox_SavedWarpMemoryChipDbRoundTrip(Phase4Ctx c)
+	{
+		Console.WriteLine("[T279] SavedWarp (37257 Memory Chip / 34006 Satellite Locator) DB Persistence via charstate");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		CharacterDataBase cdb = c.Cdb;
+		IMap prevMap = p1.CurMap;
+		ushort prevX = p1.CurX;
+		ushort prevY = p1.CurY;
+		try
+		{
+			ClearBag(p1);
+			p1.CurMap = new GenericMap(12000);
+			p1.CurX = 640;
+			p1.CurY = 480;
+			p1.SavedWarpMapId = 0;
+			p1.SavedWarpX = 0;
+			p1.SavedWarpY = 0;
+
+			Assert(p1.Inv.AddItem((ushort)37257, 1) == 1, "T279 Added 37257 x1");
+			byte s37257 = FindSlot(p1, 37257);
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, s37257, 37257, 0), "T279 Used 37257 Memory Chip");
+			Assert(p1.SavedWarpMapId == 12000 && p1.SavedWarpX == 640 && p1.SavedWarpY == 480,
+				"T279 Recorded SavedWarp (12000, 640, 480)");
+
+			Assert(cdb.WritePlayer(cid1, p1), "T279 WritePlayer persisted SavedWarp");
+
+			p1.SavedWarpMapId = 0;
+			p1.SavedWarpX = 0;
+			p1.SavedWarpY = 0;
+			cdb.LoadSavedWarp(cid1, p1);
+			Assert(p1.SavedWarpMapId == 12000 && p1.SavedWarpX == 640 && p1.SavedWarpY == 480,
+				"T279 LoadSavedWarp restored (12000, 640, 480) from MariaDB charstate");
+
+			// Clear and verify deletion from charstate
+			p1.SavedWarpMapId = 0;
+			p1.SavedWarpX = 0;
+			p1.SavedWarpY = 0;
+			Assert(cdb.WritePlayer(cid1, p1), "T279 WritePlayer deleted empty SavedWarp");
+			p1.SavedWarpMapId = 12345;
+			cdb.LoadSavedWarp(cid1, p1);
+			Assert(p1.SavedWarpMapId == 0 && p1.SavedWarpX == 0 && p1.SavedWarpY == 0,
+				"T279 Cleared SavedWarp deleted cleanly from MariaDB charstate");
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+			p1.CurX = prevX;
+			p1.CurY = prevY;
+			p1.SavedWarpMapId = 0;
+			p1.SavedWarpX = 0;
+			p1.SavedWarpY = 0;
+			cdb.SaveSavedWarp(cid1, 0, 0, 0);
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+		}
+		Console.WriteLine("  [PASS] T279_MallBox_SavedWarpMemoryChipDbRoundTrip");
+	}
 }

@@ -298,6 +298,7 @@ namespace DataBase
 				}
 				LoadPlayerRecordPointAndBankGold(dataTable, row0, t);
 				LoadPlayerTimedBuffs(dataTable, row0, t);
+				LoadSavedWarp(charID, t);
 
 				LoadCharacterStats(charID, t, true);
 				LoadCharacterEquipment(charID, t);
@@ -643,6 +644,21 @@ namespace DataBase
 				try
 				{
 					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[TENT] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
+				}
+				catch
+				{
+				}
+			}
+
+			try
+			{
+				SaveSavedWarp(charID, player.SavedWarpMapId, player.SavedWarpX, player.SavedWarpY);
+			}
+			catch (Exception ex)
+			{
+				try
+				{
+					File.AppendAllText(System.ServerLog.LogPath("_writeplayer_debug.log"), string.Concat("[SAVEDWARP] ", DateTime.Now.ToString("HH:mm:ss"), " ", ex, "\r\n"));
 				}
 				catch
 				{
