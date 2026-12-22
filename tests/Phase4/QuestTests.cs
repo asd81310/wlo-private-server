@@ -6219,6 +6219,26 @@ static partial class Phase4Tests
 			miAdvance.Invoke(null, new object[] { p1, sess });
 			Assert(QuestEventEngine.GetPlayerTempVar(cid1) == 20 && sess.MutatedState,
 				"T278 dp=1,d1=8,d2=2 set player temp var to 20 and MutatedState=true");
+
+			// 5. (w0=2, w1=4, w2=14162, op=0) -> !HasPet(14162)
+			for (byte s = 1; s <= 4; s++) p1.RemovePet(s, false);
+			EvSub condNoPet4 = new EvSub { words = new ushort[] { 2, 4, 14162, 0, 0, 0 } };
+			Assert(QuestEventEngine.EvaluateCondition(p1, condNoPet4), "T278 (2,4,14162) true without Loka");
+			Assert(p1.AddPet(loka, false), "T278 Re-added Loka for (2,4) and (2,10)");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condNoPet4), "T278 (2,4,14162) false with Loka");
+
+			// 6. (w0=2, w1=10, w2=14162, op=2, target=39) -> companion level > 39
+			EvSub condPet10Gt39 = new EvSub { words = new ushort[] { 2, 10, 14162, (ushort)((39 << 8) | 2), 0, 0 } };
+			loka.Level = 39;
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condPet10Gt39), "T278 (2,10,14162) Lv.39 > 39 is false");
+			loka.Level = 40;
+			Assert(QuestEventEngine.EvaluateCondition(p1, condPet10Gt39), "T278 (2,10,14162) Lv.40 > 39 is true");
+
+			// 7. (w0=2, w1=22211, w2=0, op=5/6) -> equipment check
+			EvSub condEq22211 = new EvSub { words = new ushort[] { 2, 22211, 0, 5, 0, 0 } };
+			EvSub condNotEq22211 = new EvSub { words = new ushort[] { 2, 22211, 0, 6, 0, 0 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condEq22211) && QuestEventEngine.EvaluateCondition(p1, condNotEq22211),
+				"T278 (2,22211) op=5/6 reflects unequipped state");
 		}
 		finally
 		{

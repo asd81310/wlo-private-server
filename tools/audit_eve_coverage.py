@@ -53,7 +53,7 @@ HANDLED_DP17_D2 = frozenset({1, 2, 3})
 
 # QuestEventEngine.EvaluateCondition whitelists
 W0_1_HANDLED_W1 = frozenset({0, 1, 2, 4, 5, 6, 7, 8, 9, 10})
-W0_2_HANDLED_W1 = frozenset({1, 2, 5, 6, 7, 8, 9, 11})
+W0_2_HANDLED_W1 = frozenset({1, 2, 4, 5, 6, 7, 8, 9, 10, 11})
 
 
 def to_posix_rel(abs_path):
@@ -301,6 +301,8 @@ def is_known_condition(cond, map_id, branch, cond_idx, has_battle, mg_mask):
 
     # 8. Companion / pet conditions (w0 == 2)
     if w0 == 2:
+        if w1 >= 10000 and w2 == 0 and op in (5, 6):
+            return True
         if w1 >= 1000 and w2 == 0 and w3 == 0:
             return True
         return w1 in W0_2_HANDLED_W1
@@ -1209,7 +1211,7 @@ def run_self_test():
     check(shadow_keys == expected_shadows, "Rule 3 mismatch: got %s, expected %s" % (sorted(shadow_keys), sorted(expected_shadows)))
 
     pre_keys = {x["key"] for x in results["pre-event-unhandled"]}
-    expected_pre = {"pre:dp=13", "pre:dp=18", "pre:dp=2:d2=4", "pre:dp=15:d1=1:d2=2"}
+    expected_pre = {"pre:dp=13", "pre:dp=18", "pre:dp=15:d1=1:d2=2"}
     check(pre_keys == expected_pre, "Rule 4 mismatch: got %s, expected %s" % (sorted(pre_keys), sorted(expected_pre)))
 
     # Isolated check of specificity-rescued overlap stats on ev_shadow

@@ -5,11 +5,7 @@
     "unknown-condition": [
       "cond:w0=2:w1=0:op=0",
       "cond:w0=2:w1=0:op=5",
-      "cond:w0=2:w1=0:op=6",
-      "cond:w0=2:w1=10:op=2",
-      "cond:w0=2:w1=22211:op=5",
-      "cond:w0=2:w1=22211:op=6",
-      "cond:w0=2:w1=4:op=0"
+      "cond:w0=2:w1=0:op=6"
     ],
     "unknown-action": [
       "act:dp=10:d1=5",

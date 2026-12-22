@@ -339,11 +339,24 @@ namespace Server
 						int amity = (targetPet != null) ? (int)targetPet.Amity : 0;
 						return CompareOp(amity, op, target);
 					}
+					if (w1 == 4 && w2 >= 10000)
+					{
+						bool notHasPet4 = !p.HasPet(w2);
+						if (op == 0) return notHasPet4;
+						return CompareOp(notHasPet4 ? 1 : 0, op, target);
+					}
 					if (w1 == 8 && w2 > 0)
 					{
 						bool hasPet8 = p.HasPet(w2);
 						if (op == 0) return hasPet8;
 						return CompareOp(hasPet8 ? 1 : 0, op, target);
+					}
+					if (w1 == 10 && w2 >= 10000)
+					{
+						PetData tp = p.GetPetByNpcId(w2);
+						if (tp == null) return false;
+						if (op == 0) return true;
+						return CompareOp((int)tp.Level, op, target);
 					}
 					if (w1 == 11)
 					{
@@ -351,6 +364,11 @@ namespace Server
 						if (ap == null) return false;
 						if (op == 0) return true;
 						return CompareOp((int)ap.Level, op, target);
+					}
+					if (w1 >= 10000 && w2 == 0 && (op == 5 || op == 6))
+					{
+						bool isEq = (p.Eqs != null) && p.Eqs.IsEquipped(w1);
+						return (op == 6) ? !isEq : isEq;
 					}
 					if (w1 >= 1000 && w2 == 0 && w3 == 0)
 					{
