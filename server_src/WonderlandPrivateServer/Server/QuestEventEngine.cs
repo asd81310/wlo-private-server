@@ -1201,16 +1201,16 @@ namespace Server
 					AdvanceSession(p, session);
 					return true;
 				}
+				if (session.IgnoreNextMenuCloseAck && (session.WaitingMenu || session.WaitingDialog))
+				{
+					session.IgnoreNextMenuCloseAck = false;
+					session.UpdatedAt = DateTime.Now;
+					Log(string.Format("OnDialogNext ignored menu-close ACK char={0} map={1} click={2} waitingMenu={3} waitingDialog={4} pendingGroup={5}",
+						p.CharID, session.MapId, session.ClickId, session.WaitingMenu, session.WaitingDialog, session.PendingMenuGroupId));
+					return true;
+				}
 				if (!session.WaitingDialog)
 				{
-					if (session.WaitingMenu && session.IgnoreNextMenuCloseAck)
-					{
-						session.IgnoreNextMenuCloseAck = false;
-						session.UpdatedAt = DateTime.Now;
-						Log(string.Format("OnDialogNext ignored menu-transition ACK char={0} map={1} click={2} pendingGroup={3}",
-							p.CharID, session.MapId, session.ClickId, session.PendingMenuGroupId));
-						return true;
-					}
 					Log(string.Format("OnDialogNext invalid state char={0} waitingMenu={1} -> 20,8", p.CharID, session.WaitingMenu));
 					SafeUnlockDialog(p);
 					return false;
@@ -1488,7 +1488,7 @@ namespace Server
 					nextBranch.Actions.Count));
 
 				AdvanceSession(p, session);
-				if (session.WaitingMenu && !session.WaitingDialog)
+				if (session.WaitingMenu || session.WaitingDialog)
 				{
 					session.IgnoreNextMenuCloseAck = true;
 				}
@@ -1614,6 +1614,7 @@ namespace Server
 				session.WaitingMiniGame = false;
 				session.WaitingDialog = false;
 				session.WaitingMenu = false;
+				session.IgnoreNextMenuCloseAck = false;
 				session.MiniGameResult = (int)result;
 				session.ShowedInteraction = false;
 				session.MutatedState = false;
@@ -1649,6 +1650,10 @@ namespace Server
 					resultBranch.Actions.Count));
 
 				AdvanceSession(p, session);
+				if (!session.WaitingLockAck && (session.WaitingMenu || session.WaitingDialog))
+				{
+					session.IgnoreNextMenuCloseAck = true;
+				}
 			}
 			catch (Exception ex)
 			{

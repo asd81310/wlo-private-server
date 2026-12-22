@@ -3112,9 +3112,18 @@ namespace Server
 				}
 			}
 
+			int maxDec = (int)vals[petSrcIdx] - petMinBase;
+			int maxInc = 30000 - (int)vals[petDstIdx];
+			int delta = (iid == 34137) ? 5 : 1;
+			if (delta > maxDec) delta = maxDec;
+			if (delta > maxInc) delta = maxInc;
+			if (delta <= 0)
+			{
+				return true;
+			}
 			if (r.Inv.RemoveItem(slot, 1, true) == null) { return true; }
-			vals[petSrcIdx]--;
-			vals[petDstIdx]++;
+			vals[petSrcIdx] = (ushort)(vals[petSrcIdx] - delta);
+			vals[petDstIdx] = (ushort)(vals[petDstIdx] + delta);
 			pet.Str = vals[0];
 			pet.Con = vals[1];
 			pet.Int = vals[2];
@@ -3126,8 +3135,8 @@ namespace Server
 			if (r.MountedPetSlot == pet.Slot) r.RecalcMountedSaddleBonuses(true);
 			r.SendPetAllStats(pet);
 			r.SavePetsNow();
-			SendChatNotice(r, string.Format("[洗點] 使用 {0}，{1} 的 {2} -1、{3} +1！",
-				ResolveItemName(iid), pet.Name, statNames[petSrcIdx], statNames[petDstIdx]));
+			SendChatNotice(r, string.Format("[洗點] 使用 {0}，{1} 的 {2} -{4}、{3} +{4}！",
+				ResolveItemName(iid), pet.Name, statNames[petSrcIdx], statNames[petDstIdx], delta));
 			if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 			return true;
 		}
@@ -3193,7 +3202,14 @@ namespace Server
 					}
 					return true;
 				}
+				if (targetPet.SnackCount >= PetData.MaxCompanionSnackCount)
+				{
+					SendChatNotice(r, string.Format("[道具] {0} 已達專屬強化道具食用上限（{1}/{1}），無法再使用 {2}！",
+						targetPet.Name, PetData.MaxCompanionSnackCount, ResolveItemName(iid)));
+					return true;
+				}
 				if (r.Inv.RemoveItem(slot, 1, true) == null) { return true; }
+				targetPet.SnackCount++;
 				targetPet.Amity = (byte)Math.Min(100, (int)targetPet.Amity + 5);
 				string mainStatName;
 				if (targetPet.Int > targetPet.Str)
@@ -3212,8 +3228,8 @@ namespace Server
 				if (r.MountedPetSlot == targetPet.Slot) r.RecalcMountedSaddleBonuses(true);
 				r.SendPetAllStats(targetPet);
 				r.SavePetsNow();
-				SendChatNotice(r, string.Format("[道具] 餵食 {0}，{1} 好感度 +5（目前 {2}）且 {3} 永久 +1！",
-					ResolveItemName(iid), targetPet.Name, targetPet.Amity, mainStatName));
+				SendChatNotice(r, string.Format("[道具] 餵食 {0}，{1} 好感度 +5（目前 {2}）且 {3} 永久 +1（已食用 {4}/{5}）！",
+					ResolveItemName(iid), targetPet.Name, targetPet.Amity, mainStatName, targetPet.SnackCount, PetData.MaxCompanionSnackCount));
 				if (Player.OnPlayerDirty != null && r.CharID > 0) Player.OnPlayerDirty(r.CharID, r);
 				return true;
 			}

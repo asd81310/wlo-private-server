@@ -51,7 +51,7 @@ namespace DataBase
 							seenSlots[pet.Slot] = true;
 
 							ExecuteNonQueryInTx(conn, tx,
-								"INSERT INTO charpets (charID, slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips, potential, skillPoints, reborn, job, skills) VALUES(@cid,@slot,@nid,@nm,@lv,@exp,@hp,@sp,@str,@con,@int,@wis,@agi,@elem,@am,@act,@eq,@pot,@sp2,@reb,@job,@sk);",
+								"INSERT INTO charpets (charID, slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, isActive, equips, potential, skillPoints, reborn, job, skills, snackCount) VALUES(@cid,@slot,@nid,@nm,@lv,@exp,@hp,@sp,@str,@con,@int,@wis,@agi,@elem,@am,@act,@eq,@pot,@sp2,@reb,@job,@sk,@snc);",
 								new DbParam("@cid", charID),
 								new DbParam("@slot", pet.Slot),
 								new DbParam("@nid", pet.NpcID),
@@ -73,7 +73,8 @@ namespace DataBase
 								new DbParam("@sp2", pet.SkillPoints),
 								new DbParam("@reb", pet.Reborn ? 1 : 0),
 								new DbParam("@job", pet.Job),
-								new DbParam("@sk", pet.SerializeSkills() ?? ""));
+								new DbParam("@sk", pet.SerializeSkills() ?? ""),
+								new DbParam("@snc", pet.SnackCount));
 						}
 					}
 				});
@@ -192,6 +193,12 @@ namespace DataBase
 							if (TryGetColumnString(pdt, row, "skills", out skStr))
 							{
 								pet.DeserializeSkills(skStr);
+							}
+
+							ushort snackVal;
+							if (TryGetUShort(pdt, row, "snackCount", out snackVal))
+							{
+								pet.SnackCount = snackVal;
 							}
 
 							seenSlots[slot] = true;

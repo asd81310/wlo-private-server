@@ -358,6 +358,24 @@ static partial class Phase4Tests
 			Assert(uSame == 1 && pet2.Str == 42 && CountItem(p1, 34514) == 1,
 				"228b AC 23,85 rejected identical minusStat==plusStat without consuming 34514");
 
+			// 34137 遺忘寵卷: 5 pts per use, clamped to available points above Potential floor (minBase=2)
+			pet2.Agi = 12;
+			pet2.Str = 42;
+			Assert(p1.Inv.AddItem((ushort)34137, 2) == 2, "228b Added 2x 34137");
+			byte s34137 = FindSlot(p1, 34137);
+			DrainOutgoingPackets(p1);
+			DispatchAC23(ac23, p1, new byte[] { 23, 85, s34137, 1, pet2.Slot, 5, 1 });
+			int u34137a = CountUnlock23_15(DrainOutgoingPackets(p1));
+			Assert(u34137a == 1 && pet2.Agi == 7 && pet2.Str == 47 && CountItem(p1, 34137) == 1,
+				"228b AC 23,85 34137 moved 5 pts AGI(12->7) to STR(42->47)");
+
+			pet2.Agi = 4; // only 2 pts above floor (2)
+			DrainOutgoingPackets(p1);
+			DispatchAC23(ac23, p1, new byte[] { 23, 85, s34137, 1, pet2.Slot, 5, 1 });
+			int u34137b = CountUnlock23_15(DrainOutgoingPackets(p1));
+			Assert(u34137b == 1 && pet2.Agi == 2 && pet2.Str == 49 && CountItem(p1, 34137) == 0,
+				"228b AC 23,85 34137 clamped to 2 pts AGI(4->2) to STR(47->49) at Potential floor");
+
 			p1.DismountPet(false);
 		}
 

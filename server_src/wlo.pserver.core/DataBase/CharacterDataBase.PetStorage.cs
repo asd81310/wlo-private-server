@@ -22,12 +22,17 @@ namespace DataBase
 				try
 				{
 					string sql = (ServType == DataBaseTypes.MySQl)
-						? "CREATE TABLE IF NOT EXISTS charpetstorage (charID INT NOT NULL, slot TINYINT UNSIGNED NOT NULL, npcID INT UNSIGNED NOT NULL, name VARCHAR(32) NOT NULL DEFAULT '', level TINYINT UNSIGNED NOT NULL DEFAULT 1, totalExp BIGINT NOT NULL DEFAULT 0, curHP INT NOT NULL DEFAULT 100, curSP INT NOT NULL DEFAULT 50, str SMALLINT UNSIGNED NOT NULL DEFAULT 1, con SMALLINT UNSIGNED NOT NULL DEFAULT 1, intel SMALLINT UNSIGNED NOT NULL DEFAULT 1, wis SMALLINT UNSIGNED NOT NULL DEFAULT 1, agi SMALLINT UNSIGNED NOT NULL DEFAULT 1, element TINYINT UNSIGNED NOT NULL DEFAULT 0, amity TINYINT UNSIGNED NOT NULL DEFAULT 60, equips VARCHAR(512) NOT NULL DEFAULT '', potential TINYINT UNSIGNED NOT NULL DEFAULT 0, skillPoints SMALLINT UNSIGNED NOT NULL DEFAULT 0, reborn TINYINT UNSIGNED NOT NULL DEFAULT 0, job TINYINT UNSIGNED NOT NULL DEFAULT 0, skills VARCHAR(128) NOT NULL DEFAULT '', PRIMARY KEY (charID, slot)) ENGINE=InnoDB DEFAULT CHARSET=utf8;"
-						: "CREATE TABLE IF NOT EXISTS charpetstorage (charID INTEGER NOT NULL, slot INTEGER NOT NULL, npcID INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', level INTEGER NOT NULL DEFAULT 1, totalExp INTEGER NOT NULL DEFAULT 0, curHP INTEGER NOT NULL DEFAULT 100, curSP INTEGER NOT NULL DEFAULT 50, str INTEGER NOT NULL DEFAULT 1, con INTEGER NOT NULL DEFAULT 1, intel INTEGER NOT NULL DEFAULT 1, wis INTEGER NOT NULL DEFAULT 1, agi INTEGER NOT NULL DEFAULT 1, element INTEGER NOT NULL DEFAULT 0, amity INTEGER NOT NULL DEFAULT 60, equips TEXT NOT NULL DEFAULT '', potential INTEGER NOT NULL DEFAULT 0, skillPoints INTEGER NOT NULL DEFAULT 0, reborn INTEGER NOT NULL DEFAULT 0, job INTEGER NOT NULL DEFAULT 0, skills TEXT NOT NULL DEFAULT '', PRIMARY KEY (charID, slot));";
+						? "CREATE TABLE IF NOT EXISTS charpetstorage (charID INT NOT NULL, slot TINYINT UNSIGNED NOT NULL, npcID INT UNSIGNED NOT NULL, name VARCHAR(32) NOT NULL DEFAULT '', level TINYINT UNSIGNED NOT NULL DEFAULT 1, totalExp BIGINT NOT NULL DEFAULT 0, curHP INT NOT NULL DEFAULT 100, curSP INT NOT NULL DEFAULT 50, str SMALLINT UNSIGNED NOT NULL DEFAULT 1, con SMALLINT UNSIGNED NOT NULL DEFAULT 1, intel SMALLINT UNSIGNED NOT NULL DEFAULT 1, wis SMALLINT UNSIGNED NOT NULL DEFAULT 1, agi SMALLINT UNSIGNED NOT NULL DEFAULT 1, element TINYINT UNSIGNED NOT NULL DEFAULT 0, amity TINYINT UNSIGNED NOT NULL DEFAULT 60, equips VARCHAR(512) NOT NULL DEFAULT '', potential TINYINT UNSIGNED NOT NULL DEFAULT 0, skillPoints SMALLINT UNSIGNED NOT NULL DEFAULT 0, reborn TINYINT UNSIGNED NOT NULL DEFAULT 0, job TINYINT UNSIGNED NOT NULL DEFAULT 0, skills VARCHAR(128) NOT NULL DEFAULT '', snackCount SMALLINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (charID, slot)) ENGINE=InnoDB DEFAULT CHARSET=utf8;"
+						: "CREATE TABLE IF NOT EXISTS charpetstorage (charID INTEGER NOT NULL, slot INTEGER NOT NULL, npcID INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', level INTEGER NOT NULL DEFAULT 1, totalExp INTEGER NOT NULL DEFAULT 0, curHP INTEGER NOT NULL DEFAULT 100, curSP INTEGER NOT NULL DEFAULT 50, str INTEGER NOT NULL DEFAULT 1, con INTEGER NOT NULL DEFAULT 1, intel INTEGER NOT NULL DEFAULT 1, wis INTEGER NOT NULL DEFAULT 1, agi INTEGER NOT NULL DEFAULT 1, element INTEGER NOT NULL DEFAULT 0, amity INTEGER NOT NULL DEFAULT 60, equips TEXT NOT NULL DEFAULT '', potential INTEGER NOT NULL DEFAULT 0, skillPoints INTEGER NOT NULL DEFAULT 0, reborn INTEGER NOT NULL DEFAULT 0, job INTEGER NOT NULL DEFAULT 0, skills TEXT NOT NULL DEFAULT '', snackCount INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (charID, slot));";
 					ExecuteNonQuery(sql);
 					if (ServType == DataBaseTypes.MySQl)
 					{
 						SchemaMigrator.RunStep(this, true, "019_charpetstorage_equips_varchar512");
+					}
+					DataTable existing = GetDataTable("SELECT * FROM charpetstorage LIMIT 1");
+					if (existing != null && !existing.Columns.Contains("snackCount"))
+					{
+						SchemaMigrator.RunStep(this, ServType == DataBaseTypes.MySQl, "023_charpetstorage_snack_count");
 					}
 					_petStorageSchemaReady = true;
 				}
@@ -55,7 +60,7 @@ namespace DataBase
 							if (pet == null || pet.NpcID == 0) continue;
 							byte storageSlot = (byte)(i + 1);
 							ExecuteNonQueryInTx(conn, tx,
-								"INSERT INTO charpetstorage (charID, slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, equips, potential, skillPoints, reborn, job, skills) VALUES(@cid,@slot,@nid,@nm,@lv,@exp,@hp,@sp,@str,@con,@int,@wis,@agi,@elem,@am,@eq,@pot,@sp2,@reb,@job,@sk);",
+								"INSERT INTO charpetstorage (charID, slot, npcID, name, level, totalExp, curHP, curSP, str, con, intel, wis, agi, element, amity, equips, potential, skillPoints, reborn, job, skills, snackCount) VALUES(@cid,@slot,@nid,@nm,@lv,@exp,@hp,@sp,@str,@con,@int,@wis,@agi,@elem,@am,@eq,@pot,@sp2,@reb,@job,@sk,@snc);",
 								new DbParam("@cid", charID),
 								new DbParam("@slot", storageSlot),
 								new DbParam("@nid", pet.NpcID),
@@ -76,7 +81,8 @@ namespace DataBase
 								new DbParam("@sp2", pet.SkillPoints),
 								new DbParam("@reb", pet.Reborn ? 1 : 0),
 								new DbParam("@job", pet.Job),
-								new DbParam("@sk", pet.SerializeSkills() ?? ""));
+								new DbParam("@sk", pet.SerializeSkills() ?? ""),
+								new DbParam("@snc", pet.SnackCount));
 						}
 					}
 				});
@@ -190,6 +196,12 @@ namespace DataBase
 							if (TryGetColumnString(pdt, row, "skills", out skStr))
 							{
 								pet.DeserializeSkills(skStr);
+							}
+
+							ushort snackVal;
+							if (TryGetUShort(pdt, row, "snackCount", out snackVal))
+							{
+								pet.SnackCount = snackVal;
 							}
 
 							result[slot - 1] = pet;

@@ -132,7 +132,7 @@ class TestPhase3D
 		Assert(QuestEventEngine.OnDialogNext(pQ), "Dialog #1");
 		Assert(QuestEventEngine.OnDialogNext(pQ), "Dialog #2 -> menu");
 		Assert(QuestEventEngine.OnMenuChoice(pQ, 30), "Accept quest -> entered SUB#5");
-		for (int s = 0; s < 8; s++)
+		for (int s = 0; s < 9; s++)
 		{
 			Assert(QuestEventEngine.OnDialogNext(pQ), "SUB#5 dialog next #" + (s + 1));
 		}

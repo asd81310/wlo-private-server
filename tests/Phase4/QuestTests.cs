@@ -237,6 +237,7 @@ static partial class Phase4Tests
 			}
 			Assert(gotPlayerMenu18, "Emitted AC 20,1 actionType=6 targetKind=7 groupId=1 for dp=1,d1=4 menu");
 			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "Selected choice 30 (fight robber)");
+			Assert(QuestEventEngine.OnDialogNext(p1), "Menu-close AC 20,6 absorbed");
 			Assert(QuestEventEngine.OnDialogNext(p1), "Advanced choice dialog #1");
 			Assert(QuestEventEngine.OnDialogNext(p1), "Advanced choice dialog #2 -> triggered dp=4 battle");
 			Assert(BattleManager.IsInBattle(cid1), "Xiao Lan robber battle started!");
@@ -336,6 +337,7 @@ static partial class Phase4Tests
 			Assert(QuestEventEngine.OnDialogNext(p1), "Xiao Lan Star test EventLock AC 20,7 ACK");
 			for (int d = 0; d < 4; d++) Assert(QuestEventEngine.OnDialogNext(p1), "Xiao Lan pre-menu dialog #" + (d + 1));
 			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "Selected fight robber (choice=30)");
+			Assert(QuestEventEngine.OnDialogNext(p1), "Menu-close AC 20,6 absorbed");
 			Assert(QuestEventEngine.OnDialogNext(p1), "Choice dialog #1");
 			Assert(QuestEventEngine.OnDialogNext(p1), "Choice dialog #2 -> battle");
 			Assert(BattleManager.IsInBattle(cid1), "Xiao Lan battle started for Star test");
@@ -2570,7 +2572,8 @@ static partial class Phase4Tests
 			List<byte[]> winPkts = DrainOutgoingPackets(p1);
 			Assert(winPkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }),
 				"193d SUB#16 chained forward to SUB#21 success dialog");
-			// Finish SUB#21 dialog -> grants 山椒(30028), clears 12042, sets 12043=1 and 12018=2
+			// Absorb menu-close AC 20,6, then finish SUB#21 dialog -> grants 山椒(30028), clears 12042, sets 12043=1 and 12018=2
+			Assert(QuestEventEngine.OnDialogNext(p1), "193d Automatic client AC 20,6 after Q2 choice absorbed cleanly");
 			QuestEventEngine.OnDialogNext(p1);
 			Assert(p1.Inv.ContainsItem(30028), "193d SUB#21 granted 山椒 (30028)");
 			Assert(p1.GetQuestFlag(12018) == 2 && p1.GetQuestFlag(12043) == 1 && p1.GetQuestFlag(12042) == 0,
@@ -4205,8 +4208,8 @@ static partial class Phase4Tests
 			bool hiGotUnlock = hiChoicePkts.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
 			Assert(hiGotDialog && !hiGotUnlock, "T257b Lv.58 routed to sibling ev=61 accept dialog (no premature 20,8)");
 
-			// Advance dialog to run dp=5 (set flag 13208=1)
-			for (int step = 0; step < 3; step++) QuestEventEngine.OnDialogNext(p1);
+			// Advance menu-close ACK + dialog to run dp=5 (set flag 13208=1)
+			for (int step = 0; step < 4; step++) QuestEventEngine.OnDialogNext(p1);
 			Assert(p1.GetQuestFlag(13208) == 1, "T257b Lv.58 set quest flag 13208=1 after advancing dialog");
 
 			// 257c. Verify Pitfall #4 preserved: w0=1, w1=3, op=5, target=0 still evaluates as prop-state, not level
@@ -5189,6 +5192,559 @@ static partial class Phase4Tests
 			mapsDict.Remove(synMapId);
 			p1.SetQuestFlag(13098, orig13098);
 			p1.SetQuestFlag(13099, orig13099);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T269_Quest_AC20Recv9DispatchesMenuChoice(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 269] AC20.ProcessPkt Recv9 end-to-end dispatches menu choice (map=12054 click=1 shop)");
+
+		Game.IMap prevMap = p1.CurMap;
+		Wonderland_Private_Server.ActionCodes.AC20 ac20 = new Wonderland_Private_Server.ActionCodes.AC20();
+		FieldInfo fiLastClick = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetField("_lastNpcClick", BindingFlags.NonPublic | BindingFlags.Static);
+		Func<byte[], RecievePacket> makePktAfterAc = delegate(byte[] raw)
+		{
+			RecievePacket rp = new RecievePacket(raw);
+			rp.Unpack8();
+			return rp;
+		};
+		Action clearClickCooldown = delegate()
+		{
+			if (fiLastClick != null)
+			{
+				System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> dict =
+					fiLastClick.GetValue(null) as System.Collections.Concurrent.ConcurrentDictionary<string, DateTime>;
+				if (dict != null)
+				{
+					DateTime removed;
+					dict.TryRemove(cid1 + ":12054:1", out removed);
+				}
+			}
+		};
+
+		try
+		{
+			p1.CurMap = new GenericMap(12054);
+
+			// Cycle 1: choice 30 (Buy)
+			QuestEventEngine.ClearPlayerState(cid1);
+			clearClickCooldown();
+			DrainOutgoingPackets(p1);
+
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 4, 0, 20, 1, 1, 0 }));
+			List<byte[]> out1 = DrainOutgoingPackets(p1);
+			bool gotLock1 = out1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 7; });
+			Assert(gotLock1, "T269 Cycle 1: AC 20,1 click=1 emitted AC 20,7 lock");
+
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 6 }));
+			List<byte[]> out2 = DrainOutgoingPackets(p1);
+			bool gotMenu1 = out2.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			bool wDlg1, wMenu1;
+			int actIdx1;
+			Assert(gotMenu1 && QuestEventEngine.GetSessionState(cid1, out wDlg1, out wMenu1, out actIdx1) && wMenu1,
+				"T269 Cycle 1: AC 20,6 emitted AC 20,1 menu and set WaitingMenu=true");
+
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 20, 9, 30 }));
+			List<byte[]> out3 = DrainOutgoingPackets(p1);
+			bool gotBuyShop = out3.Exists(delegate(byte[] b) { return b.Length >= 11 && b[4] == 20 && b[5] == 1 && b[10] == 6; });
+			Assert(gotBuyShop, "T269 Cycle 1: AC 20,9 choice=30 dispatched through Recv9 and emitted AC 20,1 MODE=6 (buy shop), got " + out3.Count + " pkts");
+			Assert(!QuestEventEngine.HasActiveSession(cid1), "T269 Cycle 1: buy store group cleared active session");
+
+			// Cycle 2: choice 31 (Sell)
+			QuestEventEngine.ClearPlayerState(cid1);
+			clearClickCooldown();
+			DrainOutgoingPackets(p1);
+
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 4, 0, 20, 1, 1, 0 }));
+			DrainOutgoingPackets(p1);
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 6 }));
+			DrainOutgoingPackets(p1);
+
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 20, 9, 31 }));
+			List<byte[]> out4 = DrainOutgoingPackets(p1);
+			bool gotSellShop = out4.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 27 && (b[5] == 3 || b[5] == 4); });
+			Assert(gotSellShop, "T269 Cycle 2: AC 20,9 choice=31 dispatched through Recv9 and emitted AC 27,3/4 (sell shop), got " + out4.Count + " pkts");
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+			QuestEventEngine.ClearPlayerState(cid1);
+			clearClickCooldown();
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T270_Quest_PostInteractionNonInteractiveChainBranch(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 270] Post-interaction non-interactive ChainBranch (map=11156 lever->chest & negative guard)");
+
+		Game.IMap prevMap = p1.CurMap;
+		int orig10038 = p1.GetQuestFlag(10038);
+		int orig10039 = p1.GetQuestFlag(10039);
+		int origSynFlag = p1.GetQuestFlag(59990);
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		const ushort synMapId = 65532;
+
+		try
+		{
+			// Part 1: Real map=11156 click=2 (地下密室 lever): SUB#1 plays cutscene dp=8 & sets 10038=4 -> must chain to SUB#3 PropVis click=1 show=True
+			p1.CurMap = new GenericMap(11156);
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.SetQuestFlag(10038, 2);
+			p1.SetQuestFlag(10039, 0);
+			DrainOutgoingPackets(p1);
+
+			EvNpc lever = EveEventLoader.GetNpc(11156, 2);
+			Assert(lever != null, "T270 Loaded map=11156 click=2 lever");
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 11156, 2, lever), "T270 Started lever interaction");
+
+			// First pass emits PropState click=2 state=1 and AC 20,7 lock before cutscene
+			List<byte[]> lockOut = DrainOutgoingPackets(p1);
+			bool gotLock = lockOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 7; });
+			Assert(gotLock, "T270 Sent AC 20,7 lock before cutscene");
+
+			// ACK lock -> sends cutscene (AC 20,1)
+			Assert(QuestEventEngine.OnDialogNext(p1), "T270 ACK lock");
+			List<byte[]> styOut = DrainOutgoingPackets(p1);
+			bool gotCutscene = styOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			Assert(gotCutscene, "T270 Sent AC 20,1 cutscene");
+
+			// ACK cutscene -> sets 10038=4 AND chains to SUB#3 emitting AC 22,11 (show click=1 chest)
+			Assert(QuestEventEngine.OnDialogNext(p1), "T270 ACK cutscene");
+			List<byte[]> endOut = DrainOutgoingPackets(p1);
+			bool gotShowChest = endOut.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 22 && b[5] == 11 && BitConverter.ToUInt16(b, 6) == 1; });
+			bool gotUnlock = endOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(p1.GetQuestFlag(10038) == 4 && gotShowChest && gotUnlock,
+				"T270 Chained SUB#1->SUB#3 after cutscene: flag 10038=4, emitted AC 22,11 show click=1 (gotShow=" + gotShowChest + ", gotUnlock=" + gotUnlock + ")");
+
+			// Part 2: Negative guard - interactive follow-up branch must NOT auto-chain after ShowedInteraction
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.SetQuestFlag(59990, 1);
+			EvMap synMap = new EvMap();
+			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 0 };
+			EvSub sub1 = new EvSub { subIndex = 1, words = new ushort[6] { 59990, 1, 1, 261, 0, 256 } };
+			sub1.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 8, d1 = 1, d2 = 0, d3 = 0, d4 = 41216, dw1 = 58 });
+			sub1.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 5, d1 = 59990, d2 = 1, d3 = 1, d4 = 256 });
+			EvSub sub2 = new EvSub { subIndex = 2, words = new ushort[6] { 59990, 1, 1, 517, 0, 256 } };
+			sub2.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 8, d1 = 1, d2 = 0, d3 = 0, d4 = 41216, dw1 = 59 });
+			synEv.subs.Add(sub1);
+			synEv.subs.Add(sub2);
+			synMap.events[1] = synEv;
+			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 9999 };
+			synNpc.ev.Add(1);
+			mapsDict[synMapId] = synMap;
+			p1.CurMap = new GenericMap(synMapId);
+
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, synMapId, 1, synNpc), "T270 NegGuard started");
+			DrainOutgoingPackets(p1); // lock
+			Assert(QuestEventEngine.OnDialogNext(p1), "T270 NegGuard ACK lock");
+			List<byte[]> dlg1 = DrainOutgoingPackets(p1);
+			Assert(dlg1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; }), "T270 NegGuard sent first dialog");
+
+			Assert(QuestEventEngine.OnDialogNext(p1), "T270 NegGuard ACK first dialog");
+			List<byte[]> after1 = DrainOutgoingPackets(p1);
+			bool gotSecondDlg = after1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			bool gotEndUnlock = after1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(p1.GetQuestFlag(59990) == 2 && !gotSecondDlg && gotEndUnlock,
+				"T270 NegGuard blocked auto-chain into interactive follow-up branch (gotDlg2=" + gotSecondDlg + ", gotUnlock=" + gotEndUnlock + ")");
+		}
+		finally
+		{
+			mapsDict.Remove(synMapId);
+			p1.CurMap = prevMap;
+			p1.SetQuestFlag(10038, orig10038);
+			p1.SetQuestFlag(10039, orig10039);
+			p1.SetQuestFlag(59990, origSynFlag);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T271_Quest_PasswordLockMiniGameDp9D13ToClient15(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 271] map=11186 dp=9 d1=13 -> client AC 57,1,15 (TSport_MemoryGame) & win result branch SUB#13");
+
+		Game.IMap prevMap = p1.CurMap;
+		int orig20038 = p1.GetQuestFlag(20038);
+		int orig20039 = p1.GetQuestFlag(20039);
+		int orig34148 = 0;
+		for (byte s = 1; s <= 50; s++)
+		{
+			Game.Code.InvItem it = p1.Inv[s];
+			if (it != null && it.ItemID == 34148) orig34148 += it.Ammt;
+		}
+		Wonderland_Private_Server.ActionCodes.AC57 ac57 = new Wonderland_Private_Server.ActionCodes.AC57();
+		MethodInfo miClearMg = typeof(Wonderland_Private_Server.ActionCodes.AC57).GetMethod("ClearActiveMiniGame", BindingFlags.NonPublic | BindingFlags.Static);
+
+		try
+		{
+			p1.CurMap = new GenericMap(11186);
+			QuestEventEngine.ClearPlayerState(cid1);
+			if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			p1.SetQuestFlag(20038, 0);
+			p1.SetQuestFlag(20039, 0);
+			DrainOutgoingPackets(p1);
+
+			EvNpc chest = EveEventLoader.GetNpc(11186, 1);
+			Assert(chest != null, "T271 Loaded map=11186 click=1 chest");
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 11186, 1, chest), "T271 Started chest interaction");
+			DrainOutgoingPackets(p1); // lock
+			Assert(QuestEventEngine.OnDialogNext(p1), "T271 ACK lock -> menu");
+			bool wDlg, wMenu;
+			int actIdx;
+			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wMenu,
+				"T271 WaitingMenu=true after lock ACK");
+			DrainOutgoingPackets(p1);
+
+			// Choose 30 ("要。") -> must send AC 57,1,15 (NOT 13) and keep session waiting minigame
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T271 Chose option 30");
+			List<byte[]> mgOut = DrainOutgoingPackets(p1);
+			bool gotCase15 = mgOut.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 57 && b[5] == 1 && b[6] == 15; });
+			bool gotCase13 = mgOut.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 57 && b[5] == 1 && b[6] == 13; });
+			Assert(gotCase15 && !gotCase13 && QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T271 Sent AC 57,1,15 (TSport_MemoryGame) instead of 13 and set WaitingMiniGame=true (got15=" + gotCase15 + ", got13=" + gotCase13 + ")");
+
+			// Dispatch C->S AC 57,1,1 (win!) -> closes minigame (57,2) and runs SUB#13 (item 34148, flag 20039=1, PropState click=1 state=1)
+			RecievePacket winPkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 57, 1, 1 });
+			winPkt.Unpack8();
+			ac57.ProcessPkt(p1, winPkt);
+			List<byte[]> resOut = DrainOutgoingPackets(p1);
+			bool gotClose57 = resOut.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 57 && b[5] == 2; });
+			bool gotOpenChest = resOut.Exists(delegate(byte[] b) { return b.Length >= 9 && b[4] == 22 && b[5] == 1 && BitConverter.ToUInt16(b, 6) == 1 && b[8] == 1; });
+			int after34148 = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				Game.Code.InvItem it = p1.Inv[s];
+				if (it != null && it.ItemID == 34148) after34148 += it.Ammt;
+			}
+			Assert(gotClose57 && gotOpenChest && p1.GetQuestFlag(20039) == 1 && after34148 == orig34148 + 1,
+				"T271 Win routed to SUB#13: closed 57,2=" + gotClose57 + ", chest state=1=" + gotOpenChest + ", 20039=" + p1.GetQuestFlag(20039) + ", 34148 delta=" + (after34148 - orig34148));
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+			p1.SetQuestFlag(20038, orig20038);
+			p1.SetQuestFlag(20039, orig20039);
+			QuestEventEngine.ClearPlayerState(cid1);
+			if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T272_Quest_BlindSpotFixes_PropStateChainAndDp9D10D14(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 272] Blind-spot fixes: dp=9 d1=10->13, d1=14->2 & PropState MutatedState ChainBranch");
+
+		Game.IMap prevMap = p1.CurMap;
+		int orig21032 = p1.GetQuestFlag(21032);
+		int orig12081 = p1.GetQuestFlag(12081);
+		int orig12112 = p1.GetQuestFlag(12112);
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		const ushort synMapId = 65531;
+		Wonderland_Private_Server.ActionCodes.AC57 ac57 = new Wonderland_Private_Server.ActionCodes.AC57();
+		MethodInfo miClearMg = typeof(Wonderland_Private_Server.ActionCodes.AC57).GetMethod("ClearActiveMiniGame", BindingFlags.NonPublic | BindingFlags.Static);
+
+		try
+		{
+			// 1. dp=9 d1=10 -> client AC 57,1,13 (TLuckey) on real map=12450 ev=24 (SUB#3: 21032 == 4)
+			p1.CurMap = new GenericMap(12450);
+			QuestEventEngine.ClearPlayerState(cid1);
+			if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			p1.SetQuestFlag(21032, 4);
+			DrainOutgoingPackets(p1);
+
+			EvNpc npc12450 = new EvNpc { clickId = 24, npcId = 10000 };
+			npc12450.ev.Add(24);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12450, 24, npc12450), "T272 Started map=12450 ev=24");
+			DrainOutgoingPackets(p1); // lock
+			Assert(QuestEventEngine.OnDialogNext(p1), "T272 map=12450 ACK lock -> dialog 45223");
+			DrainOutgoingPackets(p1); // dialog 45223
+			Assert(QuestEventEngine.OnDialogNext(p1), "T272 map=12450 ACK dialog -> minigame");
+			List<byte[]> out10 = DrainOutgoingPackets(p1);
+			bool gotCase13 = out10.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 57 && b[5] == 1 && b[6] == 13; });
+			Assert(gotCase13 && QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T272 dp=9 d1=10 redirected to AC 57,1,13 (TLuckey) and WaitingMiniGame=true");
+
+			RecievePacket win10 = new RecievePacket(new byte[] { 244, 68, 3, 0, 57, 1, 1 });
+			win10.Unpack8();
+			ac57.ProcessPkt(p1, win10);
+			Assert(p1.GetQuestFlag(21032) == 5, "T272 dp=9 d1=10 win routed to SUB#5 (21032=5, got " + p1.GetQuestFlag(21032) + ")");
+
+			// 2. dp=9 d1=14 -> client AC 57,1,2 (TSport_scotd) on real map=12120 ev=7 (SUB#5: 12081 == 1)
+			p1.CurMap = new GenericMap(12120);
+			QuestEventEngine.ClearPlayerState(cid1);
+			if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			p1.SetQuestFlag(12081, 1);
+			p1.SetQuestFlag(12112, 0);
+			p1.SetQuestFlag(12113, 0);
+			DrainOutgoingPackets(p1);
+
+			EvNpc npc12120 = new EvNpc { clickId = 7, npcId = 14482 };
+			npc12120.ev.Add(7);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12120, 7, npc12120), "T272 Started map=12120 ev=7");
+			// Advance through dialogs/lock until minigame packet arrives
+			bool gotCase2 = false;
+			for (int step = 0; step < 20; step++)
+			{
+				List<byte[]> buf = DrainOutgoingPackets(p1);
+				if (buf.Exists(delegate(byte[] b) { return b.Length >= 7 && b[4] == 57 && b[5] == 1 && b[6] == 2; }))
+				{
+					gotCase2 = true;
+					break;
+				}
+				if (!QuestEventEngine.OnDialogNext(p1)) break;
+			}
+			Assert(gotCase2 && QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T272 dp=9 d1=14 redirected to AC 57,1,2 (TSport_scotd) and WaitingMiniGame=true");
+
+			RecievePacket win14 = new RecievePacket(new byte[] { 244, 68, 3, 0, 57, 1, 1 });
+			win14.Unpack8();
+			ac57.ProcessPkt(p1, win14);
+			for (int step = 0; step < 15 && p1.GetQuestFlag(12113) == 0; step++)
+			{
+				if (!QuestEventEngine.OnDialogNext(p1)) break;
+			}
+			Assert(p1.GetQuestFlag(12113) == 1 && p1.GetQuestFlag(12112) == 0,
+				"T272 dp=9 d1=14 win routed to SUB#13 and chained SUB#20 reward (12113=" + p1.GetQuestFlag(12113) + ", 12112=" + p1.GetQuestFlag(12112) + ")");
+
+			// 3. PropState-only mutation sets MutatedState=true and triggers ChainBranch
+			QuestEventEngine.ClearPlayerState(cid1);
+			EvMap synMap = new EvMap();
+			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 0 };
+			EvSub sub1 = new EvSub { subIndex = 1, words = new ushort[6] { 1, 3, 0, 5, 0, 256 } };
+			sub1.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 5, d3 = 1, d4 = 256 });
+			EvSub sub2 = new EvSub { subIndex = 2, words = new ushort[6] { 1, 3, 0, 261, 0, 256 } };
+			sub2.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 2, d2 = 3, d3 = 1, d4 = 65280, dw1 = 255 });
+			synEv.subs.Add(sub1);
+			synEv.subs.Add(sub2);
+			synMap.events[1] = synEv;
+			EvNpc synNpc = new EvNpc { clickId = 1, npcId = 19014 };
+			synNpc.ev.Add(1);
+			mapsDict[synMapId] = synMap;
+			p1.CurMap = new GenericMap(synMapId);
+			QuestEventEngine.SetPropState(p1, synMapId, 1, 0);
+			DrainOutgoingPackets(p1);
+
+			Assert(QuestEventEngine.StartNpcInteraction(p1, synMapId, 1, synNpc), "T272 PropState chain started");
+			List<byte[]> propOut = DrainOutgoingPackets(p1);
+			bool gotShowClick2 = propOut.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 22 && b[5] == 11 && BitConverter.ToUInt16(b, 6) == 2; });
+			Assert(gotShowClick2, "T272 PropState-only mutation triggered ChainBranch and emitted AC 22,11 (show click=2)");
+		}
+		finally
+		{
+			mapsDict.Remove(synMapId);
+			p1.CurMap = prevMap;
+			p1.SetQuestFlag(21032, orig21032);
+			p1.SetQuestFlag(12081, orig12081);
+			p1.SetQuestFlag(12112, orig12112);
+			QuestEventEngine.ClearPlayerState(cid1);
+			if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T273_Quest_AutoPropBreakSkipsFailAndExplicitEvents(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 273] AutoPropBreak skips cancel/fail & explicit SetPropState events, still breaks pure props");
+
+		Game.IMap prevMap = p1.CurMap;
+		int orig20038 = p1.GetQuestFlag(20038);
+		int orig20039 = p1.GetQuestFlag(20039);
+		Wonderland_Private_Server.ActionCodes.AC57 ac57 = new Wonderland_Private_Server.ActionCodes.AC57();
+		MethodInfo miClearMg = typeof(Wonderland_Private_Server.ActionCodes.AC57).GetMethod("ClearActiveMiniGame", BindingFlags.NonPublic | BindingFlags.Static);
+
+		try
+		{
+			// 1. map=11186 click=1 ev=2: cancel/fail minigame (AC 57,1,0) MUST NOT open/unlock chest
+			p1.CurMap = new GenericMap(11186);
+			QuestEventEngine.ClearPlayerState(cid1);
+			if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			p1.SetQuestFlag(20038, 0);
+			p1.SetQuestFlag(20039, 0);
+			DrainOutgoingPackets(p1);
+
+			EvNpc chest = EveEventLoader.GetNpc(11186, 1);
+			Assert(chest != null, "T273 Loaded map=11186 click=1 chest");
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 11186, 1, chest), "T273 Started chest interaction");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnDialogNext(p1), "T273 ACK lock -> menu");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T273 Chose option 30 to open minigame");
+			DrainOutgoingPackets(p1);
+
+			RecievePacket cancelPkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 57, 1, 0 });
+			cancelPkt.Unpack8();
+			ac57.ProcessPkt(p1, cancelPkt);
+			List<byte[]> cancelOut = DrainOutgoingPackets(p1);
+			// Advance fail dialog (d2=11033) to completion
+			for (int step = 0; step < 3; step++)
+			{
+				if (!QuestEventEngine.OnDialogNext(p1)) break;
+				cancelOut.AddRange(DrainOutgoingPackets(p1));
+			}
+
+			bool gotBrokenChest = cancelOut.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 9 && b[4] == 22 && b[5] == 1 && BitConverter.ToUInt16(b, 6) == 1 && b[8] == 1;
+			});
+			byte propStateAfterCancel = QuestEventEngine.GetPropState(p1, 11186, 1);
+			bool hasUnlockAfterCancel = p1.HasUnlock(11186, 2);
+			Assert(!gotBrokenChest && propStateAfterCancel == 0 && !hasUnlockAfterCancel,
+				"T273 Cancel did NOT break chest (got22_1_1=" + gotBrokenChest + ", propState=" + propStateAfterCancel + ", hasUnlock=" + hasUnlockAfterCancel + ")");
+
+			// Re-clicking the chest must still open the prompt normally
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 11186, 1, chest), "T273 Re-clicked chest and reopened prompt");
+			DrainOutgoingPackets(p1);
+
+			// 2. Pure breakable prop without explicit dp=2,d2=5 (map=11003 click=1 ev=15) MUST still AutoPropBreak on item grant
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.CurMap = new GenericMap(11003);
+			QuestEventEngine.SetPropState(p1, 11003, 1, 0);
+			EvNpc prop = EveEventLoader.GetNpc(11003, 1);
+			Assert(prop != null, "T273 Loaded map=11003 click=1 prop");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 11003, 1, prop), "T273 Interacted with map=11003 click=1");
+			List<byte[]> propOut = DrainOutgoingPackets(p1);
+			for (int step = 0; step < 3; step++)
+			{
+				if (!QuestEventEngine.OnDialogNext(p1)) break;
+				propOut.AddRange(DrainOutgoingPackets(p1));
+			}
+			bool gotPropBreak = propOut.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 9 && b[4] == 22 && b[5] == 1 && BitConverter.ToUInt16(b, 6) == 1 && b[8] == 1;
+			});
+			byte propStateAfterBreak = QuestEventEngine.GetPropState(p1, 11003, 1);
+			Assert(gotPropBreak && propStateAfterBreak == 1,
+				"T273 Pure breakable prop auto-broke after item grant (got22_1_1=" + gotPropBreak + ", propState=" + propStateAfterBreak + ")");
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+			p1.SetQuestFlag(20038, orig20038);
+			p1.SetQuestFlag(20039, orig20039);
+			QuestEventEngine.ClearPlayerState(cid1);
+			if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T274_Quest_MenuChoiceCloseAckDoesNotSkipCutsceneOrDialog(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 274] map=11015 click=2 ev=8 menu-close AC 20,6 must NOT skip StoryCutscene sty=128 into battle");
+
+		Game.IMap prevMap = p1.CurMap;
+		int orig13024 = p1.GetQuestFlag(13024);
+		int orig13025 = p1.GetQuestFlag(13025);
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = new GenericMap(11015);
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.SetQuestFlag(13024, 9);
+			p1.SetQuestFlag(13025, 0);
+			DrainOutgoingPackets(p1);
+
+			EvNpc priest = EveEventLoader.GetNpc(11015, 2);
+			Assert(priest != null, "T274 Loaded map=11015 click=2 priest");
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 11015, 2, priest), "T274 Started priest interaction");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnDialogNext(p1), "T274 ACK EventLock -> menu group=3");
+			bool wDlg, wMenu;
+			int actIdx;
+			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wMenu,
+				"T274 WaitingMenu=true after lock ACK");
+			DrainOutgoingPackets(p1);
+
+			// Choose 30 -> SUB#11 sets 13024=10, chains SUB#13 -> StoryCutscene sty=128 (NOT battle yet!)
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T274 Chose option 30");
+			List<byte[]> choiceOut = DrainOutgoingPackets(p1);
+			bool gotSty = choiceOut.Exists(delegate(byte[] b) { return b.Length >= 8 && b[4] == 20 && b[5] == 1; });
+			Assert(p1.GetQuestFlag(13024) == 10 && gotSty && !BattleManager.IsInBattle(cid1),
+				"T274 Chained to SUB#13 StoryCutscene sty=128 without starting battle");
+			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wDlg && !wMenu,
+				"T274 WaitingDialog=true while cutscene sty=128 plays");
+
+			// Automatic client menu-close AC 20,6 -> MUST be absorbed, cutscene NOT skipped!
+			Assert(QuestEventEngine.OnDialogNext(p1), "T274 Trailing menu-close AC 20,6 absorbed");
+			Assert(!BattleManager.IsInBattle(cid1)
+				&& QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wDlg,
+				"T274 Trailing menu-close AC 20,6 did NOT skip sty=128 into battle");
+
+			// Real cutscene-finish AC 20,6 -> NOW battle starts
+			Assert(QuestEventEngine.OnDialogNext(p1), "T274 Cutscene finish ACK processed");
+			Assert(BattleManager.IsInBattle(cid1), "T274 Guards battle started after cutscene sty=128 finished");
+
+			// T274b: map=11186 click=1 ev=2 cancel (AC 57,1,0) -> trailing AC 20,6 after AC 57,2 must NOT skip fail dialog 11033
+			BattleManager.ForceClear(cid1);
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.CurMap = new GenericMap(11186);
+			int orig20038 = p1.GetQuestFlag(20038);
+			int orig20039 = p1.GetQuestFlag(20039);
+			try
+			{
+				p1.SetQuestFlag(20038, 0);
+				p1.SetQuestFlag(20039, 0);
+				DrainOutgoingPackets(p1);
+
+				EvNpc chest = EveEventLoader.GetNpc(11186, 1);
+				Assert(chest != null && QuestEventEngine.StartNpcInteraction(p1, 11186, 1, chest), "T274b Started map=11186 chest");
+				Assert(QuestEventEngine.OnDialogNext(p1), "T274b ACK EventLock -> menu");
+				Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T274b Chose option 30 -> open minigame");
+				DrainOutgoingPackets(p1);
+
+				Wonderland_Private_Server.ActionCodes.AC57 ac57 = new Wonderland_Private_Server.ActionCodes.AC57();
+				RecievePacket cancelPkt = new RecievePacket(new byte[] { 244, 68, 3, 0, 57, 1, 0 });
+				cancelPkt.Unpack8();
+				ac57.ProcessPkt(p1, cancelPkt);
+				DrainOutgoingPackets(p1);
+
+				Assert(QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wDlg && !wMenu,
+					"T274b Entered fail dialog 11033 (WaitingDialog=true)");
+				// Automatic trailing AC 20,6 after AC 57,2 MUST be absorbed cleanly
+				Assert(QuestEventEngine.OnDialogNext(p1), "T274b Trailing AC 20,6 after AC 57,2 absorbed");
+				List<byte[]> afterAbsorb = DrainOutgoingPackets(p1);
+				bool prematureUnlock = afterAbsorb.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+				Assert(!prematureUnlock && QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wDlg,
+					"T274b Fail dialog 11033 NOT skipped by trailing AC 20,6");
+				// Player clicks next -> closes dialog 11033 and emits AC 20,8
+				Assert(QuestEventEngine.OnDialogNext(p1), "T274b Player finished fail dialog 11033");
+				List<byte[]> afterFinish = DrainOutgoingPackets(p1);
+				bool gotFinalUnlock = afterFinish.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+				Assert(gotFinalUnlock, "T274b Emitted AC 20,8 after player closed fail dialog 11033");
+			}
+			finally
+			{
+				p1.SetQuestFlag(20038, orig20038);
+				p1.SetQuestFlag(20039, orig20039);
+				MethodInfo miClearMg = typeof(Wonderland_Private_Server.ActionCodes.AC57).GetMethod("ClearActiveMiniGame", BindingFlags.NonPublic | BindingFlags.Static);
+				if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			}
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = prevMap;
+			p1.SetQuestFlag(13024, orig13024);
+			p1.SetQuestFlag(13025, orig13025);
 			QuestEventEngine.ClearPlayerState(cid1);
 			DrainOutgoingPackets(p1);
 		}

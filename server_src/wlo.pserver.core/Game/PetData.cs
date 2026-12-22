@@ -13,6 +13,7 @@ namespace Game
 		public const byte MaxRebornJob = 7;
 		public const byte MaxLevel = 199;
 		public const byte MaxAmity = 100;
+		public const ushort MaxCompanionSnackCount = 1200;
 		public const int EquipSlotCount = 6;
 		public const int SkillSlotCount = 3;
 		public const int BasePointsPerLevel = 3;
@@ -39,6 +40,7 @@ namespace Game
 		public byte Job;
 		public byte Potential;
 		public ushort SkillPoints;
+		public ushort SnackCount;
 		public ushort[] SkillIDs = new ushort[3];
 		public byte[] SkillLvs = new byte[3] { 1, 1, 1 };
 		public uint[] SkillExps = new uint[3] { 0, 0, 0 };

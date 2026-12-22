@@ -120,7 +120,7 @@ namespace Wonderland_Private_Server.ActionCodes
 						closeFlag = p.Unpack8();
 						hasFlag = true;
 					}
-					bool isQuestMiniGame = (activeType >= 1 && activeType <= 5) && QuestEventEngine.IsWaitingMiniGame(r.CharID);
+					bool isQuestMiniGame = (activeType >= 1 && activeType <= 22) && QuestEventEngine.IsWaitingMiniGame(r.CharID);
 					LogPlayground(string.Format("AC57 close char={0} sub={1} active={2} flag={3} quest={4} hex={5}",
 						r.CharID, sub, activeType, hasFlag ? closeFlag.ToString() : "-", isQuestMiniGame ? "1" : "0", hex));
 					ClearActiveMiniGame(r.CharID);

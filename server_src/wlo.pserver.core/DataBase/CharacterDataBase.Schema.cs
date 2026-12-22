@@ -878,6 +878,10 @@ namespace DataBase
 				{
 					SchemaMigrator.RunStep(this, isMy, "010_charpets_skills");
 				}
+				if (!existing.Columns.Contains("snackCount"))
+				{
+					SchemaMigrator.RunStep(this, isMy, "022_charpets_snack_count");
+				}
 				if (isMy)
 				{
 					SchemaMigrator.RunStep(this, true, "018_charpets_equips_varchar512");

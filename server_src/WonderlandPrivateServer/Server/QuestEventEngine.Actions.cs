@@ -572,6 +572,36 @@ namespace Server
 			return false;
 		}
 
+		private static bool IsBranchPurelyNonInteractive(EvBranch branch)
+		{
+			if (branch == null || branch.Actions == null || branch.Actions.Count == 0)
+			{
+				return false;
+			}
+			for (int i = 0; i < branch.Actions.Count; i++)
+			{
+				EvSubSub ss = branch.Actions[i];
+				if (ss == null) continue;
+				if (ss.dialogPtr == 4 || ss.dialogPtr == 6 || ss.dialogPtr == 7 || ss.dialogPtr == 8 || ss.dialogPtr == 9)
+				{
+					return false;
+				}
+				if (ss.dialogPtr == 1 && (ss.d1 == 2 || ss.d1 == 4))
+				{
+					return false;
+				}
+				if (ss.dialogPtr == 2 && (ss.d2 == 1 || ss.d2 == 6 || ss.d2 == 9 || ss.d2 == 10))
+				{
+					return false;
+				}
+				if (ss.dialogPtr == 10 && ss.d1 == 2)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
 		private static bool EnsureEventLockBeforeInteractive(Player p, EventSession session, int rollbackIndex)
 		{
 			if (p == null || session == null || session.EventLockSent)
@@ -699,6 +729,7 @@ namespace Server
 						if (ss.d2 == 1 && deltaCheck == 0) deltaCheck = 1;
 						if (deltaCheck > 0 && ss.d3 > 0 && p.Inv != null)
 						{
+							session.MutatedState = true;
 							RecordUnlockIfNeeded(p, session);
 						}
 					}
@@ -1232,58 +1263,40 @@ namespace Server
 
 				if (ss.dialogPtr == 9)
 				{
-					if (ss.d1 >= 1 && ss.d1 <= 5)
+					if (ss.d1 >= 1 && ss.d1 <= 22)
 					{
-						byte machineType = (byte)ss.d1;
-						byte prevMachine = 0;
-						bool closedPrev = false;
-						if (p.CharID > 0 && AC57.HasActiveMiniGame(p.CharID, out prevMachine))
+						byte eveMiniGameType = (byte)ss.d1;
+						bool isQuestMiniGame = (ss.d1 >= 1 && ss.d1 <= 5) || HasMiniGameResultBranchForType(session.Branches, eveMiniGameType);
+						byte clientMachineType = eveMiniGameType;
+						if (ss.d1 == 13)
 						{
-							AC71.ClearFlipCardSession(p.CharID);
-							p.Send(Tools.FromFormat("bb", 57, 2));
-							closedPrev = true;
+							// Old eve.Emg password-lock / number-memory quests (7 events incl. map 11186 ev=2)
+							// encode d1=13 (TLuckey coin-catching in this client) instead of 15 (TSport_MemoryGame).
+							clientMachineType = 15;
 						}
-						if (machineType == 1)
+						else if (isQuestMiniGame && ss.d1 == 10)
 						{
-							p.Send(Tools.FromFormat("bbbWbb", 57, 1, machineType, ss.d2, (byte)ss.d3, (byte)ss.d4));
+							// Old eve.Emg wish/elf/prayer quests (12450/12647/60011) encode d1=10 (Slot2 in this client)
+							// instead of 13 (TLuckey coin-catching). Guarded by isQuestMiniGame so playground Slot2 keeps 10.
+							clientMachineType = 13;
 						}
-						else
+						else if (isQuestMiniGame && ss.d1 == 14)
 						{
-							p.Send(Tools.FromFormat("bbbWb", 57, 1, machineType, ss.d2, (byte)ss.d3));
+							// Old eve.Emg barbarian defense quest (12120 ev=7) encodes d1=14 (playground machine)
+							// instead of 2 (TSport_scotd). Guarded by isQuestMiniGame so playground keeps 14.
+							clientMachineType = 2;
 						}
-						if (p.CharID > 0)
-						{
-							AC57.TrackMiniGameOpen(p.CharID, machineType);
-						}
-						session.WaitingMiniGame = true;
-						session.WaitingDialog = false;
-						session.WaitingMenu = false;
-						session.MiniGameType = machineType;
-						session.MiniGameResult = -1;
-						session.ShowedInteraction = true;
-						session.UpdatedAt = DateTime.Now;
-						AC32._lastDialog[p.CharID] = DateTime.Now;
-						ushort evId = (session.Event != null) ? session.Event.clickID : (ushort)0;
-						Log(string.Format(
-							"OpenQuestMiniGame char={0} map={1} click={2} ev={3} type={4} param={5} flag={6} d4={7} closedPrev={8}",
-							p.CharID, session.MapId, session.ClickId, evId, machineType, ss.d2, ss.d3, ss.d4,
-							closedPrev ? prevMachine.ToString() : "0"));
-						return;
-					}
-					if (ss.d1 >= 6 && ss.d1 <= 22)
-					{
-						byte machineType = (byte)ss.d1;
-						if (session.MapId == 11094 && session.ClickId == 9 && ss.d1 == 12)
+						else if (session.MapId == 11094 && session.ClickId == 9 && ss.d1 == 12)
 						{
 							// Old eve.Emg on Map 11094 click=9 (ev=30) encodes d1=12 (slot machine)
 							// instead of 16 (Flip-Card [0x008b4f9c]); redirect only this machine.
-							machineType = 16;
+							clientMachineType = 16;
 						}
 						else if (session.MapId == 11094 && session.ClickId == 11 && ss.d1 == 15)
 						{
 							// Old eve.Emg on Map 11094 click=11 (ev=8, 3rd machine from left: Diamond Slot 2)
 							// encodes d1=15 (number-memory minigame in this client) instead of 10 (Slot2 [0x008b4768]).
-							machineType = 10;
+							clientMachineType = 10;
 						}
 						byte prevMachine = 0;
 						bool closedPrev = false;
@@ -1296,16 +1309,39 @@ namespace Server
 							p.Send(Tools.FromFormat("bb", 57, 2));
 							closedPrev = true;
 						}
-						session.ShowedInteraction = true;
-						p.Send(Tools.FromFormat("bbbWb", 57, 1, machineType, ss.d2, (byte)ss.d3));
+						if (clientMachineType == 1)
+						{
+							p.Send(Tools.FromFormat("bbbWbb", 57, 1, clientMachineType, ss.d2, (byte)ss.d3, (byte)ss.d4));
+						}
+						else
+						{
+							p.Send(Tools.FromFormat("bbbWb", 57, 1, clientMachineType, ss.d2, (byte)ss.d3));
+						}
 						if (p.CharID > 0)
 						{
-							AC57.TrackMiniGameOpen(p.CharID, machineType);
+							AC57.TrackMiniGameOpen(p.CharID, clientMachineType);
 						}
 						ushort evId = (session.Event != null) ? session.Event.clickID : (ushort)0;
+						if (isQuestMiniGame)
+						{
+							session.WaitingMiniGame = true;
+							session.WaitingDialog = false;
+							session.WaitingMenu = false;
+							session.MiniGameType = eveMiniGameType;
+							session.MiniGameResult = -1;
+							session.ShowedInteraction = true;
+							session.UpdatedAt = DateTime.Now;
+							AC32._lastDialog[p.CharID] = DateTime.Now;
+							Log(string.Format(
+								"OpenQuestMiniGame char={0} map={1} click={2} ev={3} eveType={4} clientType={5} param={6} flag={7} d4={8} closedPrev={9}",
+								p.CharID, session.MapId, session.ClickId, evId, eveMiniGameType, clientMachineType, ss.d2, ss.d3, ss.d4,
+								closedPrev ? prevMachine.ToString() : "0"));
+							return;
+						}
+						session.ShowedInteraction = true;
 						string openMsg = string.Format(
 							"OpenMiniGame char={0} map={1} click={2} ev={3} type={4} param={5} flag={6} d4={7} closedPrev={8}",
-							p.CharID, session.MapId, session.ClickId, evId, machineType, ss.d2, ss.d3, ss.d4,
+							p.CharID, session.MapId, session.ClickId, evId, clientMachineType, ss.d2, ss.d3, ss.d4,
 							closedPrev ? prevMachine.ToString() : "0");
 						Log(openMsg);
 						AC57.LogPlayground(openMsg);
@@ -1324,6 +1360,7 @@ namespace Server
 					ushort targetClick = (ss.d1 > 0) ? ss.d1 : session.ClickId;
 					SetPropState(p, session.MapId, targetClick, propState);
 					SendPropState(p, targetClick, propState);
+					session.MutatedState = true;
 					if (propState != 0)
 					{
 						RecordUnlockIfNeeded(p, session);
@@ -1564,7 +1601,7 @@ namespace Server
 				}
 			}
 
-			if (!session.ShowedInteraction && session.MutatedState && session.ChainDepth < 5)
+			if (session.MutatedState && session.ChainDepth < 5)
 			{
 				int curIdx = (session.Branches != null && session.ActiveBranch != null)
 					? session.Branches.IndexOf(session.ActiveBranch)
@@ -1572,7 +1609,8 @@ namespace Server
 				EvBranch chained = (curIdx >= 0)
 					? FindMatchingClickBranch(p, session.Branches, curIdx + 1, session.MiniGameType, session.MiniGameResult, session.MapId)
 					: null;
-				if (chained != null && chained != session.ActiveBranch && chained.Actions != null && chained.Actions.Count > 0)
+				bool allowChain = !session.ShowedInteraction || IsBranchPurelyNonInteractive(chained);
+				if (allowChain && chained != null && chained != session.ActiveBranch && chained.Actions != null && chained.Actions.Count > 0)
 				{
 					session.ActiveBranch = chained;
 					session.ActionIndex = 0;
@@ -1587,28 +1625,15 @@ namespace Server
 				}
 			}
 
-			if (session.Npc != null && BranchHasPropIntactCondition(session.ActiveBranch, session.ClickId))
+			if (session.MutatedState && session.Npc != null && BranchHasPropIntactCondition(session.ActiveBranch, session.ClickId) && !EventHasExplicitPropStateAction(session.Event, session.ClickId))
 			{
 				NpcInfo npcInfo = NpcDatLoader.Get(session.Npc.npcId);
 				if (npcInfo != null && IsStatefulPropType(npcInfo.Type))
 				{
-					bool explicitSet = false;
-					for (int i = 0; i < actions.Count; i++)
-					{
-						EvSubSub act = actions[i];
-						if (act != null && act.dialogPtr == 2 && act.d2 == 5 && (act.d1 == session.ClickId || act.d1 == 0))
-						{
-							explicitSet = true;
-							break;
-						}
-					}
-					if (!explicitSet)
-					{
-						SetPropState(p, session.MapId, session.ClickId, 1);
-						SendPropState(p, session.ClickId, 1);
-						RecordUnlockIfNeeded(p, session);
-						Log(string.Format("AutoPropBreak map={0} click={1} state=1", session.MapId, session.ClickId));
-					}
+					SetPropState(p, session.MapId, session.ClickId, 1);
+					SendPropState(p, session.ClickId, 1);
+					RecordUnlockIfNeeded(p, session);
+					Log(string.Format("AutoPropBreak map={0} click={1} state=1", session.MapId, session.ClickId));
 				}
 			}
 
@@ -1620,6 +1645,25 @@ namespace Server
 					p.CharID, session.MapId, session.ClickId, ex.Message));
 				SafeUnlockDialog(p);
 			}
+		}
+
+		private static bool EventHasExplicitPropStateAction(EvEvent ev, ushort clickId)
+		{
+			if (ev == null || ev.subs == null || clickId == 0) return false;
+			for (int i = 0; i < ev.subs.Count; i++)
+			{
+				EvSub sub = ev.subs[i];
+				if (sub == null || sub.items == null) continue;
+				for (int j = 0; j < sub.items.Count; j++)
+				{
+					EvSubSub act = sub.items[j];
+					if (act != null && act.dialogPtr == 2 && act.d2 == 5 && (act.d1 == clickId || act.d1 == 0))
+					{
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 	}
 }

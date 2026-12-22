@@ -180,6 +180,7 @@ class TestPhase3B
         Assert(QuestEventEngine.GetSessionState(pStep.CharID, out wDlg, out wMenu, out actIdx) && !wDlg && wMenu && actIdx == 3,
             "Stopped at choice menu (WaitingMenu=true, ActionIndex=3)");
         Assert(QuestEventEngine.OnMenuChoice(pStep, 30), "OnMenuChoice(30) entered SUB#5");
+        Assert(QuestEventEngine.OnDialogNext(pStep), "SUB#5 absorbed menu-close AC 20,6");
         Assert(QuestEventEngine.GetSessionState(pStep.CharID, out wDlg, out wMenu, out actIdx) && wDlg && !wMenu && actIdx == 1,
             "SUB#5 stopped at dialog #1 (WaitingDialog=true, ActionIndex=1)");
         Assert(pStep.GetQuestFlag(13044) == 0, "Flag 13044 still 0 during SUB#5 dialogs");

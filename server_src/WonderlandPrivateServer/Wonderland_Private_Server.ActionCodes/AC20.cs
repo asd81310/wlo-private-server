@@ -699,10 +699,6 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendUnlock(p);
 				return;
 			}
-			if (QuestEventEngine.HasActiveSession(p.CharID) || QuestEventEngine.HasPendingPostWarpWork(p.CharID))
-			{
-				return;
-			}
 			if (p.CurMap is Game.Code.Tent)
 			{
 				((Game.Code.Tent)p.CurMap).Exit(p);

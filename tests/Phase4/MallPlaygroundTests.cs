@@ -2722,9 +2722,9 @@ static partial class Phase4Tests
 		DrainOutgoingPackets(p1);
 		p1.Inv.onItemUsed(FindSlot(p1, 34137), 0, 1);
 		int totalAfter34137 = (int)pet.Str + (int)pet.Con + (int)pet.Int + (int)pet.Wis + (int)pet.Agi;
-		Assert(CountItem(p1, 34137) == 0 && pet.Str == 19 && totalAfter34137 == totalBefore &&
+		Assert(CountItem(p1, 34137) == 0 && pet.Str == 15 && totalAfter34137 == totalBefore &&
 			HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"101e 34137 moved 1 pt from highest stat (STR 20->19) to weaker stat conserving total");
+			"101e 34137 moved 5 pts from highest stat (STR 20->15) to weaker stat conserving total");
 
 		// Reset stats cleanly for deterministic 34139 verification: STR=20 (main), INT=2 (lowest non-main > 1)
 		pet.Str = 20; pet.Con = 5; pet.Int = 2; pet.Wis = 4; pet.Agi = 6;
@@ -2780,9 +2780,9 @@ static partial class Phase4Tests
 		// 3. Use 27003 (蘿卡香水) -> 蘿卡 Amity +5, STR +1, HP full
 		DrainOutgoingPackets(p1);
 		p1.Inv.onItemUsed(FindSlot(p1, 27003), 0, 1);
-		Assert(CountItem(p1, 27003) == 0 && loca.Amity == 65 && loca.Str == 16 && loca.CurHP == loca.FullHP &&
+		Assert(CountItem(p1, 27003) == 0 && loca.Amity == 65 && loca.Str == 16 && loca.SnackCount == 1 && loca.CurHP == loca.FullHP &&
 			HasAC23Unlock15(DrainOutgoingPackets(p1)),
-			"102d 27003 boosted active 蘿卡 Amity 60->65, STR 15->16, and restored HP");
+			"102d 27003 boosted active 蘿卡 Amity 60->65, STR 15->16, SnackCount=1, and restored HP");
 
 		// 4. Use 27016 (神力魔豆 -> 12095 弗雷德 in standby slot) -> scans slots 1..4
 		p1.Inv.AddItem((ushort)27016, 1);
@@ -2815,6 +2815,29 @@ static partial class Phase4Tests
 		p1.Inv.onItemUsed(FindSlot(p1, 34361), 0, 1);
 		Assert(CountItem(p1, 34098) == 1 && CountItem(p1, 34361) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
 			"102h 34098 and 34361 did not consume when pet Amity is already 100");
+
+		// 8. Companion snack 1200 cap + DB round-trip persistence
+		loca.SnackCount = 1199;
+		ushort strBeforeCap = loca.Str;
+		p1.Inv.AddItem((ushort)27003, 2);
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 27003), 0, 1);
+		Assert(loca.SnackCount == 1200 && loca.Str == (ushort)(strBeforeCap + 1) && CountItem(p1, 27003) == 1 &&
+			HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102i 27003 succeeded at SnackCount 1199->1200 and left 1 scroll");
+
+		DrainOutgoingPackets(p1);
+		p1.Inv.onItemUsed(FindSlot(p1, 27003), 0, 1);
+		Assert(loca.SnackCount == 1200 && loca.Str == (ushort)(strBeforeCap + 1) && CountItem(p1, 27003) == 1 &&
+			HasAC23Unlock15(DrainOutgoingPackets(p1)),
+			"102i 27003 rejected at SnackCount=1200 without consuming");
+
+		c.Cdb.EnsurePetsTable();
+		Assert(c.Cdb.SavePets(c.Cid1, p1.GetPetsSnapshot()), "102i SavePets persisted SnackCount");
+		List<PetData> loadedPets = c.Cdb.LoadPets(c.Cid1);
+		PetData reloadedLoca = loadedPets.Find(delegate(PetData pd) { return pd != null && pd.NpcID == 14162; });
+		Assert(reloadedLoca != null && reloadedLoca.SnackCount == 1200,
+			"102i LoadPets restored SnackCount=1200 from MariaDB");
 	}
 
 	public static void T103_Mall_HighTierExpCapsulesStatuesAndHpSpPotions(Phase4Ctx c)
@@ -4519,18 +4542,18 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 			p1.Inv.onItemUsed(s34137, pet2.Slot, 1);
 			int pet2SumAfter34137 = pet2.Str + pet2.Con + pet2.Int + pet2.Wis + pet2.Agi;
-			Assert(pet2.Str == 49 && pet2SumAfter34137 == 115
+			Assert(pet2.Str == 45 && pet2SumAfter34137 == 115
 				&& pet1.Str == 40 && pet1.Con == 20 && pet1.Int == 20 && pet1.Wis == 20 && pet1.Agi == 20
 				&& CountItem(p1, 34137) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
-				"177b [B-04] 34137 targeted non-active pet2 without touching active pet1");
+				"177b [B-04] 34137 targeted non-active pet2 (STR 50->45) without touching active pet1");
 
 			DrainOutgoingPackets(p1);
 			p1.Inv.onItemUsed(s34139, pet2.Slot, 1);
 			int pet2SumAfter34139 = pet2.Str + pet2.Con + pet2.Int + pet2.Wis + pet2.Agi;
-			Assert(pet2.Str == 50 && pet2SumAfter34139 == 115
+			Assert(pet2.Str == 46 && pet2SumAfter34139 == 115
 				&& pet1.Str == 40 && pet1.Con == 20 && pet1.Int == 20 && pet1.Wis == 20 && pet1.Agi == 20
 				&& CountItem(p1, 34139) == 0 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
-				"177b [B-04] 34139 targeted non-active pet2 without touching active pet1");
+				"177b [B-04] 34139 targeted non-active pet2 (STR 45->46) without touching active pet1");
 
 			// 177c. [D-01] Full-bag unequip failure emits AC 23,15 unlock
 			ClearBag(p1);

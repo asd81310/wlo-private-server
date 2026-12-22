@@ -425,9 +425,9 @@ namespace Server
 			return false;
 		}
 
-		public static byte GetMiniGameTypeMask(List<EvBranch> branches)
+		public static uint GetMiniGameTypeMask(List<EvBranch> branches)
 		{
-			byte mask = 0;
+			uint mask = 0u;
 			if (branches == null) return mask;
 			for (int i = 0; i < branches.Count; i++)
 			{
@@ -436,18 +436,35 @@ namespace Server
 				for (int j = 0; j < b.Actions.Count; j++)
 				{
 					EvSubSub act = b.Actions[j];
-					if (act != null && act.dialogPtr == 9 && act.d1 >= 1 && act.d1 <= 5)
+					if (act != null && act.dialogPtr == 9 && act.d1 >= 1 && act.d1 <= 22)
 					{
-						mask |= (byte)(1 << (act.d1 - 1));
+						mask |= (1u << (act.d1 - 1));
 					}
 				}
 			}
 			return mask;
 		}
 
-		private static bool IsMiniGameResultCondition(EvBranch b, int condIdx, byte mgMask)
+		internal static bool HasMiniGameResultBranchForType(List<EvBranch> branches, byte miniGameType)
 		{
-			if (mgMask == 0 || b == null || b.Conditions == null || condIdx < 0 || condIdx >= b.Conditions.Count)
+			if (branches == null || miniGameType < 1 || miniGameType > 22)
+			{
+				return false;
+			}
+			uint typeBit = 1u << (miniGameType - 1);
+			for (int i = 0; i < branches.Count; i++)
+			{
+				if (IsMiniGameResultBranch(branches[i], typeBit))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private static bool IsMiniGameResultCondition(EvBranch b, int condIdx, uint mgMask)
+		{
+			if (mgMask == 0u || b == null || b.Conditions == null || condIdx < 0 || condIdx >= b.Conditions.Count)
 			{
 				return false;
 			}
@@ -459,11 +476,11 @@ namespace Server
 			ushort w0 = cond.words[0];
 			ushort w1 = cond.words[1];
 			ushort w2 = cond.words[2];
-			if (w0 < 1 || w0 > 5 || w1 != 0 || w2 != 0)
+			if (w0 < 1 || w0 > 22 || w1 != 0 || w2 != 0)
 			{
 				return false;
 			}
-			if ((mgMask & (byte)(1 << (w0 - 1))) == 0)
+			if ((mgMask & (1u << (w0 - 1))) == 0u)
 			{
 				return false;
 			}
@@ -474,9 +491,9 @@ namespace Server
 			return true;
 		}
 
-		public static bool IsMiniGameResultBranch(EvBranch b, byte mgMask)
+		public static bool IsMiniGameResultBranch(EvBranch b, uint mgMask)
 		{
-			if (mgMask == 0 || b == null || b.Conditions == null)
+			if (mgMask == 0u || b == null || b.Conditions == null)
 			{
 				return false;
 			}
@@ -504,11 +521,11 @@ namespace Server
 
 		public static EvBranch FindMatchingMiniGameResultBranch(Player p, List<EvBranch> branches, ushort mapId, byte miniGameType, int result)
 		{
-			if (p == null || branches == null || miniGameType < 1 || miniGameType > 5)
+			if (p == null || branches == null || miniGameType < 1 || miniGameType > 22)
 			{
 				return null;
 			}
-			byte typeBit = (byte)(1 << (miniGameType - 1));
+			uint typeBit = 1u << (miniGameType - 1);
 			for (int i = 0; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
@@ -594,7 +611,7 @@ namespace Server
 			if (p == null || branches == null) return null;
 			if (startIndex < 0) startIndex = 0;
 			bool hasBattle = HasBattleSubStep(branches);
-			byte mgMask = GetMiniGameTypeMask(branches);
+			uint mgMask = GetMiniGameTypeMask(branches);
 			if (mapId == 0) mapId = SafeMapId(p);
 			EvBranch bestMatch = null;
 			int bestScore = -1;
