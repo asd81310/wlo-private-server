@@ -4798,7 +4798,16 @@ namespace Server
 				bool dynAlreadyReborn = false;
 				if (dynBaseNpcId != 0 && dynRebornNpcId != 0 && dynRebornNpcId != dynBaseNpcId)
 				{
-					if (r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4)
+					if (useTarget >= 1 && useTarget <= 4)
+					{
+						PetData tp = r.GetPet(useTarget);
+						if (tp != null)
+						{
+							if (tp.NpcID == dynBaseNpcId) dynPet = tp;
+							else if (tp.NpcID == dynRebornNpcId && tp.Reborn) dynAlreadyReborn = true;
+						}
+					}
+					if (dynPet == null && r.ActivePetSlot >= 1 && r.ActivePetSlot <= 4)
 					{
 						PetData ap = r.GetPet(r.ActivePetSlot);
 						if (ap != null)
@@ -4885,6 +4894,11 @@ namespace Server
 				if (saddleId == 0)
 				{
 					SendChatNotice(r, string.Format("[馬鞍強化] {0} 尚未裝備馬鞍，無法強化！", saddlePet.Name));
+					return true;
+				}
+				if (!Inventory.IsEnhanceableSaddle(saddleId))
+				{
+					SendChatNotice(r, "[馬鞍強化] 此馬鞍無法進行強化！");
 					return true;
 				}
 				byte curForge = (saddlePet.EquipForges != null && saddlePet.EquipForges.Length > 5) ? saddlePet.EquipForges[5] : (byte)0;
@@ -5452,10 +5466,10 @@ namespace Server
 				r.Potential = next;
 				r.Send8_1(false);
 				r.Send(Tools.FromFormat("bbbbb", 23, 213, 1, (byte)0, (byte)next));
-				if (Player.OnPlayerDirty != null && r.CharID > 0)
-				{
-					Player.OnPlayerDirty(r.CharID, r);
-				}
+			}
+			if (Player.OnPlayerDirty != null && r.CharID > 0)
+			{
+				Player.OnPlayerDirty(r.CharID, r);
 			}
 			return true;
 		}

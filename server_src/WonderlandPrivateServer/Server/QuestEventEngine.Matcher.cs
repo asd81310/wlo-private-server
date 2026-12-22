@@ -606,6 +606,19 @@ namespace Server
 			return score;
 		}
 
+		private static bool BranchHasMenuAction(EvBranch b)
+		{
+			if (b == null || b.Actions == null) return false;
+			for (int i = 0; i < b.Actions.Count; i++)
+			{
+				EvSubSub ss = b.Actions[i];
+				if (ss == null) continue;
+				if (ss.dialogPtr == 1 && ss.d1 == 4) return true;
+				if (ss.dialogPtr == 2 && ss.d2 == 6 && ss.d3 > 0) return true;
+			}
+			return false;
+		}
+
 		internal static EvBranch FindMatchingClickBranch(Player p, List<EvBranch> branches, int startIndex, byte activeMiniGameType, int activeMiniGameResult, ushort mapId = 0)
 		{
 			if (p == null || branches == null) return null;
@@ -615,10 +628,20 @@ namespace Server
 			if (mapId == 0) mapId = SafeMapId(p);
 			EvBranch bestMatch = null;
 			int bestScore = -1;
+			bool bestMatchHasMenu = false;
+			bool sawChoiceAfterMenuMatch = false;
 			for (int i = startIndex; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
-				if (b == null || b.IsChoiceBranch) continue;
+				if (b == null) continue;
+				if (b.IsChoiceBranch)
+				{
+					if (bestMatchHasMenu)
+					{
+						sawChoiceAfterMenuMatch = true;
+					}
+					continue;
+				}
 				if (hasBattle)
 				{
 					bool dummyWin;
@@ -662,12 +685,18 @@ namespace Server
 						{
 							bestMatch = b;
 							bestScore = score;
+							bestMatchHasMenu = BranchHasMenuAction(b);
+							sawChoiceAfterMenuMatch = false;
 						}
 					}
 					continue;
 				}
 				if (EvaluateBranchConditions(p, b, mapId, true))
 				{
+					if (bestMatchHasMenu && sawChoiceAfterMenuMatch && IsBranchPurelyNonInteractive(b))
+					{
+						continue;
+					}
 					// Pure state-setup prefixes (e.g. resetting a stale quiz flag before chaining to the dialog branch)
 					// must execute in top-to-bottom order rather than being skipped by a later interactive branch.
 					if (bestMatch == null && IsPureStateSetupBranch(b))
@@ -679,6 +708,8 @@ namespace Server
 					{
 						bestMatch = b;
 						bestScore = score;
+						bestMatchHasMenu = BranchHasMenuAction(b);
+						sawChoiceAfterMenuMatch = false;
 					}
 				}
 			}

@@ -6,6 +6,8 @@
     "missing-client-sync": [],
     "swallow-exception-critical": [],
     "duplicate-ac-sub": [],
-    "battle-stat-sync": []
+    "battle-stat-sync": [],
+    "ac20-shared-guard": [],
+    "quest-mutated-state": []
   }
 }

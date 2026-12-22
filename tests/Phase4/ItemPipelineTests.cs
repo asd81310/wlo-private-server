@@ -971,4 +971,154 @@ static partial class Phase4Tests
 
 		Console.WriteLine("  [PASS] T241_PlaygroundMallStore_EconomySyncAudit");
 	}
+
+	public static void T276_StatCapOver999_AC08_EquipManager_ResetScrolls(Phase4Ctx c)
+	{
+		Console.WriteLine("[T276] Single-Stat Cap >999 / 2000 / 2048 (AC08, EquipManager, PetPackets, 34089/34137, Mounted Saddle)");
+		Player p1 = c.P1;
+		AC08 ac08 = new AC08();
+		AC23 ac23 = new AC23();
+		Player.OnSpecialItemUsed = MallBoxHelper.TryOpenBox;
+		Player.OnSpecialItemUsedWithTarget = MallBoxHelper.TryOpenBoxWithTarget;
+
+		ushort origPotential = p1.Potential;
+		ushort origSkillPoints = p1.SkillPoints;
+		ushort origStr = ReadPlayerBaseStat(p1, 28);
+		ushort origCon = ReadPlayerBaseStat(p1, 29);
+		ushort origInt = ReadPlayerBaseStat(p1, 27);
+		ushort origWis = ReadPlayerBaseStat(p1, 33);
+		ushort origAgi = ReadPlayerBaseStat(p1, 30);
+
+		try
+		{
+			ClearBag(p1);
+			ClearAllPets(p1);
+
+			// 276a. AC08 player stat allocation past 999 -> 2000 -> 2048 (Potential 12) without clamp or byte truncation
+			p1.Potential = 12;
+			p1.SkillPoints = 100;
+			p1.SetBaseStat((byte)28, (ushort)1995); // STR=1995
+			p1.SetBaseStat((byte)29, (ushort)50);
+			p1.SetBaseStat((byte)27, (ushort)50);
+			p1.SetBaseStat((byte)33, (ushort)50);
+			p1.SetBaseStat((byte)30, (ushort)1000); // AGI=1000
+			DrainOutgoingPackets(p1);
+
+			SendPacket rawAllocP = new SendPacket(17652);
+			rawAllocP.Pack8(8);
+			rawAllocP.Pack8(1);
+			rawAllocP.Pack8(0);    // target=0 (player)
+			rawAllocP.Pack8(1);    // count=1
+			rawAllocP.Pack8(28);   // statId=28 (STR)
+			rawAllocP.Pack32(53u); // 1995 + 53 = 2048
+			RecievePacket pktAllocP = new RecievePacket(rawAllocP.Buffer);
+			pktAllocP.Unpack8();
+			ac08.ProcessPkt(p1, pktAllocP);
+			List<byte[]> outP = DrainOutgoingPackets(p1);
+
+			Assert(ReadPlayerBaseStat(p1, 28) == 2048 && p1.Str == 2048 && p1.SkillPoints == 47,
+				"276a AC08 allocated player STR 1995 -> 2048 without 602/650/999 clamp (got " + p1.Str + ")");
+			bool sawStr2048Pkt = false;
+			for (int i = 0; i < outP.Count; i++)
+			{
+				byte[] b = outP[i];
+				if (b != null && b.Length >= 12 && b[4] == 8 && b[5] == 1 && b[6] == 28)
+				{
+					uint v = (uint)(b[8] | (b[9] << 8) | (b[10] << 16) | (b[11] << 24));
+					if (v == 2048u) sawStr2048Pkt = true;
+				}
+			}
+			Assert(sawStr2048Pkt, "276a S->C AC 8,1 encoded player STR=2048 as 32-bit uint without truncation");
+
+			// 276b. AC08 pet stat allocation past 999 -> 2048 + S->C AC 8,2 encoding
+			PetData pet = PetHelper.CreateByNpcId(17287);
+			if (pet == null)
+			{
+				pet = new PetData();
+				pet.NpcID = 17287;
+				pet.Name = "HighStatPet";
+			}
+			pet.Level = 199;
+			pet.Potential = 12;
+			pet.Str = 1998;
+			pet.Con = 1000;
+			pet.Int = 500;
+			pet.Wis = 500;
+			pet.Agi = 1200;
+			pet.SkillPoints = 100;
+			pet.EnsureArrays();
+			Assert(p1.AddPet(pet, false), "276b Added high-stat pet");
+			p1.SetActivePet(pet.Slot, false);
+			DrainOutgoingPackets(p1);
+
+			SendPacket rawAllocPet = new SendPacket(17652);
+			rawAllocPet.Pack8(8);
+			rawAllocPet.Pack8(1);
+			rawAllocPet.Pack8(pet.Slot); // target=petSlot
+			rawAllocPet.Pack8(1);        // count=1
+			rawAllocPet.Pack8(28);       // statId=28 (STR)
+			rawAllocPet.Pack32(50u);     // 1998 + 50 = 2048
+			RecievePacket pktAllocPet = new RecievePacket(rawAllocPet.Buffer);
+			pktAllocPet.Unpack8();
+			ac08.ProcessPkt(p1, pktAllocPet);
+			List<byte[]> outPet = DrainOutgoingPackets(p1);
+
+			Assert(pet.Str == 2048 && pet.SkillPoints == 50,
+				"276b AC08 allocated pet STR 1998 -> 2048 without truncation (got " + pet.Str + ")");
+			bool sawPetStr2048 = false;
+			for (int i = 0; i < outPet.Count; i++)
+			{
+				byte[] b = outPet[i];
+				if (b != null && b.Length >= 15 && b[4] == 8 && b[5] == 2 && b[6] == 4 && b[7] == pet.Slot && b[9] == 28)
+				{
+					uint v = (uint)(b[11] | (b[12] << 8) | (b[13] << 16) | (b[14] << 24));
+					if (v == 2048u) sawPetStr2048 = true;
+				}
+			}
+			Assert(sawPetStr2048, "276b S->C AC 8,2 encoded pet STR=2048 as 32-bit uint without truncation");
+
+			// 276c. Stat reset scrolls 34089 (player) and 34137 (pet, 5 pts) at >999 / 2000+ preserve exact values
+			Assert(p1.Inv.AddItem((ushort)34089, 1) == 1, "276c Added 34089 x1");
+			byte s34089 = FindSlot(p1, 34089);
+			ushort spBefore = p1.SkillPoints;
+			DrainOutgoingPackets(p1);
+			DispatchAC23(ac23, p1, new byte[] { 23, 83, s34089, 1, 0, 1 }); // minusStat=1 (STR)
+			Assert(CountUnlock23_15(DrainOutgoingPackets(p1)) == 1
+				&& ReadPlayerBaseStat(p1, 28) == 2047 && p1.SkillPoints == (ushort)(spBefore + 1) && CountItem(p1, 34089) == 0,
+				"276c AC 23,83 34089 decremented player STR 2048 -> 2047 cleanly");
+
+			Assert(p1.Inv.AddItem((ushort)34137, 1) == 1, "276c Added 34137 x1");
+			byte s34137 = FindSlot(p1, 34137);
+			DrainOutgoingPackets(p1);
+			DispatchAC23(ac23, p1, new byte[] { 23, 85, s34137, 1, pet.Slot, 1, 5 }); // STR(1) -> AGI(5)
+			Assert(CountUnlock23_15(DrainOutgoingPackets(p1)) == 1
+				&& pet.Str == 2043 && pet.Agi == 1205 && CountItem(p1, 34137) == 0,
+				"276c AC 23,85 34137 moved 5 pts pet STR(2048->2043) to AGI(1200->1205) cleanly");
+
+			// 276d. High-stat mounted saddle bonus (+200 forge 25535 on STR=2043 Lv=199 pet) has no overflow
+			pet.EquipIds[5] = 25535;
+			pet.EquipForges[5] = 200;
+			int atkBeforeMount = p1.FullAtk;
+			Assert(p1.MountPet(pet.Slot, false), "276d Mounted high-stat pet");
+			p1.RecalcMountedSaddleBonuses(false);
+			Assert(p1.FullAtk > atkBeforeMount && p1.FullAtk < 1000000,
+				"276d Mounted saddle bonus on high-stat pet computed positively without overflow (" + atkBeforeMount + " -> " + p1.FullAtk + ")");
+			p1.DismountPet(false);
+		}
+		finally
+		{
+			p1.DismountPet(false);
+			p1.Potential = origPotential;
+			p1.SkillPoints = origSkillPoints;
+			p1.SetBaseStat((byte)28, origStr);
+			p1.SetBaseStat((byte)29, origCon);
+			p1.SetBaseStat((byte)27, origInt);
+			p1.SetBaseStat((byte)33, origWis);
+			p1.SetBaseStat((byte)30, origAgi);
+			ClearAllPets(p1);
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+		}
+		Console.WriteLine("  [PASS] T276_StatCapOver999_AC08_EquipManager_ResetScrolls");
+	}
 }

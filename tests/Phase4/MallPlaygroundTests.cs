@@ -6223,4 +6223,125 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 	}
+
+	public static void T275_MallBox_AC23_AuditFixes_34477_34269_34017_SnackCap(Phase4Ctx c)
+	{
+		Console.WriteLine("[T275] MallBoxHelper & AC23 Audit Regression (34477 non-enhanceable saddle, 34269 pet dirty persist, 34017 full-cap guard, Type==20 snack cap)");
+		Player p1 = c.P1;
+		AC23 ac23 = new AC23();
+		Action<uint, Player> prevDirty = Player.OnPlayerDirty;
+		int dirtyCalls = 0;
+		uint lastDirtyCharId = 0u;
+		try
+		{
+			ClearBag(p1);
+			ClearAllPets(p1);
+
+			// 275a. 34477 via MallBoxHelper.TryUseFunctionalItem rejects non-enhanceable saddles (25214/25540) without consuming
+			PetData pet = new PetData();
+			pet.NpcID = 17001;
+			pet.Name = "AuditSaddlePet";
+			pet.Level = 50;
+			pet.Str = 60;
+			pet.Con = 40;
+			pet.Agi = 40;
+			pet.EnsureArrays();
+			pet.CurHP = pet.FullHP;
+			pet.CurSP = pet.FullSP;
+			Assert(p1.AddPet(pet, false), "275a Added test pet");
+			p1.SetActivePet(pet.Slot, false);
+
+			ushort[] nonEnhanceable = new ushort[] { 25214, 25540 };
+			Assert(p1.Inv.AddItem((ushort)34477, 1) == 1, "275a Added 34477 x1");
+			for (int i = 0; i < nonEnhanceable.Length; i++)
+			{
+				pet.EquipIds[5] = nonEnhanceable[i];
+				pet.EquipForges[5] = 0;
+				byte slot34477 = FindSlot(p1, 34477);
+				Assert(slot34477 >= 1, "275a Located 34477 in bag");
+				DrainOutgoingPackets(p1);
+				bool handled = MallBoxHelper.TryUseFunctionalItem(p1, slot34477, 34477, pet.Slot);
+				List<byte[]> outPkts = DrainOutgoingPackets(p1);
+				Assert(handled && HasAC23Unlock15(outPkts) && CountItem(p1, 34477) == 1 && pet.EquipForges[5] == 0,
+					"275a TryUseFunctionalItem(34477) rejected non-enhanceable saddle " + nonEnhanceable[i] + " without consuming");
+			}
+			ClearBag(p1);
+
+			// 275b. 34269 / 34350 pet Potential pill persists player inventory via OnPlayerDirty and respects Potential=12 cap
+			Player.OnPlayerDirty = delegate(uint cid, Player pl)
+			{
+				dirtyCalls++;
+				lastDirtyCharId = cid;
+				if (prevDirty != null) prevDirty(cid, pl);
+			};
+			pet.Potential = 0;
+			Assert(p1.Inv.AddItem((ushort)34269, 1) == 1, "275b Added 34269 x1");
+			byte s34269 = FindSlot(p1, 34269);
+			dirtyCalls = 0;
+			lastDirtyCharId = 0u;
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUsePotentialPill(p1, s34269, pet.Slot), "275b TryUsePotentialPill(34269) handled");
+			List<byte[]> outPot = DrainOutgoingPackets(p1);
+			Assert(pet.Potential == 1 && CountItem(p1, 34269) == 0 && HasAC23Unlock15(outPot),
+				"275b 34269 raised pet Potential 0->1 and consumed pill");
+			Assert(dirtyCalls >= 1 && lastDirtyCharId == p1.CharID,
+				"275b Pet potential pill triggered Player.OnPlayerDirty for inventory persistence");
+
+			// Potential cap 12 guard: 34350 must NOT be consumed
+			pet.Potential = 12;
+			Assert(p1.Inv.AddItem((ushort)34350, 1) == 1, "275b Added 34350 x1");
+			byte s34350 = FindSlot(p1, 34350);
+			DrainOutgoingPackets(p1);
+			Assert(MallBoxHelper.TryUsePotentialPill(p1, s34350, pet.Slot), "275b TryUsePotentialPill(34350) handled at cap 12");
+			Assert(pet.Potential == 12 && CountItem(p1, 34350) == 1 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"275b 34350 rejected at pet Potential=12 without consuming");
+			ClearBag(p1);
+
+			// 275c. AC 23, 91 (34017 狗骨頭): do not consume when CurHP == FullHP and Amity == MaxAmity (100)
+			pet.CurHP = pet.FullHP;
+			pet.Amity = PetData.MaxAmity;
+			Assert(p1.Inv.AddItem((ushort)34017, 1) == 1, "275c Added 34017 x1");
+			DrainOutgoingPackets(p1);
+			RecievePacket pktBoneFull = new RecievePacket(new byte[] { 244, 68, 2, 0, 23, 91 });
+			pktBoneFull.Unpack8();
+			ac23.ProcessPkt(p1, pktBoneFull);
+			Assert(CountItem(p1, 34017) == 1 && pet.Amity == PetData.MaxAmity && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"275c AC 23,91 did not consume 34017 when pet CurHP==FullHP and Amity==100");
+
+			// When Amity < 100 (even with FullHP), 34017 is consumed and raises Amity to 100
+			pet.Amity = 99;
+			DrainOutgoingPackets(p1);
+			RecievePacket pktBoneUse = new RecievePacket(new byte[] { 244, 68, 2, 0, 23, 91 });
+			pktBoneUse.Unpack8();
+			ac23.ProcessPkt(p1, pktBoneUse);
+			Assert(CountItem(p1, 34017) == 0 && pet.Amity == PetData.MaxAmity && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"275c AC 23,91 consumed 34017 when Amity=99 and raised Amity to 100");
+			ClearBag(p1);
+
+			// 275d. Type == 20 companion snack (27025) respects SnackCount cap 1200 without consuming
+			ItemPriceInfo snackInfo = ItemDatLoader.Get(27025);
+			if (snackInfo != null && snackInfo.ExclusiveNpcID > 0)
+			{
+				pet.NpcID = snackInfo.ExclusiveNpcID;
+			}
+			pet.SnackCount = PetData.MaxCompanionSnackCount;
+			ushort strBeforeSnack = pet.Str;
+			ushort intBeforeSnack = pet.Int;
+			Assert(p1.Inv.AddItem((ushort)27025, 1) == 1, "275d Added 27025 x1");
+			byte s27025 = FindSlot(p1, 27025);
+			DrainOutgoingPackets(p1);
+			bool handledSnack = MallBoxHelper.TryUseFunctionalItem(p1, s27025, 27025, pet.Slot);
+			Assert(handledSnack && CountItem(p1, 27025) == 1 && pet.SnackCount == PetData.MaxCompanionSnackCount
+				&& pet.Str == strBeforeSnack && pet.Int == intBeforeSnack && HasAC23Unlock15(DrainOutgoingPackets(p1)),
+				"275d Companion snack 27025 blocked at SnackCount=1200 without consuming");
+		}
+		finally
+		{
+			Player.OnPlayerDirty = prevDirty;
+			ClearAllPets(p1);
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+		}
+		Console.WriteLine("  [PASS] T275_MallBox_AC23_AuditFixes_34477_34269_34017_SnackCap");
+	}
 }

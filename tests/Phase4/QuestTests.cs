@@ -4863,10 +4863,8 @@ static partial class Phase4Tests
 			sessWarp.Branches = new List<QuestEventEngine.EvBranch> { brWarp };
 			sessWarp.ActiveBranch = brWarp;
 			sessWarp.ActionIndex = 1;
-			sessWarp.WaitingWarpResume = true;
-			sessWarp.WaitingDialog = true;
+			sessWarp.SetWaitState(QuestEventEngine.QuestWaitState.WarpResume);
 			sessWarp.EventLockSent = true;
-			sessWarp.WaitingLockAck = false;
 			sessWarp.UpdatedAt = DateTime.Now;
 			sessions[cid1] = sessWarp;
 
@@ -5746,6 +5744,401 @@ static partial class Phase4Tests
 			p1.SetQuestFlag(13024, orig13024);
 			p1.SetQuestFlag(13025, orig13025);
 			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T275_Quest_WaitStateAndTimingRegressionMatrix(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 275] QuestWaitState convergence & timing regression matrix (menu/cutscene/battle/minigame/warp/shop)");
+
+		Game.IMap prevMap = p1.CurMap;
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		FieldInfo fiSessions = typeof(QuestEventEngine).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+		System.Collections.Concurrent.ConcurrentDictionary<uint, QuestEventEngine.EventSession> sessions =
+			(System.Collections.Concurrent.ConcurrentDictionary<uint, QuestEventEngine.EventSession>)fiSessions.GetValue(null);
+		FieldInfo fiLastClick = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetField("_lastNpcClick", BindingFlags.NonPublic | BindingFlags.Static);
+		MethodInfo miClearMg = typeof(Wonderland_Private_Server.ActionCodes.AC57).GetMethod("ClearActiveMiniGame", BindingFlags.NonPublic | BindingFlags.Static);
+		Wonderland_Private_Server.ActionCodes.AC20 ac20 = new Wonderland_Private_Server.ActionCodes.AC20();
+		Wonderland_Private_Server.ActionCodes.AC57 ac57 = new Wonderland_Private_Server.ActionCodes.AC57();
+		const ushort synMapId = 65532;
+
+		Func<byte[], RecievePacket> makePktAfterAc = delegate(byte[] rawPkt)
+		{
+			RecievePacket rp = new RecievePacket(rawPkt);
+			rp.Unpack8();
+			return rp;
+		};
+		Action<ushort, ushort> clearClickCooldown = delegate(ushort mapId, ushort clickId)
+		{
+			if (fiLastClick != null)
+			{
+				System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> dict =
+					fiLastClick.GetValue(null) as System.Collections.Concurrent.ConcurrentDictionary<string, DateTime>;
+				if (dict != null)
+				{
+					DateTime removed;
+					dict.TryRemove(cid1 + ":" + mapId + ":" + clickId, out removed);
+				}
+			}
+		};
+
+		try
+		{
+			// 0. EventSession QuestWaitState exclusivity & compatibility properties
+			QuestEventEngine.EventSession probe = new QuestEventEngine.EventSession();
+			Assert(probe.WaitState == QuestEventEngine.QuestWaitState.None && !probe.WaitingDialog && !probe.WaitingMenu,
+				"T275-0 Default WaitState is None");
+			probe.WaitingMenu = true;
+			probe.PendingMenuGroupId = 9;
+			Assert(probe.WaitState == QuestEventEngine.QuestWaitState.Menu && probe.WaitingMenu && !probe.WaitingDialog,
+				"T275-0 WaitingMenu=true sets WaitState=Menu");
+			probe.SetWaitState(QuestEventEngine.QuestWaitState.Dialog);
+			probe.ArmIgnoreNextMenuCloseAckIfInteractive();
+			Assert(probe.WaitState == QuestEventEngine.QuestWaitState.Dialog && !probe.WaitingMenu
+				&& probe.PendingMenuGroupId == 0 && probe.IgnoreNextMenuCloseAck,
+				"T275-0 Transition to Dialog cleared PendingMenuGroupId and armed IgnoreNextMenuCloseAck");
+			probe.SetWaitState(QuestEventEngine.QuestWaitState.Battle);
+			Assert(probe.WaitState == QuestEventEngine.QuestWaitState.Battle && probe.WaitingBattle && !probe.WaitingDialog
+				&& !probe.IgnoreNextMenuCloseAck,
+				"T275-0 Transition to Battle cleared IgnoreNextMenuCloseAck and WaitingDialog");
+			probe.ClearWaitState();
+			Assert(probe.WaitState == QuestEventEngine.QuestWaitState.None && !probe.WaitingBattle && !probe.IgnoreNextMenuCloseAck,
+				"T275-0 ClearWaitState resets WaitState and IgnoreNextMenuCloseAck");
+
+			// Build synthetic map 65532 for deterministic matrix scenarios 275a-275d
+			EvMap synMap = new EvMap();
+
+			// Event 1 (275a): NPC Menu (dp=2 d2=6 -> b[11]==3) -> StoryCutscene (dp=8) -> Dialog #1 -> Dialog #2
+			EvEvent ev1 = new EvEvent { clickID = 1, ubyte1 = 0 };
+			EvSub ev1Click = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, 256 } };
+			ev1Click.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 1, d2 = 6, d3 = 5 });
+			EvSub ev1Choice = new EvSub { subIndex = 2, words = new ushort[6] { 5, 30, 0, 0, 0, 256 } };
+			ev1Choice.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 8, d1 = 1, d4 = (ushort)(128 << 8), dw1 = 0 });
+			ev1Choice.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 2001 });
+			ev1Choice.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 2, d1 = 1, d2 = 1, d3 = 2002 });
+			ev1.subs.Add(ev1Click);
+			ev1.subs.Add(ev1Choice);
+			synMap.events[1] = ev1;
+
+			// Event 2 (275b): NPC Menu -> Battle (dp=4) -> Post-battle Dialog (dp=2 d2=1)
+			EvEvent ev2 = new EvEvent { clickID = 2, ubyte1 = 0 };
+			EvSub ev2Click = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, 256 } };
+			ev2Click.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 2, d2 = 6, d3 = 6 });
+			EvSub ev2Choice = new EvSub { subIndex = 2, words = new ushort[6] { 6, 30, 0, 0, 0, 256 } };
+			ev2Choice.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 4, d1 = 1, d2 = 1 });
+			ev2Choice.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 2, d1 = 2, d2 = 1, d3 = 2010 });
+			ev2.subs.Add(ev2Click);
+			ev2.subs.Add(ev2Choice);
+			synMap.events[2] = ev2;
+
+			// Event 3 (275c): Prop MiniGame cancel/fail -> Fail Dialog (no explicit dp=2,d2=5; must NOT AutoPropBreak)
+			EvEvent ev3 = new EvEvent { clickID = 3, ubyte1 = 0 };
+			EvSub ev3Click = new EvSub { subIndex = 1, words = new ushort[6] { 3, 3, 0, 5, 0, 256 } };
+			ev3Click.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 9, d1 = 3, d2 = 10000, d3 = 1 });
+			// 2-condition AND branch (Head carries items + condCount=2; extra cond has empty items): prop intact AND minigame type=3 result == 0
+			EvSub ev3FailHead = new EvSub { subIndex = 2, words = new ushort[6] { 3, 3, 0, 5, 0, 512 } };
+			ev3FailHead.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 3, d2 = 1, d3 = 2020 });
+			EvSub ev3FailCond2 = new EvSub { subIndex = 3, words = new ushort[6] { 3, 0, 0, 5, 0, 0 } };
+			ev3.subs.Add(ev3Click);
+			ev3.subs.Add(ev3FailHead);
+			ev3.subs.Add(ev3FailCond2);
+			synMap.events[3] = ev3;
+
+			// Event 4 (275d): Post-warp resume -> Player Menu (dp=1 d1=4 -> b[11]==7) -> Dialog
+			EvEvent ev4 = new EvEvent { clickID = 4, ubyte1 = 0 };
+			EvSub ev4Warp = new EvSub { subIndex = 1, words = new ushort[6] { 0, 0, 0, 0, 0, 256 } };
+			ev4Warp.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 1, d1 = 3, d2 = 12000, d3 = 500, d4 = 500 });
+			ev4Warp.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 1, d1 = 4, d2 = 7 });
+			EvSub ev4Choice = new EvSub { subIndex = 2, words = new ushort[6] { 7, 30, 0, 0, 0, 256 } };
+			ev4Choice.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 2, d1 = 4, d2 = 1, d3 = 2030 });
+			ev4.subs.Add(ev4Warp);
+			ev4.subs.Add(ev4Choice);
+			synMap.events[4] = ev4;
+
+			mapsDict[synMapId] = synMap;
+			p1.CurMap = new GenericMap(synMapId);
+
+			// 275a: Menu -> StoryCutscene -> Dialog (trailing AC 20,6 absorbed once; IgnoreNextMenuCloseAck does NOT leak)
+			BattleManager.ForceClear(cid1);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+
+			EvNpc npc1 = new EvNpc { clickId = 1, npcId = 17101 };
+			npc1.ev.Add(1);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, synMapId, 1, npc1), "T275a Started event 1");
+			Assert(QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.LockAck,
+				"T275a WaitState=LockAck after StartNpcInteraction");
+			DrainOutgoingPackets(p1);
+
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275a Lock ACK -> NPC menu");
+			List<byte[]> aMenuPkts = DrainOutgoingPackets(p1);
+			bool gotDp2Menu = aMenuPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 12 && b[4] == 20 && b[5] == 1 && b[10] == 6 && b[11] == 3; });
+			Assert(gotDp2Menu && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Menu,
+				"T275a Emitted dp=2 menu (b[11]==3) and entered WaitState=Menu");
+
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T275a Chose menu option 30 -> StoryCutscene");
+			List<byte[]> aStyPkts = DrainOutgoingPackets(p1);
+			bool gotSty = aStyPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 11 && b[4] == 20 && b[5] == 1 && b[10] == 5; });
+			QuestEventEngine.EventSession sessA = null;
+			Assert(gotSty && sessions.TryGetValue(cid1, out sessA) && sessA != null
+				&& sessA.WaitState == QuestEventEngine.QuestWaitState.Dialog && sessA.IgnoreNextMenuCloseAck,
+				"T275a Emitted StoryCutscene (MODE=5), WaitState=Dialog, IgnoreNextMenuCloseAck=true");
+
+			// Trailing menu-close AC 20,6 MUST be absorbed without advancing ActionIndex
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275a Trailing menu-close AC 20,6 absorbed");
+			List<byte[]> aAbsorbPkts = DrainOutgoingPackets(p1);
+			Assert(aAbsorbPkts.Count == 0 && sessA.WaitState == QuestEventEngine.QuestWaitState.Dialog
+				&& !sessA.IgnoreNextMenuCloseAck && sessA.ActionIndex == 1,
+				"T275a Trailing AC 20,6 did not skip StoryCutscene and cleared IgnoreNextMenuCloseAck");
+
+			// Real cutscene finish -> Dialog #1 (IgnoreNextMenuCloseAck must stay false)
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275a Cutscene finish ACK -> Dialog #1");
+			List<byte[]> aDlg1 = DrainOutgoingPackets(p1);
+			bool gotDlg1 = aDlg1.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			Assert(gotDlg1 && !sessA.IgnoreNextMenuCloseAck && sessA.ActionIndex == 2,
+				"T275a Advanced to Dialog #1 without IgnoreNextMenuCloseAck leak");
+
+			// Dialog #1 -> Dialog #2 -> AC 20,8 completion
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275a Dialog #1 ACK -> Dialog #2");
+			List<byte[]> aDlg2 = DrainOutgoingPackets(p1);
+			bool gotDlg2 = aDlg2.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			Assert(gotDlg2 && !sessA.IgnoreNextMenuCloseAck && sessA.ActionIndex == 3,
+				"T275a Advanced to Dialog #2");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275a Dialog #2 ACK -> finish");
+			List<byte[]> aEnd = DrainOutgoingPackets(p1);
+			bool gotEndA = aEnd.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(gotEndA && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.None
+				&& !QuestEventEngine.HasActiveSession(cid1),
+				"T275a Completed cleanly with AC 20,8 and WaitState=None");
+
+			// 275b: Menu -> Battle -> Post-battle Dialog (trailing AC 20,6 ignored during Battle + EventLockSent re-lock handshake)
+			BattleManager.ForceClear(cid1);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+
+			EvNpc npc2 = new EvNpc { clickId = 2, npcId = 17102 };
+			npc2.ev.Add(2);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, synMapId, 2, npc2), "T275b Started event 2");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275b Lock ACK -> menu");
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T275b Chose option 30 -> Battle");
+			DrainOutgoingPackets(p1);
+			QuestEventEngine.EventSession sessB;
+			Assert(BattleManager.IsInBattle(cid1)
+				&& QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Battle
+				&& sessions.TryGetValue(cid1, out sessB) && sessB != null && !sessB.IgnoreNextMenuCloseAck,
+				"T275b Entered Battle with WaitState=Battle and IgnoreNextMenuCloseAck=false");
+
+			// Trailing menu-close AC 20,6 during Battle must be ignored cleanly
+			Assert(!QuestEventEngine.OnDialogNext(p1), "T275b Trailing AC 20,6 ignored during Battle");
+			List<byte[]> bStray = DrainOutgoingPackets(p1);
+			bool bPrematureUnlock = bStray.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(!bPrematureUnlock && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Battle,
+				"T275b Trailing AC 20,6 during Battle did not unlock or alter WaitState");
+
+			// Call OnBattleResult BEFORE BattleManager.ForceClear -> must re-lock with AC 20,7 (EventLockSent handshake)
+			QuestEventEngine.OnBattleResult(p1, true);
+			BattleManager.ForceClear(cid1);
+			List<byte[]> bRelock = DrainOutgoingPackets(p1);
+			bool gotBattleRelock = bRelock.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 7; });
+			Assert(gotBattleRelock && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.LockAck,
+				"T275b Post-battle re-locked with AC 20,7 and WaitState=LockAck");
+
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275b Post-battle lock ACK -> post-battle dialog");
+			List<byte[]> bPostDlg = DrainOutgoingPackets(p1);
+			bool gotPostDlg = bPostDlg.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			Assert(gotPostDlg && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Dialog,
+				"T275b Post-battle dialog emitted AC 20,1 after re-lock ACK");
+
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275b Post-battle dialog ACK -> finish");
+			List<byte[]> bEnd = DrainOutgoingPackets(p1);
+			bool gotEndB = bEnd.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(gotEndB && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.None,
+				"T275b Post-battle dialog finished cleanly with AC 20,8");
+
+			// 275c: MiniGame cancel/fail -> Dialog (trailing AC 20,6 absorbed AND AutoPropBreak NOT triggered)
+			QuestEventEngine.ClearPlayerState(cid1);
+			if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			QuestEventEngine.SetPropState(p1, synMapId, 3, 0);
+			DrainOutgoingPackets(p1);
+
+			EvNpc propNpc3 = new EvNpc { clickId = 3, npcId = 16000 };
+			propNpc3.ev.Add(3);
+			Assert(QuestEventEngine.StartNpcInteraction(p1, synMapId, 3, propNpc3), "T275c Started prop minigame event 3");
+			List<byte[]> cOpenMg = DrainOutgoingPackets(p1);
+			bool gotOpenMg = cOpenMg.Exists(delegate(byte[] b) { return b != null && b.Length >= 7 && b[4] == 57 && b[5] == 1 && b[6] == 3; });
+			Assert(gotOpenMg && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.MiniGame
+				&& QuestEventEngine.IsWaitingMiniGame(cid1),
+				"T275c Emitted AC 57,1 type=3 and entered WaitState=MiniGame");
+
+			// Dispatch C->S AC 57,1,0 (cancel/fail)
+			ac57.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 57, 1, 0 }));
+			List<byte[]> cFailOut = DrainOutgoingPackets(p1);
+			bool gotClose57 = cFailOut.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 57 && b[5] == 2; });
+			bool gotFailDlg = cFailOut.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			QuestEventEngine.EventSession sessC = null;
+			Assert(gotClose57 && gotFailDlg && sessions.TryGetValue(cid1, out sessC) && sessC != null
+				&& sessC.WaitState == QuestEventEngine.QuestWaitState.Dialog && sessC.IgnoreNextMenuCloseAck,
+				"T275c MiniGame cancel closed 57,2, showed fail dialog, armed IgnoreNextMenuCloseAck");
+
+			// Trailing AC 20,6 after AC 57,2 must be absorbed without skipping fail dialog
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275c Trailing AC 20,6 after AC 57,2 absorbed");
+			List<byte[]> cAbsorb = DrainOutgoingPackets(p1);
+			Assert(cAbsorb.Count == 0 && sessC.WaitState == QuestEventEngine.QuestWaitState.Dialog && !sessC.IgnoreNextMenuCloseAck,
+				"T275c Trailing AC 20,6 did not skip fail dialog");
+
+			// Player closes fail dialog -> AC 20,8 and NO AutoPropBreak (MutatedState==false)
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275c Fail dialog ACK -> finish");
+			List<byte[]> cEnd = DrainOutgoingPackets(p1);
+			bool gotEndC = cEnd.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			bool gotAutoBreak = cEnd.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length >= 9 && b[4] == 22 && b[5] == 1 && BitConverter.ToUInt16(b, 6) == 3 && b[8] == 1;
+			});
+			Assert(gotEndC && !gotAutoBreak && QuestEventEngine.GetPropState(p1, synMapId, 3) == 0 && !p1.HasUnlock(synMapId, 3),
+				"T275c MiniGame fail finished without AutoPropBreak (got20_8=" + gotEndC + ", got22_1=" + gotAutoBreak + ")");
+
+			// 275d: Post-warp auto-resume -> Player Menu (dp=1 d1=4 -> b[11]==7) -> Choice -> Dialog
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+
+			QuestEventEngine.EvBranch brWarp4 = new QuestEventEngine.EvBranch();
+			brWarp4.Head = ev4Warp;
+			brWarp4.Actions = ev4Warp.items;
+			QuestEventEngine.EvBranch brChoice4 = new QuestEventEngine.EvBranch();
+			brChoice4.Head = ev4Choice;
+			brChoice4.Actions = ev4Choice.items;
+			QuestEventEngine.EventSession sessD = new QuestEventEngine.EventSession();
+			sessD.MapId = synMapId;
+			sessD.ClickId = 4;
+			sessD.Event = ev4;
+			sessD.Branches = new List<QuestEventEngine.EvBranch> { brWarp4, brChoice4 };
+			sessD.ActiveBranch = brWarp4;
+			sessD.ActionIndex = 1;
+			sessD.SetWaitState(QuestEventEngine.QuestWaitState.WarpResume);
+			sessD.EventLockSent = true;
+			sessD.UpdatedAt = DateTime.Now;
+			sessions[cid1] = sessD;
+
+			Assert(!QuestEventEngine.OnDialogNext(p1), "T275d OnDialogNext returns false while WaitState=WarpResume");
+			Assert(QuestEventEngine.TryResumeAfterWarp(p1), "T275d TryResumeAfterWarp resumed cleanly");
+			List<byte[]> dLock = DrainOutgoingPackets(p1);
+			bool gotWarpRelock = dLock.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 7; });
+			Assert(gotWarpRelock && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.LockAck,
+				"T275d Post-warp resume re-locked with AC 20,7 (WaitState=LockAck)");
+
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275d Post-warp lock ACK -> dp=1 d1=4 player menu");
+			List<byte[]> dMenu = DrainOutgoingPackets(p1);
+			bool gotDp1Menu = dMenu.Exists(delegate(byte[] b) { return b != null && b.Length >= 12 && b[4] == 20 && b[5] == 1 && b[10] == 6 && b[11] == 7; });
+			Assert(gotDp1Menu && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Menu,
+				"T275d Post-warp emitted dp=1 player menu (b[11]==7) and WaitState=Menu");
+
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T275d Chose option 30 -> post-warp dialog");
+			List<byte[]> dDlg = DrainOutgoingPackets(p1);
+			bool gotWarpDlg = dDlg.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			Assert(gotWarpDlg && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Dialog && sessD.IgnoreNextMenuCloseAck,
+				"T275d Post-warp choice showed dialog and armed IgnoreNextMenuCloseAck");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275d Post-warp trailing AC 20,6 absorbed");
+			Assert(DrainOutgoingPackets(p1).Count == 0 && sessD.WaitState == QuestEventEngine.QuestWaitState.Dialog,
+				"T275d Post-warp trailing AC 20,6 did not skip dialog");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T275d Post-warp dialog finished");
+			List<byte[]> dEnd = DrainOutgoingPackets(p1);
+			bool gotEndD = dEnd.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 8; });
+			Assert(gotEndD && QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.None,
+				"T275d Post-warp menu->dialog finished cleanly with AC 20,8");
+
+			// 275e: Non-quest normal NPC shop AC 20,9 NOT blocked by quest session guard (Buy & Sell via AC20.ProcessPkt)
+			p1.CurMap = new GenericMap(12054);
+			QuestEventEngine.ClearPlayerState(cid1);
+			clearClickCooldown(12054, 1);
+			DrainOutgoingPackets(p1);
+
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 4, 0, 20, 1, 1, 0 }));
+			DrainOutgoingPackets(p1);
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 6 }));
+			DrainOutgoingPackets(p1);
+			Assert(QuestEventEngine.HasActiveSession(cid1)
+				&& QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Menu,
+				"T275e Shop NPC active session is in WaitState=Menu before AC 20,9");
+
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 20, 9, 30 }));
+			List<byte[]> eBuy = DrainOutgoingPackets(p1);
+			bool gotShopBuy = eBuy.Exists(delegate(byte[] b) { return b != null && b.Length >= 11 && b[4] == 20 && b[5] == 1 && b[10] == 6; });
+			Assert(gotShopBuy && !QuestEventEngine.HasActiveSession(cid1),
+				"T275e AC 20,9 choice=30 opened normal NPC Buy shop without being blocked by HasActiveSession");
+
+			QuestEventEngine.ClearPlayerState(cid1);
+			clearClickCooldown(12054, 1);
+			DrainOutgoingPackets(p1);
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 4, 0, 20, 1, 1, 0 }));
+			DrainOutgoingPackets(p1);
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 6 }));
+			DrainOutgoingPackets(p1);
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 20, 9, 31 }));
+			List<byte[]> eSell = DrainOutgoingPackets(p1);
+			bool gotShopSell = eSell.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 27 && (b[5] == 3 || b[5] == 4); });
+			Assert(gotShopSell, "T275e AC 20,9 choice=31 opened normal NPC Sell shop without being blocked");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			mapsDict.Remove(synMapId);
+			p1.CurMap = prevMap;
+			QuestEventEngine.ClearPlayerState(cid1);
+			clearClickCooldown(12054, 1);
+			if (miClearMg != null) miClearMg.Invoke(null, new object[] { cid1 });
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T277_Quest_MirrorPuzzleMenuNotHijackedByPostChoiceBranch(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 277] Map 11157 Mirror Puzzle Menu Not Hijacked by Post-Choice Branch");
+
+		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert(fiMaps != null, "T277 Found EveEventLoader._maps via reflection");
+		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
+		Assert(mapsDict != null && mapsDict.ContainsKey(11157), "T277 Loaded map 11157 from eve.Emg");
+
+		EvMap m11157 = mapsDict[11157];
+		EvNpc mirrorNpc = null;
+		m11157.npcs.TryGetValue((ushort)2, out mirrorNpc);
+		Assert(mirrorNpc != null, "T277 Found map 11157 click=2 mirror NPC");
+
+		Game.IMap origMap = p1.CurMap;
+		try
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.CurMap = new GenericMap(11157);
+			QuestEventEngine.SetPropState(p1, 11157, 18, 0);
+			QuestEventEngine.SetPropState(p1, 11157, 2, 0);
+			QuestEventEngine.SetPropState(p1, 11157, 20, 0);
+			DrainOutgoingPackets(p1);
+
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 11157, 2, mirrorNpc), "T277 Started map 11157 click=2 interaction");
+			Assert(QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.LockAck, "T277 Sent AC 20,7 lock before menu");
+			Assert(QuestEventEngine.OnDialogNext(p1), "T277 AC 20,6 lock ACK opened mirror menu");
+			Assert(QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Menu, "T277 Entered WaitState=Menu (SUB#1, not hijacked by SUB#8 laser branch)");
+
+			List<byte[]> menuPkts = DrainOutgoingPackets(p1);
+			bool gotMenu = menuPkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			Assert(gotMenu, "T277 Emitted AC 20,1 menu packet for mirror rotation");
+
+			Assert(QuestEventEngine.OnMenuChoice(p1, 30), "T277 OnMenuChoice(30) executed mirror rotation");
+			Assert(QuestEventEngine.GetPropState(p1, 11157, 5) == 1 && QuestEventEngine.GetPropState(p1, 11157, 20) == 1,
+				"T277 Rotating mirror updated prop[5]=1 and prop[20]=1");
+		}
+		finally
+		{
+			QuestEventEngine.ClearPlayerState(cid1);
+			p1.CurMap = origMap;
 			DrainOutgoingPackets(p1);
 		}
 	}

@@ -74,6 +74,17 @@ namespace Server
 			}
 		}
 
+		public enum QuestWaitState
+		{
+			None = 0,
+			LockAck = 1,
+			Dialog = 2,
+			Menu = 3,
+			WarpResume = 4,
+			Battle = 5,
+			MiniGame = 6
+		}
+
 		public sealed class EventSession
 		{
 			public ushort MapId;
@@ -84,13 +95,8 @@ namespace Server
 			public EvBranch ActiveBranch;
 			public int ActionIndex;
 			public ushort PendingMenuGroupId;
-			public bool WaitingDialog;
-			public bool WaitingMenu;
+			public QuestWaitState WaitState;
 			public bool EventLockSent;
-			public bool WaitingLockAck;
-			public bool WaitingWarpResume;
-			public bool WaitingBattle;
-			public bool WaitingMiniGame;
 			public byte MiniGameType;
 			public int MiniGameResult = -1;
 			public bool IgnoreNextMenuCloseAck;
@@ -104,6 +110,113 @@ namespace Server
 			public bool BattleMustLose;
 			public bool BattleIsBoss;
 			public DateTime UpdatedAt;
+
+			public bool WaitingDialog
+			{
+				get { return WaitState == QuestWaitState.Dialog || WaitState == QuestWaitState.LockAck; }
+				set
+				{
+					if (value) SetWaitState(QuestWaitState.Dialog);
+					else if (WaitState == QuestWaitState.Dialog) ClearWaitState();
+				}
+			}
+
+			public bool WaitingMenu
+			{
+				get { return WaitState == QuestWaitState.Menu; }
+				set
+				{
+					if (value) SetWaitState(QuestWaitState.Menu);
+					else if (WaitState == QuestWaitState.Menu) ClearWaitState();
+				}
+			}
+
+			public bool WaitingLockAck
+			{
+				get { return WaitState == QuestWaitState.LockAck; }
+				set
+				{
+					if (value) SetWaitState(QuestWaitState.LockAck);
+					else if (WaitState == QuestWaitState.LockAck) ClearWaitState();
+				}
+			}
+
+			public bool WaitingWarpResume
+			{
+				get { return WaitState == QuestWaitState.WarpResume; }
+				set
+				{
+					if (value) SetWaitState(QuestWaitState.WarpResume);
+					else if (WaitState == QuestWaitState.WarpResume) ClearWaitState();
+				}
+			}
+
+			public bool WaitingBattle
+			{
+				get { return WaitState == QuestWaitState.Battle; }
+				set
+				{
+					if (value) SetWaitState(QuestWaitState.Battle);
+					else if (WaitState == QuestWaitState.Battle) ClearWaitState();
+				}
+			}
+
+			public bool WaitingMiniGame
+			{
+				get { return WaitState == QuestWaitState.MiniGame; }
+				set
+				{
+					if (value) SetWaitState(QuestWaitState.MiniGame);
+					else if (WaitState == QuestWaitState.MiniGame) ClearWaitState();
+				}
+			}
+
+			public void SetWaitState(QuestWaitState state)
+			{
+				WaitState = state;
+				IgnoreNextMenuCloseAck = false;
+				if (state != QuestWaitState.Menu)
+				{
+					PendingMenuGroupId = 0;
+				}
+				UpdatedAt = DateTime.Now;
+			}
+
+			public void SetWaitState(QuestWaitState state, ushort menuGroupId)
+			{
+				WaitState = state;
+				IgnoreNextMenuCloseAck = false;
+				PendingMenuGroupId = (state == QuestWaitState.Menu) ? menuGroupId : (ushort)0;
+				UpdatedAt = DateTime.Now;
+			}
+
+			public void ClearWaitState()
+			{
+				WaitState = QuestWaitState.None;
+				PendingMenuGroupId = 0;
+				IgnoreNextMenuCloseAck = false;
+				UpdatedAt = DateTime.Now;
+			}
+
+			public void ArmIgnoreNextMenuCloseAckIfInteractive()
+			{
+				IgnoreNextMenuCloseAck = (WaitState == QuestWaitState.Dialog || WaitState == QuestWaitState.Menu);
+			}
+
+			public bool ConsumeIgnoreNextMenuCloseAck()
+			{
+				if (!IgnoreNextMenuCloseAck)
+				{
+					return false;
+				}
+				IgnoreNextMenuCloseAck = false;
+				if (WaitState == QuestWaitState.Dialog || WaitState == QuestWaitState.Menu)
+				{
+					UpdatedAt = DateTime.Now;
+					return true;
+				}
+				return false;
+			}
 		}
 
 		private class PendingPreEventCutscene
@@ -266,7 +379,7 @@ namespace Server
 			allies = null;
 			if (charId == 0) return false;
 			EventSession session;
-			if (!_sessions.TryGetValue(charId, out session) || session == null || !session.WaitingBattle)
+			if (!_sessions.TryGetValue(charId, out session) || session == null || session.WaitState != QuestWaitState.Battle)
 			{
 				return false;
 			}
@@ -353,7 +466,10 @@ namespace Server
 		public static void ClearSession(uint charId)
 		{
 			EventSession removed;
-			_sessions.TryRemove(charId, out removed);
+			if (_sessions.TryRemove(charId, out removed) && removed != null)
+			{
+				removed.ClearWaitState();
+			}
 		}
 
 		private static void SafeUnlockDialog(Player p)
@@ -377,7 +493,7 @@ namespace Server
 			try
 			{
 				EventSession existing;
-				if (_sessions.TryGetValue(p.CharID, out existing) && existing != null && !existing.WaitingBattle)
+				if (_sessions.TryGetValue(p.CharID, out existing) && existing != null && existing.WaitState != QuestWaitState.Battle)
 				{
 					ClearSession(p.CharID);
 				}
@@ -554,21 +670,16 @@ namespace Server
 			SendPacket styPkt = AC20.BuildDialog(pending.Event, pending.Action);
 			if (styPkt == null) return false;
 			p.Send(styPkt);
-			EventSession sess = new EventSession
-			{
-				MapId = pending.MapId,
-				ClickId = 0,
-				Event = pending.Event,
-				ActiveBranch = new EvBranch { Actions = new List<EvSubSub>() },
-				ActionIndex = 0,
-				WaitingDialog = true,
-				WaitingMenu = false,
-				// Teleport fade-in flush already locked the client via AC 20,7; direct map entry sends styPkt immediately.
-				EventLockSent = true,
-				WaitingLockAck = false,
-				ShowedInteraction = true,
-				UpdatedAt = DateTime.Now
-			};
+			EventSession sess = new EventSession();
+			sess.MapId = pending.MapId;
+			sess.ClickId = 0;
+			sess.Event = pending.Event;
+			sess.ActiveBranch = new EvBranch { Actions = new List<EvSubSub>() };
+			sess.ActionIndex = 0;
+			// Teleport fade-in flush already locked the client via AC 20,7; direct map entry sends styPkt immediately.
+			sess.EventLockSent = true;
+			sess.ShowedInteraction = true;
+			sess.SetWaitState(QuestWaitState.Dialog);
 			_sessions[p.CharID] = sess;
 			AC32._lastDialog[p.CharID] = DateTime.Now;
 			Log(string.Format("PreEventStoryCutscene char={0} map={1} mode={2} sty={3}", p.CharID, pending.MapId, pending.Action.d1, pending.StyId));
@@ -580,7 +691,7 @@ namespace Server
 			if (charId == 0) return false;
 			if (_pendingPreEventCutscenes.ContainsKey(charId)) return true;
 			EventSession session;
-			return _sessions.TryGetValue(charId, out session) && session != null && session.WaitingWarpResume;
+			return _sessions.TryGetValue(charId, out session) && session != null && session.WaitState == QuestWaitState.WarpResume;
 		}
 
 		public static bool TryFlushPendingPreEventCutscene(Player p)
@@ -598,18 +709,14 @@ namespace Server
 		{
 			if (p == null) return false;
 			EventSession session;
-			if (!_sessions.TryGetValue(p.CharID, out session) || session == null || !session.WaitingWarpResume)
+			if (!_sessions.TryGetValue(p.CharID, out session) || session == null || session.WaitState != QuestWaitState.WarpResume)
 			{
 				return false;
 			}
-			session.WaitingWarpResume = false;
-			session.WaitingDialog = false;
-			session.WaitingMenu = false;
+			session.ClearWaitState();
 			// GameMap.SendMapInfo sends AC 20,8 during Warp_In, clearing client +0x710b before AC 12,1 arrives.
 			// Reset EventLockSent so post-warp interactive actions cleanly re-lock via AC 20,7 -> AC 20,6 -> AC 20,1.
 			session.EventLockSent = false;
-			session.WaitingLockAck = false;
-			session.UpdatedAt = DateTime.Now;
 			if (p.CurMap != null && p.CurMap.MapID > 0 && p.CurMap.MapID <= ushort.MaxValue)
 			{
 				session.MapId = (ushort)p.CurMap.MapID;
@@ -1098,7 +1205,7 @@ namespace Server
 					return false;
 				}
 				EventSession prevSession;
-				if (_sessions.TryGetValue(p.CharID, out prevSession) && prevSession != null && prevSession.WaitingMiniGame)
+				if (_sessions.TryGetValue(p.CharID, out prevSession) && prevSession != null && prevSession.WaitState == QuestWaitState.MiniGame)
 				{
 					byte prevMiniType;
 					if (AC57.HasActiveMiniGame(p.CharID, out prevMiniType))
@@ -1150,10 +1257,7 @@ namespace Server
 				session.Branches = chosenBranches;
 				session.ActiveBranch = chosenBranch;
 				session.ActionIndex = 0;
-				session.PendingMenuGroupId = 0;
-				session.WaitingDialog = false;
-				session.WaitingMenu = false;
-				session.UpdatedAt = DateTime.Now;
+				session.ClearWaitState();
 				_sessions[p.CharID] = session;
 
 				Log(string.Format("Start map={0} click={1} ev={2} branchSub=#{3} actions={4}",
@@ -1189,34 +1293,31 @@ namespace Server
 					SafeUnlockDialog(p);
 					return false;
 				}
-				if (session.WaitingBattle || session.WaitingMiniGame || session.WaitingWarpResume)
+				if (session.WaitState == QuestWaitState.Battle
+					|| session.WaitState == QuestWaitState.MiniGame
+					|| session.WaitState == QuestWaitState.WarpResume)
 				{
 					return false;
 				}
-				if (session.WaitingLockAck)
+				if (session.WaitState == QuestWaitState.LockAck)
 				{
-					session.WaitingLockAck = false;
-					session.WaitingDialog = false;
-					session.UpdatedAt = DateTime.Now;
+					session.ClearWaitState();
 					AdvanceSession(p, session);
 					return true;
 				}
-				if (session.IgnoreNextMenuCloseAck && (session.WaitingMenu || session.WaitingDialog))
+				if (session.ConsumeIgnoreNextMenuCloseAck())
 				{
-					session.IgnoreNextMenuCloseAck = false;
-					session.UpdatedAt = DateTime.Now;
-					Log(string.Format("OnDialogNext ignored menu-close ACK char={0} map={1} click={2} waitingMenu={3} waitingDialog={4} pendingGroup={5}",
-						p.CharID, session.MapId, session.ClickId, session.WaitingMenu, session.WaitingDialog, session.PendingMenuGroupId));
+					Log(string.Format("OnDialogNext ignored menu-close ACK char={0} map={1} click={2} waitState={3} pendingGroup={4}",
+						p.CharID, session.MapId, session.ClickId, session.WaitState, session.PendingMenuGroupId));
 					return true;
 				}
-				if (!session.WaitingDialog)
+				if (session.WaitState != QuestWaitState.Dialog)
 				{
-					Log(string.Format("OnDialogNext invalid state char={0} waitingMenu={1} -> 20,8", p.CharID, session.WaitingMenu));
+					Log(string.Format("OnDialogNext invalid state char={0} waitState={1} -> 20,8", p.CharID, session.WaitState));
 					SafeUnlockDialog(p);
 					return false;
 				}
-				session.WaitingDialog = false;
-				session.UpdatedAt = DateTime.Now;
+				session.ClearWaitState();
 				AdvanceSession(p, session);
 				return true;
 			}
@@ -1228,11 +1329,17 @@ namespace Server
 			}
 		}
 
+		public static QuestWaitState GetSessionWaitState(uint charId)
+		{
+			EventSession session;
+			return (_sessions.TryGetValue(charId, out session) && session != null) ? session.WaitState : QuestWaitState.None;
+		}
+
 		public static bool HasActiveSession(uint charId)
 		{
 			EventSession session;
 			return _sessions.TryGetValue(charId, out session) && session != null
-				&& (session.WaitingDialog || session.WaitingMenu || session.WaitingBattle || session.WaitingMiniGame || session.WaitingWarpResume);
+				&& session.WaitState != QuestWaitState.None;
 		}
 
 		public static bool GetSessionState(uint charId, out bool waitingDialog, out bool waitingMenu, out int actionIndex)
@@ -1404,18 +1511,20 @@ namespace Server
 					SafeUnlockDialog(p);
 					return false;
 				}
-				if (session.WaitingBattle || session.WaitingMiniGame || session.WaitingWarpResume)
+				if (session.WaitState == QuestWaitState.Battle
+					|| session.WaitState == QuestWaitState.MiniGame
+					|| session.WaitState == QuestWaitState.WarpResume)
 				{
 					return false;
 				}
-				if (session.WaitingDialog && !session.WaitingMenu && choiceByte == 40)
+				if (session.WaitState == QuestWaitState.Dialog && choiceByte == 40)
 				{
 					return OnDialogNext(p);
 				}
-				if (!session.WaitingMenu)
+				if (session.WaitState != QuestWaitState.Menu)
 				{
-					Log(string.Format("OnMenuChoice invalid state char={0} choice={1} waitingDialog={2} -> 20,8",
-						p.CharID, choiceByte, session.WaitingDialog));
+					Log(string.Format("OnMenuChoice invalid state char={0} choice={1} waitState={2} -> 20,8",
+						p.CharID, choiceByte, session.WaitState));
 					SafeUnlockDialog(p);
 					return false;
 				}
@@ -1473,14 +1582,10 @@ namespace Server
 
 				session.ActiveBranch = nextBranch;
 				session.ActionIndex = 0;
-				session.PendingMenuGroupId = 0;
-				session.WaitingDialog = false;
-				session.WaitingMenu = false;
-				session.IgnoreNextMenuCloseAck = false;
+				session.ClearWaitState();
 				session.ShowedInteraction = false;
 				session.MutatedState = false;
 				session.ChainDepth = 0;
-				session.UpdatedAt = DateTime.Now;
 
 				Log(string.Format("Choice map={0} click={1} group={2} choice={3} -> branchSub=#{4} actions={5}",
 					session.MapId, session.ClickId, groupId, choiceByte,
@@ -1488,10 +1593,7 @@ namespace Server
 					nextBranch.Actions.Count));
 
 				AdvanceSession(p, session);
-				if (session.WaitingMenu || session.WaitingDialog)
-				{
-					session.IgnoreNextMenuCloseAck = true;
-				}
+				session.ArmIgnoreNextMenuCloseAckIfInteractive();
 				return true;
 			}
 			catch (Exception ex)
@@ -1512,16 +1614,12 @@ namespace Server
 				{
 					return;
 				}
-				if (!session.WaitingBattle)
+				if (session.WaitState != QuestWaitState.Battle)
 				{
 					return;
 				}
-				session.WaitingBattle = false;
-				session.WaitingDialog = false;
-				session.WaitingMenu = false;
+				session.ClearWaitState();
 				session.EventLockSent = false;
-				session.WaitingLockAck = false;
-				session.UpdatedAt = DateTime.Now;
 
 				EvBranch resultBranch = FindMatchingBattleResultBranch(p, session.Branches, won);
 				if (resultBranch == null && session.BattleMustLose && won)
@@ -1560,12 +1658,8 @@ namespace Server
 						if (resumeIdx < session.ActiveBranch.Actions.Count)
 						{
 							session.ActionIndex = resumeIdx;
-							session.WaitingBattle = false;
-							session.WaitingDialog = false;
-							session.WaitingMenu = false;
+							session.ClearWaitState();
 							session.EventLockSent = false;
-							session.WaitingLockAck = false;
-							session.UpdatedAt = DateTime.Now;
 							Log(string.Format("BattleResult(SameBranchResume) map={0} click={1} grp={2} won=True -> resumeIdx={3}/{4}",
 								session.MapId, session.ClickId, session.BattleGroupId, resumeIdx, session.ActiveBranch.Actions.Count));
 							AdvanceSession(p, session);
@@ -1597,7 +1691,7 @@ namespace Server
 		public static bool IsWaitingMiniGame(uint charId)
 		{
 			EventSession session;
-			return _sessions.TryGetValue(charId, out session) && session != null && session.WaitingMiniGame;
+			return _sessions.TryGetValue(charId, out session) && session != null && session.WaitState == QuestWaitState.MiniGame;
 		}
 
 		public static void OnMiniGameResult(Player p, byte result)
@@ -1606,20 +1700,16 @@ namespace Server
 			try
 			{
 				EventSession session;
-				if (!_sessions.TryGetValue(p.CharID, out session) || session == null || !session.WaitingMiniGame)
+				if (!_sessions.TryGetValue(p.CharID, out session) || session == null || session.WaitState != QuestWaitState.MiniGame)
 				{
 					SafeUnlockDialog(p);
 					return;
 				}
-				session.WaitingMiniGame = false;
-				session.WaitingDialog = false;
-				session.WaitingMenu = false;
-				session.IgnoreNextMenuCloseAck = false;
+				session.ClearWaitState();
 				session.MiniGameResult = (int)result;
 				session.ShowedInteraction = false;
 				session.MutatedState = false;
 				session.ChainDepth = 0;
-				session.UpdatedAt = DateTime.Now;
 
 				EvBranch resultBranch = FindMatchingMiniGameResultBranch(p, session.Branches, session.MapId, session.MiniGameType, (int)result);
 				if (resultBranch == null)
@@ -1650,10 +1740,7 @@ namespace Server
 					resultBranch.Actions.Count));
 
 				AdvanceSession(p, session);
-				if (!session.WaitingLockAck && (session.WaitingMenu || session.WaitingDialog))
-				{
-					session.IgnoreNextMenuCloseAck = true;
-				}
+				session.ArmIgnoreNextMenuCloseAckIfInteractive();
 			}
 			catch (Exception ex)
 			{

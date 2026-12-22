@@ -2,12 +2,14 @@
 """
 WLO Cross-Module Static Architecture Auditor (Zero-DB, Zero-Network).
 
-Catches five recurring architecture bug classes before runtime/live testing:
+Catches seven recurring architecture bug classes before runtime/live testing:
   1. session-cleanup            : static (Concurrent)?Dictionary<uint, ...> fields not cleaned in WorldServer.CleanupPlayerSession
   2. missing-client-sync        : direct Player.GainExp(...) without Send8_1 or RebornPetInPlace(...) without RefreshRebornPetClient in the same method
   3. swallow-exception-critical : empty catch { } blocks in ActionCodes / QuestEventEngine / MallBoxHelper wrapping RemoveItem / SavePetsNow / SetGold
   4. duplicate-ac-sub           : duplicate AC<N> class / ID definitions or duplicate `case N:` labels inside the same switch block in AC*.cs
   5. battle-stat-sync           : direct .CurHP/.CurSP mutations in BattleManager.cs without matching SyncBattleActorHp/SyncBattleActorSp/SyncMobHp/BroadcastBattleStat (+ SendPetStat for pets)
+  6. ac20-shared-guard          : AC20.Recv9 must not re-introduce HasActiveSession / HasPendingPostWarpWork guards that block non-quest NPC menus/shops
+  7. quest-mutated-state        : state-mutating action branches in QuestEventEngine.Actions.cs AdvanceSession must set session.MutatedState = true
 
 Usage:
   python tools/audit_arch.py --baseline tools/audit_arch.baseline.json
@@ -25,6 +27,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 SERVER_SRC = os.path.join(ROOT, 'server_src')
 WORLD_SERVER_REL = 'server_src/WonderlandPrivateServer/Server/WorldServer.cs'
 BATTLE_MANAGER_REL = 'server_src/WonderlandPrivateServer/Server/BattleManager.cs'
+AC20_REL = 'server_src/WonderlandPrivateServer/Wonderland_Private_Server.ActionCodes/AC20.cs'
+QUEST_ACTIONS_REL = 'server_src/WonderlandPrivateServer/Server/QuestEventEngine.Actions.cs'
 DEFAULT_BASELINE_REL = 'tools/audit_arch.baseline.json'
 
 RULE_ORDER = [
@@ -33,6 +37,8 @@ RULE_ORDER = [
     'swallow-exception-critical',
     'duplicate-ac-sub',
     'battle-stat-sync',
+    'ac20-shared-guard',
+    'quest-mutated-state',
 ]
 
 BATTLE_STAT_SYNC_EXEMPT_METHODS = set([
@@ -596,6 +602,189 @@ def audit_rule5_battle_stat_sync(cs_files):
     return list(dedup.values())
 
 
+AC20_RECV9_FORBIDDEN_GUARDS_RE = re.compile(
+    r'\b(HasActiveSession|HasPendingPostWarpWork)\s*\('
+)
+
+QUEST_STATE_MUTATOR_RE = re.compile(
+    r'\b(ApplyQuestFlagAction|SetQuestFlag|ApplyItemGrantOrTakeAction|AddItem|RemoveInventoryItem|RemoveItem|'
+    r'AddGold|TakeGold|SetGold|GainExpAndSync|GainExp|SetRecordPoint|ApplyCompanionAction|AddPet|'
+    r'RemovePetByNpcId|SetPropState|ApplyDungeonVarAction|SetDungeonVar|IncrementDungeonVar|'
+    r'SetSkill|ApplyDisguiseAction|SetTransformNpc)\s*\('
+)
+
+NO_MUTATED_STATE_RE = re.compile(r'\[\s*NO-MUTATED-STATE\s*\]', re.IGNORECASE)
+
+
+def _find_close_brace(code, open_idx):
+    depth = 0
+    n = len(code)
+    for idx in range(open_idx, n):
+        ch = code[idx]
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                return idx
+    return -1
+
+
+def _extract_top_level_if_blocks(code, start_idx, end_idx):
+    """Extract top-level if (...) { ... } blocks within [start_idx+1, end_idx)."""
+    blocks = []
+    i = start_idx + 1
+    depth = 0
+    while i < end_idx:
+        ch = code[i]
+        if ch == '{':
+            depth += 1
+            i += 1
+            continue
+        if ch == '}':
+            depth -= 1
+            i += 1
+            continue
+        if (depth == 0 and code[i:i + 2] == 'if'
+                and (i == 0 or not (code[i - 1].isalnum() or code[i - 1] == '_'))
+                and (i + 2 < end_idx and not (code[i + 2].isalnum() or code[i + 2] == '_'))):
+            p_open = code.find('(', i + 2)
+            if p_open == -1 or p_open >= end_idx:
+                i += 2
+                continue
+            p_depth = 0
+            j = p_open
+            while j < end_idx:
+                if code[j] == '(':
+                    p_depth += 1
+                elif code[j] == ')':
+                    p_depth -= 1
+                    if p_depth == 0:
+                        break
+                j += 1
+            if p_depth != 0:
+                break
+            cond = ' '.join(code[p_open + 1:j].split())
+            k = j + 1
+            while k < end_idx and code[k].isspace():
+                k += 1
+            if k < end_idx and code[k] == '{':
+                b_end = _find_close_brace(code, k)
+                if b_end == -1 or b_end > end_idx:
+                    break
+                blocks.append((i, cond, k, b_end))
+                i = b_end + 1
+                continue
+        i += 1
+    return blocks
+
+
+def audit_rule6_ac20_shared_guard(ac20_abs=None):
+    """Rule 6: AC20.Recv9 must not guard with HasActiveSession / HasPendingPostWarpWork."""
+    findings = []
+    target_abs = ac20_abs if ac20_abs else os.path.join(ROOT, AC20_REL)
+    raw = read_text(target_abs)
+    if not raw:
+        return findings
+
+    clean = strip_comments_and_strings(raw, keep_strings=False)
+    for m in re.finditer(r'\bvoid\s+Recv9\s*\([^)]*\)', clean):
+        open_brace = clean.find('{', m.end())
+        if open_brace == -1:
+            continue
+        close_brace = _find_close_brace(clean, open_brace)
+        if close_brace == -1:
+            continue
+        body = clean[open_brace:close_brace + 1]
+        for gm in AC20_RECV9_FORBIDDEN_GUARDS_RE.finditer(body):
+            guard_name = gm.group(1)
+            abs_pos = open_brace + gm.start()
+            line_no = clean.count('\n', 0, abs_pos) + 1
+            key = '%s:Recv9:%s' % (AC20_REL, guard_name)
+            findings.append({
+                'key': key,
+                'file': AC20_REL,
+                'line': line_no,
+                'detail': (
+                    'AC20.Recv9 calls %s(...), which blocks non-quest NPC menus/shops '
+                    '(Recv9 must dispatch directly to QuestEventEngine.OnMenuChoice).'
+                ) % guard_name,
+            })
+
+    dedup = {}
+    for f in findings:
+        if f['key'] not in dedup:
+            dedup[f['key']] = f
+    return list(dedup.values())
+
+
+def audit_rule7_quest_mutated_state(actions_abs=None):
+    """Rule 7: State-mutating action branches in QuestEventEngine.Actions.cs must set session.MutatedState = true."""
+    findings = []
+    target_abs = actions_abs if actions_abs else os.path.join(ROOT, QUEST_ACTIONS_REL)
+    raw = read_text(target_abs)
+    if not raw:
+        return findings
+
+    clean = strip_comments_and_strings(raw, keep_strings=False)
+    m = re.search(r'\bprivate\s+static\s+void\s+AdvanceSession\s*\(', clean)
+    if not m:
+        return findings
+    method_open = clean.find('{', m.end())
+    if method_open == -1:
+        return findings
+    method_close = _find_close_brace(clean, method_open)
+    if method_close == -1:
+        return findings
+
+    wm = re.search(r'\bwhile\s*\(\s*session\.ActionIndex\s*<\s*actions\.Count\s*\)', clean[method_open:method_close])
+    if not wm:
+        return findings
+    while_open = clean.find('{', method_open + wm.end())
+    if while_open == -1:
+        return findings
+    while_close = _find_close_brace(clean, while_open)
+    if while_close == -1:
+        return findings
+
+    def check_branch(if_pos, label_cond, b_start, b_end):
+        raw_slice = raw[if_pos:b_end + 1]
+        if NO_MUTATED_STATE_RE.search(raw_slice):
+            return
+        body = clean[b_start:b_end + 1]
+        muts = sorted(set(QUEST_STATE_MUTATOR_RE.findall(body)))
+        if not muts:
+            return
+        if not re.search(r'\bsession\.MutatedState\s*=\s*true\b', body):
+            line_no = clean.count('\n', 0, if_pos) + 1
+            norm_cond = re.sub(r'\s+', '', label_cond)[:80]
+            key = '%s:AdvanceSession:%s' % (QUEST_ACTIONS_REL, norm_cond)
+            findings.append({
+                'key': key,
+                'file': QUEST_ACTIONS_REL,
+                'line': line_no,
+                'detail': (
+                    'AdvanceSession branch (%s) calls state mutator(s) [%s] '
+                    'without setting session.MutatedState = true'
+                ) % (label_cond, ', '.join(muts)),
+            })
+
+    for if_pos, cond, b_start, b_end in _extract_top_level_if_blocks(clean, while_open, while_close):
+        if re.search(r'\bss\.dialogPtr\s*==\s*1\s*&&\s*ss\.d1\s*==\s*1\b', cond):
+            sub_blocks = _extract_top_level_if_blocks(clean, b_start, b_end)
+            if sub_blocks:
+                for sub_pos, sub_cond, sb_start, sb_end in sub_blocks:
+                    check_branch(sub_pos, 'dp==1&&d1==1:' + sub_cond, sb_start, sb_end)
+                continue
+        check_branch(if_pos, cond, b_start, b_end)
+
+    dedup = {}
+    for f in findings:
+        if f['key'] not in dedup:
+            dedup[f['key']] = f
+    return list(dedup.values())
+
+
 def run_all_rules():
     cs_files = iter_cs_files(SERVER_SRC)
     return {
@@ -604,6 +793,8 @@ def run_all_rules():
         'swallow-exception-critical': audit_rule3_swallow_exception_critical(cs_files),
         'duplicate-ac-sub': audit_rule4_duplicate_ac_sub(cs_files),
         'battle-stat-sync': audit_rule5_battle_stat_sync(cs_files),
+        'ac20-shared-guard': audit_rule6_ac20_shared_guard(),
+        'quest-mutated-state': audit_rule7_quest_mutated_state(),
     }
 
 

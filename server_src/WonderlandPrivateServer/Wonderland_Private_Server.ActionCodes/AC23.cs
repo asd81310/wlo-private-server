@@ -2714,6 +2714,13 @@ namespace Wonderland_Private_Server.ActionCodes
 					SendUnlock15(r);
 					return;
 				}
+				if (pet.CurHP >= pet.FullHP && pet.Amity >= PetData.MaxAmity)
+				{
+					string fullPetName = !string.IsNullOrEmpty(pet.Name) ? pet.Name : ("#" + pet.NpcID);
+					SendChatNotice(r, string.Format("[狗骨頭] {0} 的體力與友好度皆已滿（{1}），未消耗狗骨頭！", fullPetName, pet.Amity));
+					SendUnlock15(r);
+					return;
+				}
 				if (r.Inv.RemoveItem(boneSlot, 1, true) == null)
 				{
 					SendUnlock15(r);

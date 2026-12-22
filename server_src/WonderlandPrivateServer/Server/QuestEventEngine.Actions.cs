@@ -610,11 +610,8 @@ namespace Server
 			}
 			session.ActionIndex = (rollbackIndex >= 0) ? rollbackIndex : Math.Max(0, session.ActionIndex - 1);
 			session.EventLockSent = true;
-			session.WaitingLockAck = true;
-			session.WaitingDialog = true;
-			session.WaitingMenu = false;
+			session.SetWaitState(QuestWaitState.LockAck);
 			session.ShowedInteraction = true;
-			session.UpdatedAt = DateTime.Now;
 			p.Send(Tools.FromFormat("bb", 20, 7));
 			AC32._lastDialog[p.CharID] = DateTime.Now;
 			Log(string.Format("EventLockSent char={0} map={1} click={2} actionIdx={3}",
@@ -871,9 +868,7 @@ namespace Server
 						}
 						else
 						{
-							session.PendingMenuGroupId = ss.d2;
-							session.WaitingMenu = true;
-							session.WaitingDialog = false;
+							session.SetWaitState(QuestWaitState.Menu, ss.d2);
 						}
 						session.ShowedInteraction = true;
 						Log(string.Format("PlayerMenu map={0} click={1} group={2}", session.MapId, session.ClickId, ss.d2));
@@ -983,6 +978,7 @@ namespace Server
 					int added = p.Inv.AddItem(ss.d2, (byte)qty);
 					if (added > 0)
 					{
+						session.MutatedState = true;
 						MarkPlayerDirty(p);
 						RecordQuestItemDelta(p.CharID, ss.d2, added);
 					}
@@ -1021,13 +1017,9 @@ namespace Server
 							ushort dstMap = (eveWarp != null && eveWarp.DstMap > 0) ? eveWarp.DstMap : session.MapId;
 							session.MapId = dstMap;
 							session.ActionIndex = resumeIdx;
-							session.WaitingWarpResume = true;
-							session.WaitingDialog = true;
-							session.WaitingMenu = false;
 							session.EventLockSent = true;
-							session.WaitingLockAck = false;
 							session.ShowedInteraction = true;
-							session.UpdatedAt = DateTime.Now;
+							session.SetWaitState(QuestWaitState.WarpResume);
 							bool warped = (eveWarp != null)
 								? gm.Teleport(TeleportType.CmD, p, pid, eveWarp)
 								: gm.Teleport(TeleportType.Regular, p, pid, null);
@@ -1041,8 +1033,7 @@ namespace Server
 							}
 							else
 							{
-								session.WaitingWarpResume = false;
-								session.WaitingDialog = false;
+								session.ClearWaitState();
 								ClearSession(p.CharID);
 								p.Send(Tools.FromFormat("bb", 20, 8));
 							}
@@ -1072,9 +1063,7 @@ namespace Server
 
 				if (ss.dialogPtr == 4)
 				{
-					session.WaitingDialog = false;
-					session.WaitingMenu = false;
-					session.WaitingBattle = true;
+					session.SetWaitState(QuestWaitState.Battle);
 					session.ShowedInteraction = true;
 					session.BattleGroupId = ss.d2;
 					session.BattleFlags = 0u;
@@ -1179,9 +1168,7 @@ namespace Server
 					}
 					else
 					{
-						session.PendingMenuGroupId = ss.d3;
-						session.WaitingMenu = true;
-						session.WaitingDialog = false;
+						session.SetWaitState(QuestWaitState.Menu, ss.d3);
 					}
 					session.ShowedInteraction = true;
 					return;
@@ -1324,13 +1311,10 @@ namespace Server
 						ushort evId = (session.Event != null) ? session.Event.clickID : (ushort)0;
 						if (isQuestMiniGame)
 						{
-							session.WaitingMiniGame = true;
-							session.WaitingDialog = false;
-							session.WaitingMenu = false;
+							session.SetWaitState(QuestWaitState.MiniGame);
 							session.MiniGameType = eveMiniGameType;
 							session.MiniGameResult = -1;
 							session.ShowedInteraction = true;
-							session.UpdatedAt = DateTime.Now;
 							AC32._lastDialog[p.CharID] = DateTime.Now;
 							Log(string.Format(
 								"OpenQuestMiniGame char={0} map={1} click={2} ev={3} eveType={4} clientType={5} param={6} flag={7} d4={8} closedPrev={9}",
@@ -1390,8 +1374,7 @@ namespace Server
 								return;
 							}
 							p.Send(movePkt);
-							session.WaitingDialog = true;
-							session.WaitingMenu = false;
+							session.SetWaitState(QuestWaitState.Dialog);
 							session.ShowedInteraction = true;
 							AC32._lastDialog[p.CharID] = DateTime.Now;
 							Log(string.Format("NpcCutsceneMove char={0} map={1} click={2} targetNpc={3} sub={4} wp={5}",
@@ -1432,8 +1415,7 @@ namespace Server
 								return;
 							}
 							p.Send(facePkt);
-							session.WaitingDialog = true;
-							session.WaitingMenu = false;
+							session.SetWaitState(QuestWaitState.Dialog);
 							session.ShowedInteraction = true;
 							AC32._lastDialog[p.CharID] = DateTime.Now;
 							Log(string.Format("NpcCutsceneFace char={0} map={1} click={2} targetNpc={3} sub={4} param={5}",
@@ -1473,8 +1455,7 @@ namespace Server
 							return;
 						}
 						p.Send(styPkt);
-						session.WaitingDialog = true;
-						session.WaitingMenu = false;
+						session.SetWaitState(QuestWaitState.Dialog);
 						session.ShowedInteraction = true;
 						AC32._lastDialog[p.CharID] = DateTime.Now;
 						Log(string.Format("StoryCutscene map={0} click={1} mode={2} sty={3}", session.MapId, session.ClickId, ss.d1, styId));
@@ -1592,8 +1573,7 @@ namespace Server
 							return;
 						}
 						p.Send(dlgPkt);
-						session.WaitingDialog = true;
-						session.WaitingMenu = false;
+						session.SetWaitState(QuestWaitState.Dialog);
 						session.ShowedInteraction = true;
 						AC32._lastDialog[p.CharID] = DateTime.Now;
 						return;
