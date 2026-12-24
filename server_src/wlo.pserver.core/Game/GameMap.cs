@@ -513,7 +513,20 @@ namespace Game
 				src.PrevMap.DstX_Axis = src.CurX;
 				src.PrevMap.DstY_Axis = src.CurY;
 			}
-			SendAc12(src, portalID, To, toTent);
+			byte tentSizeLevel = 1;
+			if (toTent && To != null && To.DstMap == 63507)
+			{
+				foreach (Tent t in Tents.Values)
+				{
+					if (t != null && t.Owner == src)
+					{
+						tentSizeLevel = t.Enlarged ? (byte)3 : (byte)1;
+						t.SetPlayerFloor(src, 0);
+						break;
+					}
+				}
+			}
+			SendAc12(src, portalID, To, toTent, false, 0, tentSizeLevel);
 			lock (mlock)
 			{
 				m_playerlist.Remove(src);
@@ -782,12 +795,17 @@ namespace Game
 				p.Send(Tools.FromFormat("bb", 20, 8));
 				return;
 			}
+			targetTent.SetPlayerFloor(p, 0);
 			WarpData warpData = new WarpData();
 			warpData.DstMap = 63507;
 			warpData.DstX_Axis = 460;
 			warpData.DstY_Axis = 700;
 			p.Flags.Add(PlayerFlag.Warping);
-			Warp_Out(0, p, warpData, true);
+			SendAc12(p, 0, warpData, true, false, 0, targetTent.Enlarged ? (byte)3 : (byte)1);
+			lock (mlock)
+			{
+				m_playerlist.Remove(p);
+			}
 			targetTent.Warp_In(TeleportType.Tent, p, warpData, 0);
 		}
 
@@ -888,7 +906,7 @@ namespace Game
 			}
 		}
 
-		private void SendAc12(Player target, byte portalID, WarpData To, bool toTent = false, bool excludeSelf = false)
+		protected void SendAc12(Player target, byte portalID, WarpData To, bool toTent = false, bool excludeSelf = false, byte tentFloor = 0, byte tentSizeLevel = 1)
 		{
 			SendPacket sendPacket = new SendPacket(17652);
 			sendPacket.Pack8(12);
@@ -897,11 +915,13 @@ namespace Game
 			sendPacket.Pack16(To.DstX_Axis);
 			sendPacket.Pack16(To.DstY_Axis);
 			sendPacket.Pack16(portalID);
-			sendPacket.Pack8(0);
+			sendPacket.Pack8(toTent ? tentFloor : (byte)0);
 			if (toTent)
 			{
-				sendPacket.Pack16(1);
-				sendPacket.Pack8(1);
+				byte sz = (tentSizeLevel > 0) ? tentSizeLevel : (byte)1;
+				sendPacket.Pack8(sz);
+				sendPacket.Pack8(0);
+				sendPacket.Pack8(sz);
 				sendPacket.Pack8(1);
 			}
 			if (excludeSelf)

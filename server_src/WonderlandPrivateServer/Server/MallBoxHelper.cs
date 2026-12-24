@@ -1152,6 +1152,59 @@ namespace Server
 			return IsDynamicBoxItem(ItemDatLoader.Get(itemId));
 		}
 
+		public static bool IsPetRebornPill(ushort itemId)
+		{
+			return itemId > 0 && _petRebornPills.ContainsKey(itemId);
+		}
+
+		public static ushort[] GetResolvedJackpotItemIds(ushort bagItemId)
+		{
+			if (bagItemId == 0)
+			{
+				return new ushort[0];
+			}
+			WeightedReward[] weightedList;
+			if (_randomBags.TryGetValue(bagItemId, out weightedList) && weightedList != null && weightedList.Length > 0)
+			{
+				int minWeight = int.MaxValue;
+				for (int i = 0; i < weightedList.Length; i++)
+				{
+					if (weightedList[i].ItemID > 0 && weightedList[i].Weight > 0 && weightedList[i].Weight < minWeight)
+					{
+						minWeight = weightedList[i].Weight;
+					}
+				}
+				int threshold = (minWeight < int.MaxValue) ? Math.Max(200, minWeight * 2) : int.MaxValue;
+				List<ushort> rare = new List<ushort>();
+				List<ushort> all = new List<ushort>();
+				for (int i = 0; i < weightedList.Length; i++)
+				{
+					ushort rid = weightedList[i].ItemID;
+					if (rid == 0) continue;
+					if (!all.Contains(rid)) all.Add(rid);
+					if (weightedList[i].Weight <= threshold && !rare.Contains(rid))
+					{
+						rare.Add(rid);
+					}
+				}
+				return (rare.Count > 0) ? rare.ToArray() : all.ToArray();
+			}
+			ItemPriceInfo info = ItemDatLoader.Get(bagItemId);
+			if (info == null || info.ItemID == 0)
+			{
+				return new ushort[0];
+			}
+			string name = !string.IsNullOrEmpty(info.Name) ? info.Name.Trim() : "";
+			string suffix;
+			string baseName = StripBoxSuffix(name, out suffix);
+			ushort[] descJackpots = FindAllJackpotsFromDescription(info, baseName);
+			if (descJackpots == null || descJackpots.Length == 0)
+			{
+				return new ushort[0];
+			}
+			return (ushort[])descJackpots.Clone();
+		}
+
 		public static List<KeyValuePair<ushort, byte>> GetPreviewRewards(ushort bagItemId)
 		{
 			List<KeyValuePair<ushort, byte>> list = new List<KeyValuePair<ushort, byte>>();
@@ -2732,27 +2785,49 @@ namespace Server
 			}
 		}
 
+		// Verified against aLogin.exe teleport destination table @ 0x8a7c18 (40 entries) + dry-land eve.Emg portal/NPC coordinates.
 		private static readonly Dictionary<byte, TownDest> _teleportTowns = new Dictionary<byte, TownDest>
 		{
-			{ 1,  new TownDest(12000, 1634, 1526, "克蘭村") },
-			{ 2,  new TownDest(12050, 1376, 689,  "威靈村") },
-			{ 3,  new TownDest(11003, 209,  1476, "基督村") },
-			{ 4,  new TownDest(12100, 1739, 1265, "中國漁村") },
-			{ 5,  new TownDest(12150, 3391, 2224, "瑪雅部落") },
-			{ 6,  new TownDest(12200, 566,  1329, "復活島長耳部落") },
-			{ 7,  new TownDest(12250, 1555, 1886, "京都") },
-			{ 8,  new TownDest(12300, 797,  981,  "印度加爾喀達") },
-			{ 9,  new TownDest(12350, 710,  563,  "南極企鵝村") },
-			{ 10, new TownDest(12450, 403,  427,  "仁川") },
-			{ 11, new TownDest(12500, 3135, 1860, "開羅") },
-			{ 12, new TownDest(12600, 2629, 1358, "曼谷") },
-			{ 13, new TownDest(12650, 673,  3792, "印加") },
-			{ 14, new TownDest(12850, 738,  457,  "邪馬台國") },
-			{ 15, new TownDest(12800, 1695, 1799, "雅典城") },
-			{ 16, new TownDest(13150, 1794, 205,  "康沃爾") },
-			{ 17, new TownDest(13250, 1277, 1476, "棟雷米") },
-			{ 18, new TownDest(13100, 920,  1930, "波斯") },
-			{ 19, new TownDest(13200, 2339, 1340, "羅馬") }
+			{ 1,  new TownDest(12100, 1739, 1265, "中國漁村") },
+			{ 2,  new TownDest(12300, 610,  855,  "加爾喀達") },
+			{ 3,  new TownDest(60006, 5100, 4746, "澳斯利亞") },
+			{ 4,  new TownDest(60005, 3728, 4384, "瑪雅叢林") },
+			{ 5,  new TownDest(60007, 750,  1524, "聯強國際") },
+			{ 6,  new TownDest(60004, 5722, 1957, "復活島") },
+			{ 7,  new TownDest(60008, 2300, 3139, "夏威夷大島") },
+			{ 8,  new TownDest(12355, 1490, 556,  "南極") },
+			{ 9,  new TownDest(60013, 3248, 5286, "朝鮮") },
+			{ 10, new TownDest(12356, 1616, 1140, "冰山") },
+			{ 11, new TownDest(60011, 547,  2866, "關西") },
+			{ 12, new TownDest(60012, 1586, 3996, "台灣") },
+			{ 13, new TownDest(60002, 3800, 3179, "南島") },
+			{ 14, new TownDest(60000, 1857, 2602, "北島") },
+			{ 15, new TownDest(60003, 2105, 5125, "司徒華島") },
+			{ 16, new TownDest(12500, 3135, 1860, "埃及") },
+			{ 17, new TownDest(11127, 2562, 2232, "馬達加斯加") },
+			{ 18, new TownDest(10069, 2241, 1841, "婆羅島") },
+			{ 19, new TownDest(10070, 1507, 1243, "雷龍島") },
+			{ 20, new TownDest(12367, 3708, 644,  "雪島") },
+			{ 21, new TownDest(60015, 4149, 258,  "印加") },
+			{ 22, new TownDest(12286, 484,  836,  "鬼島") },
+			{ 23, new TownDest(12281, 282,  378,  "蝦夷") },
+			{ 24, new TownDest(12105, 2339, 854,  "崖州") },
+			{ 25, new TownDest(12600, 2629, 1358, "曼谷") },
+			{ 26, new TownDest(11145, 3255, 1718, "獅子島") },
+			{ 27, new TownDest(11135, 1834, 582,  "半獸人島") },
+			{ 28, new TownDest(11152, 264,  294,  "天空之城") },
+			{ 29, new TownDest(12700, 3813, 941,  "非洲村落") },
+			{ 30, new TownDest(12850, 738,  457,  "邪馬台") },
+			{ 31, new TownDest(12800, 340,  525,  "雅典") },
+			{ 32, new TownDest(60009, 1506, 1221, "夏威夷小島") },
+			{ 33, new TownDest(13050, 1658, 814,  "練功中央島") },
+			{ 34, new TownDest(13200, 2339, 1340, "羅馬") },
+			{ 35, new TownDest(13100, 920,  1930, "波斯") },
+			{ 36, new TownDest(12950, 880,  657,  "菲律賓") },
+			{ 37, new TownDest(13261, 1901, 237,  "洛林之森") },
+			{ 38, new TownDest(13164, 1762, 391,  "迷霧之森") },
+			{ 39, new TownDest(12110, 1845, 1365, "長安") },
+			{ 40, new TownDest(12905, 2697, 247,  "凝視之森") }
 		};
 
 		public static bool TryUseTeleportScroll(Player r, byte slot, byte destId)
@@ -3770,6 +3845,28 @@ namespace Server
 				if (srcCan == null || srcCan.ItemID != iid || srcCan.Ammt == 0)
 				{
 					return true;
+				}
+
+				// If targeted slot is an unopened bottle/stack, reuse an existing opened canister
+				// with the lowest positive remaining charge instead of opening a new one.
+				if (srcCan.Charge == 0 && r.Inv != null)
+				{
+					byte bestOpenedSlot = 0;
+					int bestOpenedCharge = int.MaxValue;
+					for (byte s = 1; s <= 50; s++)
+					{
+						InvItem cand = r.Inv[s];
+						if (cand != null && cand.ItemID == iid && cand.Ammt == 1 && cand.Charge > 0 && cand.Charge < bestOpenedCharge)
+						{
+							bestOpenedCharge = cand.Charge;
+							bestOpenedSlot = s;
+						}
+					}
+					if (bestOpenedSlot != 0)
+					{
+						slot = bestOpenedSlot;
+						srcCan = r.Inv[bestOpenedSlot];
+					}
 				}
 
 				int needed = fullVal - curVal;

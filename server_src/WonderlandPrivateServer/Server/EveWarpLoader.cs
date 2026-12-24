@@ -20,6 +20,8 @@ namespace Server
 
 		private static Dictionary<ushort, Dictionary<ushort, WarpData>> _warps = new Dictionary<ushort, Dictionary<ushort, WarpData>>();
 
+		private static Dictionary<ushort, List<KeyValuePair<ushort, ushort>>> _reverseWarps = new Dictionary<ushort, List<KeyValuePair<ushort, ushort>>>();
+
 		private static HashSet<ushort> _mapIDs = new HashSet<ushort>();
 
 		public static bool Loaded { get; private set; }
@@ -142,6 +144,25 @@ namespace Server
 				return false;
 			}
 			ApplyKnownWarpFixes(dictionary);
+			Dictionary<ushort, List<KeyValuePair<ushort, ushort>>> reverse = new Dictionary<ushort, List<KeyValuePair<ushort, ushort>>>();
+			foreach (KeyValuePair<ushort, Dictionary<ushort, WarpData>> mapEntry in dictionary)
+			{
+				ushort srcMap = mapEntry.Key;
+				if (mapEntry.Value == null) continue;
+				foreach (KeyValuePair<ushort, WarpData> warpEntry in mapEntry.Value)
+				{
+					WarpData wd = warpEntry.Value;
+					if (wd == null || wd.DstMap == 0 || wd.DstMap == srcMap) continue;
+					List<KeyValuePair<ushort, ushort>> list;
+					if (!reverse.TryGetValue(wd.DstMap, out list))
+					{
+						list = new List<KeyValuePair<ushort, ushort>>();
+						reverse[wd.DstMap] = list;
+					}
+					list.Add(new KeyValuePair<ushort, ushort>(srcMap, warpEntry.Key));
+				}
+			}
+			_reverseWarps = reverse;
 			_warps = dictionary;
 			_mapIDs = hashSet;
 			WarpCount = num;
@@ -194,6 +215,21 @@ namespace Server
 				return value2;
 			}
 			return null;
+		}
+
+		public static List<KeyValuePair<ushort, ushort>> GetIncomingWarps(ushort dstMapId)
+		{
+			if (!Loaded || dstMapId == 0)
+			{
+				return null;
+			}
+			Dictionary<ushort, List<KeyValuePair<ushort, ushort>>> rev = _reverseWarps;
+			if (rev == null)
+			{
+				return null;
+			}
+			List<KeyValuePair<ushort, ushort>> list;
+			return rev.TryGetValue(dstMapId, out list) ? list : null;
 		}
 
 		public static bool IsKnownMap(ushort mapID)

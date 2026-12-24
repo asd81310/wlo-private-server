@@ -432,6 +432,14 @@ namespace Server
 				{
 					return HandleSaveMallCatalog(bodyJson);
 				}
+				if (m == "GET" && path == "/api/mall/daily")
+				{
+					return HandleGetDailyMall();
+				}
+				if (m == "POST" && path == "/api/mall/daily/reroll")
+				{
+					return HandleRerollDailyMall();
+				}
 				if (m == "GET" && path == "/api/mall/custom-boxes")
 				{
 					return HandleGetCustomBoxes();
@@ -1424,8 +1432,7 @@ namespace Server
 
 			if (x == 0 && y == 0)
 			{
-				x = 1000;
-				y = 1000;
+				ResolveSafeMapLanding(mapId, out x, out y);
 			}
 
 			if (global::System.cGlobal.gWorld == null)
@@ -1448,6 +1455,52 @@ namespace Server
 			AppendKV(sb, "y", y, false);
 			sb.Append('}');
 			return GmApiResponse.Ok(sb.ToString());
+		}
+
+		private static void ResolveSafeMapLanding(ushort mapId, out ushort x, out ushort y)
+		{
+			x = 1000;
+			y = 1000;
+			try
+			{
+				EvMap evMap = EveEventLoader.GetMap(mapId);
+				if (evMap == null) return;
+				if (evMap.npcs != null)
+				{
+					foreach (KeyValuePair<ushort, EvNpc> kv in evMap.npcs)
+					{
+						EvNpc npc = kv.Value;
+						if (npc != null && (npc.x > 0 || npc.y > 0))
+						{
+							x = (ushort)Math.Min(65535u, npc.x);
+							y = (ushort)Math.Min(65535u, npc.y);
+							return;
+						}
+					}
+				}
+				if (evMap.doors != null)
+				{
+					foreach (KeyValuePair<ushort, EvNpc> kv in evMap.doors)
+					{
+						EvNpc door = kv.Value;
+						if (door != null && (door.x > 0 || door.y > 0))
+						{
+							ushort px;
+							ushort py;
+							NormalizeSourceCoords("door", (int)door.x, (int)door.y, out px, out py);
+							if (px > 0 || py > 0)
+							{
+								x = px;
+								y = py;
+								return;
+							}
+						}
+					}
+				}
+			}
+			catch
+			{
+			}
 		}
 
 		private static bool TeleportPlayerSafe(Player p, ushort mapId, ushort x, ushort y)
@@ -1928,6 +1981,57 @@ namespace Server
 			return GmApiResponse.Ok("{\"ok\":true,\"count\":" + entries.Count + "}");
 		}
 
+		private static GmApiResponse HandleGetDailyMall()
+		{
+			DailyMallManager.DailyMallSnapshot snap = DailyMallManager.GetSnapshot();
+			return GmApiResponse.Ok(BuildDailyMallJson(snap));
+		}
+
+		private static GmApiResponse HandleRerollDailyMall()
+		{
+			DailyMallManager.DailyMallSnapshot snap = DailyMallManager.ForceReroll(true);
+			return GmApiResponse.Ok(BuildDailyMallJson(snap));
+		}
+
+		private static string BuildDailyMallJson(DailyMallManager.DailyMallSnapshot snap)
+		{
+			StringBuilder sb = new StringBuilder();
+			sb.Append("{");
+			AppendKVBool(sb, "ok", true, true);
+			AppendKVStr(sb, "date", (snap != null && snap.DateKey != null) ? snap.DateKey : "", false);
+			AppendKV(sb, "roll", (snap != null) ? snap.RollIndex : 0, false);
+			AppendKV(sb, "poolCount", (snap != null) ? snap.PoolCount : 0, false);
+			sb.Append(",\"items\":[");
+			if (snap != null && snap.Items != null)
+			{
+				bool firstItem = true;
+				for (int i = 0; i < snap.Items.Count; i++)
+				{
+					DailyMallManager.DailyLuckyBagEntry e = snap.Items[i];
+					if (e == null) continue;
+					if (!firstItem) sb.Append(',');
+					firstItem = false;
+					sb.Append('{');
+					AppendKV(sb, "itemId", e.ItemID, true);
+					AppendKVStr(sb, "name", e.Name ?? "", false);
+					AppendKV(sb, "cost", e.Cost, false);
+					AppendKV(sb, "order", e.Order, false);
+					sb.Append(",\"jackpots\":[");
+					if (e.JackpotNames != null)
+					{
+						for (int j = 0; j < e.JackpotNames.Length; j++)
+						{
+							if (j > 0) sb.Append(',');
+							AppendJsonString(sb, e.JackpotNames[j] ?? "");
+						}
+					}
+					sb.Append("]}");
+				}
+			}
+			sb.Append("]}");
+			return sb.ToString();
+		}
+
 		private static GmApiResponse HandleGetCustomBoxes()
 		{
 			List<CustomBoxEntry> list = MallBoxHelper.GetCustomBoxesSnapshot();
@@ -2162,6 +2266,17 @@ namespace Server
 			public string SearchText;
 		}
 
+		private sealed class WikiQuestWaypoint
+		{
+			public ushort MapId;
+			public string MapName;
+			public ushort EvId;
+			public string Kind;
+			public string Label;
+			public ushort X;
+			public ushort Y;
+		}
+
 		private sealed class WikiQuestEntry
 		{
 			public int Part;
@@ -2182,6 +2297,7 @@ namespace Server
 			public int PrimaryMapId;
 			public int X;
 			public int Y;
+			public List<WikiQuestWaypoint> Waypoints;
 			public string Npcs;
 			public string Requirements;
 			public string Rewards;
@@ -2189,12 +2305,38 @@ namespace Server
 			public string WarpsTo;
 			public string Companions;
 			public string SearchText;
+			public ushort[] PrereqMarkIds;
+			public string[] PrereqMarkTitles;
+			public string PrereqText;
+		}
+
+		private sealed class WikiPartnerStep
+		{
+			public int Step;
+			public string Stage;
+			public string StageLabel;
+			public int MarkId;
+			public int CompanionNpcId;
+			public ushort[] PrereqMarkIds;
+			public string[] PrereqMarkTitles;
+			public string PrereqText;
+			public WikiQuestEntry Quest;
+		}
+
+		private sealed class WikiPartnerGroup
+		{
+			public string Id;
+			public string Name;
+			public int NpcId;
+			public int RebornNpcId;
+			public List<WikiPartnerStep> Steps;
 		}
 
 		private static readonly object _wikiCacheLock = new object();
 		private static string _wikiCachedDir;
 		private static List<WikiItemEntry> _wikiItemsCache;
 		private static List<WikiQuestEntry> _wikiQuestsCache;
+		private static List<WikiPartnerGroup> _wikiPartnersCache;
 
 		public static string ResolveDocsDataDir()
 		{
@@ -2250,6 +2392,7 @@ namespace Server
 				}
 				_wikiItemsCache = LoadWikiItemsFromDir(docsDir);
 				_wikiQuestsCache = LoadWikiQuestsFromDir(docsDir);
+				_wikiPartnersCache = LoadWikiPartnersFromDir(docsDir, _wikiQuestsCache);
 				_wikiCachedDir = docsDir;
 				return true;
 			}
@@ -2432,6 +2575,159 @@ namespace Server
 			return list;
 		}
 
+		private static void ParsePrereqMarksArray(List<object> arr, out ushort[] ids, out string[] titles)
+		{
+			List<ushort> idList = new List<ushort>();
+			List<string> titleList = new List<string>();
+			if (arr != null)
+			{
+				for (int i = 0; i < arr.Count; i++)
+				{
+					Dictionary<string, object> o = arr[i] as Dictionary<string, object>;
+					if (o == null) continue;
+					int mid = GetInt(o, "markId", 0);
+					if (mid <= 0 || mid > 65535) continue;
+					string title = GetString(o, "title", "");
+					idList.Add((ushort)mid);
+					titleList.Add(title);
+				}
+			}
+			ids = idList.ToArray();
+			titles = titleList.ToArray();
+		}
+
+		private static List<WikiPartnerGroup> LoadWikiPartnersFromDir(string docsDir, List<WikiQuestEntry> quests)
+		{
+			List<WikiPartnerGroup> result = new List<WikiPartnerGroup>();
+			string fp = Path.Combine(docsDir, "partner_quests.json");
+			if (!File.Exists(fp) || quests == null) return result;
+
+			Dictionary<int, WikiQuestEntry> byMark = new Dictionary<int, WikiQuestEntry>();
+			Dictionary<int, WikiQuestEntry> byCompNpc = new Dictionary<int, WikiQuestEntry>();
+			// Pass 1: register primary MarkId for real quests only (CompanionNpcId == 0)
+			for (int i = 0; i < quests.Count; i++)
+			{
+				WikiQuestEntry q = quests[i];
+				if (q == null) continue;
+				if (q.CompanionNpcId == 0 && q.MarkId > 0 && !byMark.ContainsKey(q.MarkId))
+				{
+					byMark[q.MarkId] = q;
+				}
+			}
+			// Pass 2: register secondary MarkIds for real quests only, and CompanionNpcId for synthetic join entries
+			for (int i = 0; i < quests.Count; i++)
+			{
+				WikiQuestEntry q = quests[i];
+				if (q == null) continue;
+				if (q.CompanionNpcId == 0)
+				{
+					if (q.MarkIds != null)
+					{
+						for (int m = 0; m < q.MarkIds.Length; m++)
+						{
+							int mk = q.MarkIds[m];
+							if (mk > 0 && !byMark.ContainsKey(mk))
+							{
+								byMark[mk] = q;
+							}
+						}
+					}
+				}
+				else if (!byCompNpc.ContainsKey(q.CompanionNpcId))
+				{
+					byCompNpc[q.CompanionNpcId] = q;
+				}
+			}
+
+			try
+			{
+				string json = File.ReadAllText(fp, Encoding.UTF8);
+				Dictionary<string, object> root = ParseJsonObject(json);
+				if (root == null) return result;
+
+				Dictionary<string, object> qpDict = root.ContainsKey("questPrereqs") ? (root["questPrereqs"] as Dictionary<string, object>) : null;
+				if (qpDict != null)
+				{
+					foreach (KeyValuePair<string, object> kv in qpDict)
+					{
+						int mkId;
+						if (!int.TryParse(kv.Key, out mkId) || mkId <= 0) continue;
+						Dictionary<string, object> qpObj = kv.Value as Dictionary<string, object>;
+						if (qpObj == null) continue;
+						WikiQuestEntry qe;
+						if (!byMark.TryGetValue(mkId, out qe) || qe == null) continue;
+						ushort[] pIds;
+						string[] pTitles;
+						ParsePrereqMarksArray(GetArray(qpObj, "prereqMarks"), out pIds, out pTitles);
+						qe.PrereqMarkIds = pIds;
+						qe.PrereqMarkTitles = pTitles;
+						qe.PrereqText = GetString(qpObj, "prereqText", "");
+					}
+				}
+
+				List<object> pArr = GetArray(root, "partners");
+				if (pArr != null)
+				{
+					for (int i = 0; i < pArr.Count; i++)
+					{
+						Dictionary<string, object> po = pArr[i] as Dictionary<string, object>;
+						if (po == null) continue;
+						WikiPartnerGroup grp = new WikiPartnerGroup();
+						grp.Id = GetString(po, "id", "");
+						grp.Name = GetString(po, "name", "");
+						grp.NpcId = GetInt(po, "npcId", 0);
+						grp.RebornNpcId = GetInt(po, "rebornNpcId", 0);
+						grp.Steps = new List<WikiPartnerStep>();
+
+						List<object> stArr = GetArray(po, "steps");
+						if (stArr != null)
+						{
+							for (int s = 0; s < stArr.Count; s++)
+							{
+								Dictionary<string, object> so = stArr[s] as Dictionary<string, object>;
+								if (so == null) continue;
+								int markId = GetInt(so, "markId", 0);
+								int compNpcId = GetInt(so, "companionNpcId", 0);
+								WikiQuestEntry linked = null;
+								if (markId > 0)
+								{
+									byMark.TryGetValue(markId, out linked);
+								}
+								if (linked == null && compNpcId > 0)
+								{
+									byCompNpc.TryGetValue(compNpcId, out linked);
+								}
+								if (linked == null) continue;
+
+								WikiPartnerStep st = new WikiPartnerStep();
+								st.Step = GetInt(so, "step", grp.Steps.Count + 1);
+								st.Stage = GetString(so, "stage", "story");
+								st.StageLabel = GetString(so, "stageLabel", "② 劇情／好感");
+								st.MarkId = markId;
+								st.CompanionNpcId = compNpcId;
+								ushort[] spIds;
+								string[] spTitles;
+								ParsePrereqMarksArray(GetArray(so, "prereqMarks"), out spIds, out spTitles);
+								st.PrereqMarkIds = spIds;
+								st.PrereqMarkTitles = spTitles;
+								st.PrereqText = GetString(so, "prereqText", "");
+								st.Quest = linked;
+								grp.Steps.Add(st);
+							}
+						}
+						if (!string.IsNullOrEmpty(grp.Id) && grp.Steps.Count > 0)
+						{
+							result.Add(grp);
+						}
+					}
+				}
+			}
+			catch
+			{
+			}
+			return result;
+		}
+
 		private static ushort[] ParseUShortArray(List<object> arr, int fallbackMarkId)
 		{
 			List<ushort> ids = new List<ushort>();
@@ -2467,6 +2763,457 @@ namespace Server
 			return sb.ToString();
 		}
 
+		private static void NormalizeSourceCoords(string kind, int rawX, int rawY, out ushort px, out ushort py)
+		{
+			if (rawX <= 0 && rawY <= 0)
+			{
+				px = 0;
+				py = 0;
+				return;
+			}
+			if (string.Equals(kind, "door", StringComparison.OrdinalIgnoreCase) && rawX < 400 && rawY < 400)
+			{
+				px = (ushort)Math.Min(65535, Math.Max(0, rawX * 20));
+				py = (ushort)Math.Min(65535, Math.Max(0, rawY * 20));
+				return;
+			}
+			px = (ushort)Math.Min(65535, Math.Max(0, rawX));
+			py = (ushort)Math.Min(65535, Math.Max(0, rawY));
+		}
+
+		private static bool CompareFlagOp(int actual, int op, int target)
+		{
+			switch (op)
+			{
+				case 0: return actual == target;
+				case 1: return actual < target;
+				case 2: return actual > target;
+				case 3: return actual <= target;
+				case 4: return actual >= target;
+				case 5: return actual == target;
+				case 6: return actual != target;
+				default: return false;
+			}
+		}
+
+		private static int GetOwnedItemCount(Dictionary<ushort, int> ownedItems, ushort itemId)
+		{
+			if (ownedItems == null || itemId == 0) return 0;
+			int v;
+			return ownedItems.TryGetValue(itemId, out v) ? v : 0;
+		}
+
+		private static bool EvaluateBranchConditions(
+			QuestEventEngine.EvBranch br,
+			Dictionary<ushort, int> questFlags,
+			Dictionary<ushort, int> ownedItems,
+			HashSet<ushort> questMarkSet,
+			out int matchedQuestConds,
+			out bool matchedPositiveQuestCond)
+		{
+			matchedQuestConds = 0;
+			matchedPositiveQuestCond = false;
+			if (br == null || br.Conditions == null) return true;
+
+			for (int cIdx = 0; cIdx < br.Conditions.Count; cIdx++)
+			{
+				EvSub cond = br.Conditions[cIdx];
+				if (cond == null || cond.words == null || cond.words.Length < 4) continue;
+				ushort w0 = cond.words[0];
+				ushort w1 = cond.words[1];
+				ushort w2 = cond.words[2];
+				ushort w3 = cond.words[3];
+
+				if (w0 == 1 && w1 == 1 && w2 >= 10000)
+				{
+					int op = w3 & 0xFF;
+					int target = (w3 >> 8) & 0xFF;
+					int count = GetOwnedItemCount(ownedItems, w2);
+					bool itemOk = (op == 0) ? (count > 0) : CompareFlagOp(count, op, target);
+					if (!itemOk) return false;
+					continue;
+				}
+
+				if (w0 < 1000) continue;
+				if (w1 != 1 && w1 != 2 && w1 != 5) continue;
+
+				int curVal = GetFlagValue(questFlags, w0);
+				bool ok;
+				if (w1 == 2)
+				{
+					ok = (curVal == 0);
+				}
+				else
+				{
+					int op = w3 & 0xFF;
+					int target = (w3 >> 8) & 0xFF;
+					if ((op == 1 || op == 3) && target > 0 && curVal == 0)
+					{
+						ok = false;
+					}
+					else
+					{
+						ok = CompareFlagOp(curVal, op, target);
+					}
+				}
+				if (!ok) return false;
+				if (questMarkSet.Contains(w0))
+				{
+					matchedQuestConds++;
+					if (curVal > 0) matchedPositiveQuestCond = true;
+				}
+			}
+			return true;
+		}
+
+		private static void InspectBranchFlagMutations(
+			QuestEventEngine.EvBranch br,
+			HashSet<ushort> questMarkSet,
+			ushort startMarkId,
+			out bool modifiesQuestFlag,
+			out bool setsStartMark)
+		{
+			modifiesQuestFlag = false;
+			setsStartMark = false;
+			if (br == null || br.Actions == null) return;
+			for (int aIdx = 0; aIdx < br.Actions.Count; aIdx++)
+			{
+				EvSubSub ss = br.Actions[aIdx];
+				if (ss != null && ss.dialogPtr == 5 && questMarkSet.Contains(ss.d1))
+				{
+					modifiesQuestFlag = true;
+					if (startMarkId > 0 && ss.d1 == startMarkId && ss.d2 != 2)
+					{
+						setsStartMark = true;
+					}
+				}
+			}
+		}
+
+		private static bool IsCaveOrDungeonMap(ushort mapId, string mapName)
+		{
+			string name = !string.IsNullOrEmpty(mapName) ? mapName : SceneDataLoader.GetName(mapId);
+			if (string.IsNullOrEmpty(name)) return false;
+			string[] keywords = new string[]
+			{
+				"山洞", "密道", "秘道", "地道", "洞窟", "洞穴",
+				"迷宮", "地下", "水道", "墓穴", "遺跡", "巢穴",
+				"的窩", "深處", "地底"
+			};
+			for (int i = 0; i < keywords.Length; i++)
+			{
+				if (name.IndexOf(keywords[i], StringComparison.Ordinal) >= 0)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private static bool TryResolveOutsideEntrance(
+			ushort indoorMapId,
+			out ushort outMapId,
+			out string outMapName,
+			out ushort outX,
+			out ushort outY,
+			out string outLabel)
+		{
+			outMapId = 0;
+			outMapName = "";
+			outX = 0;
+			outY = 0;
+			outLabel = "";
+			if (indoorMapId == 0 || !EveWarpLoader.Loaded) return false;
+
+			Queue<KeyValuePair<ushort, int>> queue = new Queue<KeyValuePair<ushort, int>>();
+			HashSet<ushort> visited = new HashSet<ushort>();
+			visited.Add(indoorMapId);
+			queue.Enqueue(new KeyValuePair<ushort, int>(indoorMapId, 0));
+
+			bool hasFallback = false;
+			ushort fbMapId = 0;
+			string fbMapName = "";
+			string fbLabel = "";
+			int foundDepth = -1;
+
+			while (queue.Count > 0)
+			{
+				KeyValuePair<ushort, int> cur = queue.Dequeue();
+				if (foundDepth >= 0 && cur.Value > foundDepth) break;
+
+				List<KeyValuePair<ushort, ushort>> incoming = EveWarpLoader.GetIncomingWarps(cur.Key);
+				if (incoming == null) continue;
+				for (int i = 0; i < incoming.Count; i++)
+				{
+					ushort srcMap = incoming[i].Key;
+					ushort clickId = incoming[i].Value;
+					if (srcMap == 0 || visited.Contains(srcMap)) continue;
+
+					string srcName = SceneDataLoader.GetName(srcMap) ?? "";
+					if (srcMap >= 12000 && !IsCaveOrDungeonMap(srcMap, srcName))
+					{
+						EvNpc door = EveEventLoader.GetDoor(srcMap, clickId);
+						long px = (door != null) ? ((long)door.x * 20L) : 0L;
+						long py = (door != null) ? ((long)door.y * 20L) : 0L;
+						if (px <= 40L && py <= 40L)
+						{
+							// Many cave entrances (e.g. 60003 door #5) use dummy tile (1,1) in eve.Emg.
+							// Prefer the return warp from cur.Key back to srcMap for exact landing pixels.
+							for (ushort wc = 1; wc <= 40; wc++)
+							{
+								WarpData retW = EveWarpLoader.GetWarp(cur.Key, wc);
+								if (retW != null && retW.DstMap == srcMap && (retW.DstX_Axis > 40 || retW.DstY_Axis > 40))
+								{
+									px = retW.DstX_Axis;
+									py = retW.DstY_Axis;
+									break;
+								}
+							}
+						}
+						if (px < 0L) px = 0L;
+						if (px > 65535L) px = 65535L;
+						if (py < 0L) py = 0L;
+						if (py > 65535L) py = 65535L;
+						string displayName = !string.IsNullOrEmpty(srcName) ? (srcName + "(" + srcMap + ")") : ("#" + srcMap);
+						string label = "入口・門點#" + clickId;
+						if (px > 0 || py > 0)
+						{
+							outMapId = srcMap;
+							outMapName = displayName;
+							outX = (ushort)px;
+							outY = (ushort)py;
+							outLabel = label;
+							return true;
+						}
+						if (!hasFallback)
+						{
+							hasFallback = true;
+							fbMapId = srcMap;
+							fbMapName = displayName;
+							fbLabel = label;
+							foundDepth = cur.Value;
+						}
+					}
+					else if (cur.Value + 1 < 5)
+					{
+						visited.Add(srcMap);
+						queue.Enqueue(new KeyValuePair<ushort, int>(srcMap, cur.Value + 1));
+					}
+				}
+			}
+
+			if (hasFallback)
+			{
+				outMapId = fbMapId;
+				outMapName = fbMapName;
+				outX = 0;
+				outY = 0;
+				outLabel = fbLabel;
+				return true;
+			}
+			return false;
+		}
+
+		private static void ResolveNextQuestWaypoint(
+			WikiQuestEntry qe,
+			string status,
+			bool hasChar,
+			Dictionary<ushort, int> questFlags,
+			Dictionary<ushort, int> ownedItems,
+			out ushort nextMapId,
+			out string nextMap,
+			out ushort nextX,
+			out ushort nextY,
+			out string nextLabel,
+			out int nextStepIdx)
+		{
+			nextMapId = (ushort)(qe.PrimaryMapId > 0 && qe.PrimaryMapId <= 65535 ? qe.PrimaryMapId : 0);
+			nextMap = qe.PrimaryMap ?? "";
+			nextX = (ushort)(qe.X > 0 && qe.X <= 65535 ? qe.X : 0);
+			nextY = (ushort)(qe.Y > 0 && qe.Y <= 65535 ? qe.Y : 0);
+			nextLabel = "";
+			nextStepIdx = -1;
+
+			if (qe.Waypoints == null || qe.Waypoints.Count == 0)
+			{
+				return;
+			}
+
+			// Default to the first NPC waypoint on PrimaryMapId (or first valid waypoint)
+			int defaultIdx = 0;
+			for (int i = 0; i < qe.Waypoints.Count; i++)
+			{
+				WikiQuestWaypoint w = qe.Waypoints[i];
+				if (w.MapId == qe.PrimaryMapId && w.X == nextX && w.Y == nextY)
+				{
+					defaultIdx = i;
+					break;
+				}
+			}
+			nextStepIdx = defaultIdx;
+			WikiQuestWaypoint def = qe.Waypoints[defaultIdx];
+			nextMapId = def.MapId;
+			nextMap = def.MapName ?? "";
+			nextX = def.X;
+			nextY = def.Y;
+			nextLabel = def.Label ?? "";
+
+			bool skipScoring = (!hasChar || status == "done" || qe.Waypoints.Count <= 1);
+			if (!skipScoring)
+			{
+				HashSet<ushort> questMarkSet = new HashSet<ushort>();
+				if (qe.MarkId > 0 && qe.MarkId <= 65535) questMarkSet.Add((ushort)qe.MarkId);
+				if (qe.ProgressMarkId > 0 && qe.ProgressMarkId <= 65535) questMarkSet.Add((ushort)qe.ProgressMarkId);
+				if (qe.DoneMarkId > 0 && qe.DoneMarkId <= 65535) questMarkSet.Add((ushort)qe.DoneMarkId);
+				if (qe.MarkIds != null)
+				{
+					for (int m = 0; m < qe.MarkIds.Length; m++)
+					{
+						if (qe.MarkIds[m] > 0) questMarkSet.Add(qe.MarkIds[m]);
+					}
+				}
+				ushort startMarkId = (ushort)(qe.ProgressMarkId > 0 && qe.ProgressMarkId <= 65535
+					? qe.ProgressMarkId
+					: (qe.MarkId > 0 && qe.MarkId <= 65535 ? qe.MarkId : 0));
+
+				int bestScore = int.MinValue;
+				int bestIdx = -1;
+
+				for (int i = 0; i < qe.Waypoints.Count; i++)
+			{
+				WikiQuestWaypoint w = qe.Waypoints[i];
+				if (w.MapId == 0 || w.EvId == 0) continue;
+				EvEvent ev = null;
+				try { ev = EveEventLoader.GetEvent(w.MapId, w.EvId); } catch { ev = null; }
+				if (ev == null) continue;
+
+				List<QuestEventEngine.EvBranch> branches = null;
+				try { branches = QuestEventEngine.ParseBranches(ev); } catch { branches = null; }
+				if (branches == null || branches.Count == 0) continue;
+
+				int rootCount = 0;
+				bool anyRootPassed = false;
+				bool modifiesQuestFlag = false;
+				bool setsStartMark = false;
+				int bestMatchedQuestConds = 0;
+				bool bestMatchedPositiveQuestCond = false;
+
+				for (int b = 0; b < branches.Count; b++)
+				{
+					QuestEventEngine.EvBranch br = branches[b];
+					if (br == null || br.IsChoiceBranch) continue;
+					rootCount++;
+					int mc;
+					bool mp;
+					if (!EvaluateBranchConditions(br, questFlags, ownedItems, questMarkSet, out mc, out mp))
+					{
+						continue;
+					}
+					anyRootPassed = true;
+					if (mc > bestMatchedQuestConds) bestMatchedQuestConds = mc;
+					if (mp) bestMatchedPositiveQuestCond = true;
+					bool modFlag;
+					bool setStart;
+					InspectBranchFlagMutations(br, questMarkSet, startMarkId, out modFlag, out setStart);
+					if (modFlag) modifiesQuestFlag = true;
+					if (setStart) setsStartMark = true;
+				}
+
+				if (rootCount > 0 && !anyRootPassed) continue;
+
+				// Include passing choice branches (e.g. Yes/No quest giver acceptance or turn-in,
+				// or pure-choice sub-events on multi-ev NPCs like 11003 ev=56 結婚登記員)
+				bool anyChoicePassed = false;
+				for (int b = 0; b < branches.Count; b++)
+				{
+					QuestEventEngine.EvBranch br = branches[b];
+					if (br == null || !br.IsChoiceBranch) continue;
+					int mc;
+					bool mp;
+					if (!EvaluateBranchConditions(br, questFlags, ownedItems, questMarkSet, out mc, out mp))
+					{
+						continue;
+					}
+					anyChoicePassed = true;
+					if (mc > bestMatchedQuestConds) bestMatchedQuestConds = mc;
+					if (mp) bestMatchedPositiveQuestCond = true;
+					bool modFlag;
+					bool setStart;
+					InspectBranchFlagMutations(br, questMarkSet, startMarkId, out modFlag, out setStart);
+					if (modFlag) modifiesQuestFlag = true;
+					if (setStart) setsStartMark = true;
+				}
+
+				if (!anyRootPassed && !anyChoicePassed) continue;
+
+				int score = 100;
+				if (status == "not_started")
+				{
+					if (setsStartMark) score += 1500;
+					else if (modifiesQuestFlag) score += 800;
+					if (bestMatchedQuestConds > 0) score += 150;
+					if (w.MapId == qe.PrimaryMapId) score += 50;
+				}
+				else if (status == "in_progress")
+				{
+					if (bestMatchedPositiveQuestCond && modifiesQuestFlag) score += 1500;
+					if (bestMatchedPositiveQuestCond) score += 900;
+					if (modifiesQuestFlag) score += 500;
+				}
+				if (string.Equals(w.Kind, "npc", StringComparison.OrdinalIgnoreCase)) score += 20;
+				score += 10 * Math.Min(bestMatchedQuestConds, 5);
+
+				if (score > bestScore)
+				{
+					bestScore = score;
+					bestIdx = i;
+				}
+			}
+
+			if (bestIdx >= 0 && bestIdx < qe.Waypoints.Count)
+			{
+				WikiQuestWaypoint chosen = qe.Waypoints[bestIdx];
+				nextStepIdx = bestIdx;
+				nextMapId = chosen.MapId;
+				nextMap = chosen.MapName ?? "";
+				nextX = chosen.X;
+				nextY = chosen.Y;
+				nextLabel = chosen.Label ?? "";
+			}
+			}
+
+			if ((!hasChar || status == "not_started") && nextMapId > 0 && IsCaveOrDungeonMap(nextMapId, nextMap))
+			{
+				ushort entMapId;
+				string entMapName;
+				ushort entX;
+				ushort entY;
+				string entLabel;
+				if (TryResolveOutsideEntrance(nextMapId, out entMapId, out entMapName, out entX, out entY, out entLabel))
+				{
+					nextMapId = entMapId;
+					nextMap = entMapName;
+					nextX = entX;
+					nextY = entY;
+					nextLabel = entLabel;
+					nextStepIdx = -1;
+					for (int i = 0; i < qe.Waypoints.Count; i++)
+					{
+						if (qe.Waypoints[i].MapId == entMapId)
+						{
+							nextStepIdx = i;
+							if (nextX == 0 && nextY == 0)
+							{
+								nextX = qe.Waypoints[i].X;
+								nextY = qe.Waypoints[i].Y;
+							}
+							break;
+						}
+					}
+				}
+			}
+		}
+
 		private static WikiQuestEntry ParseWikiQuestObject(int partNum, string region, Dictionary<string, object> obj)
 		{
 			WikiQuestEntry qe = new WikiQuestEntry();
@@ -2488,6 +3235,7 @@ namespace Server
 			qe.PrimaryMapId = GetInt(obj, "primaryMapId", 0);
 			qe.X = GetInt(obj, "x", 0);
 			qe.Y = GetInt(obj, "y", 0);
+			qe.Waypoints = new List<WikiQuestWaypoint>();
 
 			List<string> npcList = new List<string>();
 			List<string> reqList = new List<string>();
@@ -2495,6 +3243,7 @@ namespace Server
 			List<string> battleList = new List<string>();
 			List<string> warpList = new List<string>();
 			List<string> compList = new List<string>();
+			HashSet<uint> seenWp = new HashSet<uint>();
 
 			List<object> events = GetArray(obj, "events");
 			if (events != null)
@@ -2504,29 +3253,61 @@ namespace Server
 					Dictionary<string, object> ev = events[i] as Dictionary<string, object>;
 					if (ev == null) continue;
 					int evMapId = GetInt(ev, "mapId", 0);
+					int evId = GetInt(ev, "evId", 0);
 					string evMap = GetString(ev, "map", "");
 					List<object> sources = GetArray(ev, "sources");
+
+					WikiQuestWaypoint bestWp = null;
+					bool bestIsNpc = false;
 					if (sources != null)
 					{
 						for (int s = 0; s < sources.Count; s++)
 						{
 							Dictionary<string, object> so = sources[s] as Dictionary<string, object>;
 							if (so == null) continue;
-							int sx = GetInt(so, "x", 0);
-							int sy = GetInt(so, "y", 0);
-							if (qe.X == 0 && qe.Y == 0 && (evMapId == qe.PrimaryMapId || qe.PrimaryMapId == 0) && (sx > 0 || sy > 0))
-							{
-								qe.X = sx;
-								qe.Y = sy;
-							}
+							string skind = GetString(so, "kind", "npc");
+							int rawSx = GetInt(so, "x", 0);
+							int rawSy = GetInt(so, "y", 0);
+							ushort sx;
+							ushort sy;
+							NormalizeSourceCoords(skind, rawSx, rawSy, out sx, out sy);
 							string sname = GetString(so, "name", "");
 							int npcId = GetInt(so, "npcId", 0);
+
+							bool isNpc = string.Equals(skind, "npc", StringComparison.OrdinalIgnoreCase);
+							if (evMapId > 0 && evMapId <= 65535 && (sx > 0 || sy > 0))
+							{
+								if (bestWp == null || (!bestIsNpc && isNpc))
+								{
+									WikiQuestWaypoint cand = new WikiQuestWaypoint();
+									cand.MapId = (ushort)evMapId;
+									cand.MapName = evMap;
+									cand.EvId = (ushort)(evId > 0 && evId <= 65535 ? evId : 0);
+									cand.Kind = skind;
+									cand.Label = sname;
+									cand.X = sx;
+									cand.Y = sy;
+									bestWp = cand;
+									bestIsNpc = isNpc;
+								}
+							}
+
 							string label = evMap + "・" + sname;
 							if (npcId > 0) label += "(NpcID:" + npcId + ", " + sx + "," + sy + ")";
 							else label += "(" + sx + "," + sy + ")";
 							AddUniqueLimited(npcList, label, 6);
 						}
 					}
+
+					if (bestWp != null)
+					{
+						uint wpKey = ((uint)bestWp.MapId << 16) | (uint)bestWp.EvId;
+						if (bestWp.EvId == 0 || seenWp.Add(wpKey))
+						{
+							qe.Waypoints.Add(bestWp);
+						}
+					}
+
 					CollectUniqueStrings(GetArray(ev, "reqItems"), reqList, "持有：", 8);
 					CollectUniqueStrings(GetArray(ev, "takeItems"), reqList, "繳交：", 8);
 					CollectUniqueStrings(GetArray(ev, "giveItems"), rewardList, "", 10);
@@ -2535,6 +3316,52 @@ namespace Server
 					CollectUniqueStrings(GetArray(ev, "warpsTo"), warpList, "", 6);
 					CollectUniqueStrings(GetArray(ev, "companions"), compList, "", 6);
 				}
+			}
+
+			// Recompute qe.X/qe.Y from pixel-normalized waypoints (prefer NPC on PrimaryMapId -> door*20 on PrimaryMapId -> any valid waypoint)
+			WikiQuestWaypoint chosenPrimary = null;
+			for (int i = 0; i < qe.Waypoints.Count; i++)
+			{
+				WikiQuestWaypoint w = qe.Waypoints[i];
+				if (w.MapId == qe.PrimaryMapId && string.Equals(w.Kind, "npc", StringComparison.OrdinalIgnoreCase) && (w.X > 0 || w.Y > 0))
+				{
+					chosenPrimary = w;
+					break;
+				}
+			}
+			if (chosenPrimary == null)
+			{
+				for (int i = 0; i < qe.Waypoints.Count; i++)
+				{
+					WikiQuestWaypoint w = qe.Waypoints[i];
+					if (w.MapId == qe.PrimaryMapId && (w.X > 0 || w.Y > 0))
+					{
+						chosenPrimary = w;
+						break;
+					}
+				}
+			}
+			if (chosenPrimary == null)
+			{
+				for (int i = 0; i < qe.Waypoints.Count; i++)
+				{
+					WikiQuestWaypoint w = qe.Waypoints[i];
+					if (w.X > 0 || w.Y > 0)
+					{
+						chosenPrimary = w;
+						if (qe.PrimaryMapId == 0)
+						{
+							qe.PrimaryMapId = w.MapId;
+							qe.PrimaryMap = w.MapName;
+						}
+						break;
+					}
+				}
+			}
+			if (chosenPrimary != null)
+			{
+				qe.X = chosenPrimary.X;
+				qe.Y = chosenPrimary.Y;
 			}
 
 			qe.Npcs = string.Join("；", npcList.ToArray());
@@ -2591,22 +3418,39 @@ namespace Server
 			string marksTxt = JoinJsonStringArray(marksArr, ", ", 8);
 			qe.Desc = "觸發事件 ev#" + evId + (string.IsNullOrEmpty(marksTxt) ? "" : ("；關聯 MarkID: " + marksTxt));
 
+			qe.Waypoints = new List<WikiQuestWaypoint>();
 			List<string> npcList = new List<string>();
 			List<object> sources = GetArray(obj, "sources");
+			bool hasNormalizedCoord = false;
 			if (sources != null)
 			{
 				for (int s = 0; s < sources.Count; s++)
 				{
 					Dictionary<string, object> so = sources[s] as Dictionary<string, object>;
 					if (so == null) continue;
-					int sx = GetInt(so, "x", 0);
-					int sy = GetInt(so, "y", 0);
-					if (qe.X == 0 && qe.Y == 0 && (sx > 0 || sy > 0))
+					string skind = GetString(so, "kind", "npc");
+					ushort sx;
+					ushort sy;
+					NormalizeSourceCoords(skind, GetInt(so, "x", 0), GetInt(so, "y", 0), out sx, out sy);
+					string sname = GetString(so, "name", "");
+					if (!hasNormalizedCoord && (sx > 0 || sy > 0))
 					{
 						qe.X = sx;
 						qe.Y = sy;
+						hasNormalizedCoord = true;
+						if (qe.PrimaryMapId > 0 && qe.PrimaryMapId <= 65535)
+						{
+							WikiQuestWaypoint wp = new WikiQuestWaypoint();
+							wp.MapId = (ushort)qe.PrimaryMapId;
+							wp.MapName = qe.PrimaryMap;
+							wp.EvId = (ushort)(evId > 0 && evId <= 65535 ? evId : 0);
+							wp.Kind = skind;
+							wp.Label = sname;
+							wp.X = sx;
+							wp.Y = sy;
+							qe.Waypoints.Add(wp);
+						}
 					}
-					string sname = GetString(so, "name", "");
 					AddUniqueLimited(npcList, qe.PrimaryMap + "・" + sname + "(" + sx + "," + sy + ")", 4);
 				}
 			}
@@ -2814,10 +3658,11 @@ namespace Server
 			return raw == "1" || raw == "true" || raw == "yes";
 		}
 
-		private static bool LoadCharacterQuestState(uint charId, out Dictionary<ushort, int> questFlags, out HashSet<uint> ownedPets)
+		private static bool LoadCharacterQuestState(uint charId, out Dictionary<ushort, int> questFlags, out HashSet<uint> ownedPets, out Dictionary<ushort, int> ownedItems)
 		{
 			questFlags = new Dictionary<ushort, int>();
 			ownedPets = new HashSet<uint>();
+			ownedItems = new Dictionary<ushort, int>();
 			if (charId == 0) return false;
 
 			CharacterDataBase cdb = global::System.cGlobal.gCharacterDataBase;
@@ -2840,6 +3685,19 @@ namespace Server
 						if (pets[i] != null && pets[i].NpcID > 0)
 						{
 							ownedPets.Add(pets[i].NpcID);
+						}
+					}
+				}
+				if (p.Inv != null)
+				{
+					for (byte s = 1; s <= 50; s++)
+					{
+						InvItem it = p.Inv[s];
+						if (it != null && it.ItemID > 0 && it.Ammt > 0)
+						{
+							int prev;
+							if (ownedItems.TryGetValue(it.ItemID, out prev)) ownedItems[it.ItemID] = prev + it.Ammt;
+							else ownedItems[it.ItemID] = it.Ammt;
 						}
 					}
 				}
@@ -2890,6 +3748,23 @@ namespace Server
 							if (nid > 0) ownedPets.Add(nid);
 						}
 					}
+
+					DataTable idt = cdb.GetDataTable("SELECT itemID, qty FROM inventory WHERE charID = @cid AND storID = 0",
+						new DbParam("@cid", charId));
+					if (idt != null)
+					{
+						for (int i = 0; i < idt.Rows.Count; i++)
+						{
+							uint iid = ReadUInt(idt.Rows[i], "itemID");
+							int qty = (int)ReadUInt(idt.Rows[i], "qty");
+							if (iid > 0 && iid <= 65535 && qty > 0)
+							{
+								int prev;
+								if (ownedItems.TryGetValue((ushort)iid, out prev)) ownedItems[(ushort)iid] = prev + qty;
+								else ownedItems[(ushort)iid] = qty;
+							}
+						}
+					}
 					return true;
 				}
 				catch
@@ -2914,6 +3789,10 @@ namespace Server
 				return "done";
 			}
 			if (qe.DoneMarkId > 0 && GetFlagValue(questFlags, qe.DoneMarkId) > 0)
+			{
+				return "done";
+			}
+			if (qe.DoneMarkId > 0 && (qe.DoneMarkId % 2 == 0) && GetFlagValue(questFlags, qe.DoneMarkId + 1) > 0)
 			{
 				return "done";
 			}
@@ -2942,8 +3821,39 @@ namespace Server
 			else dict[key] = 1;
 		}
 
-		private static void AppendQuestEntryJson(StringBuilder sb, WikiQuestEntry qe, string status)
+		private static void AppendQuestEntryJson(StringBuilder sb, WikiQuestEntry qe, string status, bool hasChar, Dictionary<ushort, int> questFlags, Dictionary<ushort, int> ownedItems)
 		{
+			AppendQuestEntryJson(sb, qe, status, hasChar, questFlags, ownedItems, null, null, 0, null, null, null, null, null);
+		}
+
+		private static void AppendQuestEntryJson(
+			StringBuilder sb,
+			WikiQuestEntry qe,
+			string status,
+			bool hasChar,
+			Dictionary<ushort, int> questFlags,
+			Dictionary<ushort, int> ownedItems,
+			string partnerId,
+			string partnerName,
+			int partnerStep,
+			string partnerStage,
+			string partnerStageLabel,
+			ushort[] overridePrereqIds,
+			string[] overridePrereqTitles,
+			string overridePrereqText)
+		{
+			ushort nextMapId;
+			string nextMap;
+			ushort nextX;
+			ushort nextY;
+			string nextLabel;
+			int nextStepIdx;
+			ResolveNextQuestWaypoint(qe, status, hasChar, questFlags, ownedItems, out nextMapId, out nextMap, out nextX, out nextY, out nextLabel, out nextStepIdx);
+
+			ushort[] pIds = (overridePrereqIds != null && overridePrereqIds.Length > 0) ? overridePrereqIds : qe.PrereqMarkIds;
+			string[] pTitles = (overridePrereqIds != null && overridePrereqIds.Length > 0) ? overridePrereqTitles : qe.PrereqMarkTitles;
+			string pText = !string.IsNullOrEmpty(overridePrereqText) ? overridePrereqText : (qe.PrereqText ?? "");
+
 			sb.Append('{');
 			AppendKV(sb, "part", qe.Part, true);
 			AppendKVStr(sb, "region", qe.Region, false);
@@ -2952,6 +3862,14 @@ namespace Server
 			AppendKV(sb, "order", qe.Order, false);
 			AppendKVBool(sb, "isMisc", qe.IsMisc, false);
 			AppendKVStr(sb, "status", status, false);
+			if (partnerStep > 0)
+			{
+				AppendKVStr(sb, "partnerId", partnerId ?? "", false);
+				AppendKVStr(sb, "partnerName", partnerName ?? "", false);
+				AppendKV(sb, "partnerStep", partnerStep, false);
+				AppendKVStr(sb, "partnerStage", partnerStage ?? "", false);
+				AppendKVStr(sb, "partnerStageLabel", partnerStageLabel ?? "", false);
+			}
 			AppendKV(sb, "markId", qe.MarkId, false);
 			sb.Append(",\"markIds\":[");
 			if (qe.MarkIds != null)
@@ -2973,6 +3891,50 @@ namespace Server
 			AppendKV(sb, "primaryMapId", qe.PrimaryMapId, false);
 			AppendKV(sb, "x", qe.X, false);
 			AppendKV(sb, "y", qe.Y, false);
+			AppendKV(sb, "nextMapId", nextMapId, false);
+			AppendKVStr(sb, "nextMap", nextMap, false);
+			AppendKV(sb, "nextX", nextX, false);
+			AppendKV(sb, "nextY", nextY, false);
+			AppendKVStr(sb, "nextLabel", nextLabel, false);
+			AppendKV(sb, "nextStepIdx", nextStepIdx, false);
+			AppendKVStr(sb, "prereqText", pText, false);
+			sb.Append(",\"prereqs\":[");
+			if (pIds != null && pIds.Length > 0)
+			{
+				for (int pi = 0; pi < pIds.Length; pi++)
+				{
+					if (pi > 0) sb.Append(',');
+					ushort pmId = pIds[pi];
+					string pmTitle = (pTitles != null && pi < pTitles.Length) ? (pTitles[pi] ?? "") : "";
+					bool pmDone = hasChar && (GetFlagValue(questFlags, pmId) > 0 || ((pmId % 2 == 0) && GetFlagValue(questFlags, pmId + 1) > 0));
+					sb.Append('{');
+					AppendKV(sb, "markId", pmId, true);
+					AppendKVStr(sb, "title", pmTitle, false);
+					AppendKVBool(sb, "done", pmDone, false);
+					sb.Append('}');
+				}
+			}
+			sb.Append(']');
+			sb.Append(",\"waypoints\":[");
+			if (qe.Waypoints != null)
+			{
+				int wpLimit = Math.Min(qe.Waypoints.Count, 12);
+				for (int wIdx = 0; wIdx < wpLimit; wIdx++)
+				{
+					if (wIdx > 0) sb.Append(',');
+					WikiQuestWaypoint wp = qe.Waypoints[wIdx];
+					sb.Append('{');
+					AppendKV(sb, "mapId", wp.MapId, true);
+					AppendKVStr(sb, "map", wp.MapName, false);
+					AppendKV(sb, "evId", wp.EvId, false);
+					AppendKVStr(sb, "kind", wp.Kind, false);
+					AppendKVStr(sb, "label", wp.Label, false);
+					AppendKV(sb, "x", wp.X, false);
+					AppendKV(sb, "y", wp.Y, false);
+					sb.Append('}');
+				}
+			}
+			sb.Append(']');
 			AppendKVStr(sb, "npcs", qe.Npcs, false);
 			AppendKVStr(sb, "requirements", qe.Requirements, false);
 			AppendKVStr(sb, "rewards", qe.Rewards, false);
@@ -3051,11 +4013,14 @@ namespace Server
 
 			Dictionary<ushort, int> questFlags;
 			HashSet<uint> ownedPets;
-			bool hasChar = LoadCharacterQuestState(charId, out questFlags, out ownedPets);
+			Dictionary<ushort, int> ownedItems;
+			bool hasChar = LoadCharacterQuestState(charId, out questFlags, out ownedPets, out ownedItems);
 
 			List<WikiQuestEntry> all = _wikiQuestsCache ?? new List<WikiQuestEntry>();
+			List<WikiPartnerGroup> partnerGroups = _wikiPartnersCache ?? new List<WikiPartnerGroup>();
 			Dictionary<string, int> majorCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 			majorCounts["all"] = 0;
+			majorCounts["partners"] = 0;
 			majorCounts["starter_islands"] = 0;
 			majorCounts["east_se_asia"] = 0;
 			majorCounts["sea_americas"] = 0;
@@ -3065,6 +4030,66 @@ namespace Server
 
 			Dictionary<string, int> subCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 			subCounts["all"] = 0;
+
+			// Compute partner step count & tabs metadata
+			StringBuilder partnerTabsBuf = new StringBuilder();
+			partnerTabsBuf.Append('[');
+			bool firstTab = true;
+			List<WikiPartnerGroup> matchedPartnerGroups = new List<WikiPartnerGroup>();
+			List<WikiPartnerStep> matchedPartnerSteps = new List<WikiPartnerStep>();
+			List<string> matchedPartnerStatuses = new List<string>();
+			int totalPartnerSteps = 0;
+			for (int g = 0; g < partnerGroups.Count; g++)
+			{
+				WikiPartnerGroup grp = partnerGroups[g];
+				if (grp == null || grp.Steps == null) continue;
+				int pTotal = 0;
+				int pDone = 0;
+				int pFiltered = 0;
+				for (int s = 0; s < grp.Steps.Count; s++)
+				{
+					WikiPartnerStep st = grp.Steps[s];
+					if (st == null || st.Quest == null) continue;
+					string stSearch = (grp.Name ?? "") + " " + (st.StageLabel ?? "") + " " + (st.PrereqText ?? "") + " " + (st.Quest.SearchText ?? "");
+					if (!string.IsNullOrEmpty(q) && stSearch.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
+					{
+						continue;
+					}
+					string stStatus = ComputeQuestStatus(st.Quest, hasChar, questFlags, ownedPets);
+					pTotal++;
+					if (stStatus == "done") pDone++;
+					if (hideDone && hasChar && stStatus == "done") continue;
+					pFiltered++;
+					totalPartnerSteps++;
+					if (filterMajor == "partners")
+					{
+						IncrementCount(subCounts, "all");
+						IncrementCount(subCounts, grp.Id);
+						if (filterSub == "all" || string.Equals(filterSub, grp.Id, StringComparison.OrdinalIgnoreCase))
+						{
+							matchedPartnerGroups.Add(grp);
+							matchedPartnerSteps.Add(st);
+							matchedPartnerStatuses.Add(stStatus);
+						}
+					}
+				}
+				if (filterMajor == "partners")
+				{
+					if (!firstTab) partnerTabsBuf.Append(',');
+					firstTab = false;
+					partnerTabsBuf.Append('{');
+					AppendKVStr(partnerTabsBuf, "id", grp.Id, true);
+					AppendKVStr(partnerTabsBuf, "name", grp.Name, false);
+					AppendKV(partnerTabsBuf, "npcId", grp.NpcId, false);
+					AppendKV(partnerTabsBuf, "rebornNpcId", grp.RebornNpcId, false);
+					AppendKV(partnerTabsBuf, "total", pTotal, false);
+					AppendKV(partnerTabsBuf, "done", pDone, false);
+					AppendKV(partnerTabsBuf, "filtered", pFiltered, false);
+					partnerTabsBuf.Append('}');
+				}
+			}
+			partnerTabsBuf.Append(']');
+			majorCounts["partners"] = totalPartnerSteps;
 
 			List<WikiQuestEntry> matched = new List<WikiQuestEntry>();
 			List<string> matchedStatuses = new List<string>();
@@ -3086,6 +4111,8 @@ namespace Server
 				IncrementCount(majorCounts, "all");
 				IncrementCount(majorCounts, qe.Major);
 
+				if (filterMajor == "partners") continue;
+
 				if (filterMajor != "all" && !string.Equals(qe.Major, filterMajor, StringComparison.OrdinalIgnoreCase))
 				{
 					continue;
@@ -3103,16 +4130,44 @@ namespace Server
 				matchedStatuses.Add(status);
 			}
 
-			int total = matched.Count;
+			int total = (filterMajor == "partners") ? matchedPartnerSteps.Count : matched.Count;
 			StringBuilder itemsBuf = new StringBuilder();
 			itemsBuf.Append('[');
 			bool first = true;
 			int end = Math.Min(total, offset + pageSize);
-			for (int i = offset; i < end; i++)
+			if (filterMajor == "partners")
 			{
-				if (!first) itemsBuf.Append(',');
-				first = false;
-				AppendQuestEntryJson(itemsBuf, matched[i], matchedStatuses[i]);
+				for (int i = offset; i < end; i++)
+				{
+					if (!first) itemsBuf.Append(',');
+					first = false;
+					WikiPartnerGroup pg = matchedPartnerGroups[i];
+					WikiPartnerStep ps = matchedPartnerSteps[i];
+					AppendQuestEntryJson(
+						itemsBuf,
+						ps.Quest,
+						matchedPartnerStatuses[i],
+						hasChar,
+						questFlags,
+						ownedItems,
+						pg.Id,
+						pg.Name,
+						ps.Step,
+						ps.Stage,
+						ps.StageLabel,
+						ps.PrereqMarkIds,
+						ps.PrereqMarkTitles,
+						ps.PrereqText);
+				}
+			}
+			else
+			{
+				for (int i = offset; i < end; i++)
+				{
+					if (!first) itemsBuf.Append(',');
+					first = false;
+					AppendQuestEntryJson(itemsBuf, matched[i], matchedStatuses[i], hasChar, questFlags, ownedItems);
+				}
 			}
 			itemsBuf.Append(']');
 			string itemsJson = itemsBuf.ToString();
@@ -3128,6 +4183,8 @@ namespace Server
 			AppendCountDictJson(sb, majorCounts);
 			sb.Append(",\"subCounts\":");
 			AppendCountDictJson(sb, subCounts);
+			sb.Append(",\"partnerTabs\":");
+			sb.Append(partnerTabsBuf.ToString());
 			sb.Append(",\"items\":");
 			sb.Append(itemsJson);
 			sb.Append(",\"quests\":");

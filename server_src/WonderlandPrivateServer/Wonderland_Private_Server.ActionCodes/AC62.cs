@@ -821,7 +821,14 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendUnlock(r);
 						return;
 					}
-					tent.SetFloorColor(itemId);
+					if (tent.Enlarged && tent.GetPlayerFloor(r) == 1)
+					{
+						tent.SetFloor2Color(itemId);
+					}
+					else
+					{
+						tent.SetFloorColor(itemId);
+					}
 					MarkPlayerDirty(r);
 					ItemPriceInfo tileInfo = ItemDatLoader.Get(itemId);
 					string tileName = (tileInfo != null && !string.IsNullOrEmpty(tileInfo.Name)) ? tileInfo.Name : ("#" + itemId);
@@ -857,7 +864,14 @@ namespace Wonderland_Private_Server.ActionCodes
 						SendUnlock(r);
 						return;
 					}
-					tent.SetWallColor(itemId);
+					if (tent.Enlarged && tent.GetPlayerFloor(r) == 1)
+					{
+						tent.SetWall2Color(itemId);
+					}
+					else
+					{
+						tent.SetWallColor(itemId);
+					}
 					MarkPlayerDirty(r);
 					ItemPriceInfo wallInfo = ItemDatLoader.Get(itemId);
 					string wallName = (wallInfo != null && !string.IsNullOrEmpty(wallInfo.Name)) ? wallInfo.Name : ("#" + itemId);
@@ -938,14 +952,36 @@ namespace Wonderland_Private_Server.ActionCodes
 							if (!tent.Enlarged)
 							{
 								SendNotice(r, "[小屋] 尚未擴建二樓，請先使用「空間契約」擴充帳篷空間");
+								SendUnlock(r);
 							}
 							else
 							{
-								SendNotice(r, "[小屋] 已擴建二樓空間，可使用二樓功能區擺設與移動家具");
+								byte curFloor = tent.GetPlayerFloor(r);
+								if (furn.floor != curFloor)
+								{
+									// Stale/duplicate AC 62,14 click from previous floor (client double-fires before AC 12 reload completes)
+									SendUnlock(r);
+									break;
+								}
+								byte nextFloor = (furn.floor == 0) ? (byte)1 : (byte)0;
+								if (tent.SwitchFloor(r, nextFloor))
+								{
+									SendNotice(r, nextFloor == 1 ? "[小屋] 已移動至二樓空間" : "[小屋] 已返回一樓空間");
+								}
+								else
+								{
+									SendUnlock(r);
+								}
 							}
+							break;
 						}
 						else if (IsScenicDoorFurniture(furn.ItemID))
 						{
+							if (furn.floor != tent.GetPlayerFloor(r))
+							{
+								SendUnlock(r);
+								break;
+							}
 							ItemPriceInfo doorInfo = ItemDatLoader.Get(furn.ItemID);
 							string doorName = (doorInfo != null && !string.IsNullOrEmpty(doorInfo.Name)) ? doorInfo.Name : "風景門";
 							SendNotice(r, string.Format("[小屋] 正在欣賞「{0}」的景緻", doorName));

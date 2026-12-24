@@ -315,9 +315,10 @@ namespace Server
 					if (a.d2 == 2) newVal = 0;
 					else if (a.d2 == 1)
 					{
-						if (a.d4 == 0 && (a.d1 % 2 == 1))
+						if ((a.d1 % 2 == 1))
 						{
-							newVal = 0;
+							// Odd Mark.dat flags are 1-bit completion flags (0/1), never cumulative counters.
+							newVal = (a.d4 == 0) ? 0 : 1;
 						}
 						else
 						{
@@ -385,9 +386,10 @@ namespace Server
 			}
 			else if (ss.d2 == 1)
 			{
-				if (ss.d4 == 0 && (ss.d1 % 2 == 1))
+				if ((ss.d1 % 2 == 1))
 				{
-					newVal = 0;
+					// Odd Mark.dat flags are 1-bit completion flags (0/1), never cumulative counters.
+					newVal = (ss.d4 == 0) ? 0 : 1;
 				}
 				else
 				{
@@ -432,12 +434,33 @@ namespace Server
 			Log(string.Format("{0} char={1} flag={2} d2={3} d4={4} -> val={5}", logPrefix, p.CharID, ss.d1, ss.d2, ss.d4, newVal));
 		}
 
+		private static bool HasSinglePetAnywhere(Player p, ushort npcId)
+		{
+			if (p == null || npcId == 0) return false;
+			if (p.HasPet(npcId)) return true;
+			if (p.Tent != null && p.Tent.HasStoredPet(npcId)) return true;
+			if (p.CharID > 0 && Wonderland_Private_Server.ActionCodes.AC31.HasStoredPet(p.CharID, npcId)) return true;
+			return false;
+		}
+
+		internal static bool OwnsPetAnywhere(Player p, ushort npcId)
+		{
+			if (p == null || npcId == 0) return false;
+			if (HasSinglePetAnywhere(p, npcId)) return true;
+			ushort rebornNpcId;
+			if (PetHelper.TryGetClassicRebornNpcId(npcId, out rebornNpcId) && rebornNpcId > 0)
+			{
+				if (HasSinglePetAnywhere(p, rebornNpcId)) return true;
+			}
+			return false;
+		}
+
 		internal static bool ApplyCompanionAction(Player p, ushort mapId, EvSubSub ss, string logPrefix)
 		{
 			if (p == null || ss == null) return false;
 			if ((ss.d1 == 1 || ss.d1 == 3) && ss.d2 > 0)
 			{
-				if (!p.HasPet(ss.d2) && p.FreePetSlots > 0)
+				if (!OwnsPetAnywhere(p, ss.d2) && p.FreePetSlots > 0)
 				{
 					RecordCheckpointIfNeeded(p, mapId, string.Format("{0}Join npc={1}", logPrefix, ss.d2));
 					// Official WLO: story/quest companions join at their Npc.dat starting level (e.g. Loka Lv.12, Niss Lv.10, Fred Lv.79)
@@ -600,6 +623,65 @@ namespace Server
 				}
 			}
 			return true;
+		}
+
+		private static bool IsSameEventQuestStepContinuation(Player p, EvBranch prevBranch, EvBranch nextBranch)
+		{
+			if (p == null || prevBranch == null || prevBranch.Actions == null || nextBranch == null || nextBranch.Conditions == null)
+			{
+				return false;
+			}
+			HashSet<ushort> mutatedEvenFlags = new HashSet<ushort>();
+			HashSet<ushort> closedOrCompletedEvenFlags = new HashSet<ushort>();
+			for (int i = 0; i < prevBranch.Actions.Count; i++)
+			{
+				EvSubSub act = prevBranch.Actions[i];
+				if (act == null || act.dialogPtr != 5) continue;
+				if (act.d2 == 1 && (act.d1 % 2 == 0))
+				{
+					mutatedEvenFlags.Add(act.d1);
+				}
+				else if (act.d2 == 2 && (act.d1 % 2 == 0))
+				{
+					closedOrCompletedEvenFlags.Add(act.d1);
+				}
+				else if (act.d2 == 1 && (act.d1 % 2 == 1) && act.d4 != 0 && act.d1 > 0)
+				{
+					closedOrCompletedEvenFlags.Add((ushort)(act.d1 - 1));
+				}
+			}
+			if (mutatedEvenFlags.Count == 0)
+			{
+				return false;
+			}
+			bool nextHasItemCond = false;
+			for (int i = 0; i < nextBranch.Conditions.Count; i++)
+			{
+				EvSub cond = nextBranch.Conditions[i];
+				if (cond != null && cond.words != null && cond.words.Length >= 2 && cond.words[0] == 1 && cond.words[1] == 1)
+				{
+					nextHasItemCond = true;
+					break;
+				}
+			}
+			foreach (ushort flagId in mutatedEvenFlags)
+			{
+				if (closedOrCompletedEvenFlags.Contains(flagId)) continue;
+				int curVal = p.GetQuestFlag(flagId);
+				if (curVal <= 0) continue;
+				if (curVal == 1 && nextHasItemCond) continue;
+				for (int i = 0; i < nextBranch.Conditions.Count; i++)
+				{
+					EvSub cond = nextBranch.Conditions[i];
+					if (cond == null || cond.words == null || cond.words.Length < 4) continue;
+					ushort[] w = cond.words;
+					if (w[0] == flagId && w[1] == 1 && (w[3] & 0xFF) == 5 && ((w[3] >> 8) & 0xFF) == curVal)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 
 		private static bool EnsureEventLockBeforeInteractive(Player p, EventSession session, int rollbackIndex)
@@ -1589,7 +1671,7 @@ namespace Server
 				}
 			}
 
-			if (session.MutatedState && session.ChainDepth < 5)
+			if (session.MutatedState && session.ChainDepth < 8)
 			{
 				int curIdx = (session.Branches != null && session.ActiveBranch != null)
 					? session.Branches.IndexOf(session.ActiveBranch)
@@ -1597,7 +1679,9 @@ namespace Server
 				EvBranch chained = (curIdx >= 0)
 					? FindMatchingClickBranch(p, session.Branches, curIdx + 1, session.MiniGameType, session.MiniGameResult, session.MapId)
 					: null;
-				bool allowChain = !session.ShowedInteraction || IsBranchPurelyNonInteractive(chained);
+				bool allowChain = !session.ShowedInteraction
+					|| IsBranchPurelyNonInteractive(chained)
+					|| IsSameEventQuestStepContinuation(p, session.ActiveBranch, chained);
 				if (allowChain && chained != null && chained != session.ActiveBranch && chained.Actions != null && chained.Actions.Count > 0)
 				{
 					session.ActiveBranch = chained;

@@ -466,6 +466,122 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
 .q-status-none { background: rgba(148, 163, 184, 0.14); color: #94a3b8; border-color: rgba(148, 163, 184, 0.3); }
 .q-badge-misc { background: rgba(168, 85, 247, 0.18); color: #c084fc; border-color: rgba(168, 85, 247, 0.4); }
 .q-badge-region { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
+.q-badge-partner { background: rgba(244, 114, 182, 0.16); color: #f472b6; border-color: rgba(244, 114, 182, 0.4); font-weight: 700; }
+.q-badge-step { background: rgba(99, 102, 241, 0.2); color: #a5b4fc; border-color: rgba(99, 102, 241, 0.45); font-weight: 700; }
+.q-badge-stage-join { background: rgba(34, 197, 94, 0.16); color: #86efac; border-color: rgba(34, 197, 94, 0.38); }
+.q-badge-stage-story { background: rgba(59, 130, 246, 0.16); color: #93c5fd; border-color: rgba(59, 130, 246, 0.38); }
+.q-badge-stage-death { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border-color: rgba(239, 68, 68, 0.38); }
+.q-badge-stage-reborn { background: rgba(234, 179, 8, 0.18); color: #fde047; border-color: rgba(234, 179, 8, 0.42); }
+.q-badge-stage-post { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border-color: rgba(168, 85, 247, 0.42); }
+.quest-prereq-bar {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.prereq-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 11px;
+  cursor: pointer;
+  background: rgba(15, 23, 42, 0.7);
+  color: #e2e8f0;
+}
+.prereq-pill.done {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.4);
+  color: #86efac;
+}
+.prereq-pill.todo {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+.partner-group-block {
+  margin-bottom: 16px;
+}
+.partner-group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+  color: #93c5fd;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+  margin-bottom: 10px;
+}
+.partner-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 10px;
+}
+.partner-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+.partner-card:hover {
+  border-color: #60a5fa;
+  background: rgba(30, 41, 59, 0.85);
+  transform: translateY(-2px);
+}
+.partner-card.all-done {
+  border-color: rgba(34, 197, 94, 0.45);
+}
+.partner-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+.partner-card-meta {
+  font-size: 12px;
+  color: #94a3b8;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.partner-progress-track {
+  width: 100%;
+  height: 5px;
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.partner-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #4ade80);
+  border-radius: 999px;
+}
+.partner-detail-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
 </style>
 </head>
 <body>
@@ -746,6 +862,27 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
   <section id="tab-mall" class="tab-panel">
     <div class="card">
       <h3>
+        <span>🎲 每日隨機商城福袋（每日 00:00 自動輪替 10 款）</span>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-secondary btn-sm" id="btnReloadDailyMall">🔄 重新整理</button>
+          <button class="btn btn-success btn-sm" id="btnRerollDailyMall">🎲 立即重抽今日 10 款福袋</button>
+        </div>
+      </h3>
+      <div class="sub-note" id="dailyMallMeta">載入今日隨機福袋狀態中...</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>排序</th><th>ItemID</th><th>福袋名稱</th><th>售價 (IM)</th><th>解析大獎預覽</th></tr>
+          </thead>
+          <tbody id="dailyMallBody">
+            <tr><td colspan="5" class="sub-note">載入中...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>
         <span>🛒 商城動態上架管理（data/mall.csv 熱重載）</span>
         <div style="display:flex; gap:8px;">
           <button class="btn btn-secondary btn-sm" id="btnReloadMall">重新讀取</button>
@@ -872,6 +1009,7 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
       </h3>
       <div class="wiki-chips" id="wikiQuestMajors">
         <button class="chip-btn active" data-major="all">全部 <span class="chip-cnt" data-cnt-major="all">-</span></button>
+        <button class="chip-btn" data-major="partners">🐾 夥伴任務線 <span class="chip-cnt" data-cnt-major="partners">-</span></button>
         <button class="chip-btn" data-major="starter_islands">初期島嶼 <span class="chip-cnt" data-cnt-major="starter_islands">-</span></button>
         <button class="chip-btn" data-major="east_se_asia">東亞與東南亞 <span class="chip-cnt" data-cnt-major="east_se_asia">-</span></button>
         <button class="chip-btn" data-major="sea_americas">海洋與美洲／南極 <span class="chip-cnt" data-cnt-major="sea_americas">-</span></button>
@@ -983,6 +1121,7 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
       for (var k = 0; k < panels.length; k++) panels[k].classList.remove("active");
       $(target).classList.add("active");
       if (target === "tab-mall") {
+        loadDailyMall();
         loadMallCatalog();
         loadCustomBoxes();
       } else if (target === "tab-wiki-items" && !state.wikiItemLoaded) {
@@ -1470,6 +1609,51 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     setQuest(qid, val);
   });
 
+  // Tab 6 actions - Daily Random Lucky Bags
+  function renderDailyMall(res) {
+    var meta = $("dailyMallMeta");
+    var body = $("dailyMallBody");
+    var items = (res && res.items) ? res.items : [];
+    meta.textContent = "目前日期：" + (res.date || "-") +
+      " ｜ 候選池總數：" + (res.poolCount || 0) + " 款" +
+      " ｜ 今日重抽次數：" + (res.roll || 0) + " 次";
+    if (items.length === 0) {
+      body.innerHTML = '<tr><td colspan="5" class="sub-note">目前尚無今日隨機福袋資料</td></tr>';
+      return;
+    }
+    var html = "";
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var jpText = (it.jackpots && it.jackpots.length > 0) ? it.jackpots.join("、") : "-";
+      html += '<tr>' +
+        '<td class="mono">' + it.order + '</td>' +
+        '<td class="mono">' + it.itemId + '</td>' +
+        '<td><b>' + escHtml(it.name || "") + '</b></td>' +
+        '<td class="mono">' + it.cost + ' IM</td>' +
+        '<td>' + escHtml(jpText) + '</td>' +
+      '</tr>';
+    }
+    body.innerHTML = html;
+  }
+  function loadDailyMall() {
+    apiGet("/api/mall/daily").then(function (r) {
+      if (!r.ok) return toast(r.error || "讀取每日隨機福袋失敗", true);
+      renderDailyMall(r);
+    }).catch(function (e) {
+      toast("讀取每日隨機福袋失敗: " + e.message, true);
+    });
+  }
+  $("btnReloadDailyMall").addEventListener("click", loadDailyMall);
+  $("btnRerollDailyMall").addEventListener("click", function () {
+    apiPost("/api/mall/daily/reroll", {}).then(function (r) {
+      if (!r.ok) return toast(r.error || "重抽每日隨機福袋失敗", true);
+      renderDailyMall(r);
+      toast("已重抽今日 " + ((r.items && r.items.length) || 0) + " 款隨機福袋並推送給線上玩家");
+    }).catch(function (e) {
+      toast("重抽每日隨機福袋失敗: " + e.message, true);
+    });
+  });
+
   // Tab 6 actions - Mall Catalog
   function loadMallCatalog() {
     apiGet("/api/mall/catalog").then(function (r) {
@@ -1534,6 +1718,7 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
       if (!r.ok) return toast(r.error || "儲存商城失敗", true);
       toast("已儲存並熱重載商城（共 " + r.count + " 項商品）");
       loadMallCatalog();
+      loadDailyMall();
     });
   });
 
@@ -1905,6 +2090,63 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     }
   };
 
+  var WIKI_PARTNER_CATEGORIES = [
+    { id: "starter", label: "🏝️ 初期島嶼夥伴", ids: ["roca", "nise", "xiaolan", "cliff", "elin", "sasha", "robinson"] },
+    { id: "east_asia", label: "🏯 東亞與東南亞夥伴", ids: ["kanako", "yanling", "hayate", "lingyin", "sanbao"] },
+    { id: "world", label: "⛵ 歐洲／中東／美洲夥伴", ids: ["fred", "salz", "eva", "charlotte", "jeanne", "louis", "magellan", "nachila"] },
+    { id: "mythic", label: "✨ 神話與特殊夥伴", ids: ["athena", "venus", "angela", "ares"] }
+  ];
+
+  function groupPartnerTabs(partnerTabs) {
+    var pts = partnerTabs || [];
+    var byId = {};
+    for (var i = 0; i < pts.length; i++) {
+      byId[pts[i].id] = pts[i];
+    }
+    var used = {};
+    var groups = [];
+    for (var c = 0; c < WIKI_PARTNER_CATEGORIES.length; c++) {
+      var cat = WIKI_PARTNER_CATEGORIES[c];
+      var items = [];
+      for (var k = 0; k < cat.ids.length; k++) {
+        var pid = cat.ids[k];
+        if (byId[pid]) {
+          items.push(byId[pid]);
+          used[pid] = true;
+        }
+      }
+      if (items.length > 0) {
+        groups.push({ id: cat.id, label: cat.label, items: items });
+      }
+    }
+    var others = [];
+    for (var j = 0; j < pts.length; j++) {
+      if (!used[pts[j].id]) {
+        others.push(pts[j]);
+      }
+    }
+    if (others.length > 0) {
+      groups.push({ id: "other", label: "🐾 其他夥伴", items: others });
+    }
+    return groups;
+  }
+
+  window.selectWikiPartner = function (partnerId) {
+    state.wikiQuestMajor = "partners";
+    state.wikiQuestSub = partnerId || "all";
+    state.wikiQuestPage = 1;
+    var qEl = $("wikiQuestQuery");
+    if (qEl && partnerId && partnerId !== "all") {
+      qEl.value = "";
+    }
+    var mChips = $("wikiQuestMajors").querySelectorAll(".chip-btn");
+    for (var i = 0; i < mChips.length; i++) {
+      if (mChips[i].getAttribute("data-major") === "partners") mChips[i].classList.add("active");
+      else mChips[i].classList.remove("active");
+    }
+    loadWikiQuests(true);
+  };
+
   function getQuestRegionLabel(major, sub) {
     var m = WIKI_QUEST_TAXONOMY[major];
     if (!m) return major || "";
@@ -1954,9 +2196,70 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     }
   }
 
-  function renderWikiQuestSubChips(subCounts) {
+  function renderWikiQuestSubChips(subCounts, partnerTabs) {
     var wrap = $("wikiQuestSubs");
     if (!wrap) return;
+    if (state.wikiQuestMajor === "partners") {
+      var pts = partnerTabs || [];
+      var qVal = ($("wikiQuestQuery") ? $("wikiQuestQuery").value.trim() : "");
+      if (state.wikiQuestSub === "all" && qVal === "") {
+        wrap.classList.remove("visible");
+        wrap.innerHTML = "";
+        return;
+      }
+      if (state.wikiQuestSub === "all" && qVal !== "") {
+        wrap.innerHTML = '<div class="partner-detail-bar">' +
+          '<button type="button" class="btn btn-secondary btn-sm" onclick="($(\'wikiQuestQuery\').value=\'\', selectWikiPartner(\'all\'))">← 清除搜尋並返回夥伴索引</button>' +
+          '<span class="sub-note" style="margin:0;">搜尋關鍵字：<b>' + escHtml(qVal) + '</b></span>' +
+        '</div>';
+        wrap.classList.add("visible");
+        return;
+      }
+      var selPt = null;
+      for (var pi = 0; pi < pts.length; pi++) {
+        if (pts[pi].id === state.wikiQuestSub) {
+          selPt = pts[pi];
+          break;
+        }
+      }
+      var groups = groupPartnerTabs(pts);
+      var optHtml = '';
+      for (var gi = 0; gi < groups.length; gi++) {
+        optHtml += '<optgroup label="' + escHtml(groups[gi].label) + '">';
+        for (var oi = 0; oi < groups[gi].items.length; oi++) {
+          var oPt = groups[gi].items[oi];
+          var oSel = (oPt.id === state.wikiQuestSub) ? ' selected' : '';
+          var oProg = (state.selectedCharId > 0) ? (' (' + (oPt.done || 0) + '/' + (oPt.total || 0) + ')') : (' (' + (oPt.total || 0) + ')');
+          optHtml += '<option value="' + escHtml(oPt.id) + '"' + oSel + '>' + escHtml(oPt.name) + oProg + '</option>';
+        }
+        optHtml += '</optgroup>';
+      }
+      var selName = selPt ? selPt.name : state.wikiQuestSub;
+      var selReborn = (selPt && selPt.rebornNpcId > 0) ? '<span class="badge q-badge-stage-reborn">可轉生</span>' : '';
+      var selProgText = selPt
+        ? ((state.selectedCharId > 0) ? ('已完成 ' + (selPt.done || 0) + ' / ' + (selPt.total || 0)) : ('共 ' + (selPt.total || 0) + ' 個順序任務'))
+        : '';
+      wrap.innerHTML = '<div class="partner-detail-bar">' +
+        '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" onclick="selectWikiPartner(\'all\')">← 返回夥伴索引</button>' +
+          '<span style="font-size:15px; font-weight:700; color:#f1f5f9;">🐾 ' + escHtml(selName) + '</span>' +
+          selReborn +
+          '<span class="badge green">' + escHtml(selProgText) + '</span>' +
+        '</div>' +
+        '<div style="display:flex; align-items:center; gap:6px;">' +
+          '<span style="font-size:12px; color:#94a3b8;">快速切換：</span>' +
+          '<select id="wikiPartnerQuickSelect" style="min-width:150px;">' + optHtml + '</select>' +
+        '</div>' +
+      '</div>';
+      wrap.classList.add("visible");
+      var qSel = $("wikiPartnerQuickSelect");
+      if (qSel) {
+        qSel.addEventListener("change", function () {
+          selectWikiPartner(this.value);
+        });
+      }
+      return;
+    }
     if (state.wikiQuestMajor === "all" || !WIKI_QUEST_TAXONOMY[state.wikiQuestMajor]) {
       wrap.classList.remove("visible");
       wrap.innerHTML = "";
@@ -1995,13 +2298,14 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
     if (resetPage) state.wikiQuestPage = 1;
     syncWikiQuestCharState();
     var q = $("wikiQuestQuery").value.trim();
+    var reqPageSize = (state.wikiQuestMajor === "partners" && state.wikiQuestSub !== "all") ? 100 : state.wikiQuestPageSize;
     var url = "/api/wiki/quests?major=" + encodeURIComponent(state.wikiQuestMajor) +
       "&sub=" + encodeURIComponent(state.wikiQuestSub) +
       "&q=" + encodeURIComponent(q) +
       "&includeMisc=" + (state.wikiQuestIncludeMisc ? "1" : "0") +
       "&hideDone=" + (state.wikiQuestHideDone ? "1" : "0") +
       "&page=" + state.wikiQuestPage +
-      "&pageSize=" + state.wikiQuestPageSize;
+      "&pageSize=" + reqPageSize;
     if (state.selectedCharId > 0) {
       url += "&charId=" + encodeURIComponent(state.selectedCharId);
     }
@@ -2014,10 +2318,48 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
       state.wikiQuestLoaded = true;
       state.wikiQuestTotal = r.total || 0;
       updateMajorCountBadges(r.majorCounts);
-      renderWikiQuestSubChips(r.subCounts);
+      renderWikiQuestSubChips(r.subCounts, r.partnerTabs);
+      var isPartnerIndexMode = (state.wikiQuestMajor === "partners" && state.wikiQuestSub === "all" && q === "");
+      var wrap = $("wikiQuestsList");
+      if (isPartnerIndexMode) {
+        var ptsAll = r.partnerTabs || [];
+        $("wikiQuestsTotalBadge").textContent = "共 " + ptsAll.length + " 位夥伴・" + state.wikiQuestTotal.toLocaleString() + " 個任務";
+        var pGroups = groupPartnerTabs(ptsAll);
+        var idxHtml = "";
+        for (var pg = 0; pg < pGroups.length; pg++) {
+          var grp = pGroups[pg];
+          idxHtml += '<div class="partner-group-block">' +
+            '<div class="partner-group-title"><span>' + escHtml(grp.label) + '</span><span style="font-size:12px; color:#94a3b8; font-weight:400;">' + grp.items.length + ' 位</span></div>' +
+            '<div class="partner-card-grid">';
+          for (var pc = 0; pc < grp.items.length; pc++) {
+            var pCard = grp.items[pc];
+            var totalCnt = pCard.total || 0;
+            var doneCnt = pCard.done || 0;
+            var isAllDone = (state.selectedCharId > 0 && totalCnt > 0 && doneCnt >= totalCnt);
+            var pct = (totalCnt > 0) ? Math.min(100, Math.round((doneCnt * 100) / totalCnt)) : 0;
+            var rBadge = (pCard.rebornNpcId > 0) ? '<span class="badge q-badge-stage-reborn" style="font-size:10px; padding:1px 6px;">可轉生</span>' : '';
+            var progLabel = (state.selectedCharId > 0)
+              ? (isAllDone ? '✅ 全破' : (doneCnt + ' / ' + totalCnt))
+              : ('共 ' + totalCnt + ' 個順序任務');
+            var progBarHtml = (state.selectedCharId > 0)
+              ? ('<div class="partner-progress-track"><div class="partner-progress-fill" style="width:' + pct + '%;"></div></div>')
+              : '';
+            idxHtml += '<div class="partner-card' + (isAllDone ? ' all-done' : '') + '" onclick="selectWikiPartner(\'' + escHtml(pCard.id) + '\')">' +
+              '<div class="partner-card-head"><span>' + escHtml(pCard.name) + '</span>' + rBadge + '</div>' +
+              '<div class="partner-card-meta"><span>' + escHtml(progLabel) + '</span><span style="color:#60a5fa;">點擊查看 →</span></div>' +
+              progBarHtml +
+            '</div>';
+          }
+          idxHtml += '</div></div>';
+        }
+        wrap.innerHTML = idxHtml || '<div class="sub-note">尚無夥伴任務資料</div>';
+        $("wikiQuestsPageInfo").textContent = "請點選上方夥伴角色查看順序任務線";
+        $("btnWikiQuestsPrev").disabled = true;
+        $("btnWikiQuestsNext").disabled = true;
+        return;
+      }
       var quests = r.items || r.quests || [];
       $("wikiQuestsTotalBadge").textContent = "共 " + state.wikiQuestTotal.toLocaleString() + " 筆";
-      var wrap = $("wikiQuestsList");
       if (quests.length === 0) {
         wrap.innerHTML = '<div class="sub-note">查無符合條件的任務或夥伴事件</div>';
       } else {
@@ -2025,28 +2367,99 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
         for (var i = 0; i < quests.length; i++) {
           var qx = quests[i];
           var statusBadge = formatStatusBadge(qx.status);
+          var partnerStepBadge = "";
+          if (qx.partnerStep && qx.partnerStep > 0) {
+            var stCls = "q-badge-stage-" + (qx.partnerStage || "story");
+            partnerStepBadge = '<span class="badge q-badge-partner">🐾 ' + escHtml(qx.partnerName || "") + '</span>' +
+              '<span class="badge q-badge-step">#' + qx.partnerStep + '</span>' +
+              '<span class="badge ' + stCls + '">' + escHtml(qx.partnerStageLabel || "") + '</span>';
+          }
           var miscBadge = qx.isMisc ? '<span class="badge q-badge-misc">雜項</span>' : "";
           var regionBadge = '<span class="badge q-badge-region">' + escHtml(getQuestRegionLabel(qx.major, qx.sub)) + '</span>';
           var markBadge = formatMarkBadge(qx);
           var mapBadge = qx.primaryMap ? ('<span class="badge green">🗺️ ' + escHtml(qx.primaryMap) + '</span>') : "";
+          var prereqBarHtml = "";
+          var prereqArr = qx.prereqs || [];
+          var prereqTxt = (qx.prereqText || "").trim();
+          if (prereqArr.length > 0 || prereqTxt) {
+            prereqBarHtml = '<div class="quest-prereq-bar"><span style="color:#93c5fd;font-weight:700;">前置：</span>';
+            if (prereqArr.length > 0) {
+              for (var pr = 0; pr < prereqArr.length; pr++) {
+                var pItem = prereqArr[pr];
+                var pDone = !!pItem.done;
+                var pCls = pDone ? "prereq-pill done" : "prereq-pill todo";
+                var pIcon = (state.selectedCharId > 0) ? (pDone ? "✅ " : "❌ ") : "🔗 ";
+                var pTitle = (pItem.title || ("Mark #" + pItem.markId));
+                var pSearchKey = escHtml(pItem.title || String(pItem.markId || ""));
+                prereqBarHtml += '<button type="button" class="' + pCls + '" title="點擊搜尋前置任務" onclick="wikiSearchPrereq(\'' + pSearchKey + '\')">' + pIcon + escHtml(pTitle) + ' (#' + pItem.markId + ')</button>';
+              }
+            }
+            if (prereqTxt && prereqArr.length === 0) {
+              prereqBarHtml += '<span>' + escHtml(prereqTxt) + '</span>';
+            }
+            prereqBarHtml += '</div>';
+          }
+          var warpMapId = (qx.nextMapId && qx.nextMapId > 0) ? qx.nextMapId : (qx.primaryMapId || 0);
+          var warpMapName = (qx.nextMapId && qx.nextMapId > 0) ? (qx.nextMap || qx.primaryMap || "") : (qx.primaryMap || "");
+          var warpX = (qx.nextMapId && qx.nextMapId > 0) ? (qx.nextX || 0) : (qx.x || 0);
+          var warpY = (qx.nextMapId && qx.nextMapId > 0) ? (qx.nextY || 0) : (qx.y || 0);
+          var warpLabel = (qx.nextLabel || "").trim();
+          var isStageActive = (qx.status === "in_progress" && qx.nextMapId > 0);
+          var hasEntranceOverride = (!isStageActive && qx.nextMap && qx.nextMap !== qx.primaryMap);
+          var stageBadge = "";
+          if (isStageActive && qx.nextMap && qx.nextMap !== qx.primaryMap) {
+            stageBadge = '<span class="badge amber">📍 目前階段：' + escHtml(qx.nextMap + (warpLabel ? ('・' + warpLabel) : '')) + '</span>';
+          } else if (hasEntranceOverride) {
+            stageBadge = '<span class="badge amber">🚪 入口：' + escHtml(qx.nextMap + (warpLabel ? ('・' + warpLabel) : '')) + '</span>';
+          }
           var coordTxt = (qx.x || qx.y) ? ("(" + qx.x + "," + qx.y + ")") : "(自動座標)";
-          var warpBtn = qx.primaryMapId > 0
-            ? ('<button class="btn btn-sm btn-accent" onclick="wikiWarpToQuest(' + qx.primaryMapId + ',' + (qx.x || 0) + ',' + (qx.y || 0) + ')">🚀 傳送至此地圖</button>')
+          var nextCoordTxt = (warpX || warpY) ? ("(" + warpX + "," + warpY + ")") : "(自動座標)";
+          var warpBtnTitle = escHtml(warpMapName + (warpLabel ? ('・' + warpLabel) : '') + ' ' + nextCoordTxt);
+          var warpBtnText = isStageActive ? '🚀 傳送至目前階段' : (hasEntranceOverride ? '🚀 傳送至入口' : '🚀 傳送至此地圖');
+          var warpBtn = warpMapId > 0
+            ? ('<button class="btn btn-sm btn-accent" title="' + warpBtnTitle + '" onclick="wikiWarpToQuest(' + warpMapId + ',' + warpX + ',' + warpY + ')">' + warpBtnText + '</button>')
             : "";
+          var wpHtml = "";
+          if (qx.waypoints && qx.waypoints.length > 0) {
+            wpHtml = '<div class="quest-meta-row" style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;"><b>任務節點快速傳送：</b>';
+            if (qx.nextStepIdx === -1 && qx.nextMapId > 0 && qx.nextMapId !== qx.primaryMapId) {
+              var entText = '▶ ' + (qx.nextMap || ('#' + qx.nextMapId)) + (warpLabel ? ('・' + warpLabel) : '') + ' (' + warpX + ',' + warpY + ')';
+              wpHtml += '<button class="btn btn-sm btn-accent" onclick="wikiWarpToQuest(' + qx.nextMapId + ',' + warpX + ',' + warpY + ')">' + escHtml(entText) + '</button>';
+            }
+            if (qx.nextStepIdx > 0 && qx.nextStepIdx < qx.waypoints.length) {
+              var firstWp = qx.waypoints[qx.nextStepIdx];
+              var firstWpText = '▶ ' + (firstWp.map || ('#' + firstWp.mapId)) + (firstWp.label ? ('・' + firstWp.label) : '') + ' (' + (firstWp.x || 0) + ',' + (firstWp.y || 0) + ')';
+              wpHtml += '<button class="btn btn-sm btn-accent" onclick="wikiWarpToQuest(' + (firstWp.mapId || 0) + ',' + (firstWp.x || 0) + ',' + (firstWp.y || 0) + ')">' + escHtml(firstWpText) + '</button>';
+            }
+            for (var wi = 0; wi < qx.waypoints.length; wi++) {
+              if (qx.nextStepIdx > 0 && wi === qx.nextStepIdx) continue;
+              var wp = qx.waypoints[wi];
+              var isCurWp = (wi === qx.nextStepIdx);
+              var wpCls = isCurWp ? 'btn btn-sm btn-accent' : 'btn btn-sm btn-secondary';
+              var wpPrefix = isCurWp ? '▶ ' : '';
+              var wpText = wpPrefix + (wp.map || ('#' + wp.mapId)) + (wp.label ? ('・' + wp.label) : '') + ' (' + (wp.x || 0) + ',' + (wp.y || 0) + ')';
+              wpHtml += '<button class="' + wpCls + '" onclick="wikiWarpToQuest(' + (wp.mapId || 0) + ',' + (wp.x || 0) + ',' + (wp.y || 0) + ')">' + escHtml(wpText) + '</button>';
+            }
+            wpHtml += '</div>';
+          }
           html += '<div class="quest-card" id="qcard_' + i + '">' +
             '<div class="quest-head">' +
               '<div class="quest-title-wrap" onclick="toggleQuestCard(' + i + ')">' +
-                statusBadge +
+                statusBadge + partnerStepBadge +
                 '<span class="quest-title">▸ ' + escHtml(qx.title || "(未命名)") + '</span>' +
-                miscBadge + regionBadge + mapBadge + markBadge +
+                miscBadge + regionBadge + mapBadge + stageBadge + markBadge +
               '</div>' +
               '<div style="display:flex; gap:6px; align-items:center;">' +
                 '<button class="btn btn-secondary btn-sm" onclick="toggleQuestCard(' + i + ')">展開詳情</button>' +
                 warpBtn +
               '</div>' +
             '</div>' +
+            prereqBarHtml +
             '<div class="quest-detail">' +
               '<div class="quest-meta-row"><b>觸發地點與座標：</b>' + escHtml(qx.primaryMap || "-") + ' ' + escHtml(coordTxt) + '</div>' +
+              '<div class="quest-meta-row"><b>目前建議傳送點：</b>' + escHtml((warpMapName || "-") + (warpLabel ? ('・' + warpLabel) : '')) + ' ' + escHtml(nextCoordTxt) + '</div>' +
+              (prereqTxt ? ('<div class="quest-meta-row"><b>前置條件與順序：</b>' + escHtml(prereqTxt) + '</div>') : '') +
+              wpHtml +
               (qx.npcs ? ('<div class="quest-meta-row"><b>觸發 NPC／物件：</b>' + escHtml(qx.npcs) + '</div>') : '') +
               (qx.requirements ? ('<div class="quest-meta-row"><b>觸發條件／需求道具：</b>' + escHtml(qx.requirements) + '</div>') : '') +
               '<div class="quest-meta-row"><b>流程摘要：</b>' + escHtml((qx.desc && qx.desc !== "0") ? qx.desc : "依觸發 NPC 對話與事件指示推進") + '</div>' +
@@ -2059,13 +2472,13 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
         }
         wrap.innerHTML = html;
       }
-      var offset = (state.wikiQuestPage - 1) * state.wikiQuestPageSize;
+      var offset = (state.wikiQuestPage - 1) * reqPageSize;
       var fromIdx = state.wikiQuestTotal === 0 ? 0 : (offset + 1);
       var toIdx = Math.min(offset + quests.length, state.wikiQuestTotal);
-      var totalPages = Math.max(1, Math.ceil(state.wikiQuestTotal / state.wikiQuestPageSize));
+      var totalPages = Math.max(1, Math.ceil(state.wikiQuestTotal / reqPageSize));
       $("wikiQuestsPageInfo").textContent = "第 " + state.wikiQuestPage + " / " + totalPages + " 頁（顯示 " + fromIdx + " - " + toIdx + " / 共 " + state.wikiQuestTotal + " 筆）";
       $("btnWikiQuestsPrev").disabled = state.wikiQuestPage <= 1;
-      $("btnWikiQuestsNext").disabled = (offset + state.wikiQuestPageSize) >= state.wikiQuestTotal;
+      $("btnWikiQuestsNext").disabled = (offset + reqPageSize) >= state.wikiQuestTotal;
     }).catch(function (e) {
       toast("讀取任務攻略失敗: " + e.message, true);
     });
@@ -2074,6 +2487,20 @@ tr:hover td { background: rgba(59, 130, 246, 0.08); }
   window.toggleQuestCard = function (idx) {
     var el = $("qcard_" + idx);
     if (el) el.classList.toggle("open");
+  };
+
+  window.wikiSearchPrereq = function (keyword) {
+    var qEl = $("wikiQuestQuery");
+    if (!qEl) return;
+    qEl.value = keyword || "";
+    state.wikiQuestMajor = "all";
+    state.wikiQuestSub = "all";
+    var mChips = $("wikiQuestMajors").querySelectorAll(".chip-btn");
+    for (var i = 0; i < mChips.length; i++) {
+      if (mChips[i].getAttribute("data-major") === "all") mChips[i].classList.add("active");
+      else mChips[i].classList.remove("active");
+    }
+    loadWikiQuests(true);
   };
 
   window.wikiWarpToQuest = function (mapId, x, y) {

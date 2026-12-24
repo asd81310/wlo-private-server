@@ -151,13 +151,30 @@ namespace DataFiles
 		}
 	}
 
+	public sealed class SkillAnimTiming
+	{
+		public ushort SkillID;
+		public int DurationMs;
+		public int LastHitMs;
+	}
+
 	public static class SkillDatLoader
 	{
 		private const int RecordBytes = 148;
 		private static Dictionary<ushort, SkillInfo> _skills = new Dictionary<ushort, SkillInfo>();
 		private static Dictionary<ushort, ushort> _upgradesByPrereq = new Dictionary<ushort, ushort>();
+		private static Dictionary<ushort, SkillAnimTiming> _animTimings = new Dictionary<ushort, SkillAnimTiming>();
 
 		public static bool Loaded { get; private set; }
+
+		public static int AnimTimingCount
+		{
+			get
+			{
+				Dictionary<ushort, SkillAnimTiming> timings = _animTimings;
+				return (timings != null) ? timings.Count : 0;
+			}
+		}
 
 		public static int Count
 		{
@@ -266,6 +283,104 @@ namespace DataFiles
 			_skills = dict;
 			_upgradesByPrereq = upgrades;
 			Loaded = true;
+			string dir = Path.GetDirectoryName(filePath);
+			if (!string.IsNullOrEmpty(dir))
+			{
+				string mbtmPath = Path.Combine(dir, "SkillData.MBTM");
+				if (File.Exists(mbtmPath))
+				{
+					LoadAnimData(mbtmPath);
+				}
+			}
+			return true;
+		}
+
+		public static bool LoadAnimData(string filePath)
+		{
+			if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+			{
+				return false;
+			}
+			Dictionary<ushort, SkillAnimTiming> dict = new Dictionary<ushort, SkillAnimTiming>();
+			try
+			{
+				byte[] data = File.ReadAllBytes(filePath);
+				if (data == null || data.Length < 12)
+				{
+					return false;
+				}
+				ushort count = BitConverter.ToUInt16(data, data.Length - 2);
+				int idxStart = data.Length - 2 - (int)count * 10;
+				if (count == 0 || idxStart < 0)
+				{
+					return false;
+				}
+				for (int i = 0; i < count; i++)
+				{
+					int pos = idxStart + i * 10;
+					ushort sid = BitConverter.ToUInt16(data, pos);
+					uint off = BitConverter.ToUInt32(data, pos + 2);
+					if ((long)off + 26 > idxStart)
+					{
+						continue;
+					}
+					uint rawDur = BitConverter.ToUInt32(data, (int)off + 5);
+					int durMs = (rawDur > 15000u) ? 15000 : (int)rawDur;
+					byte nhits = data[(int)off + 25];
+					int hitLoop = Math.Min((int)nhits, 16);
+					int maxHitMs = 0;
+					for (int h = 0; h < hitLoop; h++)
+					{
+						long hOff = (long)off + 26 + h * 5;
+						if (hOff + 5 > idxStart)
+						{
+							break;
+						}
+						uint t = BitConverter.ToUInt32(data, (int)hOff);
+						if (t > 50u && t <= 15000u && (int)t > maxHitMs)
+						{
+							maxHitMs = (int)t;
+						}
+					}
+					SkillAnimTiming timing = new SkillAnimTiming();
+					timing.SkillID = sid;
+					timing.DurationMs = durMs;
+					timing.LastHitMs = maxHitMs;
+					dict[sid] = timing;
+				}
+				if (dict.Count == 0)
+				{
+					return false;
+				}
+			}
+			catch
+			{
+				return false;
+			}
+			_animTimings = dict;
+			return true;
+		}
+
+		public static bool TryGetAnimTiming(ushort skillId, out int durationMs, out int lastHitMs)
+		{
+			durationMs = 0;
+			lastHitMs = 0;
+			if (skillId == 0)
+			{
+				return false;
+			}
+			Dictionary<ushort, SkillAnimTiming> timings = _animTimings;
+			if (timings == null)
+			{
+				return false;
+			}
+			SkillAnimTiming timing;
+			if (!timings.TryGetValue(skillId, out timing) || timing == null)
+			{
+				return false;
+			}
+			durationMs = timing.DurationMs;
+			lastHitMs = timing.LastHitMs;
 			return true;
 		}
 
@@ -298,13 +413,29 @@ namespace DataFiles
 			if (info.IsAllyTarget || info.EffectType == 4 || info.EffectType == 5 || info.EffectType == 6 ||
 				info.EffectType == 7 || info.EffectType == 8 || info.EffectType == 16 || info.EffectType == 19 ||
 				info.IsCureSkill() ||
-				info.SkillID == 15187 || info.SkillID == 15188 || info.SkillID == 15190 ||
+				IsDustSealSkill(info.SkillID, info) || info.SkillID == 15188 || info.SkillID == 15190 ||
 				info.SkillID == 11056 || info.SkillID == 11073 ||
-				info.SkillID == 15240 || info.SkillID == 15241 || info.SkillID == 15242 ||
+				info.SkillID == 15240 || info.SkillID == 15241 || info.SkillID == 15242 || info.SkillID == 25244 ||
 				info.SkillID == 15243 || info.SkillID == 15244 || info.SkillID == 15245 ||
 				info.SkillID == 15222 || info.SkillID == 15225 || info.SkillID == 25067 || info.SkillID == 15166 ||
 				info.SkillID == 25147)
 			{
+				return;
+			}
+
+			// Damage skills with on-hit stun (Paralyze, 1 turn): 15006/18030 (20%), 15041/30009 (35%)
+			if (info.SkillID == 15006 || info.SkillID == 18030)
+			{
+				info.StatusType = BattleStatusType.Paralyze;
+				if (info.StatusTurns == 0) info.StatusTurns = 1;
+				if (info.StatusChance == 0) info.StatusChance = 20;
+				return;
+			}
+			if (info.SkillID == 15041 || info.SkillID == 30009)
+			{
+				info.StatusType = BattleStatusType.Paralyze;
+				if (info.StatusTurns == 0) info.StatusTurns = 1;
+				if (info.StatusChance == 0) info.StatusChance = 35;
 				return;
 			}
 
@@ -417,8 +548,15 @@ namespace DataFiles
 				}
 				if (info.StatusChance == 0)
 				{
-					bool isPureStatus = (info.EffectType == 3 || info.EffectType == 5 || info.EffectType == 13 || info.EffectType == 15 || info.Power <= 1.0);
-					info.StatusChance = isPureStatus ? (byte)75 : (byte)35;
+					if (info.SkillID == 15209)
+					{
+						info.StatusChance = 65;
+					}
+					else
+					{
+						bool isPureStatus = (info.EffectType == 3 || info.EffectType == 5 || info.EffectType == 13 || info.EffectType == 15 || info.Power <= 1.0);
+						info.StatusChance = isPureStatus ? (byte)75 : (byte)35;
+					}
 				}
 			}
 		}
@@ -426,7 +564,7 @@ namespace DataFiles
 		public static bool IsDispelWallSkill(SkillInfo sk)
 		{
 			if (sk == null) return false;
-			if (sk.EffectType == 16 || sk.SkillID == 12046)
+			if (sk.EffectType == 16 || sk.SkillID == 12046 || sk.SkillID == 25059)
 			{
 				return true;
 			}
@@ -441,7 +579,7 @@ namespace DataFiles
 		public static BattleDebuffKind GetDebuffKind(SkillInfo sk)
 		{
 			if (sk == null || sk.StatusType != BattleStatusType.None || IsDispelWallSkill(sk) ||
-				sk.SkillID == 15188 || sk.SkillID == 15187 || sk.SkillID == 15243 || sk.SkillID == 15244)
+				sk.SkillID == 15188 || IsDustSealSkill(sk.SkillID, sk) || sk.SkillID == 15243 || sk.SkillID == 15244)
 			{
 				return BattleDebuffKind.None;
 			}
@@ -584,19 +722,45 @@ namespace DataFiles
 			return skillId == 25147;
 		}
 
+		public static bool IsDustSealSkill(ushort skillId, SkillInfo sk)
+		{
+			if (skillId == 15187 || skillId == 25134 || skillId == 25202 || skillId == 25215)
+			{
+				return true;
+			}
+			if (sk != null)
+			{
+				if (sk.SkillID == 15187 || sk.SkillID == 25134 || sk.SkillID == 25202 || sk.SkillID == 25215)
+				{
+					return true;
+				}
+				if (sk.EffectType == 15 && sk.StatusCodeRaw == 24)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public static bool IsDamageWithStunSkill(ushort skillId)
+		{
+			return skillId == 15006 || skillId == 18030 || skillId == 15041 || skillId == 30009;
+		}
+
 		public static bool IsDustSealBlockedSkill(ushort skillId, SkillInfo sk)
 		{
-			if (IsDragonSoulSkill(skillId))
+			if (IsDragonSoulSkill(skillId) || IsDustSealSkill(skillId, sk))
 			{
 				return true;
 			}
-			if (skillId == 15240 || skillId == 15242 || skillId == 15243 || skillId == 15244 || skillId == 15245 ||
-				skillId == 15239 || skillId == 15187 || skillId == 15188 || skillId == 15189 || skillId == 15190 ||
-				skillId == 17018 || skillId == 17013 || skillId == 15226)
+			if (skillId == 15240 || skillId == 15242 || skillId == 25244 || skillId == 15243 || skillId == 15244 || skillId == 15245 ||
+				skillId == 15239 || skillId == 15188 || skillId == 15189 || skillId == 15190 ||
+				skillId == 17018 || skillId == 17013 || skillId == 15226 ||
+				skillId == 25059 || skillId == 25316 || skillId == 25344)
 			{
 				return true;
 			}
-			if (sk == null || IsBasicAttackSkill(skillId) || skillId == 15241 || skillId == 17011 || skillId == 17019 || skillId == 25147)
+			if (sk == null || IsBasicAttackSkill(skillId) || IsDamageWithStunSkill(skillId) || skillId == 15241 || skillId == 17011 || skillId == 17019 || skillId == 25147)
 			{
 				return false;
 			}

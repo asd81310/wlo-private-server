@@ -5286,6 +5286,7 @@ static partial class Phase4Tests
 		int orig10038 = p1.GetQuestFlag(10038);
 		int orig10039 = p1.GetQuestFlag(10039);
 		int origSynFlag = p1.GetQuestFlag(59990);
+		int origSynDoneFlag = p1.GetQuestFlag(59991);
 		FieldInfo fiMaps = typeof(EveEventLoader).GetField("_maps", BindingFlags.NonPublic | BindingFlags.Static);
 		Dictionary<ushort, EvMap> mapsDict = (Dictionary<ushort, EvMap>)fiMaps.GetValue(null);
 		const ushort synMapId = 65532;
@@ -5322,15 +5323,17 @@ static partial class Phase4Tests
 			Assert(p1.GetQuestFlag(10038) == 4 && gotShowChest && gotUnlock,
 				"T270 Chained SUB#1->SUB#3 after cutscene: flag 10038=4, emitted AC 22,11 show click=1 (gotShow=" + gotShowChest + ", gotUnlock=" + gotUnlock + ")");
 
-			// Part 2: Negative guard - interactive follow-up branch must NOT auto-chain after ShowedInteraction
+			// Part 2: Negative guard - post-completion interactive follow-up branch (odd flag 59991==1) must NOT auto-chain after ShowedInteraction
 			QuestEventEngine.ClearPlayerState(cid1);
 			p1.SetQuestFlag(59990, 1);
+			p1.SetQuestFlag(59991, 0);
 			EvMap synMap = new EvMap();
 			EvEvent synEv = new EvEvent { clickID = 1, ubyte1 = 0 };
 			EvSub sub1 = new EvSub { subIndex = 1, words = new ushort[6] { 59990, 1, 1, 261, 0, 256 } };
 			sub1.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 8, d1 = 1, d2 = 0, d3 = 0, d4 = 41216, dw1 = 58 });
-			sub1.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 5, d1 = 59990, d2 = 1, d3 = 1, d4 = 256 });
-			EvSub sub2 = new EvSub { subIndex = 2, words = new ushort[6] { 59990, 1, 1, 517, 0, 256 } };
+			sub1.items.Add(new EvSubSub { subsubIndex = 2, dialogPtr = 5, d1 = 59990, d2 = 2, d3 = 1, d4 = 0 });
+			sub1.items.Add(new EvSubSub { subsubIndex = 3, dialogPtr = 5, d1 = 59991, d2 = 1, d3 = 1, d4 = 256 });
+			EvSub sub2 = new EvSub { subIndex = 2, words = new ushort[6] { 59991, 1, 1, 261, 0, 256 } };
 			sub2.items.Add(new EvSubSub { subsubIndex = 1, dialogPtr = 8, d1 = 1, d2 = 0, d3 = 0, d4 = 41216, dw1 = 59 });
 			synEv.subs.Add(sub1);
 			synEv.subs.Add(sub2);
@@ -5351,8 +5354,8 @@ static partial class Phase4Tests
 			List<byte[]> after1 = DrainOutgoingPackets(p1);
 			bool gotSecondDlg = after1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; });
 			bool gotEndUnlock = after1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 8; });
-			Assert(p1.GetQuestFlag(59990) == 2 && !gotSecondDlg && gotEndUnlock,
-				"T270 NegGuard blocked auto-chain into interactive follow-up branch (gotDlg2=" + gotSecondDlg + ", gotUnlock=" + gotEndUnlock + ")");
+			Assert(p1.GetQuestFlag(59990) == 0 && p1.GetQuestFlag(59991) == 1 && !gotSecondDlg && gotEndUnlock,
+				"T270 NegGuard blocked auto-chain into post-completion interactive follow-up branch (gotDlg2=" + gotSecondDlg + ", gotUnlock=" + gotEndUnlock + ")");
 		}
 		finally
 		{
@@ -5361,6 +5364,7 @@ static partial class Phase4Tests
 			p1.SetQuestFlag(10038, orig10038);
 			p1.SetQuestFlag(10039, orig10039);
 			p1.SetQuestFlag(59990, origSynFlag);
+			p1.SetQuestFlag(59991, origSynDoneFlag);
 			QuestEventEngine.ClearPlayerState(cid1);
 			DrainOutgoingPackets(p1);
 		}
@@ -6247,6 +6251,776 @@ static partial class Phase4Tests
 			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
 			if (origPet1 != null) p1.AddPet(origPet1, false);
 			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T280_Quest_AC20_Sub4_ClickDoorRopeLadder(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 280] AC20.ProcessPkt sub=4 click door rope ladder (map=11162 door=2 -> warp 11005)");
+
+		if (!EveEventLoader.Loaded)
+		{
+			EveEventLoader.Load(Path.Combine(TestEnv.SrvDir, "Data", "eve.Emg"));
+		}
+		if (!EveWarpLoader.Loaded)
+		{
+			EveWarpLoader.Load(Path.Combine(TestEnv.SrvDir, "Data", "eve.Emg"));
+		}
+
+		Game.IMap prevMap = p1.CurMap;
+		Wonderland_Private_Server.ActionCodes.AC20 ac20 = new Wonderland_Private_Server.ActionCodes.AC20();
+		Func<byte[], RecievePacket> makePktAfterAc = delegate(byte[] raw)
+		{
+			RecievePacket rp = new RecievePacket(raw);
+			rp.Unpack8();
+			return rp;
+		};
+
+		try
+		{
+			Game.Maps.WarpData w2 = EveWarpLoader.GetWarp(11162, 2);
+			Assert(w2 != null && w2.DstMap == 11005, "T280 EveWarpLoader.GetWarp(11162, 2) resolves to map 11005");
+
+			p1.CurMap = new GenericMap(11162);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+
+			// Click rope ladder: client sends AC 20, 4, 2, 0
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 4, 0, 20, 4, 2, 0 }));
+			Assert(QuestEventEngine.HasActiveSession(cid1), "T280 AC 20,4 door=2 started active quest session on map 11162");
+			List<byte[]> out1 = DrainOutgoingPackets(p1);
+			bool gotLock = out1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 7; });
+			bool gotMenu = out1.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+			Assert(gotLock || gotMenu, "T280 AC 20,4 emitted AC 20,7 lock or AC 20,1 menu");
+
+			bool wDlg, wMenu;
+			int actIdx;
+			Assert(QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx), "T280 Session state available");
+			if (!wMenu && wDlg)
+			{
+				ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 6 }));
+				List<byte[]> out2 = DrainOutgoingPackets(p1);
+				gotMenu = out2.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && b[5] == 1; });
+				Assert(gotMenu && QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx) && wMenu,
+					"T280 AC 20,6 emitted menu and transitioned to WaitingMenu=true");
+			}
+			Assert(wMenu, "T280 Session is waiting for menu choice before AC 20,9");
+
+			// Select choice 30 (climb up)
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 20, 9, 30 }));
+			List<byte[]> out3 = DrainOutgoingPackets(p1);
+			Assert(!QuestEventEngine.HasActiveSession(cid1), "T280 Choice 30 completed door warp session without hanging");
+			bool gotUnlockOrWarp = out3.Exists(delegate(byte[] b) { return b.Length >= 6 && b[4] == 20 && (b[5] == 7 || b[5] == 8); });
+			Assert(gotUnlockOrWarp, "T280 Choice 30 emitted AC 20,7 warp lock or AC 20,8 unlock");
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T283_Quest_OddCompletionFlagIdempotentSet(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 283] Odd quest completion flag (15013) is idempotent 0/1; map=11110 door=1 stays accessible");
+
+		if (!EveEventLoader.Loaded)
+		{
+			EveEventLoader.Load(Path.Combine(TestEnv.SrvDir, "Data", "eve.Emg"));
+		}
+
+		int orig15012 = p1.GetQuestFlag(15012);
+		int orig15013 = p1.GetQuestFlag(15013);
+		Game.IMap prevMap = p1.CurMap;
+		MethodInfo miApplyFlag = typeof(QuestEventEngine).GetMethod("ApplyQuestFlagAction", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert(miApplyFlag != null, "T283 Found ApplyQuestFlagAction via reflection");
+
+		try
+		{
+			p1.SetQuestFlag(15012, 0);
+			p1.SetQuestFlag(15013, 0);
+
+			// 1. Odd flag 15013 with d2=1, d3=1, d4=256 -> 1st call = 1, 2nd call = STILL 1 (idempotent)
+			EvSubSub setOdd = new EvSubSub { dialogPtr = 5, d1 = 15013, d2 = 1, d3 = 1, d4 = 256 };
+			object[] args1 = new object[] { p1, setOdd, "T283", 0, 0 };
+			miApplyFlag.Invoke(null, args1);
+			Assert((int)args1[4] == 1 && p1.GetQuestFlag(15013) == 1, "T283 Odd flag 15013 set 0 -> 1");
+
+			object[] args2 = new object[] { p1, setOdd, "T283", 0, 0 };
+			miApplyFlag.Invoke(null, args2);
+			Assert((int)args2[4] == 1 && p1.GetQuestFlag(15013) == 1, "T283 Odd flag 15013 re-set stays 1 (not 2)");
+
+			// 2. Map 11110 door=1 (ev=1 requires 15012==0 && 15013==1) still matches!
+			p1.CurMap = new GenericMap(11110);
+			EvNpc door1 = EveEventLoader.GetDoor(11110, 1);
+			Assert(door1 != null && door1.ev != null && door1.ev.Count > 0, "T283 Loaded map 11110 door=1");
+			EvEvent ev1 = EveEventLoader.GetEvent(11110, door1.ev[0]);
+			Assert(ev1 != null, "T283 Loaded map 11110 ev=1");
+			QuestEventEngine.EvBranch matched = QuestEventEngine.FindMatchingClickBranch(p1, QuestEventEngine.ParseBranches(ev1));
+			Assert(matched != null, "T283 map=11110 door=1 still matches after 15013 set twice");
+
+			// 3. Odd flag with d4=0 resets to 0
+			EvSubSub clearOdd = new EvSubSub { dialogPtr = 5, d1 = 15013, d2 = 1, d3 = 1, d4 = 0 };
+			object[] args3 = new object[] { p1, clearOdd, "T283", 0, 0 };
+			miApplyFlag.Invoke(null, args3);
+			Assert((int)args3[4] == 0 && p1.GetQuestFlag(15013) == 0, "T283 Odd flag 15013 with d4=0 resets to 0");
+
+			// 4. Even flag 15012 with d2=1, d3=1, d4=256 still increments 0 -> 1 -> 2
+			EvSubSub incEven = new EvSubSub { dialogPtr = 5, d1 = 15012, d2 = 1, d3 = 1, d4 = 256 };
+			object[] eArgs1 = new object[] { p1, incEven, "T283", 0, 0 };
+			miApplyFlag.Invoke(null, eArgs1);
+			Assert((int)eArgs1[4] == 1 && p1.GetQuestFlag(15012) == 1, "T283 Even flag 15012 increments 0 -> 1");
+			object[] eArgs2 = new object[] { p1, incEven, "T283", 0, 0 };
+			miApplyFlag.Invoke(null, eArgs2);
+			Assert((int)eArgs2[4] == 2 && p1.GetQuestFlag(15012) == 2, "T283 Even flag 15012 increments 1 -> 2");
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+			p1.SetQuestFlag(15012, orig15012);
+			p1.SetQuestFlag(15013, orig15013);
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T284_Quest_CurryQuestSeamlessMultiBranchChain(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 284] Curry quest (map=12300 ev=8) chains SUB#7 -> SUB#12 -> SUB#17 seamlessly without extra NPC click");
+
+		if (!EveEventLoader.Loaded)
+		{
+			EveEventLoader.Load(Path.Combine(TestEnv.SrvDir, "Data", "eve.Emg"));
+		}
+
+		Game.IMap prevMap = p1.CurMap;
+		int orig15118 = p1.GetQuestFlag(15118);
+		int orig15119 = p1.GetQuestFlag(15119);
+		Wonderland_Private_Server.ActionCodes.AC20 ac20 = new Wonderland_Private_Server.ActionCodes.AC20();
+		FieldInfo fiLastClick = typeof(Wonderland_Private_Server.ActionCodes.AC20).GetField("_lastNpcClick", BindingFlags.NonPublic | BindingFlags.Static);
+		Func<byte[], RecievePacket> makePktAfterAc = delegate(byte[] raw)
+		{
+			RecievePacket rp = new RecievePacket(raw);
+			rp.Unpack8();
+			return rp;
+		};
+		Action clearClickCooldown = delegate()
+		{
+			if (fiLastClick != null)
+			{
+				System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> dict =
+					fiLastClick.GetValue(null) as System.Collections.Concurrent.ConcurrentDictionary<string, DateTime>;
+				if (dict != null)
+				{
+					DateTime removed;
+					dict.TryRemove(cid1 + ":12300:2", out removed);
+				}
+			}
+		};
+		Action giveCurryIngredients = delegate()
+		{
+			p1.Inv.AddItem(41008, 6);
+			p1.Inv.AddItem(41022, 5);
+			p1.Inv.AddItem(41020, 4);
+			p1.Inv.AddItem(41017, 3);
+		};
+
+		Func<ushort, int> countItem = delegate(ushort id)
+		{
+			int sum = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem it = p1.Inv[s];
+				if (it != null && it.ItemID == id) sum += it.Ammt;
+			}
+			return sum;
+		};
+
+		try
+		{
+			p1.CurMap = new GenericMap(12300);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+
+			// 1. Accept quest (SUB#3 -> choice 30 -> SUB#6, 15118: 0 -> 1) must NOT auto-chain into SUB#7 even with ingredients in bag
+			p1.SetQuestFlag(15118, 0);
+			p1.SetQuestFlag(15119, 0);
+			giveCurryIngredients();
+			QuestEventEngine.ClearPlayerState(cid1);
+			clearClickCooldown();
+			DrainOutgoingPackets(p1);
+
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 4, 0, 20, 1, 2, 0 }));
+			for (int step = 0; step < 15 && QuestEventEngine.HasActiveSession(cid1); step++)
+			{
+				bool wDlg, wMenu;
+				int actIdx;
+				if (!QuestEventEngine.GetSessionState(cid1, out wDlg, out wMenu, out actIdx)) break;
+				if (wMenu)
+				{
+					ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 3, 0, 20, 9, 30 }));
+				}
+				else
+				{
+					ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 6 }));
+				}
+			}
+			Assert(p1.GetQuestFlag(15118) == 1 && p1.GetQuestFlag(15119) == 0,
+				"T284 Accepting quest (0->1) stopped before turn-in SUB#7 even with ingredients (15118=" + p1.GetQuestFlag(15118) + ", 15119=" + p1.GetQuestFlag(15119) + ")");
+			Assert(countItem(41008) == 6 && countItem(32308) == 0,
+				"T284 Accepting quest did not consume ingredients or grant curry yet");
+
+			// 2. Single NPC click with 15118==1 and ingredients must chain SUB#7 -> SUB#12 -> SUB#17 seamlessly
+			QuestEventEngine.ClearPlayerState(cid1);
+			clearClickCooldown();
+			DrainOutgoingPackets(p1);
+
+			ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 4, 0, 20, 1, 2, 0 }));
+			List<byte[]> allOut = new List<byte[]>();
+			allOut.AddRange(DrainOutgoingPackets(p1));
+			for (int step = 0; step < 25 && QuestEventEngine.HasActiveSession(cid1); step++)
+			{
+				ac20.ProcessPkt(p1, makePktAfterAc(new byte[] { 244, 68, 2, 0, 20, 6 }));
+				allOut.AddRange(DrainOutgoingPackets(p1));
+			}
+			Assert(!QuestEventEngine.HasActiveSession(cid1), "T284 Curry quest session completed cleanly within 25 dialog steps");
+			Assert(p1.GetQuestFlag(15118) == 0 && p1.GetQuestFlag(15119) == 1,
+				"T284 Single click completed SUB#7->SUB#12->SUB#17 (15118=" + p1.GetQuestFlag(15118) + ", 15119=" + p1.GetQuestFlag(15119) + ")");
+			Assert(countItem(41008) == 0 && countItem(41022) == 0 &&
+				countItem(41020) == 0 && countItem(41017) == 0,
+				"T284 All 4 curry ingredients consumed");
+			Assert(countItem(32308) == 30,
+				"T284 Granted 30x curry (32308), got " + countItem(32308));
+
+			// Ensure post-quest greeting SUB#20 (dlgId=26002) was NOT chained after completion
+			bool sawPostQuest26002 = allOut.Exists(delegate(byte[] b)
+			{
+				for (int i = 0; i + 1 < b.Length; i++)
+				{
+					if (b[4] == 20 && b[5] == 1 && BitConverter.ToUInt16(b, i) == 26002) return true;
+				}
+				return false;
+			});
+			Assert(!sawPostQuest26002, "T284 Post-quest greeting SUB#20 (26002) was NOT chained after quest completion");
+		}
+		finally
+		{
+			p1.CurMap = prevMap;
+			p1.SetQuestFlag(15118, orig15118);
+			p1.SetQuestFlag(15119, orig15119);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T285_Quest_SnakeKingChainedMultiBattleNoLoop(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 285] Snake King (map=12307 ev=1) chained multi-battle advances SUB#1 -> SUB#2 -> SUB#3 without loop");
+
+		if (!EveEventLoader.Loaded)
+		{
+			EveEventLoader.Load(Path.Combine(TestEnv.SrvDir, "Data", "eve.Emg"));
+		}
+
+		Game.IMap prevMap = p1.CurMap;
+		int orig20000 = p1.GetQuestFlag(20000);
+		Func<ushort, int> countItem = delegate(ushort id)
+		{
+			int sum = 0;
+			for (byte s = 1; s <= 50; s++)
+			{
+				InvItem it = p1.Inv[s];
+				if (it != null && it.ItemID == id) sum += it.Ammt;
+			}
+			return sum;
+		};
+		Action pumpUntilBattleOrEnd = delegate()
+		{
+			for (int step = 0; step < 25 && QuestEventEngine.HasActiveSession(cid1); step++)
+			{
+				if (BattleManager.IsInBattle(cid1))
+				{
+					BattleManager.ForceClear(cid1);
+					break;
+				}
+				QuestEventEngine.OnDialogNext(p1);
+				if (BattleManager.IsInBattle(cid1))
+				{
+					break;
+				}
+			}
+		};
+
+		try
+		{
+			p1.CurMap = new GenericMap(12307);
+			p1.SetQuestFlag(20000, 1);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			QuestEventEngine.ClearPlayerState(cid1);
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+
+			EvNpc snake = EveEventLoader.GetNpc(12307, 1);
+			Assert(snake != null, "T285 Loaded map=12307 click=1 NPC");
+			Assert(QuestEventEngine.StartNpcInteraction(p1, 12307, 1, snake), "T285 Started Snake King interaction");
+
+			// 1. Advance SUB#1 to Battle 1 (grp=2)
+			for (int step = 0; step < 15 && QuestEventEngine.HasActiveSession(cid1); step++)
+			{
+				if (QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Battle) break;
+				QuestEventEngine.OnDialogNext(p1);
+			}
+			Assert(QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Battle,
+				"T285 Reached Battle 1 (WaitState=Battle)");
+
+			// 2. Win Battle 1 -> must route to SUB#2 and start Battle 2 (grp=1)
+			// Pitfall #5: call OnBattleResult(true) BEFORE BattleManager.ForceClear so WaitState leaves Battle first.
+			QuestEventEngine.OnBattleResult(p1, true);
+			BattleManager.ForceClear(cid1);
+			for (int step = 0; step < 20 && QuestEventEngine.HasActiveSession(cid1); step++)
+			{
+				if (QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Battle) break;
+				QuestEventEngine.OnDialogNext(p1);
+			}
+			Assert(QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Battle,
+				"T285 Winning Battle 1 entered SUB#2 and started Battle 2 (WaitState=Battle)");
+
+			// 3. Win Battle 2 -> must route to SUB#3 (NOT loop back to SUB#2!), grant 30054, set flag 20000=2, and finish
+			QuestEventEngine.OnBattleResult(p1, true);
+			BattleManager.ForceClear(cid1);
+			bool enteredBattle3 = false;
+			for (int step = 0; step < 20 && QuestEventEngine.HasActiveSession(cid1); step++)
+			{
+				if (QuestEventEngine.GetSessionWaitState(cid1) == QuestEventEngine.QuestWaitState.Battle)
+				{
+					enteredBattle3 = true;
+					break;
+				}
+				QuestEventEngine.OnDialogNext(p1);
+			}
+			Assert(!enteredBattle3, "T285 Winning Battle 2 did NOT loop into a 3rd battle");
+			Assert(!QuestEventEngine.HasActiveSession(cid1), "T285 Session completed cleanly after SUB#3");
+			Assert(p1.GetQuestFlag(20000) == 2, "T285 Flag 20000 advanced 1 -> 2 (got " + p1.GetQuestFlag(20000) + ")");
+			Assert(countItem(30054) == 1, "T285 Player received reward item 30054 x1 (got " + countItem(30054) + ")");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			p1.CurMap = prevMap;
+			p1.SetQuestFlag(20000, orig20000);
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			QuestEventEngine.ClearPlayerState(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T291_GmPanel_QuestTeleportDoorTileToPixelAndStageRouting(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 291] GM Panel Quest Teleport: Door tile->pixel (*20) & Stage-aware next waypoint");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		int orig13030 = p1.GetQuestFlag(13030);
+		int orig10048 = p1.GetQuestFlag(10048);
+		int orig13006 = p1.GetQuestFlag(13006);
+		int orig13170 = p1.GetQuestFlag(13170);
+
+		Func<string, string, int> readJsonInt = delegate(string json, string key)
+		{
+			string needle = "\"" + key + "\":";
+			int idx = json.IndexOf(needle, StringComparison.Ordinal);
+			if (idx < 0) return -99999;
+			idx += needle.Length;
+			int end = idx;
+			while (end < json.Length && (json[end] == '-' || (json[end] >= '0' && json[end] <= '9'))) end++;
+			int val;
+			return int.TryParse(json.Substring(idx, end - idx), out val) ? val : -99999;
+		};
+
+		try
+		{
+			// 1) Mark #50046 (蘿卡與小蘭洗溫泉大CG): must NOT return door tile (109, 208); must return pixel coords (>= 2000, >= 4000)
+			GmApiResponse r50046 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=50046&includeMisc=1", "");
+			Assert(r50046 != null && r50046.StatusCode == 200 && r50046.Body.Contains("50046"),
+				"T291a /api/wiki/quests?q=50046 returned OK");
+			int x50046 = readJsonInt(r50046.Body, "x");
+			int y50046 = readJsonInt(r50046.Body, "y");
+			Assert(x50046 >= 2000 && y50046 >= 4000,
+				"T291a Mark #50046 coords converted to pixels (got " + x50046 + "," + y50046 + ", NOT 109,208)");
+
+			// 2) Mark #13072 (door-only 23, 11 -> 460, 220)
+			GmApiResponse r13072 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=13072&includeMisc=1", "");
+			Assert(r13072 != null && r13072.StatusCode == 200 && r13072.Body.Contains("13072"),
+				"T291b /api/wiki/quests?q=13072 returned OK");
+			int x13072 = readJsonInt(r13072.Body, "x");
+			int y13072 = readJsonInt(r13072.Body, "y");
+			Assert(x13072 == 460 && y13072 == 220,
+				"T291b Mark #13072 door tile (23,11) converted to pixels (460,220), got (" + x13072 + "," + y13072 + ")");
+
+			// 3) Mark #13030 (美人魚): stage 0 (not started) -> 60001 (尼厄麗德 quest giver, NOT 60000 conch pickup); stage 1 -> valid next stage
+			p1.SetQuestFlag(13030, 0);
+			c.Cdb.SaveQuestFlag(cid1, 13030, 0);
+			GmApiResponse rMer0 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=13030&includeMisc=1&charId=" + cid1, "");
+			Assert(rMer0 != null && rMer0.StatusCode == 200 && rMer0.Body.Contains("13030"),
+				"T291c /api/wiki/quests?q=13030 stage 0 returned OK");
+			int nextMap0 = readJsonInt(rMer0.Body, "nextMapId");
+			Assert(rMer0.Body.Contains("\"waypoints\":["), "T291c Response contains waypoints array");
+			Assert(nextMap0 == 60001, "T291c Mark #13030 stage 0 points to quest giver 60001 (got " + nextMap0 + ")");
+
+			p1.SetQuestFlag(13030, 1);
+			c.Cdb.SaveQuestFlag(cid1, 13030, 1);
+			GmApiResponse rMer1 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=13030&includeMisc=1&charId=" + cid1, "");
+			Assert(rMer1 != null && rMer1.StatusCode == 200 && rMer1.Body.Contains("13030"),
+				"T291d /api/wiki/quests?q=13030 stage 1 returned OK");
+			int nextMap1 = readJsonInt(rMer1.Body, "nextMapId");
+			Assert(nextMap1 == 60001 || nextMap1 == 60000, "T291d Mark #13030 stage 1 points to valid mermaid stage (got " + nextMap1 + ")");
+
+			// 4) Choice-branch quest givers (not_started) must point to the quest giver, NOT downstream objects
+			p1.SetQuestFlag(10048, 0); c.Cdb.SaveQuestFlag(cid1, 10048, 0);
+			p1.SetQuestFlag(13006, 0); c.Cdb.SaveQuestFlag(cid1, 13006, 0);
+			p1.SetQuestFlag(13170, 0); c.Cdb.SaveQuestFlag(cid1, 13170, 0);
+
+			GmApiResponse r10048 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=10048&includeMisc=1&charId=" + cid1, "");
+			int nm10048 = readJsonInt(r10048.Body, "nextMapId");
+			Assert(nm10048 == 11003, "T291e Mark #10048 not_started points to 11003 (got " + nm10048 + ")");
+
+			GmApiResponse r13006 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=13006&includeMisc=1&charId=" + cid1, "");
+			int nm13006 = readJsonInt(r13006.Body, "nextMapId");
+			Assert(nm13006 == 11004, "T291f Mark #13006 not_started points to 11004 (got " + nm13006 + ")");
+
+			GmApiResponse r13170 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=13170&includeMisc=1&charId=" + cid1, "");
+			int nm13170 = readJsonInt(r13170.Body, "nextMapId");
+			Assert(nm13170 == 60010, "T291g Mark #13170 not_started points to 60010 (got " + nm13170 + ")");
+
+			// h) Cave/tunnel quests when not_started resolve to outdoor non-cave entrance (>= 12000) via reverse-BFS
+			int orig15008 = p1.GetQuestFlag(15008);
+			int orig15009 = p1.GetQuestFlag(15009);
+			int orig13086 = p1.GetQuestFlag(13086);
+			int orig13087 = p1.GetQuestFlag(13087);
+			int orig13102 = p1.GetQuestFlag(13102);
+			int orig13103 = p1.GetQuestFlag(13103);
+			try
+			{
+				p1.SetQuestFlag(15008, 0); c.Cdb.SaveQuestFlag(cid1, 15008, 0);
+				p1.SetQuestFlag(15009, 0); c.Cdb.SaveQuestFlag(cid1, 15009, 0);
+				GmApiResponse r15008 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=15008&charId=" + cid1, "");
+				Assert(r15008 != null && r15008.StatusCode == 200, "T291h /api/wiki/quests?q=15008 returned OK");
+				int nm15008 = readJsonInt(r15008.Body, "nextMapId");
+				int nx15008 = readJsonInt(r15008.Body, "nextX");
+				int ny15008 = readJsonInt(r15008.Body, "nextY");
+				Assert(nm15008 == 60003 && (nx15008 > 40 || ny15008 > 40),
+					"T291h Mark #15008 (11103 cave) resolves to outdoor entrance 60003 with real coords, not 11038 or (20,20) (got " + nm15008 + " " + nx15008 + "," + ny15008 + ")");
+
+				p1.SetQuestFlag(13086, 0); c.Cdb.SaveQuestFlag(cid1, 13086, 0);
+				p1.SetQuestFlag(13087, 0); c.Cdb.SaveQuestFlag(cid1, 13087, 0);
+				GmApiResponse r13086 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=13086&charId=" + cid1, "");
+				Assert(r13086 != null && r13086.StatusCode == 200, "T291h /api/wiki/quests?q=13086 returned OK");
+				int nm13086 = readJsonInt(r13086.Body, "nextMapId");
+				int nx13086 = readJsonInt(r13086.Body, "nextX");
+				int ny13086 = readJsonInt(r13086.Body, "nextY");
+				Assert(nm13086 == 60003 && (nx13086 > 40 || ny13086 > 40),
+					"T291h Mark #13086 (11037 小蘭的命運) resolves to outdoor entrance 60003 with real coords, not 11038 or (20,20) (got " + nm13086 + " " + nx13086 + "," + ny13086 + ")");
+
+				p1.SetQuestFlag(13102, 0); c.Cdb.SaveQuestFlag(cid1, 13102, 0);
+				p1.SetQuestFlag(13103, 0); c.Cdb.SaveQuestFlag(cid1, 13103, 0);
+				GmApiResponse r13102 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?q=13102&charId=" + cid1, "");
+				Assert(r13102 != null && r13102.StatusCode == 200, "T291h /api/wiki/quests?q=13102 returned OK");
+				int nm13102 = readJsonInt(r13102.Body, "nextMapId");
+				int nx13102 = readJsonInt(r13102.Body, "nextX");
+				int ny13102 = readJsonInt(r13102.Body, "nextY");
+				Assert(nm13102 == 60003 && (nx13102 > 0 || ny13102 > 0),
+					"T291h Mark #13102 (11039 tunnel) resolves to outdoor entrance 60003 (got " + nm13102 + " " + nx13102 + "," + ny13102 + ")");
+			}
+			finally
+			{
+				p1.SetQuestFlag(15008, orig15008); c.Cdb.SaveQuestFlag(cid1, 15008, orig15008);
+				p1.SetQuestFlag(15009, orig15009); c.Cdb.SaveQuestFlag(cid1, 15009, orig15009);
+				p1.SetQuestFlag(13086, orig13086); c.Cdb.SaveQuestFlag(cid1, 13086, orig13086);
+				p1.SetQuestFlag(13087, orig13087); c.Cdb.SaveQuestFlag(cid1, 13087, orig13087);
+				p1.SetQuestFlag(13102, orig13102); c.Cdb.SaveQuestFlag(cid1, 13102, orig13102);
+				p1.SetQuestFlag(13103, orig13103); c.Cdb.SaveQuestFlag(cid1, 13103, orig13103);
+			}
+		}
+		finally
+		{
+			p1.SetQuestFlag(13030, orig13030);
+			c.Cdb.SaveQuestFlag(cid1, 13030, orig13030);
+			p1.SetQuestFlag(10048, orig10048);
+			c.Cdb.SaveQuestFlag(cid1, 10048, orig10048);
+			p1.SetQuestFlag(13006, orig13006);
+			c.Cdb.SaveQuestFlag(cid1, 13006, orig13006);
+			p1.SetQuestFlag(13170, orig13170);
+			c.Cdb.SaveQuestFlag(cid1, 13170, orig13170);
+		}
+	}
+
+	public static void T295_GmPanel_PartnerQuestLinesOrderAndPrereqs(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 295] GM Panel Partner Quest Lines: ordering, stage labels & live prereq checking");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		ushort testPrereqMark = 13044;
+		int orig13044 = p1.GetQuestFlag(testPrereqMark);
+
+		Func<string, string, int> readJsonInt = delegate(string json, string key)
+		{
+			string needle = "\"" + key + "\":";
+			int idx = json.IndexOf(needle, StringComparison.Ordinal);
+			if (idx < 0) return -99999;
+			idx += needle.Length;
+			int end = idx;
+			while (end < json.Length && (json[end] == '-' || (json[end] >= '0' && json[end] <= '9'))) end++;
+			int val;
+			return int.TryParse(json.Substring(idx, end - idx), out val) ? val : -99999;
+		};
+
+		try
+		{
+			// 1) All partners overview
+			GmApiResponse rAll = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=partners&sub=all&pageSize=200&charId=" + cid1, "");
+			Assert(rAll != null && rAll.StatusCode == 200 && rAll.Body.Contains("\"ok\":true"),
+				"T295a /api/wiki/quests?major=partners returned OK");
+			int partnerTotal = readJsonInt(rAll.Body, "partners");
+			Assert(partnerTotal > 50, "T295a majorCounts.partners > 50 (actual=" + partnerTotal + ")");
+			int tabCount = 0;
+			int pos = 0;
+			int tabsStart = rAll.Body.IndexOf("\"partnerTabs\":[", StringComparison.Ordinal);
+			int tabsEnd = (tabsStart >= 0) ? rAll.Body.IndexOf("],\"items\":", tabsStart, StringComparison.Ordinal) : -1;
+			if (tabsStart >= 0 && tabsEnd > tabsStart)
+			{
+				string tabsSlice = rAll.Body.Substring(tabsStart, tabsEnd - tabsStart);
+				while ((pos = tabsSlice.IndexOf("\"npcId\":", pos, StringComparison.Ordinal)) >= 0)
+				{
+					tabCount++;
+					pos += 8;
+				}
+			}
+			Assert(tabCount >= 20, "T295a partnerTabs has >= 20 partners (actual=" + tabCount + ")");
+
+			// 2) Roca quest line strictly increasing partnerStep & non-empty partnerStageLabel
+			p1.SetQuestFlag(testPrereqMark, 0);
+			c.Cdb.SaveQuestFlag(cid1, testPrereqMark, 0);
+			GmApiResponse rRoca0 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=partners&sub=roca&pageSize=50&charId=" + cid1, "");
+			Assert(rRoca0 != null && rRoca0.StatusCode == 200 && rRoca0.Body.Contains("\"partnerId\":\"roca\""),
+				"T295b Roca quest line returned OK");
+			Assert(rRoca0.Body.Contains("\"partnerStageLabel\":") && rRoca0.Body.Contains("入隊"),
+				"T295b Roca quest line includes stage labels");
+
+			int prevStep = 0;
+			int stepIdx = 0;
+			int stepCount = 0;
+			int itemsStart = rRoca0.Body.IndexOf("\"items\":[", StringComparison.Ordinal);
+			int itemsEnd = (itemsStart >= 0) ? rRoca0.Body.IndexOf("],\"quests\":", itemsStart, StringComparison.Ordinal) : -1;
+			string itemsSlice = (itemsStart >= 0 && itemsEnd > itemsStart) ? rRoca0.Body.Substring(itemsStart, itemsEnd - itemsStart) : rRoca0.Body;
+			while ((stepIdx = itemsSlice.IndexOf("\"partnerStep\":", stepIdx, StringComparison.Ordinal)) >= 0)
+			{
+				int valStart = stepIdx + 14;
+				int valEnd = valStart;
+				while (valEnd < itemsSlice.Length && itemsSlice[valEnd] >= '0' && itemsSlice[valEnd] <= '9') valEnd++;
+				int curStep = int.Parse(itemsSlice.Substring(valStart, valEnd - valStart));
+				Assert(curStep > prevStep, "T295b Roca partnerStep strictly increasing (" + prevStep + " -> " + curStep + ")");
+				prevStep = curStep;
+				stepCount++;
+				stepIdx = valEnd;
+			}
+			Assert(stepCount >= 5, "T295b Roca has >= 5 ordered steps (actual=" + stepCount + ")");
+
+			// 3) Live prereq checking on 13044 (initially false, then true after SetQuestFlag)
+			string prereqNeedleFalse = "{\"markId\":" + testPrereqMark + ",";
+			int pIdx0 = rRoca0.Body.IndexOf(prereqNeedleFalse, StringComparison.Ordinal);
+			Assert(pIdx0 >= 0, "T295c Roca contains prereq mark #13044");
+			int pEnd0 = rRoca0.Body.IndexOf('}', pIdx0);
+			string prereqObj0 = rRoca0.Body.Substring(pIdx0, pEnd0 - pIdx0 + 1);
+			Assert(prereqObj0.Contains("\"done\":false"), "T295c Prereq #13044 is done=false when flag is 0 (" + prereqObj0 + ")");
+
+			p1.SetQuestFlag(testPrereqMark, 1);
+			c.Cdb.SaveQuestFlag(cid1, testPrereqMark, 1);
+			GmApiResponse rRoca1 = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=partners&sub=roca&pageSize=50&charId=" + cid1, "");
+			int pIdx1 = rRoca1.Body.IndexOf(prereqNeedleFalse, StringComparison.Ordinal);
+			Assert(pIdx1 >= 0, "T295c Roca still contains prereq mark #13044 after flag set");
+			int pEnd1 = rRoca1.Body.IndexOf('}', pIdx1);
+			string prereqObj1 = rRoca1.Body.Substring(pIdx1, pEnd1 - pIdx1 + 1);
+			Assert(prereqObj1.Contains("\"done\":true"), "T295c Prereq #13044 is done=true after flag set to 1 (" + prereqObj1 + ")");
+
+			// 4) Normal regional tab still works and exposes prereqText
+			GmApiResponse rReg = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=starter_islands&pageSize=10&charId=" + cid1, "");
+			Assert(rReg != null && rReg.StatusCode == 200 && rReg.Body.Contains("\"prereqText\":"),
+				"T295d Regional tab still returns OK with prereqText field");
+
+			// 5) Single-even-mark completion (50047 = 1 completes 50046) & no byMark hijacking
+			int orig50046 = p1.GetQuestFlag(50046);
+			int orig50047 = p1.GetQuestFlag(50047);
+			try
+			{
+				p1.SetQuestFlag(50046, 0);
+				c.Cdb.SaveQuestFlag(cid1, 50046, 0);
+				p1.SetQuestFlag(50047, 1);
+				c.Cdb.SaveQuestFlag(cid1, 50047, 1);
+
+				GmApiResponse rRocaFix = GmWebServer.HandleApiRequest("GET", "/api/wiki/quests?major=partners&sub=roca&pageSize=50&charId=" + cid1, "");
+				Assert(rRocaFix != null && rRocaFix.StatusCode == 200, "T295e Roca list returned OK");
+				int fxStart = rRocaFix.Body.IndexOf("\"items\":[", StringComparison.Ordinal);
+				int fxEnd = (fxStart >= 0) ? rRocaFix.Body.IndexOf("],\"quests\":", fxStart, StringComparison.Ordinal) : -1;
+				string fxSlice = (fxStart >= 0 && fxEnd > fxStart) ? rRocaFix.Body.Substring(fxStart, fxEnd - fxStart) : rRocaFix.Body;
+
+				int spaIdx = fxSlice.IndexOf("蘿卡與小蘭洗溫泉大CG", StringComparison.Ordinal);
+				Assert(spaIdx >= 0, "T295e Roca contains 蘿卡與小蘭洗溫泉大CG");
+				int spaObjStart = fxSlice.LastIndexOf('{', spaIdx);
+				int spaObjEnd = fxSlice.IndexOf("\"prereqText\":", spaIdx, StringComparison.Ordinal);
+				string spaObj = (spaObjStart >= 0 && spaObjEnd > spaObjStart) ? fxSlice.Substring(spaObjStart, spaObjEnd - spaObjStart) : fxSlice;
+				Assert(spaObj.Contains("\"status\":\"done\""), "T295e 50047=1 marks 蘿卡與小蘭洗溫泉大CG (50046) as done");
+
+				Assert(fxSlice.Contains("蘿卡父親的死亡"), "T295e 13098 蘿卡父親的死亡 is not hijacked");
+				Assert(fxSlice.Contains("冥王霍爾特"), "T295e 13172 冥王霍爾特 is not hijacked");
+				Assert(fxSlice.Contains("穆特的野心"), "T295e 13202 穆特的野心 is not hijacked");
+				Assert(!fxSlice.Contains("夥伴入隊：蘿卡"), "T295e Synthetic 夥伴入隊：蘿卡 does not hijack real quests");
+
+				int idxRestart = fxSlice.IndexOf("與蘿卡的再出發", StringComparison.Ordinal);
+				int idxFred = fxSlice.IndexOf("死戰！強敵弗雷德！", StringComparison.Ordinal);
+				Assert(idxRestart >= 0 && idxFred >= 0 && idxRestart < idxFred,
+					"T295e 與蘿卡的再出發 (13052) appears before 死戰！強敵弗雷德！ (13150)");
+			}
+			finally
+			{
+				p1.SetQuestFlag(50046, orig50046);
+				c.Cdb.SaveQuestFlag(cid1, 50046, orig50046);
+				p1.SetQuestFlag(50047, orig50047);
+				c.Cdb.SaveQuestFlag(cid1, 50047, orig50047);
+			}
+		}
+		finally
+		{
+			p1.SetQuestFlag(testPrereqMark, orig13044);
+			c.Cdb.SaveQuestFlag(cid1, testPrereqMark, orig13044);
+		}
+	}
+
+	public static void T296_Pet_NoDuplicateRecruitWhenStoredAndDismissEquipNotice(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 296] No duplicate companion recruit when stored in Tent/AC31 & AC15 dismiss equip notice");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Wonderland_Private_Server.ActionCodes.AC31.CleanupPlayer(cid1);
+		for (byte s = 1; s <= 4; s++) { if (p1.GetPet(s) != null) p1.RemovePet(s, false); }
+		p1.Tent.DeserializePetFurniture("");
+		c.Cdb.SavePetStorage(cid1, new PetData[10]);
+
+		try
+		{
+			System.Reflection.MethodInfo miOwns = typeof(QuestEventEngine).GetMethod(
+				"OwnsPetAnywhere",
+				System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+			System.Reflection.MethodInfo miApply = typeof(QuestEventEngine).GetMethod(
+				"ApplyCompanionAction",
+				System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+			Assert(miOwns != null && miApply != null, "T296 Reflected OwnsPetAnywhere & ApplyCompanionAction");
+			Func<Player, ushort, bool> ownsAnywhere = delegate(Player pl, ushort nid)
+			{
+				return (bool)miOwns.Invoke(null, new object[] { pl, nid });
+			};
+			Func<Player, ushort, EvSubSub, string, bool> applyCompanion = delegate(Player pl, ushort mid, EvSubSub act, string tag)
+			{
+				return (bool)miApply.Invoke(null, new object[] { pl, mid, act, tag });
+			};
+
+			// 1) Tent pet furniture blocks duplicate recruit & negative ownership conditions
+			TentItem petFurn;
+			Assert(p1.Tent.AddFurnitureDirect(39009, 32, 40, 1, 0, 0, out petFurn) && petFurn != null,
+				"T296a Placed pet furniture 39009");
+			PetData cliff = PetHelper.CreateByNpcId(14175);
+			Assert(cliff != null, "T296a Created Cliff (14175)");
+			byte dummySub;
+			byte dummyGlob;
+			Assert(p1.Tent.DepositPetToFurniture(petFurn.index, cliff, out dummySub, out dummyGlob),
+				"T296a Deposited Cliff into tent pet furniture");
+
+			Assert(ownsAnywhere(p1, 14175),
+				"T296a OwnsPetAnywhere true when Cliff stored in Tent");
+			EvSub condNotHas2 = new EvSub { words = new ushort[] { 2, 2, 14175, 0, 0, 0 } };
+			EvSub condNotHas4 = new EvSub { words = new ushort[] { 2, 4, 14175, 0, 0, 0 } };
+			EvSub condNotHas9 = new EvSub { words = new ushort[] { 2, 9, 14175, 0, 0, 0 } };
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condNotHas2), "T296a Cond (2,2,14175) false when stored in Tent");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condNotHas4), "T296a Cond (2,4,14175) false when stored in Tent");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condNotHas9), "T296a Cond (2,9,14175) false when stored in Tent");
+
+			EvSubSub joinAct = new EvSubSub { dialogPtr = 3, d1 = 1, d2 = 14175 };
+			Assert(!applyCompanion(p1, 11040, joinAct, "T296"),
+				"T296a ApplyCompanionAction blocked when Cliff stored in Tent");
+			Assert(p1.PetCount == 0, "T296a No duplicate Cliff added to party");
+
+			// 2) AC31 pet storage blocks duplicate recruit
+			p1.Tent.DeserializePetFurniture("");
+			Assert(!ownsAnywhere(p1, 14175), "T296b OwnsPetAnywhere false after Tent cleared");
+			PetData[] stor = new PetData[10];
+			stor[0] = PetHelper.CreateByNpcId(14175);
+			c.Cdb.SavePetStorage(cid1, stor);
+			Wonderland_Private_Server.ActionCodes.AC31.CleanupPlayer(cid1);
+
+			Assert(ownsAnywhere(p1, 14175), "T296b OwnsPetAnywhere true when Cliff in AC31 storage");
+			Assert(!QuestEventEngine.EvaluateCondition(p1, condNotHas2), "T296b Cond (2,2,14175) false when in AC31 storage");
+			Assert(!applyCompanion(p1, 11040, joinAct, "T296"),
+				"T296b ApplyCompanionAction blocked when Cliff in AC31 storage");
+
+			// 3) Reborn Cliff (31028) satisfies base Cliff (14175) ownership check
+			c.Cdb.SavePetStorage(cid1, new PetData[10]);
+			Wonderland_Private_Server.ActionCodes.AC31.CleanupPlayer(cid1);
+			PetData rebornCliff = new PetData { NpcID = 31028, Name = "克里夫", Level = 1, CurHP = 100, CurSP = 50, Reborn = true };
+			Assert(p1.AddPet(rebornCliff, false), "T296c Added reborn Cliff (31028) to party");
+			Assert(ownsAnywhere(p1, 14175), "T296c OwnsPetAnywhere(14175) true when reborn 31028 owned");
+			Assert(!applyCompanion(p1, 11040, joinAct, "T296"),
+				"T296c ApplyCompanionAction blocked when reborn Cliff owned");
+			p1.RemovePet(rebornCliff.Slot, false);
+
+			// 4) AC15 sub=2 blocks dismiss with chat notice when equipped, succeeds once unequipped
+			PetData eqCliff = PetHelper.CreateByNpcId(14175);
+			eqCliff.EquipIds = new ushort[] { 0, 0, 18065, 0, 0, 0 };
+			Assert(p1.AddPet(eqCliff, false), "T296d Added equipped Cliff to party");
+			byte cSlot = eqCliff.Slot;
+
+			Wonderland_Private_Server.ActionCodes.AC15 ac15 = new Wonderland_Private_Server.ActionCodes.AC15();
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 15, 2, cSlot });
+				rp.Unpack8();
+				ac15.ProcessPkt(p1, rp);
+			}
+			Assert(p1.GetPet(cSlot) != null, "T296d Equipped Cliff was NOT dismissed");
+			List<byte[]> outMsgs = DrainOutgoingPackets(p1);
+			bool gotNotice = false;
+			for (int i = 0; i < outMsgs.Count; i++)
+			{
+				byte[] b = outMsgs[i];
+				if (b != null && b.Length >= 6 && b[4] == 2 && b[5] == 2)
+				{
+					gotNotice = true;
+					break;
+				}
+			}
+			Assert(gotNotice, "T296d AC15 sub=2 sent AC 2,2 chat notice when blocked by equipment");
+
+			eqCliff.EquipIds[2] = 0;
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp2 = new RecievePacket(new byte[] { 244, 68, 3, 0, 15, 2, cSlot });
+				rp2.Unpack8();
+				ac15.ProcessPkt(p1, rp2);
+			}
+			Assert(p1.GetPet(cSlot) == null, "T296d Unequipped Cliff was dismissed");
+		}
+		finally
+		{
+			p1.Tent.DeserializePetFurniture("");
+			c.Cdb.SavePetStorage(cid1, new PetData[10]);
+			Wonderland_Private_Server.ActionCodes.AC31.CleanupPlayer(cid1);
+			for (byte s = 1; s <= 4; s++) { if (p1.GetPet(s) != null) p1.RemovePet(s, false); }
 		}
 	}
 }

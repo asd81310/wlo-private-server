@@ -162,19 +162,21 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			try
 			{
-				switch (p.Unpack8())
+				byte sub = p.Unpack8();
+				switch (sub)
 				{
 				case 1:
 					Recv1(r, p);
+					break;
+				case 4:
+				case 8:
+					RecvDoor(r, p, sub);
 					break;
 				case 6:
 					Recv6(r, p);
 					break;
 				case 9:
 					Recv9(r, p);
-					break;
-				case 8:
-					Recv8(r, p);
 					break;
 				default:
 					PacketTrace.Unhandled(r, p, "AC20 switch has no case for this sub");
@@ -195,7 +197,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
-		private void Recv8(Player p, RecievePacket r)
+		private void RecvDoor(Player p, RecievePacket r, byte sub)
 		{
 			if (p == null) return;
 			if (!HasRemaining(r, 2))
@@ -207,7 +209,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			try
 			{
 				string arg = ((p.CurMap == null) ? "-1" : p.CurMap.MapID.ToString());
-				File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv8 door map={1} portal={2}\r\n", DateTime.Now.ToString("HH:mm:ss"), arg, num));
+				File.AppendAllText(System.ServerLog.LogPath("_ac20_debug.log"), string.Format("[{0}] Recv{1} door map={2} portal={3}\r\n", DateTime.Now.ToString("HH:mm:ss"), sub, arg, num));
 			}
 			catch
 			{
@@ -221,7 +223,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				return;
 			}
-			if (p.CurMap is Game.Code.Tent)
+			if (sub == 8 && p.CurMap is Game.Code.Tent)
 			{
 				((Game.Code.Tent)p.CurMap).Exit(p);
 				AC23._lastTeleport[p.CharID] = DateTime.Now;

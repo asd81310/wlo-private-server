@@ -234,6 +234,24 @@ namespace DataFiles
 			return items.Values;
 		}
 
+		public static List<ItemPriceInfo> GetAllItems()
+		{
+			Dictionary<ushort, ItemPriceInfo> items = _items;
+			if (items == null || items.Count == 0)
+			{
+				return new List<ItemPriceInfo>();
+			}
+			List<ItemPriceInfo> copy = new List<ItemPriceInfo>(items.Count);
+			foreach (ItemPriceInfo info in items.Values)
+			{
+				if (info != null && info.ItemID > 0)
+				{
+					copy.Add(info);
+				}
+			}
+			return copy;
+		}
+
 		public static bool IsCompoundableOutput(ItemPriceInfo info)
 		{
 			if (info == null || info.ItemID == 0 || info.Rank == 0 || string.IsNullOrEmpty(info.Name))

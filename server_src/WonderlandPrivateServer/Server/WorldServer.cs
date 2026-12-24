@@ -281,6 +281,13 @@ namespace Server
 				{
 					nextSitTickUtc = nowUtc.AddSeconds(1);
 					TickOnlinePlayersSittingRegen(nowUtc);
+					try
+					{
+						DailyMallManager.Tick(DateTime.Now);
+					}
+					catch
+					{
+					}
 				}
 				if (nowUtc >= nextAutoSaveUtc)
 				{

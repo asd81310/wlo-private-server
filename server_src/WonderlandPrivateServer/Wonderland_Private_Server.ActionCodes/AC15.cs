@@ -135,18 +135,26 @@ namespace Wonderland_Private_Server.ActionCodes
 							}
 						}
 					}
-					if (!hasEquip)
+					if (hasEquip)
 					{
-						if (p.MountedPetSlot == slot)
-						{
-							p.DismountPet(true);
-						}
-						if (p.ActivePetSlot == slot)
-						{
-							p.SetActivePet(0, true);
-						}
-						p.RemovePet(slot, true);
+						SendPacket noticePkt = new SendPacket(17652);
+						noticePkt.Pack8(2);
+						noticePkt.Pack8(2);
+						noticePkt.Pack32(p.CharID);
+						byte[] noticeBytes = Big5.GetBytes("[夥伴] 請先卸下夥伴身上的裝備，再進行驅逐。");
+						if (noticeBytes.Length > 0) noticePkt.PackArray(noticeBytes);
+						p.Send(noticePkt);
+						return;
 					}
+					if (p.MountedPetSlot == slot)
+					{
+						p.DismountPet(true);
+					}
+					if (p.ActivePetSlot == slot)
+					{
+						p.SetActivePet(0, true);
+					}
+					p.RemovePet(slot, true);
 				}
 				else if (sub == 6)
 				{

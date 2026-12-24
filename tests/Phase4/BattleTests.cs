@@ -1065,13 +1065,13 @@ static partial class Phase4Tests
 			BattleManager.OnPlayerAction(p1, petGx, petGy, mob0.GridX, mob0.GridY, 11016);
 			List<byte[]> petSkillPkts = DrainOutgoingPackets(p1);
 			Assert(mob0.CurHP < mobHpBeforePetSkill, "Revived pet1 acted and damaged Boss (" + mobHpBeforePetSkill + " -> " + mob0.CurHP + ")");
-			Assert(pet1.SkillExps[0] == 25u && pet1.SkillLvs[0] >= 2, "Pet skill 11016 gained 25 EXP (exp=" + pet1.SkillExps[0] + ", lv=" + pet1.SkillLvs[0] + ")");
-			Assert(HasPetStatPacket(petSkillPkts, pet1.Slot, 111, 25u, 11016u), "Pet skill cast emitted AC 8,2 statId=111 (EXP=25, skill=11016)");
+			Assert(pet1.SkillExps[0] == 50u && pet1.SkillLvs[0] >= 2, "Pet skill 11016 gained 50 EXP (exp=" + pet1.SkillExps[0] + ", lv=" + pet1.SkillLvs[0] + ")");
+			Assert(HasPetStatPacket(petSkillPkts, pet1.Slot, 111, 50u, 11016u), "Pet skill cast emitted AC 8,2 statId=111 (EXP=50, skill=11016)");
 
 			// Skill level-up via delegated Player.AddPetSkillExp -> emits both statId=110 (targetLv) and statId=111 (EXP=reqNext)
 			byte targetLv = (byte)(pet1.SkillLvs[0] + 1);
 			uint reqNext = SkillDatLoader.CumulativeExpForLevel(targetLv);
-			pet1.SkillExps[0] = (reqNext > 25u) ? (reqNext - 25u) : 0u;
+			pet1.SkillExps[0] = (reqNext > 50u) ? (reqNext - 50u) : 0u;
 			pet1.CurSP = pet1.FullSP;
 			object petLvUpTurn = Activator.CreateInstance(pendingTurnType);
 			pendingTurnType.GetField("ActorIndex").SetValue(petLvUpTurn, -1);
@@ -3648,8 +3648,10 @@ static partial class Phase4Tests
 				int bossChanceName = BattleManager.CalcStatusSuccessChance(ccSkill, 200, 10, RebornJob.Seer, bossByName);
 				int normalChance = BattleManager.CalcStatusSuccessChance(ccSkill, 200, 10, RebornJob.Seer, normalMob);
 
-				Assert(bossChanceHp == 0, "131b: BOSS (HP>=10000) immune to " + hardCc[i] + " (chance=" + bossChanceHp + ")");
-				Assert(bossChanceName == 0, "131b: BOSS (name) immune to " + hardCc[i] + " (chance=" + bossChanceName + ")");
+				Assert(bossChanceHp >= 10 && bossChanceHp <= 65 && bossChanceHp < normalChance,
+					"131b: BOSS (HP>=10000) resists " + hardCc[i] + " (boss=" + bossChanceHp + ", normal=" + normalChance + ")");
+				Assert(bossChanceName >= 10 && bossChanceName <= 65 && bossChanceName < normalChance,
+					"131b: BOSS (name) resists " + hardCc[i] + " (boss=" + bossChanceName + ", normal=" + normalChance + ")");
 				Assert(normalChance > 0, "131c: Normal mob still susceptible to " + hardCc[i] + " (chance=" + normalChance + ")");
 			}
 
@@ -3685,10 +3687,14 @@ static partial class Phase4Tests
 			freezeSkill.EffectType = 3;
 			freezeSkill.TargetCount = 1;
 
-			execPureStatusMi.Invoke(null, new object[] { bossSession, (byte)4, (byte)2, liveBoss.GridX, liveBoss.GridY, freezeSkill.SkillID, freezeSkill, 200, "T131", RebornJob.Seer });
-			object bossSt = getMobStatusMi.Invoke(null, new object[] { bossSession, liveBoss });
-			bool bossFrozen = (bool)bossSt.GetType().GetMethod("Has").Invoke(bossSt, new object[] { BattleStatusType.Freeze });
-			Assert(!bossFrozen, "131e: Live BOSS was NOT frozen by 100% Freeze skill");
+			bool bossFrozen = false;
+			for (int attempt = 0; attempt < 20 && !bossFrozen; attempt++)
+			{
+				execPureStatusMi.Invoke(null, new object[] { bossSession, (byte)4, (byte)2, liveBoss.GridX, liveBoss.GridY, freezeSkill.SkillID, freezeSkill, 200, "T131", RebornJob.Seer });
+				object bossSt = getMobStatusMi.Invoke(null, new object[] { bossSession, liveBoss });
+				bossFrozen = (bool)bossSt.GetType().GetMethod("Has").Invoke(bossSt, new object[] { BattleStatusType.Freeze });
+			}
+			Assert(bossFrozen, "131e: Live BOSS can be frozen despite BOSS CC resistance");
 			BattleManager.ForceClear(cid1);
 
 			NpcInfo normNpc = new NpcInfo();
@@ -7019,7 +7025,7 @@ static partial class Phase4Tests
 
 			Action<ushort, byte, byte> castPlayerSkill = delegate(ushort skId, byte dx, byte dy)
 			{
-				p1.CurSP = p1.FullSP;
+				p1.CurSP = Math.Max(p1.FullSP, 300);
 				object pt = Activator.CreateInstance(pendingTurnType);
 				pendingTurnType.GetField("ActorIndex").SetValue(pt, 0);
 				pendingTurnType.GetField("ParticipantIndex").SetValue(pt, 0);
@@ -7533,7 +7539,7 @@ static partial class Phase4Tests
 			List<byte[]> confusePkts = null;
 			for (int attempt = 0; attempt < 25 && !confuseApplied; attempt++)
 			{
-				p1.CurSP = p1.FullSP;
+				p1.CurSP = Math.Max(p1.FullSP, 300);
 				DrainOutgoingPackets(p1);
 				object pt = Activator.CreateInstance(pendingTurnType);
 				pendingTurnType.GetField("ActorIndex").SetValue(pt, 0);
@@ -7553,7 +7559,7 @@ static partial class Phase4Tests
 			List<byte[]> poisonPkts = null;
 			for (int attempt = 0; attempt < 25 && !poisonApplied; attempt++)
 			{
-				p1.CurSP = p1.FullSP;
+				p1.CurSP = Math.Max(p1.FullSP, 300);
 				DrainOutgoingPackets(p1);
 				object pt = Activator.CreateInstance(pendingTurnType);
 				pendingTurnType.GetField("ActorIndex").SetValue(pt, 0);
@@ -8924,10 +8930,13 @@ static partial class Phase4Tests
 			MethodInfo miCore = typeof(BattleManager).GetMethod("BuildOffensiveAttackBlock", BindingFlags.NonPublic | BindingFlags.Static);
 			Assert(miCore != null, "T268 Found BuildOffensiveAttackBlock via reflection");
 
+			SkillInfo singleIce = SkillDatLoader.Get(25275);
+			Assert(singleIce != null, "T268 Loaded skill 25275 (冰瀑爆)");
+
 			int hpBefore1 = dummy.CurHP;
 			miCore.Invoke(null, new object[] {
-				sess, (byte)4, (byte)2, dummy.GridX, dummy.GridY, (ushort)25266,
-				0, 2000, Affinity.Water, ice, 1, 1.0, null, "T268Lv1", RebornJob.none,
+				sess, (byte)4, (byte)2, dummy.GridX, dummy.GridY, (ushort)25275,
+				0, 2000, Affinity.Water, singleIce, 1, 1.0, null, "T268Lv1", RebornJob.none,
 				0.0, 1.0, 0.0, 0, false, false, 0.0
 			});
 			int dmgLv1 = hpBefore1 - dummy.CurHP;
@@ -8935,8 +8944,8 @@ static partial class Phase4Tests
 			dummy.CurHP = 50000;
 			int hpBefore10 = dummy.CurHP;
 			miCore.Invoke(null, new object[] {
-				sess, (byte)4, (byte)2, dummy.GridX, dummy.GridY, (ushort)25266,
-				0, 2000, Affinity.Water, ice, 10, 1.0, null, "T268Lv10", RebornJob.none,
+				sess, (byte)4, (byte)2, dummy.GridX, dummy.GridY, (ushort)25275,
+				0, 2000, Affinity.Water, singleIce, 10, 1.0, null, "T268Lv10", RebornJob.none,
 				0.0, 1.0, 0.0, 0, false, false, 0.0
 			});
 			int dmgLv10 = hpBefore10 - dummy.CurHP;
@@ -8948,6 +8957,822 @@ static partial class Phase4Tests
 		finally
 		{
 			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T286_Battle_SpecialSkillEffectsMatrix(Phase4Ctx c)
+	{
+		Console.WriteLine("[T286] Special Skill Effects Matrix (Status Combo, Fatal Strike, Ignore Ranged Reduce, Sure-Hit, Dragon Soul Immunity, Stun/Poison/Reveal/Buff/DustSeal)");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Assert(p1 != null, "T286 Preconditions ready");
+
+		Equip[] savedEquips = new Equip[7];
+		for (byte s = 1; s <= 6; s++)
+		{
+			savedEquips[s] = new Equip();
+			if (p1[s].ItemID != 0) savedEquips[s].CopyFrom(p1[s]);
+		}
+		int prevHp = p1.CurHP;
+		int prevSp = p1.CurSP;
+
+		FieldInfo itemDictFi = typeof(ItemDatLoader).GetField("_items", BindingFlags.NonPublic | BindingFlags.Static);
+		Dictionary<ushort, ItemPriceInfo> itemDict = (Dictionary<ushort, ItemPriceInfo>)itemDictFi.GetValue(null);
+		ItemPriceInfo prevVest = null;
+		bool hadPrevVest = itemDict.TryGetValue(65486, out prevVest);
+
+		try
+		{
+			// 1. Setup battle session with normal mob (<10000 HP so IsBossMob == false) + 4 elemental mobs for Dragon Soul immunity
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(new NpcInfo { NpcID = 65530, Name = "T286Normal", Level = 50, HP = 9000, SP = 500, Element = (byte)Affinity.Normal, STR = 80, CON = 50, INT = 80, WIS = 50, AGI = 40 });
+			mobs.Add(new NpcInfo { NpcID = 65531, Name = "T286Wind", Level = 50, HP = 5000, SP = 500, Element = (byte)Affinity.Wind, STR = 80, CON = 50, INT = 80, WIS = 50, AGI = 40 });
+			mobs.Add(new NpcInfo { NpcID = 65532, Name = "T286Earth", Level = 50, HP = 5000, SP = 500, Element = (byte)Affinity.Earth, STR = 80, CON = 50, INT = 80, WIS = 50, AGI = 40 });
+			mobs.Add(new NpcInfo { NpcID = 65533, Name = "T286Water", Level = 50, HP = 5000, SP = 500, Element = (byte)Affinity.Water, STR = 80, CON = 50, INT = 80, WIS = 50, AGI = 40 });
+			mobs.Add(new NpcInfo { NpcID = 65534, Name = "T286Fire", Level = 50, HP = 5000, SP = 500, Element = (byte)Affinity.Fire, STR = 80, CON = 50, INT = 80, WIS = 50, AGI = 40 });
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140, null, eBattleType.normal), "T286 Started battle session");
+			DrainOutgoingPackets(p1);
+
+			FieldInfo fiSess = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			System.Collections.IDictionary sd = (System.Collections.IDictionary)fiSess.GetValue(null);
+			object sess = sd[cid1];
+			Assert(sess != null, "T286 Got BattleSession");
+			Type sessType = sess.GetType();
+			System.Collections.IList partsList = (System.Collections.IList)sessType.GetField("Participants").GetValue(sess);
+			object part0 = partsList[0];
+			object pStatus = part0.GetType().GetField("PlayerStatus").GetValue(part0);
+			Type stType = pStatus.GetType();
+			List<Game.Battle.MobFighter> mobList = (List<Game.Battle.MobFighter>)sessType.GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter mobNorm = mobList[0];
+			Game.Battle.MobFighter mobWind = mobList[1];
+			Game.Battle.MobFighter mobEarth = mobList[2];
+			Game.Battle.MobFighter mobWater = mobList[3];
+			Game.Battle.MobFighter mobFire = mobList[4];
+
+			MethodInfo getMobStatusMi = typeof(BattleManager).GetMethod("GetMobStatus", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo miBlock = typeof(BattleManager).GetMethod("BuildOffensiveAttackBlock", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo execSkillMi = typeof(BattleManager).GetMethod("ExecuteParticipantSkillTurn", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo getAtkBuffMi = typeof(BattleManager).GetMethod("GetParticipantAtkBuffMultiplierCore", BindingFlags.NonPublic | BindingFlags.Static);
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			Assert(getMobStatusMi != null && miBlock != null && execSkillMi != null && getAtkBuffMi != null && pendingTurnType != null,
+				"T286 Resolved reflection methods");
+
+			object mobNormSt = getMobStatusMi.Invoke(null, new object[] { sess, mobNorm });
+			MethodInfo stClearAll = stType.GetMethod("ClearAll");
+			MethodInfo stApply = stType.GetMethod("Apply");
+			MethodInfo stHas = stType.GetMethod("Has");
+
+			Func<ushort, SkillInfo> getOrSynthSkill = delegate(ushort sid)
+			{
+				SkillInfo loaded = SkillDatLoader.Get(sid);
+				if (loaded != null) return loaded;
+				SkillInfo syn = new SkillInfo();
+				syn.SkillID = sid;
+				syn.Name = "Synth" + sid;
+				syn.EffectType = 1;
+				syn.Power = 60.0;
+				syn.TargetCount = 1;
+				syn.TargetCounts = new byte[] { 1, 1, 1, 1 };
+				SkillDatLoader.PopulateStatusMetadata(syn);
+				return syn;
+			};
+
+			Func<Game.Battle.MobFighter, ushort, int, int, object> invokeAttack = delegate(Game.Battle.MobFighter target, ushort sid, int atk, int matk)
+			{
+				SkillInfo sk = getOrSynthSkill(sid);
+				return miBlock.Invoke(null, new object[] {
+					sess, (byte)4, (byte)2, target.GridX, target.GridY, sid,
+					atk, matk, Affinity.Normal, sk, 1, 1.0, target, "T286", RebornJob.none,
+					0.0, 1.0, 0.0, 50, false, false, 0.0
+				});
+			};
+
+			// Part A: Status combo damage multipliers (25275 -> 1.8x Freeze; 25290..25293 -> 3.0x; 25294..25297 -> 1.8x; mismatch -> 1.0x)
+			ushort[] comboIds = new ushort[] { 25275, 25290, 25291, 25292, 25293, 25294, 25295, 25296, 25297 };
+			BattleStatusType[] comboMatch = new BattleStatusType[] {
+				BattleStatusType.Freeze,
+				BattleStatusType.Freeze, BattleStatusType.Confuse, BattleStatusType.Paralyze, BattleStatusType.Stone,
+				BattleStatusType.Freeze, BattleStatusType.Confuse, BattleStatusType.Paralyze, BattleStatusType.Stone
+			};
+			BattleStatusType[] comboWrong = new BattleStatusType[] {
+				BattleStatusType.Confuse,
+				BattleStatusType.Confuse, BattleStatusType.Freeze, BattleStatusType.Stone, BattleStatusType.Paralyze,
+				BattleStatusType.Stone, BattleStatusType.Paralyze, BattleStatusType.Freeze, BattleStatusType.Confuse
+			};
+			double[] comboExpected = new double[] { 1.80, 3.00, 3.00, 3.00, 3.00, 1.80, 1.80, 1.80, 1.80 };
+
+			for (int i = 0; i < comboIds.Length; i++)
+			{
+				ushort sid = comboIds[i];
+				stClearAll.Invoke(mobNormSt, null);
+				mobNorm.CurHP = mobNorm.MaxHP;
+				int baseBefore = mobNorm.CurHP;
+				invokeAttack(mobNorm, sid, 600, 600);
+				int baseDmg = baseBefore - mobNorm.CurHP;
+
+				stClearAll.Invoke(mobNormSt, null);
+				stApply.Invoke(mobNormSt, new object[] { comboMatch[i], 2 });
+				mobNorm.CurHP = mobNorm.MaxHP;
+				int matchBefore = mobNorm.CurHP;
+				invokeAttack(mobNorm, sid, 600, 600);
+				int matchDmg = matchBefore - mobNorm.CurHP;
+
+				stClearAll.Invoke(mobNormSt, null);
+				stApply.Invoke(mobNormSt, new object[] { comboWrong[i], 2 });
+				mobNorm.CurHP = mobNorm.MaxHP;
+				int wrongBefore = mobNorm.CurHP;
+				invokeAttack(mobNorm, sid, 600, 600);
+				int wrongDmg = wrongBefore - mobNorm.CurHP;
+
+				double matchRatio = (baseDmg > 0) ? ((double)matchDmg / (double)baseDmg) : 0.0;
+				double wrongRatio = (baseDmg > 0) ? ((double)wrongDmg / (double)baseDmg) : 0.0;
+				double exp = comboExpected[i];
+				Assert(baseDmg > 0 && matchRatio >= exp - 0.15 && matchRatio <= exp + 0.15,
+					"T286A skill=" + sid + " match " + comboMatch[i] + " ratio=" + matchRatio.ToString("0.00") + " expected~" + exp.ToString("0.00"));
+				Assert(wrongRatio >= 0.90 && wrongRatio <= 1.10,
+					"T286A skill=" + sid + " wrong " + comboWrong[i] + " stayed ~1.0x (ratio=" + wrongRatio.ToString("0.00") + ")");
+			}
+
+			// Part B: 25147 致命一擊 (HP < 50% non-Boss instant kill, HP >= 50% no instant kill, Boss HP < 50% -> ~2.0x no instant kill)
+			stClearAll.Invoke(mobNormSt, null);
+			sessType.GetField("BattleIsBoss").SetValue(sess, false);
+			mobNorm.CurHP = 4600; // >= 50% of 9000
+			invokeAttack(mobNorm, 25147, 300, 300);
+			Assert(mobNorm.CurHP > 0 && mobNorm.CurHP < 4600,
+				"T286B 25147 did not instant-kill mob at HP>=50% (remHP=" + mobNorm.CurHP + ")");
+
+			mobNorm.CurHP = 4400; // < 50% of 9000
+			invokeAttack(mobNorm, 25147, 300, 300);
+			Assert(mobNorm.CurHP == 0, "T286B 25147 instant-killed non-Boss mob at HP<50%");
+
+			sessType.GetField("BattleIsBoss").SetValue(sess, true);
+			mobNorm.CurHP = 8000;
+			int bossHighBefore = mobNorm.CurHP;
+			invokeAttack(mobNorm, 25147, 300, 300);
+			int bossHighDmg = bossHighBefore - mobNorm.CurHP;
+			mobNorm.CurHP = 4400; // < 50% in Boss battle
+			int bossLowBefore = mobNorm.CurHP;
+			invokeAttack(mobNorm, 25147, 300, 300);
+			int bossLowDmg = bossLowBefore - mobNorm.CurHP;
+			double bossExecRatio = (bossHighDmg > 0) ? ((double)bossLowDmg / (double)bossHighDmg) : 0.0;
+			Assert(mobNorm.CurHP > 0 && bossExecRatio >= 1.80 && bossExecRatio <= 2.20,
+				"T286B 25147 vs Boss HP<50% dealt ~2.0x without 1-shot (ratio=" + bossExecRatio.ToString("0.00") + ", remHP=" + mobNorm.CurHP + ")");
+			sessType.GetField("BattleIsBoss").SetValue(sess, false);
+
+			// Part C: 25181 / 30101 ignore ranged damage reduction; 25319 sure-hit never misses; Dragon Soul element immunity
+			itemDict[65486] = new ItemPriceInfo { ItemID = 65486, Name = "T286StrongBulletproofVest", SpecialStatus = EquipmentPassiveHelper.SubBulletproofVest, Description = "強力防彈衣" };
+			EquipmentPassiveHelper.ClearCache();
+			for (byte s = 1; s <= 6; s++) p1[s].Clear();
+			p1[(byte)5].CopyFrom(new PhxItemInfo { ItemID = 65486 });
+			p1[(byte)5].Damage = 0;
+
+			PetData testPet = new PetData();
+			testPet.NpcID = 14162;
+			testPet.Level = 50;
+			testPet.EnsureArrays();
+			testPet.SetEquip(5, 65486, 0);
+
+			SkillInfo sk25181 = new SkillInfo { SkillID = 25181, Name = "火槍四連發", EffectType = 1, Power = 60.0 };
+			SkillInfo sk30101 = new SkillInfo { SkillID = 30101, Name = "快槍四連發", EffectType = 1, Power = 60.0 };
+			Assert(BattleManager.IgnoresRangedDamageReduction(25181) && BattleManager.IgnoresRangedDamageReduction(30101),
+				"T286C IgnoresRangedDamageReduction true for 25181 and 30101");
+			Assert(!BattleManager.IsRangedAttack(25181, sk25181) && !BattleManager.IsRangedAttack(30101, sk30101),
+				"T286C IsRangedAttack false for 25181 and 30101");
+			double pRedNormalRanged = EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Normal, BattleManager.IsRangedAttack(10006, null));
+			double pRed25181 = EquipmentPassiveHelper.GetPlayerDamageReduction(p1, false, Affinity.Normal, BattleManager.IsRangedAttack(25181, sk25181));
+			double petRed30101 = EquipmentPassiveHelper.GetPetDamageReduction(testPet, false, Affinity.Normal, BattleManager.IsRangedAttack(30101, sk30101));
+			Assert(pRedNormalRanged >= 0.25 && pRed25181 == 0.0 && petRed30101 == 0.0,
+				"T286C 25181/30101 bypassed RangedDmgReducePct (normalRanged=" + pRedNormalRanged + ", 25181=" + pRed25181 + ", 30101=" + petRed30101 + ")");
+
+			// 25319 燭天神焰 sure-hit (never Hit=0 Miss even vs stealth/invisible)
+			Assert(BattleManager.IsSureHitSkill(25319), "T286C IsSureHitSkill(25319) == true");
+			stClearAll.Invoke(mobNormSt, null);
+			stType.GetMethod("ApplyStealth").Invoke(mobNormSt, new object[] { 3 });
+			mobNorm.CurHP = 5000;
+			object blk25319 = invokeAttack(mobNorm, 25319, 800, 800);
+			Assert(blk25319 != null && mobNorm.CurHP < 5000, "T286C 25319 hit stealthed mob without missing");
+			System.Collections.IList targets25319 = (System.Collections.IList)blk25319.GetType().GetField("Targets").GetValue(blk25319);
+			Assert(targets25319 != null && targets25319.Count == 1 && (byte)targets25319[0].GetType().GetField("Hit").GetValue(targets25319[0]) == 1,
+				"T286C 25319 target Hit == 1 (never Miss)");
+
+			// Dragon Soul 4-element immunity (15222 vs Wind, 15225 vs Earth, 25067 vs Water, 15166 vs Fire -> dmg=0, no status)
+			ushort[] dsIds = new ushort[] { 15222, 15225, 25067, 15166 };
+			Game.Battle.MobFighter[] dsImmuneMobs = new Game.Battle.MobFighter[] { mobWind, mobEarth, mobWater, mobFire };
+			for (int i = 0; i < dsIds.Length; i++)
+			{
+				Game.Battle.MobFighter im = dsImmuneMobs[i];
+				object imSt = getMobStatusMi.Invoke(null, new object[] { sess, im });
+				stClearAll.Invoke(imSt, null);
+				im.CurHP = 5000;
+				invokeAttack(im, dsIds[i], 1000, 1000);
+				bool hasAnySt = (bool)stType.GetMethod("HasAny").Invoke(imSt, null);
+				Assert(im.CurHP == 5000 && !hasAnySt,
+					"T286C Dragon Soul " + dsIds[i] + " immune vs " + im.Element + " (hp=" + im.CurHP + ", hasStatus=" + hasAnySt + ")");
+			}
+
+			// Part D: 15209 Poison metadata; 25059 Remove Stealth; 25316 GiantGuard 3T; 25344 WarCry 3T; 25244 Demon Shield; 25134/25202/25215 DustSeal; 15006/15041/30009 On-hit Stun
+			SkillInfo sk15209 = SkillDatLoader.Get(15209);
+			if (sk15209 == null)
+			{
+				sk15209 = new SkillInfo { SkillID = 15209, Name = "毒花粉", EffectType = 15, StatusCodeRaw = 85 };
+				SkillDatLoader.PopulateStatusMetadata(sk15209);
+			}
+			Assert(sk15209.StatusType == BattleStatusType.Poison && sk15209.StatusTurns == 3 && sk15209.StatusChance == 65,
+				"T286D 15209 mapped to Poison (turns=" + sk15209.StatusTurns + ", chance=" + sk15209.StatusChance + ")");
+
+			Action<ushort, byte, byte> castPlayerSkill = delegate(ushort skId, byte dx, byte dy)
+			{
+				p1.CurSP = Math.Max(p1.FullSP, 300);
+				object pt = Activator.CreateInstance(pendingTurnType);
+				pendingTurnType.GetField("ActorIndex").SetValue(pt, 0);
+				pendingTurnType.GetField("ParticipantIndex").SetValue(pt, 0);
+				pendingTurnType.GetField("DstX").SetValue(pt, dx);
+				pendingTurnType.GetField("DstY").SetValue(pt, dy);
+				pendingTurnType.GetField("SkillId").SetValue(pt, skId);
+				execSkillMi.Invoke(null, new object[] { sess, part0, pt });
+				DrainOutgoingPackets(p1);
+			};
+
+			// 25059 去除隱形 clears stealth on mob
+			stClearAll.Invoke(mobNormSt, null);
+			stType.GetMethod("ApplyStealth").Invoke(mobNormSt, new object[] { 3 });
+			Assert((bool)stType.GetMethod("IsInvisible").Invoke(mobNormSt, null), "T286D mob stealthed before 25059");
+			castPlayerSkill(25059, mobNorm.GridX, mobNorm.GridY);
+			Assert(!(bool)stType.GetMethod("IsInvisible").Invoke(mobNormSt, null), "T286D 25059 removed stealth from mob");
+
+			// 25316 巨大化 -> GiantGuardTurns == 3 (0.70x damage taken)
+			stClearAll.Invoke(pStatus, null);
+			castPlayerSkill(25316, 4, 2);
+			Assert((int)stType.GetField("GiantGuardTurns").GetValue(pStatus) == 3, "T286D 25316 set GiantGuardTurns == 3");
+
+			// Verify GiantGuard reduces incoming damage by ~30% (0.70x)
+			stClearAll.Invoke(mobNormSt, null);
+			mobNorm.CurHP = mobNorm.MaxHP;
+			int noGiantBefore = mobNorm.CurHP;
+			invokeAttack(mobNorm, 10001, 800, 800);
+			int noGiantDmg = noGiantBefore - mobNorm.CurHP;
+			stType.GetField("GiantGuardTurns").SetValue(mobNormSt, 3);
+			mobNorm.CurHP = mobNorm.MaxHP;
+			int giantBefore = mobNorm.CurHP;
+			invokeAttack(mobNorm, 10001, 800, 800);
+			int giantDmg = giantBefore - mobNorm.CurHP;
+			double giantRatio = (noGiantDmg > 0) ? ((double)giantDmg / (double)noGiantDmg) : 0.0;
+			Assert(giantRatio >= 0.62 && giantRatio <= 0.78, "T286D GiantGuard reduced dmg to ~0.70x (ratio=" + giantRatio.ToString("0.00") + ")");
+
+			// 25344 戰吼 -> HotFireBuffTurns == 3 & atk buff mult >= 2.5x
+			part0.GetType().GetField("HotFireBuffTurns").SetValue(part0, 0);
+			castPlayerSkill(25344, 4, 2);
+			int hotTurns = (int)part0.GetType().GetField("HotFireBuffTurns").GetValue(part0);
+			double warCryMult = (double)getAtkBuffMi.Invoke(null, new object[] { part0, false, null, (ushort)10001, (ushort)0 });
+			Assert(hotTurns == 3 && warCryMult >= 2.5,
+				"T286D 25344 applied 3-turn atk buff (turns=" + hotTurns + ", mult=" + warCryMult.ToString("0.00") + ")");
+
+			// 25244 魔界護盾 -> StatusImmuneTurns == 2 & blocks negative status
+			stClearAll.Invoke(pStatus, null);
+			castPlayerSkill(25244, 4, 2);
+			Assert((int)stType.GetField("StatusImmuneTurns").GetValue(pStatus) == 2, "T286D 25244 set StatusImmuneTurns == 2");
+			stApply.Invoke(pStatus, new object[] { BattleStatusType.Paralyze, 2 });
+			Assert(!(bool)stHas.Invoke(pStatus, new object[] { BattleStatusType.Paralyze }), "T286D 25244 blocked Paralyze status");
+
+			// 25134 / 25202 / 25215 DustSeal family -> DustSealTurns == 3
+			ushort[] dustIds = new ushort[] { 25134, 25202, 25215 };
+			for (int i = 0; i < dustIds.Length; i++)
+			{
+				stClearAll.Invoke(mobNormSt, null);
+				mobNorm.CurHP = 5000;
+				castPlayerSkill(dustIds[i], mobNorm.GridX, mobNorm.GridY);
+				int dsTurns = (int)stType.GetField("DustSealTurns").GetValue(mobNormSt);
+				Assert(dsTurns == 3, "T286D dust seal skill " + dustIds[i] + " set DustSealTurns == 3 (actual=" + dsTurns + ")");
+			}
+
+			// 15006 / 15041 / 30009 on-hit stun sampling (multi-roll avoids random flake) + blocked by StatusImmune
+			ushort[] stunIds = new ushort[] { 15006, 15041, 30009 };
+			for (int i = 0; i < stunIds.Length; i++)
+			{
+				ushort sid = stunIds[i];
+				bool stunned = false;
+				for (int trial = 0; trial < 80; trial++)
+				{
+					stClearAll.Invoke(mobNormSt, null);
+					mobNorm.CurHP = mobNorm.MaxHP;
+					invokeAttack(mobNorm, sid, 200, 200);
+					if ((bool)stHas.Invoke(mobNormSt, new object[] { BattleStatusType.Paralyze }))
+					{
+						stunned = true;
+						break;
+					}
+				}
+				Assert(stunned, "T286D on-hit stun skill " + sid + " triggered Paralyze within 80 trials");
+			}
+
+			// Verify StatusImmune blocks 15041 on-hit stun across 30 trials
+			bool stunnedWhileImmune = false;
+			for (int trial = 0; trial < 30; trial++)
+			{
+				stClearAll.Invoke(mobNormSt, null);
+				stType.GetField("StatusImmuneTurns").SetValue(mobNormSt, 2);
+				mobNorm.CurHP = 5000;
+				invokeAttack(mobNorm, 15041, 200, 200);
+				if ((bool)stHas.Invoke(mobNormSt, new object[] { BattleStatusType.Paralyze }))
+				{
+					stunnedWhileImmune = true;
+					break;
+				}
+			}
+			Assert(!stunnedWhileImmune, "T286D StatusImmune completely blocked 15041 on-hit stun");
+
+			Console.WriteLine("  [PASS] T286_Battle_SpecialSkillEffectsMatrix");
+		}
+		finally
+		{
+			if (hadPrevVest) itemDict[65486] = prevVest;
+			else itemDict.Remove(65486);
+			EquipmentPassiveHelper.ClearCache();
+			for (byte s = 1; s <= 6; s++)
+			{
+				p1[s].Clear();
+				if (savedEquips[s].ItemID != 0) p1[s].CopyFrom(savedEquips[s]);
+			}
+			p1.CurHP = prevHp;
+			p1.CurSP = prevSp;
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T287_Battle_AreaCoeffUsesSkillTargetCountNotAliveMobs(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 287] AoE AreaCoeff uses skill target count, not alive mob count");
+
+		SkillInfo singleIce = SkillDatLoader.Get(25275);
+		SkillInfo aoeIce = SkillDatLoader.Get(25276);
+		Assert(singleIce != null, "T287 Loaded skill 25275 (冰瀑爆)");
+		Assert(aoeIce != null, "T287 Loaded skill 25276 (鑽石冰塵•改)");
+
+		FieldInfo fiSess = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+		MethodInfo miCore = typeof(BattleManager).GetMethod("BuildOffensiveAttackBlock", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert(fiSess != null && miCore != null, "T287 Reflected _sessions and BuildOffensiveAttackBlock");
+
+		try
+		{
+			// 1-mob battle
+			List<NpcInfo> oneMob = new List<NpcInfo>();
+			oneMob.Add(new NpcInfo { NpcID = 65521, Name = "DummyA", Level = 1, HP = 50000, SP = 0, Element = 1, CON = 0, WIS = 0 });
+			BattleManager.StartWildBattle(p1, oneMob, 140, null, eBattleType.normal);
+			System.Collections.IDictionary sd = (System.Collections.IDictionary)fiSess.GetValue(null);
+			object sess1 = sd[cid1];
+			Assert(sess1 != null, "T287 Created 1-mob battle session");
+			IList<Game.Battle.MobFighter> mobList1 = (IList<Game.Battle.MobFighter>)sess1.GetType().GetField("Mobs").GetValue(sess1);
+			Game.Battle.MobFighter m1 = mobList1[0];
+
+			m1.CurHP = 50000;
+			int hpBeforeAoe1 = m1.CurHP;
+			miCore.Invoke(null, new object[] {
+				sess1, (byte)4, (byte)2, m1.GridX, m1.GridY, (ushort)25276,
+				0, 2000, Affinity.Water, aoeIce, 1, 1.0, null, "T287Aoe1", RebornJob.none,
+				0.0, 1.0, 0.0, 0, false, false, 0.0
+			});
+			int dmgAoe1Mob = hpBeforeAoe1 - m1.CurHP;
+
+			m1.CurHP = 50000;
+			int hpBeforeSingle1 = m1.CurHP;
+			miCore.Invoke(null, new object[] {
+				sess1, (byte)4, (byte)2, m1.GridX, m1.GridY, (ushort)25275,
+				0, 2000, Affinity.Water, singleIce, 1, 1.0, null, "T287Single1", RebornJob.none,
+				0.0, 1.0, 0.0, 0, false, false, 0.0
+			});
+			int dmgSingle1Mob = hpBeforeSingle1 - m1.CurHP;
+
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+
+			// 4-mob battle
+			List<NpcInfo> fourMobs = new List<NpcInfo>();
+			for (int i = 0; i < 4; i++)
+			{
+				fourMobs.Add(new NpcInfo { NpcID = 65521, Name = "DummyA", Level = 1, HP = 50000, SP = 0, Element = 1, CON = 0, WIS = 0 });
+			}
+			BattleManager.StartWildBattle(p1, fourMobs, 140, null, eBattleType.normal);
+			object sess4 = sd[cid1];
+			Assert(sess4 != null, "T287 Created 4-mob battle session");
+			IList<Game.Battle.MobFighter> mobList4 = (IList<Game.Battle.MobFighter>)sess4.GetType().GetField("Mobs").GetValue(sess4);
+			Game.Battle.MobFighter m4_0 = mobList4[0];
+
+			m4_0.CurHP = 50000;
+			int hpBeforeAoe4 = m4_0.CurHP;
+			miCore.Invoke(null, new object[] {
+				sess4, (byte)4, (byte)2, m4_0.GridX, m4_0.GridY, (ushort)25276,
+				0, 2000, Affinity.Water, aoeIce, 1, 1.0, null, "T287Aoe4", RebornJob.none,
+				0.0, 1.0, 0.0, 0, false, false, 0.0
+			});
+			int dmgAoe4Mobs = hpBeforeAoe4 - m4_0.CurHP;
+
+			double aoeRatio = (dmgAoe4Mobs > 0) ? ((double)dmgAoe1Mob / (double)dmgAoe4Mobs) : 0.0;
+			Assert(dmgAoe1Mob > 0 && aoeRatio >= 0.94 && aoeRatio <= 1.06,
+				"T287 25276 per-target dmg consistent for 1 mob (" + dmgAoe1Mob + ") vs 4 mobs (" + dmgAoe4Mobs + ", ratio=" + aoeRatio.ToString("0.000") + ")");
+			Assert(dmgSingle1Mob > dmgAoe1Mob * 2.5,
+				"T287 25275 single-target dmg (" + dmgSingle1Mob + ") > 2.5x 25276 AoE dmg (" + dmgAoe1Mob + ")");
+
+			Console.WriteLine("  [PASS] T287_Battle_AreaCoeffUsesSkillTargetCountNotAliveMobs");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T288_Battle_SkillTierDamageMultiplier(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 288] Skill Tier Damage Multiplier (1.0 + effPower * 0.04)");
+
+		SkillInfo basic = SkillDatLoader.Get(10001);
+		SkillInfo arrowRain = SkillDatLoader.Get(11041);
+		SkillInfo assassinate = SkillDatLoader.Get(15241);
+		SkillInfo lowFire = SkillDatLoader.Get(11016);
+		SkillInfo hakenTrue = SkillDatLoader.Get(15045);
+		SkillInfo iceFall = SkillDatLoader.Get(25275);
+		SkillInfo dragonSoul = SkillDatLoader.Get(15222);
+		SkillInfo fatalStrike = SkillDatLoader.Get(25147);
+
+		Assert(lowFire != null && hakenTrue != null && iceFall != null && dragonSoul != null && fatalStrike != null,
+			"T288 Loaded core test skills from Skill.dat");
+
+		Assert(Math.Abs(BattleManager.CalcSkillTierDamageMultiplier(basic) - 1.0) < 0.0001, "T288 10001 basic == 1.0x");
+		Assert(Math.Abs(BattleManager.CalcSkillTierDamageMultiplier(arrowRain) - 1.0) < 0.0001, "T288 11041 arrow rain == 1.0x");
+		Assert(Math.Abs(BattleManager.CalcSkillTierDamageMultiplier(assassinate) - 1.0) < 0.0001, "T288 15241 assassinate == 1.0x");
+		Assert(Math.Abs(BattleManager.CalcSkillTierDamageMultiplier(lowFire) - 1.0672) < 0.01,
+			"T288 11016 (紅焰) ~= 1.067x (actual=" + BattleManager.CalcSkillTierDamageMultiplier(lowFire).ToString("0.0000") + ")");
+		Assert(Math.Abs(BattleManager.CalcSkillTierDamageMultiplier(hakenTrue) - 1.4723) < 0.01,
+			"T288 15045 (真˙哈肯迪斯) ~= 1.472x (actual=" + BattleManager.CalcSkillTierDamageMultiplier(hakenTrue).ToString("0.0000") + ")");
+		Assert(Math.Abs(BattleManager.CalcSkillTierDamageMultiplier(iceFall) - 1.6035) < 0.01,
+			"T288 25275 (冰瀑爆) ~= 1.604x (actual=" + BattleManager.CalcSkillTierDamageMultiplier(iceFall).ToString("0.0000") + ")");
+		Assert(Math.Abs(BattleManager.CalcSkillTierDamageMultiplier(dragonSoul) - 1.54) < 0.0001,
+			"T288 15222 (Dragon Soul) == 1.54x");
+		Assert(Math.Abs(BattleManager.CalcSkillTierDamageMultiplier(fatalStrike) - 1.60) < 0.0001,
+			"T288 25147 (致命一擊) == 1.60x");
+
+		try
+		{
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(new NpcInfo { NpcID = 65522, Name = "DummyTier", Level = 1, HP = 50000, SP = 0, Element = 0, CON = 0, WIS = 0 });
+			BattleManager.StartWildBattle(p1, mobs, 140, null, eBattleType.normal);
+			FieldInfo fiSess = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			System.Collections.IDictionary sd = (System.Collections.IDictionary)fiSess.GetValue(null);
+			object sess = sd[cid1];
+			Assert(sess != null, "T288 Created battle session");
+			IList<Game.Battle.MobFighter> mobList = (IList<Game.Battle.MobFighter>)sess.GetType().GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter dummy = mobList[0];
+			MethodInfo miCore = typeof(BattleManager).GetMethod("BuildOffensiveAttackBlock", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(miCore != null, "T288 Found BuildOffensiveAttackBlock");
+
+			dummy.CurHP = 50000;
+			int hpBeforeLow = dummy.CurHP;
+			miCore.Invoke(null, new object[] {
+				sess, (byte)4, (byte)2, dummy.GridX, dummy.GridY, (ushort)11016,
+				5000, 5000, Affinity.Normal, lowFire, 1, 1.0, null, "T288Low", RebornJob.none,
+				0.0, 1.0, 0.0, 0, false, false, 0.0
+			});
+			int dmg11016 = hpBeforeLow - dummy.CurHP;
+
+			dummy.CurHP = 50000;
+			int hpBeforeHigh = dummy.CurHP;
+			miCore.Invoke(null, new object[] {
+				sess, (byte)4, (byte)2, dummy.GridX, dummy.GridY, (ushort)25275,
+				5000, 5000, Affinity.Normal, iceFall, 1, 1.0, null, "T288High", RebornJob.none,
+				0.0, 1.0, 0.0, 0, false, false, 0.0
+			});
+			int dmg25275 = hpBeforeHigh - dummy.CurHP;
+
+			double ratio = (dmg11016 > 0) ? ((double)dmg25275 / (double)dmg11016) : 0.0;
+			Assert(dmg11016 > 0 && dmg25275 > dmg11016 && ratio >= 1.45 && ratio <= 1.65,
+				"T288 High-tier 25275 (" + dmg25275 + ") vs low-tier 11016 (" + dmg11016 + ") ratio=" + ratio.ToString("0.000"));
+
+			Console.WriteLine("  [PASS] T288_Battle_SkillTierDamageMultiplier");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T292_Battle_TurnSkippedActorDoesNotBlockRoundReadiness(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		Console.WriteLine("[Test 292] Turn-skipped actor (Paralyze/Freeze) does not block AllParticipantsReady");
+
+		List<PetData> prevPets = p1.GetPetsSnapshot();
+		byte prevActive = p1.ActivePetSlot;
+		int origHp = p1.CurHP;
+		int origFullHp = p1.FullHP;
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			for (byte s = 1; s <= 4; s++) { if (p1.GetPet(s) != null) p1.RemovePet(s, false); }
+			p1.CurHP = Math.Max(1, origFullHp);
+
+			PetData pet = new PetData();
+			pet.NpcID = 31153;
+			pet.Name = "SnowGirlTest";
+			pet.Level = 75;
+			pet.CurHP = 3000;
+			pet.CurSP = 500;
+			pet.Int = 100; pet.Con = 50; pet.Str = 20; pet.Wis = 50; pet.Agi = 50;
+			Assert(p1.AddPet(pet, false) && p1.SetActivePet(1, false), "T292 Added active test pet");
+
+			NpcInfo mobNpc = new NpcInfo { NpcID = 17910, Name = "TestMob", Level = 20, HP = 5000, SP = 100, STR = 10, CON = 10, INT = 10, WIS = 10, AGI = 10 };
+			List<NpcInfo> mobList = new List<NpcInfo> { mobNpc };
+
+			FieldInfo fiSessions = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static);
+			MethodInfo miReady = typeof(BattleManager).GetMethod("AllParticipantsReady", BindingFlags.NonPublic | BindingFlags.Static);
+			Assert(fiSessions != null && miReady != null, "T292 Resolved BattleManager reflection members");
+			object sessDict = fiSessions.GetValue(null);
+
+			// Case A: Player is Paralyzed, pet submits AC 50,1 ONLY -> round must resolve immediately!
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "T292a Started battle");
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "T292a Got session");
+			object sess = tArgs[1];
+			FieldInfo fiWaiting = sess.GetType().GetField("WaitingForAction");
+			System.Collections.IList parts = (System.Collections.IList)sess.GetType().GetField("Participants").GetValue(sess);
+			object part = parts[0];
+			object pStatus = part.GetType().GetField("PlayerStatus").GetValue(part);
+			object petStatus = part.GetType().GetField("PetStatus").GetValue(part);
+			byte pGridX = (byte)part.GetType().GetField("GridX").GetValue(part);
+			byte pGridY = (byte)part.GetType().GetField("GridY").GetValue(part);
+			byte petGridX = (byte)part.GetType().GetField("PetGridX").GetValue(part);
+			byte petGridY = (byte)part.GetType().GetField("PetGridY").GetValue(part);
+			List<Game.Battle.MobFighter> mobs = (List<Game.Battle.MobFighter>)sess.GetType().GetField("Mobs").GetValue(sess);
+			Game.Battle.MobFighter liveMob = mobs[0];
+
+			pStatus.GetType().GetMethod("Apply").Invoke(pStatus, new object[] { BattleStatusType.Paralyze, 2 });
+			Assert(!(bool)miReady.Invoke(null, new object[] { sess }), "T292a Not ready before pet submits command");
+
+			BattleManager.OnPlayerAction(p1, petGridX, petGridY, liveMob.GridX, liveMob.GridY, 10001);
+			Assert(!(bool)fiWaiting.GetValue(sess), "T292a Pet-only command resolved round immediately when player is Paralyzed");
+			BattleManager.ForceClear(cid1);
+
+			// Case B: Pet is Frozen, player submits AC 50,1 ONLY -> round must resolve immediately!
+			Assert(BattleManager.StartWildBattle(p1, mobList, 140), "T292b Started battle");
+			object[] tArgs2 = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs2) && tArgs2[1] != null, "T292b Got session");
+			object sess2 = tArgs2[1];
+			System.Collections.IList parts2 = (System.Collections.IList)sess2.GetType().GetField("Participants").GetValue(sess2);
+			object part2 = parts2[0];
+			object petStatus2 = part2.GetType().GetField("PetStatus").GetValue(part2);
+			byte pGridX2 = (byte)part2.GetType().GetField("GridX").GetValue(part2);
+			byte pGridY2 = (byte)part2.GetType().GetField("GridY").GetValue(part2);
+			List<Game.Battle.MobFighter> mobs2 = (List<Game.Battle.MobFighter>)sess2.GetType().GetField("Mobs").GetValue(sess2);
+			Game.Battle.MobFighter liveMob2 = mobs2[0];
+
+			petStatus2.GetType().GetMethod("Apply").Invoke(petStatus2, new object[] { BattleStatusType.Freeze, 2 });
+			Assert(!(bool)miReady.Invoke(null, new object[] { sess2 }), "T292b Not ready before player submits command");
+
+			BattleManager.OnPlayerAction(p1, pGridX2, pGridY2, liveMob2.GridX, liveMob2.GridY, 10001);
+			Assert(!(bool)sess2.GetType().GetField("WaitingForAction").GetValue(sess2), "T292b Player-only command resolved round immediately when pet is Frozen");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			for (byte s = 1; s <= 4; s++) { if (p1.GetPet(s) != null) p1.RemovePet(s, false); }
+			for (int i = 0; i < prevPets.Count; i++) p1.AddPet(prevPets[i], false);
+			if (prevActive >= 1 && prevActive <= 4 && p1.GetPet(prevActive) != null) p1.SetActivePet(prevActive, false);
+			p1.CurHP = origHp;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T293_Battle_SkillDataMbtmAnimWaitCoversLateHitPopups(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 293] SkillData.MBTM anim timing loader & GetAnimWaitMs covers late-hit popups (25275)");
+		int origCount = SkillDatLoader.AnimTimingCount;
+		Assert(origCount > 1000, "T293 AnimTimingCount > 1000 (actual=" + origCount + ")");
+
+		int dur;
+		int lastHit;
+		Assert(SkillDatLoader.TryGetAnimTiming(25275, out dur, out lastHit) && dur == 7254 && lastHit == 5500,
+			"T293 Skill 25275 timing matched (dur=" + dur + ", lastHit=" + lastHit + ")");
+		Assert(BattleManager.GetAnimWaitMs(25275, false) >= 6400 && BattleManager.GetAnimWaitMs(25275, true) >= 6700,
+			"T293 Skill 25275 GetAnimWaitMs covers 5500ms hit popup (normal=" + BattleManager.GetAnimWaitMs(25275, false) + ", end=" + BattleManager.GetAnimWaitMs(25275, true) + ")");
+		Assert(BattleManager.GetAnimWaitMs(25263, false) >= 7100,
+			"T293 Sibling late-hit skill 25263 GetAnimWaitMs >= 7100 (actual=" + BattleManager.GetAnimWaitMs(25263, false) + ")");
+
+		Assert(BattleManager.GetAnimWaitMs(10001, false) == 2200 &&
+			BattleManager.GetAnimWaitMs(11016, false) == 3200 &&
+			BattleManager.GetAnimWaitMs(25276, false) == 3200 &&
+			BattleManager.GetAnimWaitMs(15045, false) == 3200,
+			"T293 Normal/fast skills stayed snappy (10001/11016/25276/15045)");
+
+		Assert(!SkillDatLoader.LoadAnimData(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nonexistent_mbtm_293.MBTM")) &&
+			SkillDatLoader.AnimTimingCount == origCount,
+			"T293 Failed LoadAnimData returned false and preserved cached timings");
+	}
+
+	public static void T294_Battle_FullRestorePotionsAndPizzaInBattleAndField(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 294] Full-restore consumables (SpecialStatus 25/123: 33019, 32310, 32162) in battle & field");
+		Player p1 = c.P1;
+		uint cid1 = p1.CharID;
+		int origHp = p1.CurHP;
+		int origSp = p1.CurSP;
+		List<PetData> prevPets = new List<PetData>();
+		byte prevActive = p1.ActivePetSlot;
+		for (byte s = 1; s <= 4; s++)
+		{
+			PetData ep = p1.GetPet(s);
+			if (ep != null) prevPets.Add(ep);
+		}
+
+		try
+		{
+			BattleManager.ForceClear(cid1);
+			for (byte s = 1; s <= 50; s++)
+			{
+				if (p1.Inv[s] != null && p1.Inv[s].ItemID > 0)
+				{
+					p1.Inv.RemoveItem(s, p1.Inv[s].Ammt, false);
+				}
+			}
+			for (byte s = 1; s <= 4; s++)
+			{
+				if (p1.GetPet(s) != null) p1.RemovePet(s, false);
+			}
+
+			PetData pet = new PetData();
+			pet.NpcID = 31153;
+			pet.Name = "Snow294";
+			pet.Level = 50;
+			pet.CurHP = 100;
+			pet.CurSP = 20;
+			pet.Amity = 100;
+			pet.Str = 20;
+			pet.Con = 40;
+			pet.Int = 50;
+			pet.Wis = 30;
+			pet.Agi = 30;
+			Assert(p1.AddPet(pet, false), "T294 Added active pet");
+			PetData addedPet = null;
+			for (byte s = 1; s <= 4; s++)
+			{
+				if (p1.GetPet(s) != null) { addedPet = p1.GetPet(s); break; }
+			}
+			Assert(addedPet != null && p1.SetActivePet(addedPet.Slot, false), "T294 Activated pet slot=" + (addedPet != null ? addedPet.Slot : (byte)0));
+			addedPet.CurHP = Math.Min(100, Math.Max(1, addedPet.FullHP - 100));
+			addedPet.CurSP = Math.Min(20, Math.Max(0, addedPet.FullSP - 50));
+
+			p1.Inv.AddItem((ushort)33019, 5); // 痊癒藥水
+			p1.Inv.AddItem((ushort)32310, 2); // 痊癒聖水
+			p1.Inv.AddItem((ushort)32162, 5); // 披薩
+
+			NpcInfo mob = new NpcInfo();
+			mob.NpcID = 17294; mob.Name = "Dummy294"; mob.Level = 10;
+			mob.HP = 10000; mob.SP = 500; mob.STR = 10; mob.CON = 1; mob.AGI = 1;
+			List<NpcInfo> mobs = new List<NpcInfo>();
+			mobs.Add(mob);
+			Assert(BattleManager.StartWildBattle(p1, mobs, 140), "T294 Started battle");
+			DrainOutgoingPackets(p1);
+
+			object sessDict = typeof(BattleManager).GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+			object[] tArgs = new object[] { cid1, null };
+			Assert((bool)sessDict.GetType().GetMethod("TryGetValue").Invoke(sessDict, tArgs) && tArgs[1] != null, "T294 Got session");
+			object sess = tArgs[1];
+			System.Collections.IList parts = (System.Collections.IList)sess.GetType().GetField("Participants").GetValue(sess);
+			object part0 = parts[0];
+			byte pX = (byte)part0.GetType().GetField("GridX").GetValue(part0);
+			byte pY = (byte)part0.GetType().GetField("GridY").GetValue(part0);
+			byte petX = (byte)part0.GetType().GetField("PetGridX").GetValue(part0);
+			byte petY = (byte)part0.GetType().GetField("PetGridY").GetValue(part0);
+
+			Type pendingTurnType = typeof(BattleManager).GetNestedType("PendingTurn", BindingFlags.NonPublic);
+			MethodInfo execItemMi = typeof(BattleManager).GetMethod("ExecuteParticipantItemTurn", BindingFlags.NonPublic | BindingFlags.Static);
+
+			Action<ushort, byte, byte, byte> useItem = delegate(ushort itemId, byte slot, byte dx, byte dy)
+			{
+				object turn = Activator.CreateInstance(pendingTurnType);
+				pendingTurnType.GetField("ActorIndex").SetValue(turn, 0);
+				pendingTurnType.GetField("ParticipantIndex").SetValue(turn, 0);
+				pendingTurnType.GetField("IsItemUse").SetValue(turn, true);
+				pendingTurnType.GetField("ItemId").SetValue(turn, itemId);
+				pendingTurnType.GetField("InvSlot").SetValue(turn, slot);
+				pendingTurnType.GetField("DstX").SetValue(turn, dx);
+				pendingTurnType.GetField("DstY").SetValue(turn, dy);
+				execItemMi.Invoke(null, new object[] { sess, part0, turn });
+			};
+
+			// 1. 33019 in battle on injured player -> full HP & AC 50,1 EffectCodeHp == FullHP - 100
+			p1.CurHP = Math.Min(100, Math.Max(1, p1.FullHP - 50));
+			int expectedHeal = p1.FullHP - p1.CurHP;
+			int cnt33019Before = CountItem(p1, 33019);
+			DrainOutgoingPackets(p1);
+			useItem(33019, FindSlot(p1, 33019), pX, pY);
+			Assert(CountItem(p1, 33019) == cnt33019Before - 1 && p1.CurHP == p1.FullHP,
+				"T294a 33019 healed injured player to FullHP (hp=" + p1.CurHP + "/" + p1.FullHP + ")");
+			List<byte[]> pkts = DrainOutgoingPackets(p1);
+			bool sawExpectedHpEffect = false;
+			for (int i = 0; i < pkts.Count; i++)
+			{
+				byte[] b = pkts[i];
+				// AC 50,1 multi-action packet: check for EffectCodeHp (25) with uint value == expectedHeal
+				if (b != null && b.Length >= 20 && b[4] == 50 && b[5] == 1)
+				{
+					for (int off = 0; off + 5 <= b.Length; off++)
+					{
+						if (b[off] == 25)
+						{
+							uint val = BitConverter.ToUInt32(b, off + 1);
+							if (val == (uint)expectedHeal)
+							{
+								sawExpectedHpEffect = true;
+								break;
+							}
+						}
+					}
+				}
+			}
+			Assert(sawExpectedHpEffect, "T294a 33019 broadcast AC 50,1 with EffectCodeHp=" + expectedHeal);
+
+			// 2. 33019 in battle on full-HP player with NO negative status -> NOT consumed
+			p1.CurHP = p1.FullHP;
+			cnt33019Before = CountItem(p1, 33019);
+			useItem(33019, FindSlot(p1, 33019), pX, pY);
+			Assert(CountItem(p1, 33019) == cnt33019Before,
+				"T294b 33019 NOT consumed on full-HP player without negative status");
+
+			// 3. 33019 in battle on injured + poisoned/confused active pet -> full HP & statuses cleared
+			addedPet.CurHP = Math.Min(100, Math.Max(1, addedPet.FullHP - 80));
+			object petStatus = part0.GetType().GetField("PetStatus").GetValue(part0);
+			MethodInfo stApply = petStatus.GetType().GetMethod("Apply");
+			MethodInfo stHas = petStatus.GetType().GetMethod("Has");
+			stApply.Invoke(petStatus, new object[] { BattleStatusType.Poison, 3 });
+			stApply.Invoke(petStatus, new object[] { BattleStatusType.Confuse, 2 });
+			cnt33019Before = CountItem(p1, 33019);
+			useItem(33019, FindSlot(p1, 33019), petX, petY);
+			Assert(CountItem(p1, 33019) == cnt33019Before - 1 &&
+				addedPet.CurHP == addedPet.FullHP &&
+				!(bool)stHas.Invoke(petStatus, new object[] { BattleStatusType.Poison }) &&
+				!(bool)stHas.Invoke(petStatus, new object[] { BattleStatusType.Confuse }),
+				"T294c 33019 healed injured pet to FullHP and cleared Poison/Confuse");
+
+			// 4. 32310 in battle on injured player -> full HP
+			p1.CurHP = Math.Min(100, Math.Max(1, p1.FullHP - 50));
+			int cnt32310Before = CountItem(p1, 32310);
+			useItem(32310, FindSlot(p1, 32310), pX, pY);
+			Assert(CountItem(p1, 32310) == cnt32310Before - 1 && p1.CurHP == p1.FullHP,
+				"T294d 32310 healed injured player to FullHP");
+
+			// 5. 32162 Pizza in battle on injured + low-SP player -> full HP & full SP; full -> NOT consumed
+			p1.CurHP = Math.Min(100, Math.Max(1, p1.FullHP - 50));
+			p1.CurSP = Math.Min(10, Math.Max(0, p1.FullSP - 30));
+			int cnt32162Before = CountItem(p1, 32162);
+			useItem(32162, FindSlot(p1, 32162), pX, pY);
+			Assert(CountItem(p1, 32162) == cnt32162Before - 1 && p1.CurHP == p1.FullHP && p1.CurSP == p1.FullSP,
+				"T294e 32162 restored player to FullHP and FullSP in battle");
+
+			cnt32162Before = CountItem(p1, 32162);
+			useItem(32162, FindSlot(p1, 32162), pX, pY);
+			Assert(CountItem(p1, 32162) == cnt32162Before,
+				"T294e 32162 NOT consumed on full HP/SP player");
+
+			// 6. Out-of-battle Inventory.onItemUsed
+			BattleManager.ForceClear(cid1);
+
+			// 6a. 33019 on injured player with qty=2 -> consumes only 1, FullHP
+			p1.CurHP = Math.Min(100, Math.Max(1, p1.FullHP - 50));
+			cnt33019Before = CountItem(p1, 33019);
+			p1.Inv.onItemUsed(FindSlot(p1, 33019), 0, 2);
+			Assert(CountItem(p1, 33019) == cnt33019Before - 1 && p1.CurHP == p1.FullHP,
+				"T294f 33019 out-of-battle consumed 1 (qty=2 requested) and restored FullHP");
+
+			// 6b. 33019 on full-HP player -> consumes 0
+			cnt33019Before = CountItem(p1, 33019);
+			p1.Inv.onItemUsed(FindSlot(p1, 33019), 0, 1);
+			Assert(CountItem(p1, 33019) == cnt33019Before,
+				"T294f 33019 out-of-battle NOT consumed on full-HP player");
+
+			// 6c. 32162 on injured + low-SP pet with qty=2 -> consumes only 1, pet FullHP & FullSP
+			addedPet.CurHP = Math.Min(100, Math.Max(1, addedPet.FullHP - 80));
+			addedPet.CurSP = Math.Min(10, Math.Max(0, addedPet.FullSP - 40));
+			cnt32162Before = CountItem(p1, 32162);
+			p1.Inv.onItemUsed(FindSlot(p1, 32162), addedPet.Slot, 2);
+			Assert(CountItem(p1, 32162) == cnt32162Before - 1 && addedPet.CurHP == addedPet.FullHP && addedPet.CurSP == addedPet.FullSP,
+				"T294g 32162 out-of-battle consumed 1 (qty=2 requested) and restored pet FullHP & FullSP");
+		}
+		finally
+		{
+			BattleManager.ForceClear(cid1);
+			for (byte s = 1; s <= 4; s++) { if (p1.GetPet(s) != null) p1.RemovePet(s, false); }
+			for (int i = 0; i < prevPets.Count; i++) p1.AddPet(prevPets[i], false);
+			if (prevActive >= 1 && prevActive <= 4 && p1.GetPet(prevActive) != null) p1.SetActivePet(prevActive, false);
+			p1.CurHP = origHp;
+			p1.CurSP = origSp;
 			DrainOutgoingPackets(p1);
 		}
 	}

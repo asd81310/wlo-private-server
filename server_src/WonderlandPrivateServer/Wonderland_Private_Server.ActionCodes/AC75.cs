@@ -98,8 +98,99 @@ namespace Wonderland_Private_Server.ActionCodes
 		private const byte MaxBuyQtyPerRow = 50;
 
 		private static readonly object _catalogLock = new object();
-		private static MallItem[] MallItems = DefaultMallItems;
+		private static MallItem[] _baseCatalog = DefaultMallItems;
+		private static MallItem[] _dailyCatalog = new MallItem[0];
+		private static MallItem[] _effectiveCatalog = DefaultMallItems;
 		private static string _catalogCsvPath;
+
+		private static void RebuildEffectiveCatalogLocked()
+		{
+			MallItem[] baseItems = _baseCatalog ?? DefaultMallItems;
+			MallItem[] dailyItems = _dailyCatalog;
+			if (dailyItems == null || dailyItems.Length == 0)
+			{
+				_effectiveCatalog = baseItems;
+				return;
+			}
+			HashSet<ushort> baseIds = new HashSet<ushort>();
+			for (int i = 0; i < baseItems.Length; i++)
+			{
+				if (baseItems[i] != null && baseItems[i].ItemID > 0)
+				{
+					baseIds.Add(baseItems[i].ItemID);
+				}
+			}
+			List<MallItem> merged = new List<MallItem>(dailyItems.Length + baseItems.Length);
+			HashSet<ushort> dailySeen = new HashSet<ushort>();
+			for (int i = 0; i < dailyItems.Length; i++)
+			{
+				MallItem d = dailyItems[i];
+				if (d == null || d.ItemID == 0) continue;
+				if (baseIds.Contains(d.ItemID)) continue;
+				if (!dailySeen.Add(d.ItemID)) continue;
+				merged.Add(d);
+			}
+			for (int i = 0; i < baseItems.Length; i++)
+			{
+				if (baseItems[i] != null)
+				{
+					merged.Add(baseItems[i]);
+				}
+			}
+			_effectiveCatalog = merged.ToArray();
+		}
+
+		private static MallItem[] GetEffectiveCatalog()
+		{
+			return _effectiveCatalog ?? DefaultMallItems;
+		}
+
+		public static HashSet<ushort> GetPermanentCatalogItemIds()
+		{
+			MallItem[] snap;
+			lock (_catalogLock)
+			{
+				snap = _baseCatalog ?? DefaultMallItems;
+			}
+			HashSet<ushort> ids = new HashSet<ushort>();
+			for (int i = 0; i < snap.Length; i++)
+			{
+				if (snap[i] != null && snap[i].ItemID > 0)
+				{
+					ids.Add(snap[i].ItemID);
+				}
+			}
+			return ids;
+		}
+
+		public static void SetDailyCatalog(List<MallCatalogEntry> entries)
+		{
+			List<MallItem> nextDaily = new List<MallItem>();
+			if (entries != null)
+			{
+				for (int i = 0; i < entries.Count; i++)
+				{
+					MallCatalogEntry e = entries[i];
+					if (e == null || e.ItemID == 0) continue;
+					ushort order = (e.Order > 0) ? e.Order : (ushort)(nextDaily.Count + 1);
+					nextDaily.Add(new MallItem
+					{
+						ItemID = e.ItemID,
+						Count = 1,
+						Cost = e.Cost,
+						Discount = 0,
+						Tag = 2,
+						Category = 3,
+						Order = order
+					});
+				}
+			}
+			lock (_catalogLock)
+			{
+				_dailyCatalog = nextDaily.ToArray();
+				RebuildEffectiveCatalogLocked();
+			}
+		}
 
 		public static string CatalogCsvPath
 		{
@@ -119,13 +210,13 @@ namespace Wonderland_Private_Server.ActionCodes
 		{
 			get
 			{
-				return MallItems.Length;
+				return GetEffectiveCatalog().Length;
 			}
 		}
 
 		public static IEnumerable<ushort> GetCatalogItemIds()
 		{
-			MallItem[] cur = MallItems;
+			MallItem[] cur = GetEffectiveCatalog();
 			for (int i = 0; i < cur.Length; i++)
 			{
 				yield return cur[i].ItemID;
@@ -142,8 +233,9 @@ namespace Wonderland_Private_Server.ActionCodes
 			{
 				lock (_catalogLock)
 				{
-					MallItems = DefaultMallItems;
-					return MallItems.Length;
+					_baseCatalog = DefaultMallItems;
+					RebuildEffectiveCatalogLocked();
+					return _baseCatalog.Length;
 				}
 			}
 			try
@@ -180,24 +272,26 @@ namespace Wonderland_Private_Server.ActionCodes
 				{
 					if (loaded.Count > 0)
 					{
-						MallItems = loaded.ToArray();
+						_baseCatalog = loaded.ToArray();
 					}
 					else
 					{
-						MallItems = DefaultMallItems;
+						_baseCatalog = DefaultMallItems;
 					}
+					RebuildEffectiveCatalogLocked();
 				}
 			}
 			catch
 			{
 				lock (_catalogLock)
 				{
-					MallItems = DefaultMallItems;
+					_baseCatalog = DefaultMallItems;
+					RebuildEffectiveCatalogLocked();
 				}
 			}
 			lock (_catalogLock)
 			{
-				return MallItems.Length;
+				return _baseCatalog.Length;
 			}
 		}
 
@@ -206,7 +300,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			MallItem[] snap;
 			lock (_catalogLock)
 			{
-				snap = MallItems ?? DefaultMallItems;
+				snap = _baseCatalog ?? DefaultMallItems;
 			}
 			List<MallCatalogEntry> result = new List<MallCatalogEntry>(snap.Length);
 			for (int i = 0; i < snap.Length; i++)
@@ -298,8 +392,10 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			lock (_catalogLock)
 			{
-				MallItems = nextList.ToArray();
+				_baseCatalog = nextList.ToArray();
+				RebuildEffectiveCatalogLocked();
 			}
+			try { DailyMallManager.OnPermanentCatalogChanged(); } catch { }
 			return true;
 		}
 
@@ -352,7 +448,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			SendPacket sendPacket = new SendPacket(17652);
 			sendPacket.Pack8(75);
 			sendPacket.Pack8(1);
-			MallItem[] mallItems = MallItems ?? DefaultMallItems;
+			MallItem[] mallItems = GetEffectiveCatalog();
 			sendPacket.Pack16((ushort)mallItems.Length);
 			foreach (MallItem mallItem in mallItems)
 			{
@@ -884,7 +980,7 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 			List<Tuple<MallItem, byte>> list = new List<Tuple<MallItem, byte>>();
 			long num = 0L;
-			MallItem[] mallItems = MallItems ?? DefaultMallItems;
+			MallItem[] mallItems = GetEffectiveCatalog();
 			for (int i = 0; i < rawRows.Count; i++)
 			{
 				RawCartRow row = rawRows[i];

@@ -1708,7 +1708,11 @@ namespace Game.Code
 					}
 					int hpPer = src.RestoreHP;
 					int spPer = src.RestoreSP;
-					bool isConsumable = (hpPer > 0 || spPer > 0) &&
+					bool fullHp = src.FullRestoreHP;
+					bool fullSp = src.FullRestoreSP;
+					bool canHealHp = (hpPer > 0 || fullHp);
+					bool canHealSp = (spPer > 0 || fullSp);
+					bool isConsumable = (canHealHp || canHealSp) &&
 						(src.Type == eItemType.Prepared_Food ||
 						 src.Type == eItemType.Dropped_Food ||
 						 src.Type == eItemType.Battle_Item ||
@@ -1718,6 +1722,7 @@ namespace Game.Code
 					{
 						return;
 					}
+					byte useAmt = (fullHp || fullSp) ? (byte)1 : ammt;
 					if (tgrt >= 1 && tgrt <= 4)
 					{
 						PetData pet = owner.GetPet(tgrt);
@@ -1725,11 +1730,11 @@ namespace Game.Code
 						{
 							return;
 						}
-						if (pet.CurHP >= pet.FullHP && hpPer > 0 && spPer == 0)
+						if (pet.CurHP >= pet.FullHP && canHealHp && !canHealSp)
 						{
 							return;
 						}
-						if (pet.CurSP >= pet.FullSP && spPer > 0 && hpPer == 0)
+						if (pet.CurSP >= pet.FullSP && canHealSp && !canHealHp)
 						{
 							return;
 						}
@@ -1737,16 +1742,24 @@ namespace Game.Code
 						{
 							return;
 						}
-						InvItem usedPet = RemoveItem(slot, ammt, true);
+						InvItem usedPet = RemoveItem(slot, useAmt, true);
 						if (usedPet == null || usedPet.Ammt == 0)
 						{
 							return;
 						}
-						if (hpPer > 0)
+						if (fullHp)
+						{
+							pet.CurHP = pet.FullHP;
+						}
+						else if (hpPer > 0)
 						{
 							pet.CurHP = Math.Min(pet.FullHP, pet.CurHP + hpPer * usedPet.Ammt);
 						}
-						if (spPer > 0)
+						if (fullSp)
+						{
+							pet.CurSP = pet.FullSP;
+						}
+						else if (spPer > 0)
 						{
 							pet.CurSP = Math.Min(pet.FullSP, pet.CurSP + spPer * usedPet.Ammt);
 						}
@@ -1759,11 +1772,11 @@ namespace Game.Code
 					{
 						return;
 					}
-					if (owner.CurHP >= owner.FullHP && hpPer > 0 && spPer == 0)
+					if (owner.CurHP >= owner.FullHP && canHealHp && !canHealSp)
 					{
 						return;
 					}
-					if (owner.CurSP >= owner.FullSP && spPer > 0 && hpPer == 0)
+					if (owner.CurSP >= owner.FullSP && canHealSp && !canHealHp)
 					{
 						return;
 					}
@@ -1771,16 +1784,24 @@ namespace Game.Code
 					{
 						return;
 					}
-					InvItem used = RemoveItem(slot, ammt, true);
+					InvItem used = RemoveItem(slot, useAmt, true);
 					if (used == null || used.Ammt == 0)
 					{
 						return;
 					}
-					if (hpPer > 0)
+					if (fullHp)
+					{
+						owner.CurHP = owner.FullHP;
+					}
+					else if (hpPer > 0)
 					{
 						owner.CurHP = Math.Min(owner.FullHP, owner.CurHP + hpPer * used.Ammt);
 					}
-					if (spPer > 0)
+					if (fullSp)
+					{
+						owner.CurSP = owner.FullSP;
+					}
+					else if (spPer > 0)
 					{
 						owner.CurSP = Math.Min(owner.FullSP, owner.CurSP + spPer * used.Ammt);
 					}

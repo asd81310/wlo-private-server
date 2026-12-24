@@ -103,6 +103,9 @@ namespace Server
 			int customBoxCount = MallBoxHelper.LoadCustomBoxes(ResolveDataFile(dataDir, "custom_boxes.csv"));
 			if (log != null) log("[Init] - Custom boxes loaded: " + customBoxCount + " entries");
 
+			int dailyMallCount = DailyMallManager.Initialize(dataDir, DateTime.Now);
+			if (log != null) log("[Init] - Daily mall lucky bags: " + dailyMallCount + " items (pool=" + DailyMallManager.CandidatePoolCount + ")");
+
 			return itemDat;
 		}
 

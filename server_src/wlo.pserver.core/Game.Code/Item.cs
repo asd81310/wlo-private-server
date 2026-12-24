@@ -233,6 +233,45 @@ namespace Game.Code
 			}
 		}
 
+		public byte SpecialStatus
+		{
+			get
+			{
+				if (data == null || data.ItemID == 0 || SpecialStatusResolver == null)
+				{
+					return 0;
+				}
+				return SpecialStatusResolver(data.ItemID);
+			}
+		}
+
+		public bool FullRestoreHP
+		{
+			get
+			{
+				eItemType t = Type;
+				if (t != eItemType.Prepared_Food && t != eItemType.Dropped_Food && t != eItemType.Battle_Item)
+				{
+					return false;
+				}
+				byte sp = SpecialStatus;
+				return sp == 25 || sp == 123;
+			}
+		}
+
+		public bool FullRestoreSP
+		{
+			get
+			{
+				eItemType t = Type;
+				if (t != eItemType.Prepared_Food && t != eItemType.Dropped_Food && t != eItemType.Battle_Item)
+				{
+					return false;
+				}
+				return SpecialStatus == 123;
+			}
+		}
+
 		public bool Dropable
 		{
 			get

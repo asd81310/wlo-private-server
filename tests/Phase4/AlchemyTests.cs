@@ -384,7 +384,7 @@ static partial class Phase4Tests
 				"Battle-guarded AC 23,75 lucky bag blocked and emitted AC 23,15");
 
 			DrainOutgoingPackets(p1);
-			ac23.ProcessPkt(p1, makeAc23Pkt(89, new byte[] { 4, 16, 1 }));
+			ac23.ProcessPkt(p1, makeAc23Pkt(89, new byte[] { 16, 4, 1 }));
 			Assert(hasUnlock15(DrainOutgoingPackets(p1)) && p1.Inv[4].ItemID == 34163 && p1.Inv[4].Damage == 0,
 				"Battle-guarded AC 23,89 teleport scroll blocked and emitted AC 23,15");
 
@@ -426,7 +426,7 @@ static partial class Phase4Tests
 				"Trade-guarded AC 23,75 lucky bag blocked and emitted AC 23,15");
 
 			DrainOutgoingPackets(p1);
-			ac23.ProcessPkt(p1, makeAc23Pkt(89, new byte[] { 4, 16, 1 }));
+			ac23.ProcessPkt(p1, makeAc23Pkt(89, new byte[] { 16, 4, 1 }));
 			Assert(hasUnlock15(DrainOutgoingPackets(p1)) && p1.Inv[4].ItemID == 34163 && p1.Inv[4].Damage == 0,
 				"Trade-guarded AC 23,89 teleport scroll blocked and emitted AC 23,15");
 

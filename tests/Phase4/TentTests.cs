@@ -2889,4 +2889,213 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p2);
 		}
 	}
+
+	public static void T289_Tent_WallpaperOrderAndStairsFloorSwitch(Phase4Ctx c)
+	{
+		Player p1 = c.P1;
+		Console.WriteLine("[Test 289] Tent AC 62,14/15 sent after 62,4 + 2F Stairs SwitchFloor via AC 12");
+
+		IMap prevMap = p1.CurMap;
+		try
+		{
+			p1.Tent.ResetToDefaults();
+			p1.Tent.Enlarged = true;
+			p1.Tent.FloorColor = 39362;
+			p1.Tent.WallColor = 39441;
+			p1.Tent.Floor2Color = 39177;
+			p1.Tent.Wall2Color = 39174;
+			TentItem stairs1F;
+			TentItem stairs2F;
+			Assert(p1.Tent.AddFurnitureDirect(39031, 42, 30, 1, 0, 0, out stairs1F) && stairs1F != null, "T289 Added 1F stairs 39031");
+			Assert(p1.Tent.AddFurnitureDirect(39031, 42, 30, 1, 0, 1, out stairs2F) && stairs2F != null, "T289 Added 2F stairs 39031");
+
+			p1.CurMap = p1.Tent;
+			p1.Tent.SetPlayerFloor(p1, 0);
+			DrainOutgoingPackets(p1);
+
+			MethodInfo smi = typeof(Tent).GetMethod("SendMapInfo", BindingFlags.NonPublic | BindingFlags.Instance);
+			Assert(smi != null, "T289 Found Tent.SendMapInfo via reflection");
+			smi.Invoke(p1.Tent, new object[] { p1, false });
+
+			List<byte[]> enterPkts = DrainOutgoingPackets(p1);
+			int idx62_4 = enterPkts.FindIndex(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 4; });
+			int idx62_14 = enterPkts.FindIndex(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 14; });
+			int idx62_15 = enterPkts.FindIndex(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 15; });
+			Assert(idx62_4 >= 0 && idx62_14 > idx62_4 && idx62_15 > idx62_4,
+				"T289 SendMapInfo emitted AC 62,14/15 AFTER AC 62,4 (62,4=" + idx62_4 + ", 62,14=" + idx62_14 + ", 62,15=" + idx62_15 + ")");
+			Assert(BitConverter.ToUInt16(enterPkts[idx62_14], 6) == 39362 && BitConverter.ToUInt16(enterPkts[idx62_15], 6) == 39441,
+				"T289 1F colors matched 39362/39441");
+
+			// Click 1F stairs via C->S 62,14 -> switch to 2F
+			Wonderland_Private_Server.ActionCodes.AC62 ac62 = new Wonderland_Private_Server.ActionCodes.AC62();
+			RecievePacket rpUp = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 14, (byte)(stairs1F.index & 0xFF), (byte)(stairs1F.index >> 8) });
+			rpUp.Unpack8();
+			ac62.ProcessPkt(p1, rpUp);
+
+			Assert(p1.Tent.GetPlayerFloor(p1) == 1, "T289 Clicking 1F stairs switched player floor to 1 (2F)");
+			List<byte[]> upPkts = DrainOutgoingPackets(p1);
+			int idxAc12Up = upPkts.FindIndex(delegate(byte[] b) { return b.Length >= 21 && b[4] == 12; });
+			Assert(idxAc12Up >= 0
+				&& BitConverter.ToUInt16(upPkts[idxAc12Up], 9) == 63507
+				&& upPkts[idxAc12Up][17] == 1
+				&& upPkts[idxAc12Up][18] == 3
+				&& upPkts[idxAc12Up][20] == 3,
+				"T289 SwitchFloor(1) emitted AC 12 mapId=63507 tentFloor=1 sizeLevel=3 for both floors");
+			int up62_4 = upPkts.FindIndex(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 4; });
+			int up62_14 = upPkts.FindIndex(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 14; });
+			int up62_15 = upPkts.FindIndex(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 15; });
+			Assert(up62_4 >= 0 && up62_14 > up62_4 && up62_15 > up62_4
+				&& BitConverter.ToUInt16(upPkts[up62_14], 6) == 39177
+				&& BitConverter.ToUInt16(upPkts[up62_15], 6) == 39174,
+				"T289 2F switch emitted AC 62,14=39177 and 62,15=39174 AFTER AC 62,4");
+
+			// Duplicate stale AC 62,14 on 1F stairs (floor=0) while already on 2F (floor=1) must NOT bounce back
+			RecievePacket rpUpDup = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 14, (byte)(stairs1F.index & 0xFF), (byte)(stairs1F.index >> 8) });
+			rpUpDup.Unpack8();
+			ac62.ProcessPkt(p1, rpUpDup);
+			Assert(p1.Tent.GetPlayerFloor(p1) == 1, "T289 Duplicate 1F stairs click did NOT bounce player back to 1F");
+			List<byte[]> dupUpPkts = DrainOutgoingPackets(p1);
+			int dupUpAc12 = dupUpPkts.FindIndex(delegate(byte[] b) { return b.Length >= 21 && b[4] == 12; });
+			Assert(dupUpAc12 == -1, "T289 Duplicate 1F stairs click emitted NO AC 12 reload");
+
+			// Click 2F stairs via C->S 62,14 -> return to 1F
+			RecievePacket rpDown = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 14, (byte)(stairs2F.index & 0xFF), (byte)(stairs2F.index >> 8) });
+			rpDown.Unpack8();
+			ac62.ProcessPkt(p1, rpDown);
+
+			Assert(p1.Tent.GetPlayerFloor(p1) == 0, "T289 Clicking 2F stairs switched player floor back to 0 (1F)");
+			List<byte[]> downPkts = DrainOutgoingPackets(p1);
+			int dn62_4 = downPkts.FindIndex(delegate(byte[] b) { return b.Length >= 6 && b[4] == 62 && b[5] == 4; });
+			int dn62_14 = downPkts.FindIndex(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 14; });
+			int dn62_15 = downPkts.FindIndex(delegate(byte[] b) { return b.Length >= 8 && b[4] == 62 && b[5] == 15; });
+			Assert(dn62_4 >= 0 && dn62_14 > dn62_4 && dn62_15 > dn62_4
+				&& BitConverter.ToUInt16(downPkts[dn62_14], 6) == 39362
+				&& BitConverter.ToUInt16(downPkts[dn62_15], 6) == 39441,
+				"T289 1F return emitted AC 62,14=39362 and 62,15=39441 AFTER AC 62,4");
+
+			// Duplicate stale AC 62,14 on 2F stairs (floor=1) while already on 1F (floor=0) must NOT bounce back
+			RecievePacket rpDownDup = new RecievePacket(new byte[] { 244, 68, 4, 0, 62, 14, (byte)(stairs2F.index & 0xFF), (byte)(stairs2F.index >> 8) });
+			rpDownDup.Unpack8();
+			ac62.ProcessPkt(p1, rpDownDup);
+			Assert(p1.Tent.GetPlayerFloor(p1) == 0, "T289 Duplicate 2F stairs click did NOT bounce player back to 2F");
+			List<byte[]> dupDownPkts = DrainOutgoingPackets(p1);
+			int dupDownAc12 = dupDownPkts.FindIndex(delegate(byte[] b) { return b.Length >= 21 && b[4] == 12; });
+			Assert(dupDownAc12 == -1, "T289 Duplicate 2F stairs click emitted NO AC 12 reload");
+		}
+		finally
+		{
+			p1.Tent.SetPlayerFloor(p1, 0);
+			p1.CurMap = prevMap;
+			DrainOutgoingPackets(p1);
+		}
+	}
+
+	public static void T290_Tent_MaidButlerAC76_StoragePetAndOutfit(Phase4Ctx c)
+	{
+		Console.WriteLine("[Test 290] Tent Maid/Butler AC 76 (item bank, pet storage, outfit swap, unlock)");
+		Player p1 = c.P1;
+		PhxItemDat itemDat = c.ItemDat;
+		List<TentItem> prevItems = p1.Tent.GetItemsSnapshot();
+		IMap prevMap = p1.CurMap;
+		GenericMap gm12000 = new GenericMap(12000);
+		try
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.ResetToDefaults();
+			p1.Tent.Enlarged = true;
+
+			TentItem butler;
+			Assert(p1.Tent.AddFurnitureDirect(39277, 36, 36, 1, 0, 1, out butler) && butler != null,
+				"T290 Placed 39277 浴袍執事 on 2F");
+
+			gm12000.Warp_In(TeleportType.Login, p1, new Game.Maps.WarpData { DstMap = 12000, DstX_Axis = 1200, DstY_Axis = 1200 }, 0);
+			p1.Tent.Open();
+			gm12000.onEnterTent(c.Cid1, p1);
+			Assert(p1.CurMap == p1.Tent, "T290 Player entered tent via onEnterTent");
+
+			Wonderland_Private_Server.ActionCodes.AC76 ac76 = new Wonderland_Private_Server.ActionCodes.AC76();
+			byte furnSlot = butler.index;
+
+			// 1) sub=1: Item bank snapshot + S->C 76,1
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 76, 1, furnSlot });
+				rp.Unpack8();
+				ac76.ProcessPkt(p1, rp);
+			}
+			List<byte[]> sub1Pkts = DrainOutgoingPackets(p1);
+			Assert(sub1Pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 30 && b[5] == 8; })
+				&& sub1Pkts.Exists(delegate(byte[] b) { return b != null && b.Length == 6 && b[4] == 76 && b[5] == 1; }),
+				"T290 AC 76,1 emitted S->C 30,8 snapshot and S->C 76,1");
+
+			// 2) sub=2: Pet storage sync + S->C 76,2
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 76, 2, furnSlot });
+				rp.Unpack8();
+				ac76.ProcessPkt(p1, rp);
+			}
+			List<byte[]> sub2Pkts = DrainOutgoingPackets(p1);
+			Assert(sub2Pkts.Exists(delegate(byte[] b) { return b != null && b.Length >= 6 && b[4] == 31 && b[5] == 12; })
+				&& sub2Pkts.Exists(delegate(byte[] b) { return b != null && b.Length == 6 && b[4] == 76 && b[5] == 2; }),
+				"T290 AC 76,2 emitted S->C 31,12 sync and S->C 76,2");
+
+			// 3) sub=250: Close / unlock
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 76, 250, furnSlot });
+				rp.Unpack8();
+				ac76.ProcessPkt(p1, rp);
+			}
+			List<byte[]> sub250Pkts = DrainOutgoingPackets(p1);
+			Assert(sub250Pkts.Exists(delegate(byte[] b) { return b != null && b.Length == 6 && b[4] == 76 && b[5] == 250; }),
+				"T290 AC 76,250 emitted S->C 76,250 unlock");
+
+			// 4) sub=3: Outfit change (menuIdx=15 -> 34550 聖誕女僕裝 -> 39450 聖誕智慧女僕)
+			PhxItemInfo outfitInfo = itemDat.GetItemByID(34550);
+			if (outfitInfo == null || outfitInfo.ItemID == 0) { outfitInfo = new PhxItemInfo { ItemID = 34550 }; }
+			InvItem outfitItem = new InvItem();
+			outfitItem.CopyFrom(outfitInfo);
+			outfitItem.Ammt = 1;
+			Assert(p1.Inv.AddItem(outfitItem, 1, false) == 1, "T290 Added 34550 聖誕女僕裝 to bag slot 1");
+
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 5, 0, 76, 3, furnSlot, 15, 1 });
+				rp.Unpack8();
+				ac76.ProcessPkt(p1, rp);
+			}
+			List<byte[]> sub3Pkts = DrainOutgoingPackets(p1);
+			TentItem updated = p1.Tent.GetFurnitureByIndex(furnSlot);
+			Assert(updated != null && updated.ItemID == 39450,
+				"T290 AC 76,3 updated furniture ItemID from 39277 to 39450");
+			Assert(p1.Inv[1] == null || p1.Inv[1].ItemID == 0,
+				"T290 AC 76,3 consumed outfit item from bag slot 1");
+			Assert(sub3Pkts.Exists(delegate(byte[] b)
+			{
+				return b != null && b.Length == 9 && b[4] == 76 && b[5] == 3
+					&& b[6] == furnSlot && BitConverter.ToUInt16(b, 7) == 39450;
+			}), "T290 AC 76,3 emitted S->C 76,3 with furnSlot and newItemId=39450");
+
+			// 5) Invalid furnSlot must still unlock with S->C 76,250
+			DrainOutgoingPackets(p1);
+			{
+				RecievePacket rp = new RecievePacket(new byte[] { 244, 68, 3, 0, 76, 2, 99 });
+				rp.Unpack8();
+				ac76.ProcessPkt(p1, rp);
+			}
+			List<byte[]> badPkts = DrainOutgoingPackets(p1);
+			Assert(badPkts.Exists(delegate(byte[] b) { return b != null && b.Length == 6 && b[4] == 76 && b[5] == 250; }),
+				"T290 Invalid furnSlot unlocked with S->C 76,250");
+		}
+		finally
+		{
+			for (byte s = 1; s <= 50; s++) p1.Inv[s].Clear();
+			p1.Tent.LoadItems(prevItems);
+			p1.Tent.Close();
+			gm12000.RemovePlayer(p1);
+			p1.CurMap = prevMap;
+			DrainOutgoingPackets(p1);
+		}
+	}
 }

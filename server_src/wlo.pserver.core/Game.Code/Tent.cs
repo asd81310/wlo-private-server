@@ -75,6 +75,8 @@ namespace Game.Code
 
 		private readonly Dictionary<int, byte> _petFurnitureGlobalIdx = new Dictionary<int, byte>();
 
+		private readonly Dictionary<uint, byte> _playerFloors = new Dictionary<uint, byte>();
+
 		private uint _bgmTrackIndex;
 
 		private string _bgmName = "";
@@ -624,6 +626,31 @@ namespace Game.Code
 				}
 			}
 			return null;
+		}
+
+		public bool ChangeFurnitureItemId(byte idx, ushort newItemId)
+		{
+			if (idx == 0 || newItemId == 0) return false;
+			lock (_tentLock)
+			{
+				TentItem ti = null;
+				for (int i = 0; i < _items.Count; i++)
+				{
+					if (_items[i] != null && _items[i].index == idx)
+					{
+						ti = _items[i];
+						break;
+					}
+				}
+				if (ti == null) return false;
+				byte savedParentSlot = ti.parentSlot;
+				DataFiles.PhxItemInfo info = new DataFiles.PhxItemInfo();
+				info.ItemID = newItemId;
+				ti.CopyFrom(info);
+				ti.parentSlot = savedParentSlot;
+			}
+			MarkDirty();
+			return true;
 		}
 
 		private bool HasChildrenUnsafe(byte parentIdx)
@@ -2310,6 +2337,22 @@ namespace Game.Code
 			return false;
 		}
 
+		public bool HasStoredPet(ushort npcId)
+		{
+			if (npcId == 0) return false;
+			lock (_tentLock)
+			{
+				foreach (KeyValuePair<int, PetData> kv in _petFurniturePets)
+				{
+					if (kv.Value != null && kv.Value.NpcID == npcId)
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+		}
+
 		public bool HasPetFurniturePets(byte furnSlot)
 		{
 			if (furnSlot == 0 || furnSlot > 130) return false;
@@ -2955,6 +2998,58 @@ namespace Game.Code
 			MarkDirty();
 		}
 
+		public byte GetPlayerFloor(Player p)
+		{
+			if (p == null) return 0;
+			lock (_tentLock)
+			{
+				if (!_enlarged) return 0;
+				byte fl;
+				return _playerFloors.TryGetValue(p.CharID, out fl) ? fl : (byte)0;
+			}
+		}
+
+		public void SetPlayerFloor(Player p, byte floor)
+		{
+			if (p == null) return;
+			lock (_tentLock)
+			{
+				_playerFloors[p.CharID] = (_enlarged && floor == 1) ? (byte)1 : (byte)0;
+			}
+		}
+
+		public bool SwitchFloor(Player p, byte targetFloor)
+		{
+			if (p == null || p.CurMap != this) return false;
+			byte sizeLevel;
+			lock (_tentLock)
+			{
+				if (targetFloor == 1 && !_enlarged) return false;
+				if (targetFloor > 1) return false;
+				byte curFloor;
+				if (_playerFloors.TryGetValue(p.CharID, out curFloor) && curFloor == targetFloor) return false;
+				if (!_playerFloors.ContainsKey(p.CharID) && targetFloor == 0) return false;
+				_playerFloors[p.CharID] = targetFloor;
+				sizeLevel = (byte)(_enlarged ? 3 : 1);
+			}
+			p.Flags.Add(PlayerFlag.Warping);
+			SendPacket ac12 = new SendPacket(17652);
+			ac12.Pack8(12);
+			ac12.Pack32(p.CharID);
+			ac12.Pack16(63507);
+			ac12.Pack16(460);
+			ac12.Pack16(700);
+			ac12.Pack16(0);
+			ac12.Pack8(targetFloor);
+			ac12.Pack8(sizeLevel);
+			ac12.Pack8(0);
+			ac12.Pack8(sizeLevel);
+			ac12.Pack8(1);
+			p.Send(ac12);
+			SendMapInfo(p, false);
+			return true;
+		}
+
 		public bool SetFloor2Color(ushort color)
 		{
 			if (color == 0) return false;
@@ -2962,6 +3057,15 @@ namespace Game.Code
 			{
 				if (!_enlarged) return false;
 				_floor2color = color;
+			}
+			Player[] occ = GetPlayersSnapshot();
+			SendPacket pkt = TentPackets.FloorColor(color);
+			for (int i = 0; i < occ.Length; i++)
+			{
+				if (occ[i] != null && !occ[i].isDisconnected() && GetPlayerFloor(occ[i]) == 1)
+				{
+					try { occ[i].Send(pkt); } catch { }
+				}
 			}
 			MarkDirty();
 			return true;
@@ -2974,6 +3078,15 @@ namespace Game.Code
 			{
 				if (!_enlarged) return false;
 				_wall2color = color;
+			}
+			Player[] occ = GetPlayersSnapshot();
+			SendPacket pkt = TentPackets.WallColor(color);
+			for (int i = 0; i < occ.Length; i++)
+			{
+				if (occ[i] != null && !occ[i].isDisconnected() && GetPlayerFloor(occ[i]) == 1)
+				{
+					try { occ[i].Send(pkt); } catch { }
+				}
 			}
 			MarkDirty();
 			return true;
@@ -3042,6 +3155,10 @@ namespace Game.Code
 		public void Exit(Player pl)
 		{
 			if (pl == null || pl.CurMap != this) return;
+			lock (_tentLock)
+			{
+				_playerFloors.Remove(pl.CharID);
+			}
 			pl.Flags.Remove(PlayerFlag.InTent);
 			if (_ownerMap != null)
 			{
@@ -3071,6 +3188,7 @@ namespace Game.Code
 					return;
 				}
 				_closed = true;
+				_playerFloors.Clear();
 				ownerMap = _ownerMap;
 				mapx = _mapx;
 				mapy = _mapy;
@@ -3183,22 +3301,32 @@ namespace Game.Code
 			}
 			ushort fc1;
 			ushort wc1;
+			ushort fc2;
+			ushort wc2;
 			bool enlarged;
+			byte curFloor;
 			lock (_tentLock)
 			{
 				fc1 = _floorcolor;
 				wc1 = _wallcolor;
+				fc2 = _floor2color;
+				wc2 = _wall2color;
 				enlarged = _enlarged;
+				byte fl;
+				curFloor = (enlarged && t != null && _playerFloors.TryGetValue(t.CharID, out fl)) ? fl : (byte)0;
 			}
-			t.Send(TentPackets.FloorColor(fc1));
-			t.Send(TentPackets.WallColor(wc1));
 			if (enlarged)
 			{
 				t.Send(BuildEnlargedPacket(3, 0));
 				t.Send(BuildEnlargedPacket(3, 1));
 			}
 
+			// AC 62, 4 (FUN_007d7334) zeroes client FloorColor/WallColor; always send 62, 14/15 AFTER 62, 4.
 			t.Send(BuildFurnitureListPacket());
+			ushort activeFloorColor = (curFloor == 1 && fc2 > 0) ? fc2 : fc1;
+			ushort activeWallColor = (curFloor == 1 && wc2 > 0) ? wc2 : wc1;
+			t.Send(TentPackets.FloorColor(activeFloorColor));
+			t.Send(TentPackets.WallColor(activeWallColor));
 			SendAttachedTools(t);
 			SendCabinetContents(t);
 			SendDisplayPlatforms(t);

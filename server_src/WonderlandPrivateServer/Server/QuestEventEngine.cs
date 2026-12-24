@@ -1638,11 +1638,24 @@ namespace Server
 				session.ClearWaitState();
 				session.EventLockSent = false;
 
-				EvBranch resultBranch = FindMatchingBattleResultBranch(p, session.Branches, won);
+				int curIdx = (session.Branches != null && session.ActiveBranch != null)
+					? session.Branches.IndexOf(session.ActiveBranch)
+					: -1;
+				int searchStart = (curIdx >= 0) ? (curIdx + 1) : 0;
+				EvBranch resultBranch = FindMatchingBattleResultBranch(p, session.Branches, won, searchStart);
+				if (resultBranch == null && !won && searchStart > 0)
+				{
+					// Fallback for shared defeat branch declared before the current battle stage.
+					resultBranch = FindMatchingBattleResultBranch(p, session.Branches, false, 0);
+				}
 				if (resultBranch == null && session.BattleMustLose && won)
 				{
 					// MustLose scripted battle: if solo player wins and no win branch exists, route cleanly to defeat branch
-					resultBranch = FindMatchingBattleResultBranch(p, session.Branches, false);
+					resultBranch = FindMatchingBattleResultBranch(p, session.Branches, false, searchStart);
+					if (resultBranch == null && searchStart > 0)
+					{
+						resultBranch = FindMatchingBattleResultBranch(p, session.Branches, false, 0);
+					}
 				}
 				if (resultBranch == null)
 				{

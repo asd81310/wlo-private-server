@@ -99,6 +99,24 @@ namespace Wonderland_Private_Server.ActionCodes
 			}
 		}
 
+		public static bool HasStoredPet(uint charId, ushort npcId)
+		{
+			if (charId == 0 || npcId == 0) return false;
+			lock (GetPlayerLock(charId))
+			{
+				PetData[] storage = GetOrLoadStorageLocked(charId);
+				if (storage == null) return false;
+				for (int i = 0; i < storage.Length; i++)
+				{
+					if (storage[i] != null && storage[i].NpcID == npcId)
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+		}
+
 		/// <summary>
 		/// Removes cached pet storage state for a disconnected or reset player.
 		/// </summary>
@@ -569,6 +587,24 @@ namespace Wonderland_Private_Server.ActionCodes
 			p.Send(Tools.FromFormat("bb", 31, 7));
 			p.Send(Tools.FromFormat("bb", 31, 12));
 			p.Send(Tools.FromFormat("bb", 20, 8));
+		}
+
+		/// <summary>
+		/// Syncs stored pets and clears Pet Storage UI wait flags without sending S-&gt;C 31,7 or 20,8
+		/// (used by AC 76,2 Maid/Butler flow where S-&gt;C 76,2 opens the Pet Storage UI).
+		/// </summary>
+		public static void SendPetStorageSync(Player p)
+		{
+			if (p == null)
+			{
+				return;
+			}
+			lock (GetPlayerLock(p.CharID))
+			{
+				PetData[] storage = GetOrLoadStorageLocked(p.CharID);
+				SendPetStorageBatchLoad(p, storage);
+			}
+			SendPetStorageUnlock(p);
 		}
 
 		/// <summary>

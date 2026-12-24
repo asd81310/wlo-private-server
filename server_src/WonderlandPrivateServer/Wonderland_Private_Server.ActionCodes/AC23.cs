@@ -1717,8 +1717,8 @@ namespace Wonderland_Private_Server.ActionCodes
 				SendUnlock15(r);
 				return;
 			}
-			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
 			byte destId = p.Unpack8();
+			byte slot = ResolveAnchorSlot(r.Inv, p.Unpack8());
 			if (slot < 1 || slot > 50 || !MallBoxHelper.TryUseTeleportScroll(r, slot, destId))
 			{
 				Log(string.Format("[{0}] RecvTeleportScroll FAIL char={1} slot={2} dest={3}",

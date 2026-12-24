@@ -308,7 +308,7 @@ namespace Server
 					{
 						if (w2 >= 10000)
 						{
-							bool notHasPet = !p.HasPet(w2);
+							bool notHasPet = !OwnsPetAnywhere(p, w2);
 							if (op == 0) return notHasPet;
 							return CompareOp(notHasPet ? 1 : 0, op, target);
 						}
@@ -341,7 +341,7 @@ namespace Server
 					}
 					if (w1 == 4 && w2 >= 10000)
 					{
-						bool notHasPet4 = !p.HasPet(w2);
+						bool notHasPet4 = !OwnsPetAnywhere(p, w2);
 						if (op == 0) return notHasPet4;
 						return CompareOp(notHasPet4 ? 1 : 0, op, target);
 					}
@@ -379,8 +379,8 @@ namespace Server
 						if (w2 >= 10000)
 						{
 							// Verified across 147 eve.Emg entries (e.g. 12052 ev=9 Nise 14081, 11016 ev=3 Robinson 12178):
-							// (2, 9, NpcID) checks that the companion is NOT currently in the party (can recruit/rejoin)
-							bool notHasComp = !p.HasPet(w2);
+							// (2, 9, NpcID) checks that the companion is NOT owned anywhere (party, tent furniture, or pet storage)
+							bool notHasComp = !OwnsPetAnywhere(p, w2);
 							if (op == 0) return notHasComp;
 							return CompareOp(notHasComp ? 1 : 0, op, target);
 						}
@@ -777,10 +777,16 @@ namespace Server
 
 		public static EvBranch FindMatchingBattleResultBranch(Player p, List<EvBranch> branches, bool won)
 		{
+			return FindMatchingBattleResultBranch(p, branches, won, 0);
+		}
+
+		public static EvBranch FindMatchingBattleResultBranch(Player p, List<EvBranch> branches, bool won, int startIndex)
+		{
 			if (p == null || branches == null) return null;
 			EvBranch bestMatch = null;
 			int bestScore = -1;
-			for (int i = 0; i < branches.Count; i++)
+			int begin = (startIndex > 0) ? startIndex : 0;
+			for (int i = begin; i < branches.Count; i++)
 			{
 				EvBranch b = branches[i];
 				bool isWin;
@@ -804,6 +810,25 @@ namespace Server
 					{
 						bestMatch = b;
 						bestScore = score;
+					}
+					bool startsNextBattle = false;
+					if (b.Actions != null)
+					{
+						for (int a = 0; a < b.Actions.Count; a++)
+						{
+							EvSubSub act = b.Actions[a];
+							if (act != null && act.dialogPtr == 4)
+							{
+								startsNextBattle = true;
+								break;
+							}
+						}
+					}
+					if (startsNextBattle)
+					{
+						// Stop before later battle stages so subsequent [1,1]/[1,2] branches
+						// belonging to that next battle cannot shadow the current result branch.
+						break;
 					}
 				}
 			}

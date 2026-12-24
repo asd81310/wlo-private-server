@@ -508,22 +508,51 @@ static partial class Phase4Tests
 		ClearBag(p1);
 		AC23 ac23 = new AC23();
 
-		// 1. 神行卷軸 (34163) via AC 23, 89, slot, 16, 1 -> Damage 0->1
+		// 1. 神行卷軸 (34163) via AC 23, 89, destId, slot, mode (real client wire order: 23,89,13,17,1) -> Damage 0->1
 		p1.Inv.AddItem((ushort)34163, 1);
 		byte sScroll = FindSlot(p1, 34163);
-		RecievePacket tp1 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 89, sScroll, 16, 1 });
+		RecievePacket tp1 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 89, 13, sScroll, 1 });
 		tp1.Unpack8();
 		ac23.ProcessPkt(p1, tp1);
 		Assert(p1.Inv[sScroll].ItemID == 34163 && p1.Inv[sScroll].Damage == 1,
 			"AC 23,89 consumed 1 charge of 34163 神行卷軸 (Damage=" + p1.Inv[sScroll].Damage + ")");
 
-		// 2. 竹蜻蜓 (34169) via AC 23, 89, slot, 2, 1 -> consumed
+		// 2. 竹蜻蜓 (34169) via AC 23, 89, destId, slot, mode (real client wire order: 23,89,2,38,2 -> 加爾喀達 12300) -> consumed
 		p1.Inv.AddItem((ushort)34169, 1);
 		byte sCop = FindSlot(p1, 34169);
-		RecievePacket tp2 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 89, sCop, 2, 1 });
+		DrainOutgoingPackets(p1);
+		RecievePacket tp2 = new RecievePacket(new byte[] { 244, 68, 5, 0, 23, 89, 2, sCop, 2 });
 		tp2.Unpack8();
 		ac23.ProcessPkt(p1, tp2);
 		Assert(CountItem(p1, 34169) == 0, "AC 23,89 consumed 34169 竹蜻蜓");
+		List<byte[]> tp2Out = DrainOutgoingPackets(p1);
+		string expectedIndia = System.Text.Encoding.GetEncoding(950).GetString(System.Text.Encoding.GetEncoding(950).GetBytes("加爾喀達"));
+		bool sawIndiaNotice = tp2Out.Exists(delegate(byte[] b)
+		{
+			if (b.Length < 10 || b[4] != 2 || b[5] != 2) return false;
+			string msg = System.Text.Encoding.GetEncoding(950).GetString(b, 10, b.Length - 10);
+			return msg.IndexOf(expectedIndia, StringComparison.Ordinal) >= 0;
+		});
+		Assert(sawIndiaNotice, "AC 23,89 destId=2 resolved to 加爾喀達 (12300), not 威靈村 (12050)");
+
+		// 2b. Verify all 40 client destinations @ aLogin.exe 0x8a7c18 are mapped accurately
+		FieldInfo fiTowns = typeof(MallBoxHelper).GetField("_teleportTowns", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert(fiTowns != null, "Found MallBoxHelper._teleportTowns via reflection");
+		System.Collections.IDictionary townsDict = (System.Collections.IDictionary)fiTowns.GetValue(null);
+		Assert(townsDict != null && townsDict.Count == 40, "MallBoxHelper._teleportTowns has 40 entries (got " + (townsDict != null ? townsDict.Count : -1) + ")");
+		Action<byte, ushort, string> assertTown = delegate(byte id, ushort mapId, string label)
+		{
+			Assert(townsDict.Contains(id), "Teleport destId=" + id + " exists");
+			object entry = townsDict[id];
+			ushort actualMap = (ushort)entry.GetType().GetField("MapID").GetValue(entry);
+			Assert(actualMap == mapId, "Teleport destId=" + id + " (" + label + ") -> MapID=" + actualMap + " (expected " + mapId + ")");
+		};
+		assertTown(1, 12100, "中國漁村");
+		assertTown(2, 12300, "加爾喀達");
+		assertTown(13, 60002, "南島");
+		assertTown(14, 60000, "北島");
+		assertTown(39, 12110, "長安");
+		assertTown(40, 12905, "凝視之森");
 
 		// 3. 2倍經驗聖水 (34146) -> GetActiveExpMultiplier() == 2.0
 		p1.Inv.AddItem((ushort)34146, 1);
@@ -4369,11 +4398,31 @@ static partial class Phase4Tests
 			}
 			Assert(p1.Inv.FindFirstEmptySlot() == 0 && p1.Inv.unFilledCount == 0, "176h Bag is 50/50 full");
 
+			// When an opened bottle exists in bag, using a full stack reuses the opened bottle instead of splitting
+			p1.CurHP = p1.FullHP - 100;
+			DrainOutgoingPackets(p1);
+			p1.Inv.onItemUsed(newFullSlot, 0, 1);
+			Assert(p1.Inv[newFullSlot].Ammt == 6 && p1.Inv[newFullSlot].Charge == 0 && p1.Inv[newOpenedSlot].Charge == 9100 && p1.CurHP == p1.FullHP,
+				"176h Full bag reused existing opened bottle (Charge=9100) without splitting Ammt>1 full stack");
+
+			// With NO opened 34281 in bag, full bag (50/50) rejects splitting Ammt>1 full stack without consuming
+			InvItem savedOpened = new InvItem();
+			savedOpened.CopyFrom(p1.Inv[newOpenedSlot]);
+			savedOpened.Ammt = p1.Inv[newOpenedSlot].Ammt;
+			savedOpened.Charge = p1.Inv[newOpenedSlot].Charge;
+			p1.Inv[newOpenedSlot].CopyFrom(c.ItemDat.GetItemByID(34163));
+			p1.Inv[newOpenedSlot].Ammt = 1;
+			p1.Inv[newOpenedSlot].Charge = 0;
+
 			p1.CurHP = p1.FullHP - 100;
 			DrainOutgoingPackets(p1);
 			p1.Inv.onItemUsed(newFullSlot, 0, 1);
 			Assert(p1.Inv[newFullSlot].Ammt == 6 && p1.Inv[newFullSlot].Charge == 0 && p1.CurHP == p1.FullHP - 100 && HasAC23Unlock15(DrainOutgoingPackets(p1)),
 				"176h Full bag rejected splitting Ammt>1 full stack without consuming");
+
+			p1.Inv[newOpenedSlot].CopyFrom(savedOpened);
+			p1.Inv[newOpenedSlot].Ammt = savedOpened.Ammt;
+			p1.Inv[newOpenedSlot].Charge = savedOpened.Charge;
 
 			DrainOutgoingPackets(p1);
 			p1.Inv.onItemUsed(3, 0, 1);
@@ -6403,5 +6452,290 @@ static partial class Phase4Tests
 			DrainOutgoingPackets(p1);
 		}
 		Console.WriteLine("  [PASS] T279_MallBox_SavedWarpMemoryChipDbRoundTrip");
+	}
+
+	public static void T281_Mall_DailyLuckyBagsRotationAndPurchase(Phase4Ctx c)
+	{
+		Console.WriteLine("[T281] Daily Mall 10 Random Lucky Bags Rotation, Pricing, Purchase & Persistence");
+		Player p1 = c.P1;
+		uint cid1 = c.Cid1;
+		ClearBag(p1);
+
+		string origDataDir = DailyMallManager.DataDir;
+		string tmpDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "wlo_t280_daily_" + Guid.NewGuid().ToString("N"));
+		System.IO.Directory.CreateDirectory(tmpDir);
+
+		UserDataBase udb = new UserDataBase();
+		TestEnv.ConfigureDb(udb);
+		Type cGlobalType = typeof(AC75).Assembly.GetType("System.cGlobal");
+		FieldInfo fiUdb = cGlobalType.GetField("gUserDataBase", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+		object prevUdb = fiUdb.GetValue(null);
+		fiUdb.SetValue(null, udb);
+
+		FieldInfo fiUa = typeof(Player).GetField("m_useracc", BindingFlags.Instance | BindingFlags.NonPublic);
+		object prevUa = fiUa.GetValue(p1);
+		byte prevSlot = p1.Slot;
+
+		User testUsr = new User();
+		testUsr.DataBaseID = cid1 - 10000u;
+		testUsr.UserName = "phase4_t280_daily";
+		testUsr.IM = 500;
+		fiUa.SetValue(p1, testUsr);
+		p1.Slot = 1;
+
+		try
+		{
+			Assert(p1.CharID == cid1, "T280 Injected User preserves p1.CharID == cid1 (" + p1.CharID + ")");
+
+			// 1. Candidate pool excludes permanent mall.csv items, only includes *福袋 with resolved jackpots
+			HashSet<ushort> permIds = AC75.GetPermanentCatalogItemIds();
+			List<ushort> pool = DailyMallManager.BuildCandidatePool();
+			Assert(pool != null && pool.Count >= DailyMallManager.DailySlotCount,
+				"T280 Candidate pool has >= 10 lucky bags (pool=" + (pool != null ? pool.Count : 0) + ")");
+
+			bool sawTier49 = false, sawTier39 = false, sawTier29 = false;
+			for (int i = 0; i < pool.Count; i++)
+			{
+				ushort bid = pool[i];
+				Assert(!permIds.Contains(bid), "T280 Pool excludes permanent catalog item " + bid);
+				ItemPriceInfo info = ItemDatLoader.Get(bid);
+				Assert(info != null && !string.IsNullOrEmpty(info.Name) && info.Name.Trim().EndsWith("福袋", StringComparison.Ordinal),
+					"T280 Pool item " + bid + " ends with 福袋");
+				Assert(MallBoxHelper.IsBoxItem(bid), "T280 Pool item " + bid + " is box item");
+				ushort[] jps = MallBoxHelper.GetResolvedJackpotItemIds(bid);
+				Assert(jps != null && jps.Length > 0, "T280 Pool item " + bid + " has resolved jackpots");
+				ushort tierPrice = DailyMallManager.DeterminePrice(bid, jps);
+				Assert(tierPrice == 49 || tierPrice == 39 || tierPrice == 29,
+					"T280 Pool item " + bid + " tiered price is 49/39/29 (got " + tierPrice + ")");
+				if (tierPrice == 49) sawTier49 = true;
+				else if (tierPrice == 39) sawTier39 = true;
+				else if (tierPrice == 29) sawTier29 = true;
+			}
+			Assert(sawTier49 && sawTier39 && sawTier29,
+				"T280 Auto tiered pricing covers all 3 tiers (49=" + sawTier49 + ", 39=" + sawTier39 + ", 29=" + sawTier29 + ")");
+
+			// 2. Initialize for a fixed date -> 10 unique daily bags persisted to daily_mall_state.csv
+			DateTime day1 = new DateTime(2026, 12, 22, 10, 0, 0);
+			int initCount = DailyMallManager.Initialize(tmpDir, day1);
+			Assert(initCount == DailyMallManager.DailySlotCount, "T280 Initialize drew 10 daily lucky bags (got " + initCount + ")");
+			DailyMallManager.DailyMallSnapshot snap1 = DailyMallManager.GetSnapshot();
+			Assert(snap1 != null && snap1.Items != null && snap1.Items.Count == 10 && snap1.DateKey == "2026-12-22" && snap1.RollIndex == 0,
+				"T280 Snapshot matches 2026-12-22 roll=0 count=10");
+
+			HashSet<ushort> day1Ids = new HashSet<ushort>();
+			for (int i = 0; i < snap1.Items.Count; i++)
+			{
+				DailyMallManager.DailyLuckyBagEntry e = snap1.Items[i];
+				Assert(day1Ids.Add(e.ItemID), "T280 No duplicate ItemID in daily batch: " + e.ItemID);
+				Assert(e.Order == (ushort)(i + 1), "T280 Order is 1..10 (got " + e.Order + ")");
+				Assert(e.Cost == 49 || e.Cost == 39 || e.Cost == 29, "T280 Daily item cost is 49/39/29");
+				Assert(!permIds.Contains(e.ItemID), "T280 Daily item not in permanent catalog: " + e.ItemID);
+			}
+
+			// 3. AC75.CatalogPacket contains daily 10 (Tag=2, Category=3, Order=1..10) + permanent; GetMallCatalogSnapshot excludes daily
+			List<MallCatalogEntry> permSnap = AC75.GetMallCatalogSnapshot();
+			Assert(permSnap != null && permSnap.Count > 0, "T280 Permanent catalog snapshot non-empty");
+			for (int i = 0; i < permSnap.Count; i++)
+			{
+				Assert(!day1Ids.Contains(permSnap[i].ItemID),
+					"T280 AC75.GetMallCatalogSnapshot does not contain temporary daily bag " + permSnap[i].ItemID);
+			}
+
+			MethodInfo miCat = typeof(AC75).GetMethod("CatalogPacket", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+			SendPacket catPkt = (SendPacket)miCat.Invoke(null, null);
+			byte[] catBuf = catPkt.Buffer;
+			ushort catCount = BitConverter.ToUInt16(catBuf, 6);
+			Assert(catCount == permSnap.Count + 10 && catCount == AC75.CatalogCount && catBuf.Length == 8 + catCount * 10,
+				"T280 CatalogPacket count == permanent(" + permSnap.Count + ") + daily(10), got " + catCount);
+			for (int idx = 0; idx < 10; idx++)
+			{
+				int off = 8 + idx * 10;
+				ushort iid = BitConverter.ToUInt16(catBuf, off);
+				byte cnt = catBuf[off + 2];
+				ushort cost = BitConverter.ToUInt16(catBuf, off + 3);
+				byte disc = catBuf[off + 5];
+				byte tag = catBuf[off + 6];
+				byte cat = catBuf[off + 7];
+				ushort order = BitConverter.ToUInt16(catBuf, off + 8);
+				Assert(iid == snap1.Items[idx].ItemID && cnt == 1 && cost == snap1.Items[idx].Cost &&
+					disc == 0 && tag == 2 && cat == 3 && order == (ushort)(idx + 1),
+					"T280 CatalogPacket daily slot #" + (idx + 1) + " wire fields exact (id=" + iid + ", tag=" + tag + ", cat=" + cat + ", order=" + order + ")");
+			}
+
+			// 4. Buy one of today's daily lucky bags via AC75, verify IM deduction, bag placement & MallBoxHelper open
+			DailyMallManager.DailyLuckyBagEntry targetBag = snap1.Items[0];
+			AC75 ac75 = new AC75();
+			DrainOutgoingPackets(p1);
+			byte[] buyBytes = BuildAC75BuyBytes(1, targetBag.ItemID, 3, 1, targetBag.Order);
+			DispatchRawAC75(ac75, p1, buyBytes);
+			int expectedIm = 500 - targetBag.Cost;
+			Assert(p1.UserAcc.IM == expectedIm,
+				"T280 AC75 buy deducted IM from 500 to " + expectedIm + " (got " + p1.UserAcc.IM + ")");
+			Assert(HasAC75Receipt(DrainOutgoingPackets(p1), 1), "T280 AC75 buy emitted RECV 75,4 success=1");
+			Assert(CountItem(p1, targetBag.ItemID) == 1, "T280 Bought daily bag " + targetBag.ItemID + " in inventory");
+
+			byte bagSlot = FindSlot(p1, targetBag.ItemID);
+			Assert(bagSlot >= 1 && bagSlot <= 50, "T280 Located daily bag in slot " + bagSlot);
+			DrainOutgoingPackets(p1);
+			bool opened = MallBoxHelper.TryOpenBox(p1, bagSlot, targetBag.ItemID);
+			Assert(opened, "T280 MallBoxHelper.TryOpenBox succeeded on daily bag " + targetBag.ItemID);
+			Assert(CountItem(p1, targetBag.ItemID) == 0, "T280 Daily bag consumed after opening");
+			Assert(p1.Inv.unFilledCount < 50, "T280 Opening daily bag granted reward into inventory");
+
+			// 5. ForceReroll(false) switches batch & persists; same-day Initialize restores exact batch; Tick(tomorrow) rotates
+			DailyMallManager.DailyMallSnapshot snapReroll = DailyMallManager.ForceReroll(false);
+			Assert(snapReroll != null && snapReroll.Items != null && snapReroll.Items.Count == 10 && snapReroll.RollIndex == 1,
+				"T280 ForceReroll(false) incremented RollIndex to 1 with 10 items");
+			int overlapCount = 0;
+			for (int i = 0; i < snapReroll.Items.Count; i++)
+			{
+				if (day1Ids.Contains(snapReroll.Items[i].ItemID)) overlapCount++;
+			}
+			if (pool.Count >= 20)
+			{
+				Assert(overlapCount == 0, "T280 ForceReroll avoided previous 10 items when pool >= 20 (overlap=" + overlapCount + ")");
+			}
+			string statePath = System.IO.Path.Combine(tmpDir, DailyMallManager.StateFileName);
+			Assert(System.IO.File.Exists(statePath), "T280 daily_mall_state.csv persisted to temp dir");
+
+			// Re-initialize on same day -> must restore exact rerolled batch
+			int restoredCount = DailyMallManager.Initialize(tmpDir, day1.AddHours(2));
+			Assert(restoredCount == 10, "T280 Same-day re-Initialize restored 10 items");
+			DailyMallManager.DailyMallSnapshot snapRestored = DailyMallManager.GetSnapshot();
+			Assert(snapRestored.RollIndex == 1 && snapRestored.DateKey == "2026-12-22",
+				"T280 Same-day re-Initialize preserved RollIndex=1");
+			for (int i = 0; i < 10; i++)
+			{
+				Assert(snapRestored.Items[i].ItemID == snapReroll.Items[i].ItemID && snapRestored.Items[i].Cost == snapReroll.Items[i].Cost,
+					"T280 Same-day re-Initialize restored exact item #" + (i + 1));
+			}
+
+			// Tick on same day -> no rotation
+			Assert(!DailyMallManager.Tick(day1.AddHours(3)), "T280 Tick on same day did not rotate");
+
+			// Tick on next day -> auto-rotates to 2026-12-23 with RollIndex == 0
+			DateTime day2 = day1.AddDays(1);
+			Assert(DailyMallManager.Tick(day2), "T280 Tick(tomorrow) triggered cross-day rotation");
+			DailyMallManager.DailyMallSnapshot snapDay2 = DailyMallManager.GetSnapshot();
+			Assert(snapDay2.DateKey == "2026-12-23" && snapDay2.RollIndex == 0 && snapDay2.Items.Count == 10,
+				"T280 Cross-day rotation updated DateKey=2026-12-23, RollIndex=0, count=10");
+
+			// Verify GM Web API GET /api/mall/daily
+			GmApiResponse dailyResp = GmWebServer.HandleApiRequest("GET", "/api/mall/daily", null);
+			Assert(dailyResp.StatusCode == 200 &&
+				dailyResp.Body.IndexOf("\"date\":\"2026-12-23\"", StringComparison.Ordinal) >= 0 &&
+				dailyResp.Body.IndexOf("\"items\":[", StringComparison.Ordinal) >= 0,
+				"T281 GET /api/mall/daily returned 200 with rotated date and items");
+		}
+		finally
+		{
+			fiUa.SetValue(p1, prevUa);
+			p1.Slot = prevSlot;
+			fiUdb.SetValue(null, prevUdb);
+			try
+			{
+				if (!string.IsNullOrEmpty(origDataDir))
+				{
+					DailyMallManager.Initialize(origDataDir, DateTime.Now);
+				}
+				else
+				{
+					AC75.SetDailyCatalog(null);
+				}
+			}
+			catch
+			{
+				AC75.SetDailyCatalog(null);
+			}
+			try
+			{
+				if (System.IO.Directory.Exists(tmpDir))
+				{
+					System.IO.Directory.Delete(tmpDir, true);
+				}
+			}
+			catch
+			{
+			}
+			ClearBag(p1);
+			DrainOutgoingPackets(p1);
+		}
+		Console.WriteLine("  [PASS] T281_Mall_DailyLuckyBagsRotationAndPurchase");
+	}
+
+	public static void T282_Item_CanisterReusesExistingOpenedSlot(Phase4Ctx c)
+	{
+		Console.WriteLine("[T282] HP/SP Canister Auto-Use Reuses Existing Opened Slot (lowest positive Charge)");
+		Player p1 = c.P1;
+		int origSp = p1.CurSP;
+		ClearBag(p1);
+		DrainOutgoingPackets(p1);
+
+		try
+		{
+			PhxItemInfo canInfo = new PhxItemInfo { ItemID = 34340 }; // 強效補魔罐 (max 30000)
+
+			// Slot 7: unopened stack x10 (Charge = 0)
+			InvItem unopened = new InvItem();
+			unopened.CopyFrom(canInfo);
+			unopened.Ammt = 10;
+			unopened.Charge = 0;
+			p1.Inv.AddItem(unopened, 7, false);
+
+			// Slot 20: opened canister with higher charge (25000)
+			InvItem openedHigh = new InvItem();
+			openedHigh.CopyFrom(canInfo);
+			openedHigh.Ammt = 1;
+			openedHigh.Charge = 25000;
+			p1.Inv.AddItem(openedHigh, 20, false);
+
+			// Slot 25: opened canister with lowest positive charge (between 1x and 2x FullSP so 2nd use depletes it)
+			int fullSp = p1.FullSP;
+			Assert(fullSp > 1, "T282 Player FullSP must be > 1");
+			int initLowCharge = fullSp + (fullSp / 2);
+			InvItem openedLow = new InvItem();
+			openedLow.CopyFrom(canInfo);
+			openedLow.Ammt = 1;
+			openedLow.Charge = initLowCharge;
+			p1.Inv.AddItem(openedLow, 25, false);
+
+			// 1. Trigger use targeting unopened slot 7 -> must redirect to slot 25
+			int need1 = fullSp;
+			p1.CurSP = 0;
+			DrainOutgoingPackets(p1);
+
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, 7, 34340, 0), "T282 First use via slot 7 handled");
+			Assert(p1.Inv[7] != null && p1.Inv[7].ItemID == 34340 && p1.Inv[7].Ammt == 10 && p1.Inv[7].Charge == 0,
+				"T282 Unopened stack in slot 7 remained untouched (10, Charge=0)");
+			Assert(p1.Inv[20] != null && p1.Inv[20].ItemID == 34340 && p1.Inv[20].Charge == 25000,
+				"T282 Higher-charge slot 20 remained untouched (Charge=25000)");
+			Assert(p1.Inv[25] != null && p1.Inv[25].ItemID == 34340 && p1.Inv[25].Charge == (initLowCharge - need1),
+				"T282 Lowest-charge slot 25 consumed " + need1 + " -> " + (initLowCharge - need1));
+
+			List<byte[]> out1 = DrainOutgoingPackets(p1);
+			bool gotSync25 = out1.Exists(delegate(byte[] b)
+			{
+				return b.Length >= 8 && b[4] == 23 && b[5] == 208 && b[6] == 3 && b[7] == 25;
+			});
+			Assert(gotSync25, "T282 Emitted AC 23,208,3 targeting redirected slot 25");
+
+			// 2. Drain again exceeding remaining charge of slot 25 -> must deplete & remove slot 25 without opening slot 7
+			p1.CurSP = 0;
+			DrainOutgoingPackets(p1);
+
+			Assert(MallBoxHelper.TryUseFunctionalItem(p1, 7, 34340, 0), "T282 Second use via slot 7 handled");
+			Assert(p1.Inv[25] == null || p1.Inv[25].ItemID == 0, "T282 Depleted slot 25 was removed");
+			Assert(p1.Inv[7] != null && p1.Inv[7].ItemID == 34340 && p1.Inv[7].Ammt == 10 && p1.Inv[7].Charge == 0,
+				"T282 Unopened stack in slot 7 still untouched after slot 25 depleted");
+			Assert(p1.Inv[20] != null && p1.Inv[20].ItemID == 34340 && p1.Inv[20].Charge == 25000,
+				"T282 Slot 20 still untouched after slot 25 depleted");
+		}
+		finally
+		{
+			ClearBag(p1);
+			p1.CurSP = Math.Min(p1.FullSP, origSp);
+			DrainOutgoingPackets(p1);
+		}
+		Console.WriteLine("  [PASS] T282_Item_CanisterReusesExistingOpenedSlot");
 	}
 }

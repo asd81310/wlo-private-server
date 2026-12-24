@@ -1467,6 +1467,66 @@ namespace Network.ActionCodes
 						SendLocalNotice(p, "[系統] :im 指令格式錯誤");
 						break;
 					}
+				case ":mallroll":
+					try
+					{
+						Server.DailyMallManager.DailyMallSnapshot snap = Server.DailyMallManager.ForceReroll(true);
+						int count = (snap != null && snap.Items != null) ? snap.Items.Count : 0;
+						SendLocalNotice(p, string.Format("[每日福袋] 已重抽今日限定福袋 ({0}, 第 {1} 次重抽, 共 {2} 款, 候選池 {3} 款):",
+							(snap != null ? snap.DateKey : ""), (snap != null ? snap.RollIndex : 0), count, (snap != null ? snap.PoolCount : 0)));
+						if (count > 0)
+						{
+							for (int start = 0; start < count; start += 5)
+							{
+								StringBuilder sb = new StringBuilder("[每日福袋] ");
+								int end = Math.Min(count, start + 5);
+								for (int idx = start; idx < end; idx++)
+								{
+									Server.DailyMallManager.DailyLuckyBagEntry item = snap.Items[idx];
+									if (idx > start) sb.Append(" / ");
+									sb.AppendFormat("{0}.{1}({2}IM)", item.Order, item.Name, item.Cost);
+								}
+								SendLocalNotice(p, sb.ToString());
+							}
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :mallroll 指令執行失敗");
+						break;
+					}
+				case ":dailybag":
+					try
+					{
+						Server.DailyMallManager.DailyMallSnapshot snap = Server.DailyMallManager.GetSnapshot();
+						int count = (snap != null && snap.Items != null) ? snap.Items.Count : 0;
+						if (count == 0)
+						{
+							SendLocalNotice(p, "[每日福袋] 目前尚未產生今日隨機福袋清單");
+							break;
+						}
+						SendLocalNotice(p, string.Format("[每日福袋] {0} 今日限定隨機福袋 (第 {1} 次重抽, 共 {2} 款):",
+							snap.DateKey, snap.RollIndex, count));
+						for (int start = 0; start < count; start += 4)
+						{
+							StringBuilder sb = new StringBuilder("[每日福袋] ");
+							int end = Math.Min(count, start + 4);
+							for (int idx = start; idx < end; idx++)
+							{
+								Server.DailyMallManager.DailyLuckyBagEntry item = snap.Items[idx];
+								if (idx > start) sb.Append(" / ");
+								sb.AppendFormat("#{0} {1}({2}IM)", item.ItemID, item.Name, item.Cost);
+							}
+							SendLocalNotice(p, sb.ToString());
+						}
+						break;
+					}
+					catch
+					{
+						SendLocalNotice(p, "[系統] :dailybag 指令執行失敗");
+						break;
+					}
 				case ":event":
 					try
 					{
